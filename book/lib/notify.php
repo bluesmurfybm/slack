@@ -16,7 +16,9 @@ function book_slack_text(array $rec): string {
 }
 
 function book_notify_slack(?string $webhook, array $rec): void {
-    if (!$webhook || !function_exists('curl_init')) return;
+    // 조용히 건너뛰되 php 오류 로그에는 이유를 남긴다 — "알림이 안 온다" 를 서버에서 바로 짚을 수 있게
+    if (!$webhook) { error_log('[book] 슬랙 알림 건너뜀: book_slack_webhook 이 비어 있다(config.local.php)'); return; }
+    if (!function_exists('curl_init')) { error_log('[book] 슬랙 알림 건너뜀: php-curl 확장이 없다'); return; }
     $ch = curl_init($webhook);
     curl_setopt_array($ch, [
         CURLOPT_POST => true,
@@ -26,6 +28,11 @@ function book_notify_slack(?string $webhook, array $rec): void {
         CURLOPT_HTTPHEADER => ['Content-Type: application/json; charset=utf-8'],
         CURLOPT_POSTFIELDS => json_encode(['text' => book_slack_text($rec)], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
     ]);
-    curl_exec($ch);
+    $body = curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $err = curl_error($ch);
     curl_close($ch);
+    if ($body === false || $code !== 200) {
+        error_log("[book] 슬랙 알림 실패: HTTP {$code} " . ($err !== '' ? $err : (string)$body));
+    }
 }
