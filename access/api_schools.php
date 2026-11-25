@@ -13,10 +13,11 @@
  *
  *   응답 {ok:true, count:N, rows:[{
  *          name, ver, repo,
- *          test_server: {ip, port, username, password, project_root}
+ *          test_server: {ip, port, username, password, project_root, os}
  *        }]}
  *   test_server 는 school_access.test_srv 를 칸별로 나눈 것(access_parse_test_srv()). 비어 있으면
  *   각 칸이 ''(port 는 null). 포트를 안 적은 곳도 null 이다 — 기본값(22)은 쓰는 쪽이 정한다.
+ *   os 는 school_access.os(테스트 서버 OS 버전, 예: 'Rocky 8') 그대로다.
  *
  * 포털 세션 대신 토큰으로 인증한다 — 서버(coursemos-analytics 등)·스크립트가 쿠키 없이 부르기 위함.
  * 토큰은 config.php 의 'envhub_api_token' (없으면 환경변수 ENVHUB_API_TOKEN). 둘 다 비면 API 는 꺼진다.
@@ -84,9 +85,9 @@ try {
     $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
 
     // 접속 정보가 아직 없는 학교도 목록에 있어야 한다 — access_api.php 와 같이 schools 기준 LEFT JOIN
-    // 필요한 칸만 고른다: 대학명·버전(schools) + 저장소·테스트 서버 정보(school_access)
+    // 필요한 칸만 고른다: 대학명·버전(schools) + 저장소·테스트 서버 정보·OS(school_access)
     $st  = $pdo->prepare("
-        SELECT s.name, s.ver, a.repo, a.test_srv
+        SELECT s.name, s.ver, a.repo, a.test_srv, a.os
         FROM schools s
         LEFT JOIN school_access a ON a.school_id = s.id
         {$whereSql}
@@ -96,12 +97,14 @@ try {
 
     $rows = [];
     foreach ($st->fetchAll() as $r) {
+        // test_srv 는 암호화돼 있다(access_secret_cols) — 풀고 나서 칸별로 나눈다
+        $srv = access_parse_test_srv(access_dec((string)($r['test_srv'] ?? '')));
+        $srv['os'] = trim((string)($r['os'] ?? ''));
         $rows[] = [
             'name'        => (string)$r['name'],
             'ver'         => (string)$r['ver'],
             'repo'        => trim((string)($r['repo'] ?? '')),
-            // test_srv 는 암호화돼 있다(access_secret_cols) — 풀고 나서 칸별로 나눈다
-            'test_server' => access_parse_test_srv(access_dec((string)($r['test_srv'] ?? ''))),
+            'test_server' => $srv,
         ];
     }
 
