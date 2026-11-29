@@ -14,6 +14,9 @@
         <testsuite name="schooltodo">
             <directory suffix="_test.php">schooltodo/tests</directory>
         </testsuite>
+        <testsuite name="csmspwcycle">
+            <directory suffix="_test.php">csmspwcycle/tests</directory>
+        </testsuite>
         <testsuite name="core">
             <directory suffix="_test.php">core/tests</directory>
         </testsuite>
@@ -28,6 +31,9 @@
             <directory>schooltodo/routes</directory>
             <file>schooltodo/db.php</file>
             <file>schooltodo/guard.php</file>
+            <directory>csmspwcycle/lib</directory>
+            <directory>csmspwcycle/routes</directory>
+            <file>csmspwcycle/db.php</file>
             <file>core/api_token.php</file>
             <file>core/crypto.php</file>
         </include>
