@@ -44,5 +44,7 @@
     "group": "Coursemos" },
   { "key": "csmspwcycle", "emoji": "🔄", "label": "Coursemos PwdCycle", "path": "csmspwcycle/index.php",
     "desc": "대학 사이트 관리자 비밀번호를 주기적으로 바꾸고 회차별 결과를 확인합니다.", "color": "#3B4FB0",
-    "group": "Coursemos" }
+    "group": "Coursemos" },
+  { "key": "bluecluster", "emoji": "🧩", "label": "ClusterAgent (test)", "path": "bluecluster/index.php",
+    "desc": "사무실 PC들이 Claude 작업을 나눠 처리합니다.", "color": "#0E7490" }
 ]
