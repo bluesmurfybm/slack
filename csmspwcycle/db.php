@@ -114,7 +114,13 @@ function pwc_migrate($pdo) {
         'archived_by' => "VARCHAR(60) NOT NULL DEFAULT ''",
     ];
     foreach ($added as $name => $type) {
-        if (!in_array($name, $have, true)) $pdo->exec("ALTER TABLE `csmspwcycle_runs` ADD COLUMN `{$name}` {$type}");
+        if (in_array($name, $have, true)) continue;
+        // 화면이 동시에 여러 요청을 보내면 다른 요청이 먼저 더했을 수 있다 — "이미 있음"은 넘어간다
+        try {
+            $pdo->exec("ALTER TABLE `csmspwcycle_runs` ADD COLUMN `{$name}` {$type}");
+        } catch (PDOException $e) {
+            if ($e->getCode() !== '42S21') throw $e;
+        }
     }
 }
 

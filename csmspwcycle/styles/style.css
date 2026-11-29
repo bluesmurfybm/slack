@@ -76,7 +76,7 @@ header.site{background:var(--bg-page)}
 
 /* ---------- 탭 ---------- */
 .tabs{
-  display:flex;gap:4px;align-items:flex-end;overflow-x:auto;
+  display:flex;gap:4px;align-items:flex-end;overflow-x:auto;overflow-y:hidden;
   margin-top:22px;border-bottom:2px solid var(--xl50);
 }
 .tab{
@@ -145,12 +145,14 @@ header.site{background:var(--bg-page)}
 /* ---------- 겹창 ---------- */
 .overlay{
   position:fixed;inset:0;background:rgba(22,24,25,.45);display:none;
-  align-items:flex-start;justify-content:center;z-index:300;padding:48px 16px;overflow:auto;
+  align-items:center;justify-content:center;z-index:300;padding:24px 16px;overflow:hidden;
 }
 .overlay.open{display:flex}
 .sheet{
   background:var(--bg-card);width:100%;max-width:520px;border-radius:14px;
   border:1px solid var(--bo-primary);box-shadow:var(--shadow-lg);
+  /* 창 전체가 화면 안에 들어오게 — 넘치는 만큼은 목록(없으면 본문)이 안에서 스크롤한다 */
+  display:flex;flex-direction:column;max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px);
 }
 .sheet-head{
   padding:20px 24px 14px;border-bottom:1px solid var(--bo-primary);
@@ -158,7 +160,10 @@ header.site{background:var(--bg-page)}
 }
 .sheet-head h2{font-size:18px;font-weight:700;margin:0;letter-spacing:-.02em}
 .sheet-head .x{background:none;border:none;font-size:22px;cursor:pointer;color:var(--tx-quaternary);line-height:1;padding:0}
-.sheet-body{padding:20px 24px;display:flex;flex-direction:column;gap:16px}
+.sheet-head,.sheet-foot{flex:none}
+.sheet-body{padding:20px 24px;display:flex;flex-direction:column;gap:16px;flex:1 1 auto;min-height:0;overflow:auto}
+.sheet-body > *{flex:none}
+.sheet-body > .field.grow{flex:1 1 auto;min-height:0}
 .sheet-foot{padding:16px 24px 22px;display:flex;gap:8px;justify-content:flex-end;border-top:1px solid var(--bo-primary)}
 .field{display:flex;flex-direction:column;gap:6px}
 .field label{font-size:12.5px;font-weight:600;color:var(--tx-tertiary)}
@@ -207,14 +212,16 @@ header.site{background:var(--bg-page)}
 /* 탭 — 사전 점검 회차는 노란 탭, 진행 중이면 점 */
 .tab.check:not(.on){background:var(--warn90);border-color:#e6cf7a;color:var(--warn30)}
 .tab.check.on{background:var(--warn30);border-color:var(--warn30)}
-.tab.busy .n::after{content:" ●";font-size:9px;vertical-align:middle;animation:pwc-blink 1.2s ease infinite}
+/* 진행 중 표시 — 글자(●)는 글꼴마다 높이가 달라 어긋나므로 도형으로 그린다 */
+.tab.busy::after{content:"";flex:none;width:6px;height:6px;margin-left:6px;border-radius:50%;background:currentColor;opacity:.75;animation:pwc-blink 1.2s ease infinite}
 @keyframes pwc-blink{50%{opacity:.2}}
 
 .sheet-info{align-items:center}
 .sheet-desc b{color:var(--tx-primary)}
-.tab.box{margin-left:auto;background:transparent;border-style:dashed;color:var(--tx-quaternary)}
+.tab.box{margin-left:auto;background:transparent;border-style:dashed dashed none;color:var(--tx-quaternary)}
 .tab.box:hover{background:var(--bg-card);color:var(--tx-secondary)}
 .tab.box.on-box{color:var(--xl50);border-color:var(--xl50)}
+.worker-down{margin-top:6px;padding:8px 12px;border-radius:var(--r8);background:var(--nega95);color:var(--nega40);font-size:13px}
 .archive-note{margin-top:6px;padding:8px 12px;border-radius:var(--r8);background:var(--gray95);color:var(--tx-tertiary);font-size:13px}
 .check-note{margin-top:6px;padding:8px 12px;border-radius:var(--r8);background:var(--warn90);color:var(--warn30);font-size:13px}
 .run-act{display:flex;gap:6px;flex-wrap:wrap;flex:none}
@@ -282,10 +289,11 @@ header.site{background:var(--bg-page)}
 .run-warn.danger{background:var(--nega95);color:var(--nega40);font-weight:600}
 
 /* 대학 고르기 — 검색 + 버전별 묶음 */
-.picker{border:1px solid var(--bo-tertiary);border-radius:var(--r8);overflow:hidden}
+.picker{border:1px solid var(--bo-tertiary);border-radius:var(--r8);overflow:hidden;display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+.pk-search{flex:none}
 .pk-search{padding:8px;border-bottom:1px solid var(--bo-primary);background:var(--bg-subtle)}
 .sheet-body .pk-search input{padding:7px 10px;font-size:13px}
-.pk-list{max-height:38vh;overflow:auto;padding:4px 6px 8px}
+.pk-list{flex:1 1 auto;min-height:112px;overflow:auto;padding:4px 6px 8px}
 .pk-group{
   position:sticky;top:0;z-index:1;display:flex !important;align-items:center;gap:8px;margin-top:4px;padding:6px 8px;border-radius:var(--r6);
   background:var(--xl95);color:var(--xl40) !important;font-size:12.5px !important;cursor:pointer;

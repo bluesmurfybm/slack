@@ -88,6 +88,11 @@ function renderRunInfo() {
   ].filter(Boolean);
   let note = "";
   if (r.kind === "check") note = `<div class="check-note">사전 점검 회차입니다. 로그인해서 화면만 확인했고 사이트와 EnvHub 는 바꾸지 않았습니다.</div>`;
+  // 대기에서 안 넘어가는 가장 흔한 까닭 — 일감을 가져갈 작업기가 없다
+  if (r.active && APP.settings && !APP.settings.worker.alive) {
+    const seen = APP.settings.worker.seen_at ? `마지막 접속 ${esc(APP.settings.worker.seen_at.slice(0, 16))}` : "아직 한 번도 접속하지 않았습니다";
+    note += `<div class="worker-down">작업기가 응답하지 않아 대기 중입니다 (${seen}). 사무실 중계 PC 에 <b>csmspwcycle/worker/.env</b> 를 만들고 envlog 중계(office_relay)를 다시 띄우면 시작합니다.</div>`;
+  }
   if (r.archived_at) note += `<div class="archive-note">보관한 회차입니다 · ${esc(r.archived_by)} · ${esc(r.archived_at.slice(0, 16))}</div>`;
   document.getElementById("runDesc").innerHTML = parts.join(" · ") + note;
 

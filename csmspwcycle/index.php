@@ -135,7 +135,7 @@ $bootJson = json_encode([
           </div>
         </div>
         <div class="worker-note" id="s-worker"></div>
-        <div class="field">
+        <div class="field grow">
           <label>변경 제외 대학 <span class="hint">체크한 대학은 자동·수동 모두 바꾸지 않습니다</span></label>
           <div class="picker" id="excludePicker"></div>
         </div>
@@ -171,7 +171,7 @@ $bootJson = json_encode([
             <label><input type="radio" name="r-env" value="both" onchange="updateRunForm()"><span>테스트 + 운영</span></label>
           </div>
         </div>
-        <div class="field">
+        <div class="field grow">
           <label>대상 대학</label>
           <div class="seg" id="r-scope">
             <label><input type="radio" name="r-scope" value="pick" checked onchange="updateRunForm()"><span>고른 대학만</span></label>
