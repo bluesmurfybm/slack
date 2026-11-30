@@ -95,7 +95,7 @@ function bcl_jobs_list($pdo, $state)
  */
 function bcl_job_cancelable($job, $email, $is_admin)
 {
-    return $job['state'] === 'open' && ($is_admin || $job['submitter'] === $email);
+    return $job['state'] === 'open' && ($is_admin || strtolower($job['submitter']) === strtolower($email));
 }
 
 /**
@@ -121,7 +121,7 @@ function bcl_job_cancel($pdo, $job_key, $email, $is_admin, $now)
             ->execute([BCL_CANCEL_REASON, $now, $job['id']]);
         $pdo->commit();
     } catch (Throwable $e) {
-        $pdo->rollBack();
+        if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
     }
 }

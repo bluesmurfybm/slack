@@ -17,8 +17,8 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-$job_key = (string)($_POST['id'] ?? '');
-if (!bcl_csrf_valid((string)($_POST['_csrf'] ?? ''))) {
+$job_key = is_string($_POST['id'] ?? null) ? $_POST['id'] : '';
+if (!bcl_csrf_valid(is_string($_POST['_csrf'] ?? null) ? $_POST['_csrf'] : '')) {
     $error = '요청이 만료되었습니다. 새로고침 후 다시 시도하세요.';
 } else {
     try {

@@ -38,7 +38,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
       <span>리더 PC <?= h($job['leader'] ?? '-') ?></span>
       <?php if ($job['finished_at']): ?><span><?= h(bcl_page_job_state_label($job['state'])) ?> <?= h(bcl_page_time($job['finished_at'])) ?></span><?php endif; ?>
     </div>
-    <?php if (bcl_job_cancelable($job, $me['email'], board_is_admin($me['email']))): ?>
+    <?php if ($job['state'] === 'open' && bcl_job_cancelable($job, $me['email'], board_is_admin($me['email']))): ?>
       <form method="post" action="cancel.php" onsubmit="return confirm('이 작업을 취소할까요? 실행 중인 PC 도 곧 멈춥니다.')">
         <input type="hidden" name="_csrf" value="<?= h(bcl_csrf_token()) ?>">
         <input type="hidden" name="id" value="<?= h($job['job_id']) ?>">

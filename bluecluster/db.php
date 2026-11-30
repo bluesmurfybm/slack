@@ -79,6 +79,7 @@ function bcl_schema()
             `submitter` VARCHAR(190) NOT NULL COMMENT '등록한 사람(포털 이메일)',
             `repos` TEXT NOT NULL COMMENT '대상 저장소 목록(JSON)',
             `instructions` MEDIUMTEXT NOT NULL COMMENT '작업 지시문',
+            -- 이미 있는 테이블은 이 열을 고치지 않으므로 열 설명은 처음 만들 때 값으로 남는다
             `state` VARCHAR(10) NOT NULL DEFAULT 'open' COMMENT 'open|done|failed',
             `leader` VARCHAR(80) COLLATE utf8mb4_bin NULL COMMENT '리더 노드 node_id',
             `epoch` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '리더가 바뀔 때마다 1 증가',

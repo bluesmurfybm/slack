@@ -413,7 +413,7 @@ final class api_test extends TestCase
 
         $this->assertSame(['status' => 200, 'data' => ['ok' => true, 'leader' => 'PC-A', 'epoch' => 1]], $a);
         $this->assertSame(['status' => 200, 'data' => ['ok' => false, 'leader' => 'PC-A', 'epoch' => 1]], $b);
-        $this->assertSame(1000 + BCL_LEASE_S, bcl_job_get($this->pdo, $job)['lease_until']);
+        $this->assertSame(1030, bcl_job_get($this->pdo, $job)['lease_until']);
     }
 
     /** bcl_job_claim: lease_until 전에는 거절, lease_until 부터 다른 node_id 가 epoch 2 leader */
@@ -423,9 +423,9 @@ final class api_test extends TestCase
         $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', ['r'], 'i');
         bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
 
-        $ctx['now'] = 1000 + BCL_LEASE_S - 1;
+        $ctx['now'] = 1029;
         $held = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-B']));
-        $ctx['now'] = 1000 + BCL_LEASE_S;
+        $ctx['now'] = 1030;
         $expired = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-B']));
 
         $this->assertSame(['ok' => false, 'leader' => 'PC-A', 'epoch' => 1], $held['data']);
@@ -440,7 +440,7 @@ final class api_test extends TestCase
         bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
         bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/finish', json_encode(['node_id' => 'PC-A', 'epoch' => 1, 'summary' => 's']));
 
-        $ctx['now'] = 1000 + BCL_LEASE_S + 7;
+        $ctx['now'] = 1037;
         $res = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-B']));
 
         $this->assertSame(['status' => 200, 'data' => ['ok' => false, 'leader' => 'PC-A', 'epoch' => 1]], $res);
@@ -573,11 +573,11 @@ final class api_test extends TestCase
 
         $ctx['now'] = 1002;
         $renewed = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/lease', json_encode(['node_id' => 'PC-A', 'epoch' => 1]));
-        $ctx['now'] = 1000 + BCL_LEASE_S + 1;
+        $ctx['now'] = 1031;
         $b = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-B']));
 
         $this->assertSame(['status' => 200, 'data' => ['ok' => true]], $renewed);
-        $this->assertSame(1002 + BCL_LEASE_S, bcl_job_get($this->pdo, $job)['lease_until']);
+        $this->assertSame(1032, bcl_job_get($this->pdo, $job)['lease_until']);
         $this->assertFalse($b['data']['ok']);
     }
 
@@ -588,11 +588,11 @@ final class api_test extends TestCase
         $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', ['r'], 'i');
         bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
 
-        $ctx['now'] = 1000 + BCL_LEASE_S + 7;
+        $ctx['now'] = 1037;
         $renewed = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/lease', json_encode(['node_id' => 'PC-A', 'epoch' => 1]));
 
         $this->assertSame(['ok' => true], $renewed['data']);
-        $this->assertSame($ctx['now'] + BCL_LEASE_S, bcl_job_get($this->pdo, $job)['lease_until']);
+        $this->assertSame(1067, bcl_job_get($this->pdo, $job)['lease_until']);
     }
 
     /** bcl_job_lease: 다른 epoch 는 ok false, lease_until 그대로 */
@@ -606,7 +606,7 @@ final class api_test extends TestCase
         $renewed = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/lease', json_encode(['node_id' => 'PC-A', 'epoch' => 0]));
 
         $this->assertSame(['status' => 200, 'data' => ['ok' => false]], $renewed);
-        $this->assertSame(1000 + BCL_LEASE_S, bcl_job_get($this->pdo, $job)['lease_until']);
+        $this->assertSame(1030, bcl_job_get($this->pdo, $job)['lease_until']);
     }
 
     /** bcl_job_lease: leader 가 아닌 node_id 는 ok false */
@@ -655,7 +655,7 @@ final class api_test extends TestCase
         bcl_api_handle($ctx, 'POST', '/jobs/' . $done . '/finish', json_encode(['node_id' => 'PC-A', 'epoch' => 1, 'summary' => 's']));
 
         $before = bcl_api_handle($ctx, 'GET', '/jobs/open', '');
-        $ctx['now'] = 1000 + BCL_LEASE_S;
+        $ctx['now'] = 1030;
         $after = bcl_api_handle($ctx, 'GET', '/jobs/open', '');
 
         $this->assertSame(200, $before['status']);
@@ -1651,7 +1651,7 @@ final class api_test extends TestCase
             'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'p1', 'repo' => 'r', 'desc' => 'd']],
         ]));
         bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/p1/start', json_encode(['node_id' => 'PC-B', 'account' => 'acc']));
-        $ctx['now'] = 1000 + BCL_LEASE_S + 1;
+        $ctx['now'] = 1031;
         bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
 
         $res = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/p1/close', json_encode([
@@ -2007,7 +2007,7 @@ final class api_test extends TestCase
         bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
         bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/fail', json_encode(['node_id' => 'PC-A', 'epoch' => 1, 'reason' => 'r']));
 
-        $ctx['now'] = 1000 + BCL_LEASE_S;
+        $ctx['now'] = 1030;
         $res = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-B']));
 
         $this->assertSame(['status' => 200, 'data' => ['ok' => false, 'leader' => 'PC-A', 'epoch' => 1]], $res);
@@ -2025,7 +2025,7 @@ final class api_test extends TestCase
         $res = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/lease', json_encode(['node_id' => 'PC-A', 'epoch' => 1]));
 
         $this->assertSame(['status' => 200, 'data' => ['ok' => false]], $res);
-        $this->assertSame(1000 + BCL_LEASE_S, bcl_job_get($this->pdo, $job)['lease_until']);
+        $this->assertSame(1030, bcl_job_get($this->pdo, $job)['lease_until']);
     }
 
     /** bcl_job_pieces: state failed 작업은 리더라도 ok false, 조각 등록 없음 */
@@ -2113,7 +2113,7 @@ final class api_test extends TestCase
             'node_id' => 'PC-A', 'account' => 'acc', 'addr' => '127.0.0.1:1', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => [],
         ]));
 
-        $ctx['now'] = 1000 + BCL_NODE_TTL_S;
+        $ctx['now'] = 1030;
         $ctx['user'] = ['email' => 'user2@bluesoft.co.kr'];
         $res = bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode([
             'node_id' => 'PC-A', 'account' => 'acc2', 'addr' => '10.0.0.9:1', 'free_cpu' => 40, 'free_mem' => 30, 'running' => 0, 'attempts' => [],
@@ -2134,14 +2134,14 @@ final class api_test extends TestCase
             'node_id' => 'PC-A', 'account' => 'acc', 'addr' => '127.0.0.1:1', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => [],
         ]));
 
-        $ctx['now'] = 1000 + BCL_NODE_TTL_S + 1;
+        $ctx['now'] = 1031;
         $ctx['user'] = ['email' => 'user2@bluesoft.co.kr'];
         $res = bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode([
             'node_id' => 'PC-A', 'account' => 'acc2', 'addr' => '10.0.0.9:1', 'free_cpu' => 40, 'free_mem' => 30, 'running' => 0, 'attempts' => [],
         ]));
 
         $this->assertSame(['status' => 200, 'data' => ['ok' => true]], $res);
-        $this->assertSame([['user2@bluesoft.co.kr', '10.0.0.9:1', $ctx['now']]], array_map(
+        $this->assertSame([['user2@bluesoft.co.kr', '10.0.0.9:1', 1031]], array_map(
             fn($row) => [$row['token_user'], $row['addr'], (int)$row['last_seen']],
             $this->pdo->query("SELECT token_user, addr, last_seen FROM bcl_nodes")->fetchAll()
         ));
@@ -2173,7 +2173,7 @@ final class api_test extends TestCase
         ]));
 
         $live = bcl_api_handle($ctx, 'GET', '/nodes/live', '');
-        $ctx['now'] = 1000 + BCL_NODE_TTL_S + 1;
+        $ctx['now'] = 1031;
         $gone = bcl_api_handle($ctx, 'GET', '/nodes/live', '');
 
         $this->assertSame(200, $live['status']);

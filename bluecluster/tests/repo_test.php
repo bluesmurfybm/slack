@@ -418,8 +418,8 @@ final class repo_test extends TestCase
     /** bcl_nodes_live: last_seen 이 now 보다 BCL_NODE_TTL_S 앞이면 생존 */
     public function test_nodes_live_경계()
     {
-        $this->pdo->prepare("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
-            VALUES ('n-edge', 'acct1', 'a@bluesoft.co.kr', '10.0.0.1:9000', 2.5, 4096, 1, '[\"job-1/p1/1\"]', ?)")->execute([1000 - BCL_NODE_TTL_S]);
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('n-edge', 'acct1', 'a@bluesoft.co.kr', '10.0.0.1:9000', 2.5, 4096, 1, '[\"job-1/p1/1\"]', 970)");
 
         $nodes = bcl_nodes_live($this->pdo, 1000);
 
@@ -431,15 +431,15 @@ final class repo_test extends TestCase
             'free_mem' => 4096,
             'running' => 1,
             'attempts' => ['job-1/p1/1'],
-            'last_seen' => 1000 - BCL_NODE_TTL_S,
+            'last_seen' => 970,
         ]], $nodes);
     }
 
     /** bcl_nodes_live: last_seen 이 now 보다 BCL_NODE_TTL_S 넘게 앞이면 제외 */
     public function test_nodes_live_만료()
     {
-        $this->pdo->prepare("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
-            VALUES ('n-old', 'acct1', 'a@bluesoft.co.kr', '10.0.0.1:9000', 2, 4096, 0, '[]', ?)")->execute([1000 - BCL_NODE_TTL_S - 1]);
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('n-old', 'acct1', 'a@bluesoft.co.kr', '10.0.0.1:9000', 2, 4096, 0, '[]', 969)");
 
         $this->assertSame([], bcl_nodes_live($this->pdo, 1000));
     }
@@ -570,14 +570,25 @@ final class repo_test extends TestCase
         bcl_job_cancel($this->pdo, 'job-999999', 'a@bluesoft.co.kr', true, 1000);
     }
 
-    /** bcl_job_cancelable: open 작업은 등록한 사람이나 관리자만 */
-    public function test_job_cancelable_open()
+    /**
+     * open 작업에서 요청자 이메일·관리자 여부와 취소 가능 여부.
+     * @return array[]
+     */
+    public static function open_cancelers()
     {
-        $job = ['state' => 'open', 'submitter' => 'a@bluesoft.co.kr'];
+        return [
+            '등록한 사람' => ['a@bluesoft.co.kr', false, true],
+            '대소문자만 다른 등록한 사람' => ['A@Bluesoft.co.kr', false, true],
+            '관리자' => ['admin@bluesoft.co.kr', true, true],
+            '다른 사람' => ['b@bluesoft.co.kr', false, false],
+        ];
+    }
 
-        $this->assertTrue(bcl_job_cancelable($job, 'a@bluesoft.co.kr', false));
-        $this->assertTrue(bcl_job_cancelable($job, 'admin@bluesoft.co.kr', true));
-        $this->assertFalse(bcl_job_cancelable($job, 'b@bluesoft.co.kr', false));
+    /** bcl_job_cancelable: open 작업은 등록한 사람(이메일 대소문자 무시)이나 관리자만 */
+    #[DataProvider('open_cancelers')]
+    public function test_job_cancelable_open($email, $is_admin, $expected)
+    {
+        $this->assertSame($expected, bcl_job_cancelable(['state' => 'open', 'submitter' => 'a@bluesoft.co.kr'], $email, $is_admin));
     }
 
     /** bcl_job_cancelable: open 이 아닌 작업은 등록한 사람·관리자라도 거짓 */
