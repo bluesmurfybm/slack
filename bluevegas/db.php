@@ -32,7 +32,9 @@ const BV_SCHEMA = [
             'picks'           => ['TEXT',         null,  '{"참가자 순번":세로줄 번호} — 번호 고르기에서 고른 것. 추첨 전까지만 쓴다'],
             'players'         => ['TEXT',         null,  '[{"name":..,"email":..}] — email 은 포털 구성원일 때만'],
             'prizes'          => ['TEXT',         null,  '[{"label":..,"amount":..,"qty":..}]'],
-            'status'          => ['VARCHAR(10)',  'ready', 'ready(대기)/done(추첨 끝). 끝난 판은 고칠 수 없다'],
+            'status'          => ['VARCHAR(10)',  'ready', 'ready(대기)/live(실시간 놀이 진행 중)/done(끝). 대기일 때만 고칠 수 있다'],
+            'opts'            => ['TEXT',         null,  '놀이별 옵션(JSON) — 가위바위보 방식·몇 판 승부·조 인원·내는 시간 등'],
+            'live'            => ['MEDIUMTEXT',   null,  '실시간 놀이(가위바위보·OX)의 진행 상태(JSON) — lib/live.php'],
             'result'          => ['MEDIUMTEXT',   null,  '{"slots":[..],"assign":[..],"rungs":[..],"rows":n} — 서버가 뽑은 결과'],
             'total_amount'    => ['INT',          0,     '뽑힌 금액 합'],
             'created_by'      => ['VARCHAR(190)', '',    '만든 사람 이메일'],
@@ -62,6 +64,17 @@ const BV_SCHEMA = [
         ],
         'keys' => ['ix_bv_result_email' => ['player_email'], 'ix_bv_result_run' => ['run_at']],
     ],
+    // 실시간 놀이에서 누가 지금 화면을 열어 두었는지. 화면이 1초마다 묻는 김에 4초에 한 번 적는다.
+    'bv_presence' => [
+        'comment' => 'BlueVegas 실시간 놀이 접속 표시',
+        'pk' => ['game_id', 'seq'],
+        'cols' => [
+            'game_id' => ['VARCHAR(20)', false, ''],
+            'seq'     => ['INT',         false, '참가자 순번. 주최자는 -1'],
+            'seen_at' => ['INT',         0,     '마지막으로 물어 온 시각(유닉스 초)'],
+        ],
+        'keys' => [],
+    ],
 ];
 
 // 첫 배포 뒤에 더한 컬럼 [표, 컬럼]. 새로 컬럼을 늘리면 BV_SCHEMA 와 여기 두 곳에 적는다.
@@ -69,6 +82,8 @@ const BV_ADDED_COLS = [
     ['bv_game', 'pick_number'],   // 2026-11-30 사다리 번호 고르기
     ['bv_game', 'picks'],
     ['bv_game', 'price_only'],    // 2026-11-30 가격만 표시
+    ['bv_game', 'opts'],          // 2026-11-30 실시간 놀이(가위바위보·OX)
+    ['bv_game', 'live'],
 ];
 
 function bv_db() {
@@ -129,6 +144,22 @@ function bv_ddl(PDO $pdo, $table, array $def) {
                . ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT=' . $pdo->quote($def['comment']);
     }
     return $out;
+}
+
+/** 있으면 고치고 없으면 넣는다. $keys 는 기본키 컬럼. (MySQL·SQLite 가 문법이 다르다) */
+function bv_upsert(PDO $pdo, $table, array $data, array $keys) {
+    $cols  = array_keys($data);
+    $names = implode(',', array_map(fn($c) => "`$c`", $cols));
+    $qs    = implode(',', array_fill(0, count($cols), '?'));
+    $upd   = array_values(array_diff($cols, $keys));
+    if (bv_is_sqlite($pdo)) {
+        $set = implode(',', array_map(fn($c) => "`$c`=excluded.`$c`", $upd));
+        $sql = "INSERT INTO `$table` ($names) VALUES ($qs) ON CONFLICT(`" . implode('`,`', $keys) . "`) DO UPDATE SET $set";
+    } else {
+        $set = implode(',', array_map(fn($c) => "`$c`=VALUES(`$c`)", $upd));
+        $sql = "INSERT INTO `$table` ($names) VALUES ($qs) ON DUPLICATE KEY UPDATE $set";
+    }
+    $pdo->prepare($sql)->execute(array_values($data));
 }
 
 /** 트랜잭션 안에서 읽은 행을 남이 못 고치게. SQLite 는 쓰기 트랜잭션 자체가 파일을 잠근다. */

@@ -14,6 +14,8 @@
 
 // 놀이를 늘릴 때는 여기와 화면(static/play.js 의 KIND_ICON·drawStage·ANIM, index.php 의 #fKind)만 고친다.
 // 사다리 말고는 모두 '자리를 섞어 하나씩 준다' 는 같은 추첨이고, 보여 주는 방법만 다르다.
+require_once __DIR__ . '/live.php';   // 실시간 놀이(가위바위보·OX) — 옵션 다듬기와 진행
+
 const BV_KINDS    = [
     'ladder'  => '사다리',
     'wheel'   => '돌림판',
@@ -22,6 +24,8 @@ const BV_KINDS    = [
     'plinko'  => '구슬 떨어뜨리기',
     'slot'    => '슬롯머신',
     'balloon' => '풍선 터뜨리기',
+    'rps'     => '가위바위보',      // 여기부터 실시간 놀이 — 참가자가 직접 낸다(lib/live.php)
+    'ox'      => 'OX 퀴즈',
 ];
 const BV_PURPOSES = ['gift' => '받기', 'pay' => '내기'];
 
@@ -48,6 +52,7 @@ function bv_clean_game(array $in, array $members) {
         'pick_number'=> empty($in['pick_number']) ? 0 : 1,
         'price_only' => empty($in['price_only']) ? 0 : 1,
     ];
+    $g['opts'] = bv_clean_opts($g['kind'], $in['opts'] ?? null);
     if ($g['title'] === '') throw new BvError('판 이름을 적어 주세요');
     if (!isset(BV_KINDS[$g['kind']])) throw new BvError('놀이 종류를 골라 주세요');
     if (!isset(BV_PURPOSES[$g['purpose']])) throw new BvError('받기/내기 구분이 올바르지 않습니다');
@@ -278,20 +283,31 @@ function bv_find_game(PDO $pdo, $id, $lock = false) {
 }
 
 /** 새로 만들거나(대기 중인 판을) 고친다. 판 id 를 돌려준다. */
+/** 주최자와 한판 — 주최자는 손을 내는 쪽이라 참가자로 같이 뛸 수 없다(자기 손을 알고 낸다) */
+function bv_check_host_mode(array $g, $creatorEmail) {
+    if ($g['kind'] !== 'rps' || $g['opts']['mode'] !== 'host') return;
+    foreach ($g['players'] as $p) {
+        if ($p['email'] !== '' && $p['email'] === $creatorEmail) {
+            throw new BvError("'주최자와 한판'에서는 주최자({$p['name']})가 참가자에 들어갈 수 없습니다. 참가자에서 빼 주세요");
+        }
+    }
+}
+
 function bv_save_game(PDO $pdo, array $me, array $in, array $members) {
     $g   = bv_clean_game($in, $members);
     $id  = (string)($in['id'] ?? '');
     $now = bv_now();
     $vals = [
-        $g['title'], $g['kind'], $g['purpose'], $g['memo'], $g['budget'], $g['cap'], $g['blank_count'], $g['hide_prize'], $g['pick_number'], $g['price_only'],
+        $g['title'], $g['kind'], $g['purpose'], $g['memo'], $g['budget'], $g['cap'], $g['blank_count'], $g['hide_prize'], $g['pick_number'], $g['price_only'], json_encode($g['opts']),
         json_encode($g['players'], JSON_UNESCAPED_UNICODE), json_encode($g['prizes'], JSON_UNESCAPED_UNICODE), $now,
     ];
 
     if ($id === '') {
+        bv_check_host_mode($g, $me['email']);
         $id = 'g' . bin2hex(random_bytes(6));
-        $pdo->prepare("INSERT INTO bv_game (title, kind, purpose, memo, budget, cap, blank_count, hide_prize, pick_number, price_only, players, prizes,
+        $pdo->prepare("INSERT INTO bv_game (title, kind, purpose, memo, budget, cap, blank_count, hide_prize, pick_number, price_only, opts, players, prizes,
                                             updated_at, id, status, created_by, created_by_name, created_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?,?)")
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?,?)")
             ->execute(array_merge($vals, [$id, $me['email'], $me['name'], $now]));
         return $id;
     }
@@ -300,8 +316,10 @@ function bv_save_game(PDO $pdo, array $me, array $in, array $members) {
     try {
         $row = bv_find_game($pdo, $id, true);
         if (!bv_can_manage($row, $me)) throw new BvError('만든 사람만 고칠 수 있습니다', 403);
+        if ($row['status'] === 'live') throw new BvError('진행 중인 판은 고칠 수 없습니다');
         if ($row['status'] !== 'ready') throw new BvError('추첨이 끝난 판은 고칠 수 없습니다');
-        $pdo->prepare("UPDATE bv_game SET title=?, kind=?, purpose=?, memo=?, budget=?, cap=?, blank_count=?, hide_prize=?, pick_number=?, price_only=?,
+        bv_check_host_mode($g, $row['created_by']);
+        $pdo->prepare("UPDATE bv_game SET title=?, kind=?, purpose=?, memo=?, budget=?, cap=?, blank_count=?, hide_prize=?, pick_number=?, price_only=?, opts=?,
                                           players=?, prizes=?, updated_at=? WHERE id=?")
             ->execute(array_merge($vals, [$id]));
         // 참가자가 바뀌면 순번이 달라져 고른 번호가 엉뚱한 사람에게 붙는다 — 처음부터 다시 고른다
@@ -323,33 +341,40 @@ function bv_run_game(PDO $pdo, array $me, $id) {
         $row = bv_find_game($pdo, $id, true);
         if (!bv_can_manage($row, $me)) throw new BvError('만든 사람만 추첨할 수 있습니다', 403);
         if ($row['status'] !== 'ready') throw new BvError('이미 추첨이 끝난 판입니다');
+        if (bv_is_live_kind($row['kind'])) throw new BvError('실시간 놀이는 [게임 시작]으로 시작합니다');
 
         $players = json_decode((string)$row['players'], true) ?: [];
         $prizes  = json_decode((string)$row['prizes'], true) ?: [];
         $cols    = $row['kind'] === 'ladder' && (int)$row['pick_number']
                  ? bv_fill_cols(bv_picks($row, count($players)), count($players)) : null;
         $result  = bv_build_result($row['kind'], count($players), $prizes, (int)$row['blank_count'], $cols);
-        $now     = bv_now();
-
-        $ins = $pdo->prepare("INSERT INTO bv_result (game_id, seq, player_name, player_email, label, amount, is_blank, purpose, paid, paid_at, run_at)
-                              VALUES (?,?,?,?,?,?,?,?,0,'',?)");
-        $total = 0;
-        foreach ($players as $i => $p) {
-            $slot = $result['slots'][$result['assign'][$i]];
-            $ins->execute([$id, $i, $p['name'], $p['email'], $slot['label'], $slot['amount'], $slot['blank'], $row['purpose'], $now]);
-            $total += $slot['amount'];
-        }
-        // status='ready' 를 조건에 한 번 더 건다 — 잠금이 없는 드라이버에서도 두 번 뽑히지 않게
-        $up = $pdo->prepare("UPDATE bv_game SET status='done', result=?, total_amount=?, run_by_name=?, run_at=?, updated_at=?
-                              WHERE id=? AND status='ready'");
-        $up->execute([json_encode($result, JSON_UNESCAPED_UNICODE), $total, $me['name'], $now, $now, $id]);
-        if ($up->rowCount() !== 1) throw new BvError('이미 추첨이 끝난 판입니다');
+        bv_store_result($pdo, $row, $players, $result, $me['name'], 'ready');
         $pdo->commit();
     } catch (Throwable $e) {
         $pdo->rollBack();
         throw $e;
     }
     return bv_find_game($pdo, $id);
+}
+
+/**
+ * 결과를 저장하고 판을 끝낸다(트랜잭션 안에서 부른다). 추첨 놀이는 ready → done, 실시간 놀이는 live → done.
+ * $from 을 조건에 한 번 더 건다 — 잠금이 없는 드라이버에서도 두 번 끝나지 않게.
+ */
+function bv_store_result(PDO $pdo, array $row, array $players, array $result, $runBy, $from) {
+    $now = bv_now();
+    $ins = $pdo->prepare("INSERT INTO bv_result (game_id, seq, player_name, player_email, label, amount, is_blank, purpose, paid, paid_at, run_at)
+                          VALUES (?,?,?,?,?,?,?,?,0,'',?)");
+    $total = 0;
+    foreach ($players as $i => $p) {
+        $slot = $result['slots'][$result['assign'][$i]];
+        $ins->execute([$row['id'], $i, $p['name'], $p['email'], $slot['label'], $slot['amount'], $slot['blank'], $row['purpose'], $now]);
+        $total += $slot['amount'];
+    }
+    $up = $pdo->prepare("UPDATE bv_game SET status='done', result=?, total_amount=?, run_by_name=?, run_at=?, updated_at=?
+                          WHERE id=? AND status=?");
+    $up->execute([json_encode($result, JSON_UNESCAPED_UNICODE), $total, (string)$runBy, $now, $now, $row['id'], $from]);
+    if ($up->rowCount() !== 1) throw new BvError('이미 끝난 판입니다');
 }
 
 function bv_delete_game(PDO $pdo, array $me, $id) {
@@ -360,6 +385,7 @@ function bv_delete_game(PDO $pdo, array $me, $id) {
         throw new BvError('만든 사람만 지울 수 있습니다', 403);
     }
     $pdo->prepare("DELETE FROM bv_result WHERE game_id = ?")->execute([$row['id']]);
+    $pdo->prepare("DELETE FROM bv_presence WHERE game_id = ?")->execute([$row['id']]);
     $pdo->prepare("DELETE FROM bv_game WHERE id = ?")->execute([$row['id']]);
 }
 
@@ -398,6 +424,9 @@ function bv_present_game(array $row, array $me, array $results = []) {
         'hide_prize'  => (bool)(int)$row['hide_prize'],
         'pick_number' => (bool)$pickOn,
         'price_only'  => (bool)(int)($row['price_only'] ?? 0),
+        'is_live'     => bv_is_live_kind($row['kind']),   // 실시간 놀이 — 화면이 api: live 를 1초마다 묻는다
+        'opts'        => bv_clean_opts($row['kind'], json_decode((string)($row['opts'] ?? ''), true)),
+        'is_host'     => $row['created_by'] !== '' && $row['created_by'] === $me['email'],
         'picks'       => $picks,
         'my_seq'      => $mySeq,
         'can_pick'    => $pickOn && !$done && ($manage || $mySeq !== null),
@@ -412,8 +441,8 @@ function bv_present_game(array $row, array $me, array $results = []) {
         'run_at'      => substr((string)$row['run_at'], 0, 16),
         'run_by'      => $row['run_by_name'],
         'is_mine'     => $row['created_by'] === $me['email'],
-        'can_edit'    => $manage && !$done,
-        'can_run'     => $manage && !$done,
+        'can_edit'    => $manage && $row['status'] === 'ready',
+        'can_run'     => $manage && $row['status'] === 'ready',
         'can_delete'  => $done ? (bool)$me['admin'] : $manage,
         'can_pay'     => $manage && $done,
         'results'     => [],

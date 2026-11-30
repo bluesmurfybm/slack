@@ -100,5 +100,24 @@ window.BV_ART = (() => {
       <g><ellipse cx="110" cy="38" rx="17" ry="21" fill="#5c7cfa"/><ellipse cx="104" cy="29" rx="4" ry="7" fill="#fff" opacity=".45"/><path d="M107 58h6l-3 5z" fill="#5c7cfa"/></g>
       <g><ellipse cx="82" cy="28" rx="19" ry="23" fill="#ffd43b"/><ellipse cx="75" cy="18" rx="4.5" ry="8" fill="#fff" opacity=".5"/><path d="M79 50h6l-3 5z" fill="#ffd43b"/>
         <text x="82" y="34" font-size="15" font-weight="800" text-anchor="middle" fill="#8a5a00">?</text></g>`),
+
+    // --- 실시간 놀이 — 아래 LIVE 꼬리표로 구분한다 ---
+    rps: wrap('rps', '#ff9a6b', '#ff5c8a', `
+      <g fill="#fff" opacity=".14"><circle cx="20" cy="18" r="26"/><circle cx="146" cy="88" r="30"/></g>
+      <g font-size="30" text-anchor="middle">
+        <g transform="rotate(-10 40 50)"><circle cx="40" cy="48" r="24" fill="#fff"/><text x="40" y="59">✊</text></g>
+        <g transform="rotate(8 120 50)"><circle cx="120" cy="48" r="24" fill="#fff"/><text x="120" y="59">✌️</text></g>
+      </g>
+      <path d="M84 26 L72 50 h9 l-5 18 16-26 h-9 l5-16 z" fill="#ffe066" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
+      <rect x="56" y="80" width="48" height="14" rx="7" fill="#16223b" opacity=".78"/><circle cx="66" cy="87" r="3" fill="#ff5c5c"/>
+      <text x="85" y="90.5" font-size="8.5" font-weight="800" text-anchor="middle" fill="#fff" font-family="'Space Grotesk',sans-serif">LIVE</text>`),
+
+    ox: wrap('ox', '#2bb7a3', '#1f6fd6', `
+      <g fill="#fff" opacity=".12"><circle cx="150" cy="10" r="30"/><circle cx="8" cy="92" r="26"/></g>
+      <rect x="14" y="14" width="60" height="60" rx="12" fill="#fff"/><circle cx="44" cy="44" r="17" fill="none" stroke="#1c5de5" stroke-width="8"/>
+      <rect x="86" y="14" width="60" height="60" rx="12" fill="#fff"/><path d="M102 30 L130 58 M130 30 L102 58" stroke="#e8553e" stroke-width="8" stroke-linecap="round"/>
+      <circle cx="80" cy="44" r="11" fill="#ffd43b" stroke="#fff" stroke-width="2.5"/><text x="80" y="49" font-size="14" font-weight="800" text-anchor="middle" fill="#7a5200">?</text>
+      <rect x="56" y="80" width="48" height="14" rx="7" fill="#16223b" opacity=".78"/><circle cx="66" cy="87" r="3" fill="#ff5c5c"/>
+      <text x="85" y="90.5" font-size="8.5" font-weight="800" text-anchor="middle" fill="#fff" font-family="'Space Grotesk',sans-serif">LIVE</text>`),
   };
 })();

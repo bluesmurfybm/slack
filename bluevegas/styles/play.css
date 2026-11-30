@@ -98,6 +98,8 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
 .badge{display:inline-block;padding:2px 8px;border-radius:var(--r6);font-size:11.5px;font-weight:700;line-height:1.5;vertical-align:middle}
 .badge.st-ready{background:var(--warn90);color:var(--warn30)}
 .badge.st-done{background:var(--posi95);color:var(--posi40)}
+.badge.st-live{background:var(--nega50);color:#fff}
+.badge.st-live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#fff;margin-right:5px;vertical-align:1px;animation:bv-blink 1s steps(1) infinite}
 .badge.b-brand{background:var(--cos95);color:var(--cos40)}
 .tag{display:inline-block;padding:2px 8px;border:1px solid var(--bo-secondary);border-radius:var(--r6);font-size:11.5px;color:var(--tx-tertiary);background:var(--bg-card)}
 .tag.gift{background:var(--posi95);border-color:transparent;color:var(--posi40);font-weight:600}
@@ -346,6 +348,91 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
 .slot-left{margin:12px 26px 0 0;background:rgba(255,255,255,.95);border-radius:var(--r10);padding:8px 10px;display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .slot-left .chip{font-size:12px;padding:2px 9px}
 
+/* --- 실시간 놀이(가위바위보 · OX 퀴즈) --- */
+.stage[data-kind="rps"]{background:radial-gradient(ellipse at 50% 0%,#3a4fb8 0%,#1c2a6b 55%,#111a45 100%);align-items:flex-start}
+.stage[data-kind="ox"]{background:radial-gradient(ellipse at 50% 0%,#17907f 0%,#0f5f62 55%,#0b3d47 100%);align-items:flex-start}
+.lv{width:100%;max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:14px;color:#fff;position:relative}
+.lv-clock{height:8px;border-radius:var(--r32);background:rgba(255,255,255,.16);overflow:hidden}
+.lv-clock i{display:block;height:100%;width:100%;border-radius:var(--r32);background:linear-gradient(90deg,#7ee0ff,#fff);transition:width .1s linear}
+.lv-clock.pick i{background:linear-gradient(90deg,#ffd166,#fff3c4)}
+.lv-clock.hurry i{background:linear-gradient(90deg,#ff5c5c,#ffb199)}
+.lv-msg{text-align:center;padding:22px 10px 10px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.lv-msg b{font-size:26px;font-weight:800;letter-spacing:-.02em}
+.lv-msg p{margin:0;font-size:13.5px;opacity:.85;max-width:560px}
+.lv-num{font-family:var(--disp);font-size:64px;font-weight:700;line-height:1;color:#ffd166;text-shadow:0 4px 18px rgba(0,0,0,.35)}
+.lv-sec{font-family:var(--disp);font-weight:700;color:#ffd166;margin-left:6px;font-size:16px}
+.lv-sec:not(:empty)::after{content:"초"}
+.lv-foot{margin:0;text-align:center;font-size:12px;opacity:.78}
+/* OX 문제 */
+.lv-q{background:#fff;color:var(--gray10);border-radius:var(--r16);padding:22px 22px 20px;text-align:center;box-shadow:0 10px 24px rgba(0,0,0,.25);display:flex;flex-direction:column;gap:8px;align-items:center}
+.lv-q>span{font-family:var(--disp);font-weight:700;font-size:13px;color:#fff;background:var(--cos50);border-radius:var(--r32);padding:2px 12px}
+.lv-q>b{font-size:21px;font-weight:700;line-height:1.45;letter-spacing:-.02em;word-break:keep-all}
+.lv-ans{margin:6px 0 0;padding:10px 14px;border-radius:var(--r10);font-size:13.5px;font-weight:600;width:100%}
+.lv-ans em{font-style:normal;font-size:20px;vertical-align:-3px;margin:0 4px}
+.lv-ans.o{background:var(--cos95);color:var(--cos40)}
+.lv-ans.x{background:var(--nega95);color:var(--nega40)}
+/* 주최자의 손 */
+.lv-host{align-self:center;display:flex;flex-direction:column;align-items:center;gap:2px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:var(--r16);padding:10px 26px}
+.lv-host span{font-size:12px;font-weight:600;opacity:.85}
+.lv-host b{font-size:54px;line-height:1.15}
+.lv-host i{font-style:normal;font-size:13px;font-weight:700}
+.lv-line{text-align:center;font-size:17px;font-weight:800;padding:8px 12px;border-radius:var(--r10);background:rgba(255,255,255,.14)}
+.lv-line.hit{background:#fff;color:var(--nega40)}
+/* 내가 낼 것 */
+.lv-my{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);border-radius:var(--r16);padding:14px 16px 16px}
+.lv-my h5{margin:0 0 12px;font-size:14.5px;font-weight:700;text-align:center}
+.lv-my.watch{padding:12px 16px}
+.lv-my.watch h5{margin:0;opacity:.85;font-weight:600}
+.lv-hands{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.lv-hands.two{grid-template-columns:1fr 1fr}
+.lv-hand{border:3px solid transparent;background:#fff;border-radius:var(--r16);cursor:pointer;padding:12px 6px 10px;display:flex;flex-direction:column;align-items:center;gap:2px;
+  color:var(--gray10);box-shadow:0 6px 0 rgba(0,0,0,.22);transition:transform .1s ease,box-shadow .1s ease,border-color .15s ease}
+.lv-hand span{font-size:46px;line-height:1.15}
+.lv-hand i{font-style:normal;font-size:13.5px;font-weight:700}
+.lv-hand:hover{transform:translateY(-3px);box-shadow:0 9px 0 rgba(0,0,0,.22)}
+.lv-hand:active{transform:translateY(4px);box-shadow:0 2px 0 rgba(0,0,0,.22)}
+.lv-hand.on{border-color:#ffd166;background:#fff8e1;box-shadow:0 0 0 4px rgba(255,209,102,.45),0 6px 0 rgba(0,0,0,.22)}
+.lv-hand.h-o span,.lv-hand.h-x span{font-size:56px}
+.lv-hand.h-o{background:#eef4ff}
+.lv-hand.h-x{background:#fff1ee}
+/* 대결들 · 사람 */
+.lv-bouts{display:flex;flex-direction:column;gap:10px}
+.lv-bouts.many{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.lv-bout{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);border-radius:var(--r12);padding:12px}
+.lv-bout.done{opacity:.6}
+.lv-bout h5{margin:0 0 8px;font-size:12.5px;font-weight:700;opacity:.9}
+.lv-bout.duel{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px}
+.lv-bout.duel .lv-p{justify-content:space-between}
+.lv-score{font-family:var(--disp);font-weight:700;font-size:20px;text-align:center;display:flex;flex-direction:column;line-height:1.1}
+.lv-score small{font-size:10.5px;font-weight:600;opacity:.7;font-family:var(--sans)}
+.lv-ps{display:flex;flex-wrap:wrap;gap:7px;justify-content:center}
+.lv-p{display:inline-flex;align-items:center;gap:6px;background:#fff;color:var(--gray10);border-radius:var(--r32);padding:5px 6px 5px 12px;font-size:13px;min-width:0;border:2px solid transparent}
+.lv-p b{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:8em}
+.lv-p i{font-style:normal;min-width:26px;height:26px;border-radius:50%;background:var(--gray95);display:inline-flex;align-items:center;justify-content:center;font-size:15px;flex:none}
+.lv-p.me{border-color:#ffd166}
+.lv-p.off b{color:var(--tx-quinary)}
+.lv-p.keep{box-shadow:0 0 0 3px rgba(126,224,255,.55)}
+.lv-p.out{background:rgba(255,255,255,.14);color:rgba(255,255,255,.6)}
+.lv-p.out b{text-decoration:line-through;color:inherit}
+.lv-p.out i{background:rgba(255,255,255,.14)}
+.lv-p.justout{background:#ffe1dc;color:var(--nega40);animation:bv-shake .4s ease}
+.lv-p.justout i{background:#fff}
+@keyframes bv-shake{0%,100%{transform:none}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+/* 끝 — 순위 */
+.rank-top{align-self:center;text-align:center;background:linear-gradient(160deg,#fff7d6,#ffe08a);color:#5b3d00;border-radius:var(--r16);padding:14px 40px 16px;display:flex;flex-direction:column;gap:2px;
+  box-shadow:0 10px 26px rgba(0,0,0,.3),0 0 0 4px rgba(255,255,255,.35)}
+.rank-top span{font-size:38px;line-height:1.1}
+.rank-top b{font-size:24px;font-weight:800;letter-spacing:-.02em}
+.rank-top i{font-style:normal;font-size:13px;font-weight:700;opacity:.85}
+.rank-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.rank-list li{display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:center;gap:8px;background:#fff;color:var(--gray10);border-radius:var(--r10);padding:8px 12px;font-size:13.5px;border:2px solid transparent}
+.rank-list li i{font-style:normal;font-weight:700;color:var(--tx-quaternary);font-size:13px;text-align:center}
+.rank-list li b{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank-list li span{font-weight:700;color:var(--posi40)}
+.rank-list li.blank{background:rgba(255,255,255,.82)}
+.rank-list li.blank span{color:var(--tx-quinary);font-weight:600}
+.rank-list li.me{border-color:#ffd166}
+
 /* ---------- 드로어(판 만들기) ---------- */
 .scrim{position:fixed;inset:0;background:rgba(22,24,25,.42);z-index:180;opacity:0;pointer-events:none;transition:opacity .18s ease}
 .scrim.open{opacity:1;pointer-events:auto}
@@ -390,6 +477,17 @@ input.num{text-align:right}
 .kinds button.on{border-color:var(--cos50);box-shadow:0 0 0 3px var(--cos95)}
 .kinds button.on b{color:var(--cos50)}
 .kinds button.on b::after{content:" ✓"}
+.kinds b em{font-style:normal;font-size:10px;font-weight:700;color:#fff;background:var(--nega50);border-radius:var(--r4);padding:1px 5px;margin-left:3px;vertical-align:1px}
+/* 실시간 놀이 방식 고르기 */
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.modes button{text-align:left;padding:10px 12px;border:1px solid var(--bo-secondary);border-radius:var(--r10);background:var(--bg-card);cursor:pointer;display:flex;flex-direction:column;gap:2px;
+  transition:border-color .15s ease,box-shadow .15s ease}
+.modes button:hover{border-color:var(--gray80)}
+.modes b{font-size:13.5px;font-weight:700;color:var(--tx-primary)}
+.modes i{font-style:normal;font-size:11.5px;color:var(--tx-quaternary);line-height:1.45}
+.modes button.on{border-color:var(--cos50);box-shadow:0 0 0 3px var(--cos95)}
+.modes button.on b{color:var(--cos50)}
+.drawer .field select{font-size:14px;height:40px;padding:0 10px;border:1px solid var(--bo-tertiary);border-radius:var(--r8);background:var(--bg-card);color:var(--tx-primary);width:120px}
 .minirow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .minirow input{flex:1;width:auto!important}
 .splitbox{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--bg-subtle);border:1px solid var(--bo-primary);border-radius:var(--r8);padding:10px 12px}
@@ -478,6 +576,17 @@ input.num{text-align:right}
   .lane .rn{padding:0 6px;font-size:12.5px}
   .lane .rn i{display:none}
   .lane .rres{padding:0 6px;font-size:12.5px}
+  .lv{gap:10px}
+  .lv-msg b{font-size:21px}
+  .lv-q{padding:16px 14px}
+  .lv-q>b{font-size:17.5px}
+  .lv-hand span{font-size:40px}
+  .lv-hands{gap:8px}
+  .lv-bouts.many{grid-template-columns:1fr}
+  .lv-p{font-size:12.5px;padding:4px 5px 4px 10px}
+  .lv-p b{max-width:5.5em}
+  .rank-list{grid-template-columns:1fr}
+  .modes{grid-template-columns:1fr}
   .slot-reels{grid-template-columns:46px minmax(0,1fr) 46px}
   .slot-item{font-size:20px}
   .slot-win.side .slot-item{font-size:24px}

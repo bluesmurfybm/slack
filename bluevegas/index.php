@@ -52,7 +52,7 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
     <div class="brand">
       <span class="eyebrow">BlueFun</span>
       <h1>BlueVegas</h1>
-      <p class="lede">사다리 · 돌림판 · 뽑기 놀이로 간식과 선물을 나누고 내기를 합니다</p>
+      <p class="lede">사다리 · 돌림판 · 뽑기 놀이와 실시간 가위바위보 · OX 퀴즈로 간식과 선물을 나누고 내기를 합니다</p>
     </div>
     <div class="site-act">
       <button class="btn-new" type="button" id="btnNew">
@@ -128,8 +128,13 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
         <button type="button" data-v="plinko"><b>구슬 떨어뜨리기</b><i>못에 튕기며 칸에 들어갑니다</i></button>
         <button type="button" data-v="slot"><b>슬롯머신</b><i>레버를 당겨 멈춥니다</i></button>
         <button type="button" data-v="balloon"><b>풍선 터뜨리기</b><i>풍선을 골라 터뜨립니다</i></button>
+        <button type="button" data-v="rps"><b>가위바위보 <em>실시간</em></b><i>각자 화면에서 직접 냅니다</i></button>
+        <button type="button" data-v="ox"><b>OX 퀴즈 <em>실시간</em></b><i>상식 문제로 한 명이 남을 때까지</i></button>
       </div>
     </div>
+
+    <!-- 실시간 놀이(가위바위보·OX)에서만 보인다 — static/play.js 의 renderLiveOpts 가 채운다 -->
+    <div class="d-sec" id="fLive" hidden></div>
 
     <div class="d-sec">
       <h4>기본</h4>

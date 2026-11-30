@@ -6,6 +6,9 @@
  *   POST games            판 저장 — 새로 만들기·(대기 중인 판) 고치기
  *   POST games/pick       사다리 번호 고르기 — {id, col, seq?}. col<0 이면 내려놓기 (참가자 본인 / 만든 사람은 누구 것이든)
  *   POST games/run        추첨 (만든 사람·포털 관리자, 한 판에 한 번)
+ *   GET  live&id=         실시간 놀이 상태 — 화면이 1초마다 묻는다. 시간이 됐으면 이 요청이 다음 단계로 넘긴다
+ *   POST live/start       실시간 놀이 시작 (만든 사람·포털 관리자)
+ *   POST live/pick        손(r/s/p)·O/X 내기 — {id, round, pick, host?}
  *   POST games/delete     지우기 (대기: 만든 사람 / 끝난 판: 포털 관리자)
  *   POST results/paid     지급·납부 끝 표시 (만든 사람·포털 관리자)
  *
@@ -56,6 +59,28 @@ try {
             $game = bv_one_game($pdo, $me, bv_body()['id']);
             bv_notify_game($me, $game, 'done');
             bv_send(['ok' => true, 'game' => $game]);
+
+        case 'GET live':
+            $id   = (string)($_GET['id'] ?? '');
+            $out  = bv_live_poll($pdo, $me, $id);
+            // 끝났으면(또는 방금 끝났으면) 결과가 든 판을 같이 준다 — 화면이 결과 표로 넘어간다
+            if ($out['status'] === 'done') $out['game'] = bv_one_game($pdo, $me, $id);
+            bv_send($out);
+
+        case 'POST live/start':
+            $id = (string)(bv_body()['id'] ?? '');
+            bv_live_start($pdo, $me, $id);
+            $game = bv_one_game($pdo, $me, $id);
+            bv_notify_game($me, $game, 'live');
+            bv_send(['ok' => true, 'game' => $game] + bv_live_poll($pdo, $me, $id));
+
+        case 'POST live/pick':
+            $body = bv_body();
+            $id   = (string)($body['id'] ?? '');
+            bv_live_pick($pdo, $me, $id, $body['round'] ?? -1, (string)($body['pick'] ?? ''), !empty($body['host']));
+            $out = bv_live_poll($pdo, $me, $id);   // 다 냈으면 여기서 바로 공개로 넘어간다
+            if ($out['status'] === 'done') $out['game'] = bv_one_game($pdo, $me, $id);
+            bv_send($out);
 
         case 'POST games/delete':
             bv_delete_game($pdo, $me, bv_body()['id'] ?? '');

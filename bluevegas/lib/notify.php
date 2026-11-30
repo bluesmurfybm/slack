@@ -10,7 +10,7 @@ function bv_game_url($id) {
     return 'bluevegas/index.php?g=' . rawurlencode((string)$id);
 }
 
-/** $event: 'open'(판 열림) | 'done'(추첨 끝). 보내기는 응답을 돌려준 뒤에 한다. */
+/** $event: 'open'(판 열림) | 'done'(추첨 끝) | 'live'(실시간 놀이 시작 — 지금 들어와야 한다). 보내기는 응답을 돌려준 뒤에 한다. */
 function bv_notify_game(array $me, array $game, $event) {
     $to = [];
     foreach ($game['players'] as $p) if (!empty($p['email'])) $to[] = $p['email'];
@@ -21,6 +21,19 @@ function bv_notify_game(array $me, array $game, $event) {
         try {
             require_once __DIR__ . '/../../core/push.php';
             $kind = $game['kind_label'];
+            if ($event === 'live') {
+                push_send([
+                    'kind'   => 'bluevegas.game',
+                    'title'  => "🔴 {$game['title']} — 지금 시작합니다",
+                    'body'   => "{$kind} 이(가) 시작됐습니다. 바로 들어와서 참여하세요.",
+                    'url'    => bv_game_url($game['id']),
+                    'to'     => $to,
+                    'except' => [$me['email']],
+                    'tag'    => 'bluevegas-' . $game['id'],
+                    'urgency' => 'high',
+                ]);
+                return;
+            }
             push_send([
                 'kind'   => 'bluevegas.game',
                 'title'  => $event === 'done' ? "🎉 {$game['title']} — 결과가 나왔습니다" : "🎲 {$game['title']} — 참가자로 들어갔습니다",
