@@ -10,6 +10,9 @@ rem  이 창 하나가 ① envlogd(127.0.0.1:8766, 유휴 종료 없음) ② pli
 rem  포털 서버 config.php 에는 'envlog_autostart' => false 를 둔다(서버에서 자기 데몬을 띄우지 않도록).
 rem  서버 sshd 는 기본값(AllowTcpForwarding yes)이면 된다. 터널은 서버의 127.0.0.1 에만 묶인다.
 rem  엔진 출력은 var\relay.log 에 남는다 (접속 실패 원인을 나중에 볼 수 있게).
+rem
+rem  비밀번호 정기 변경(csmspwcycle)도 이 엔진 프로세스 안에서 같이 돈다 — 따로 띄울 것이 없다.
+rem  ..\..\csmspwcycle\worker\.env 가 있을 때만 켜진다(.env.example 참고). 로그는 csmspwcycle\worker\var\worker.log
 rem ============================================================================
 setlocal
 set PORTAL_HOST=8.230.4.174
@@ -41,6 +44,7 @@ title EnvLog 사무실 중계 (envlogd + 터널 → %PORTAL_HOST%)
 echo ========================================================
 echo   EnvLog 사무실 중계 실행 중 - 이 창을 닫으면 포털의 EnvLog 가 멈춥니다.
 echo   엔진: 127.0.0.1:%PORT%  (로그: var\relay.log)
+if exist ..\..\csmspwcycle\worker\.env echo   비밀번호 정기 변경 작업기도 이 엔진에서 같이 돕니다.
 echo   터널: %PORTAL_USER%@%PORTAL_HOST% 의 127.0.0.1:%PORT% ← 이 PC
 echo ========================================================
 

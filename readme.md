@@ -353,6 +353,12 @@ push_send([
   그리는 book·dti·learn 이 시각적으로 동일한 blue-iWorks 상단바(로고+사용자명+로그아웃)를 그린다.
   slack 하위 폴더 페이지는 include 전에 `$__bwBase = '../';`를 반드시 설정해야 링크가 안
   깨진다(폴더 깊이 보정용).
+- **상단바 사용자 메뉴(이름 칩 + 드롭다운)**: 포털 메인과 전 모듈이 `core/usermenu.php::portal_user_menu($base, $current)`
+  하나로 그린다(`worksystems.php` 가 같이 불러 준다). 항목은 메인 기준 — 마이페이지 · [서버 일괄 배포 허용] ·
+  공지사항 · [포털 관리] · 업무 시스템 · [앱으로 설치] · 로그아웃. 항목을 더하거나 빼려면 이 파일만 고친다.
+  여닫는 스크립트도 여기서 한 번 붙으므로 모듈에 `toggleUserMenu` 같은 것을 두지 않는다. 모듈에서는
+  포털의 `?view=profile|deploy|notices|manage` 로 넘어가고(`index.php::enterApp`), 메인에서는 `data-um` 을 보고
+  화면만 갈아 끼운다. 모듈 전용 항목은 `$opt['extra']`(studio 의 '내 프로파일').
 - **상단바 드롭다운의 "업무 시스템" 목록**: 원본은 `worksystems.json` 하나다(key·이모지·라벨 +
   포털 루트 기준 경로). 시스템이 늘거나 이름이 바뀌면 여기만 고치면 전 모듈 상단바와 포털
   대시보드 타일이 같이 바뀐다.
@@ -1048,6 +1054,7 @@ DELETE api/event_words.php?kind=…       한 종류를 기본값으로         
 | schooltodo (Coursemos TaskSheet · 대학 일괄 할일) | [schooltodo/README.md](schooltodo/README.md) |
 | bluecluster (ClusterAgent · 작성 중) | [bluecluster/README.md](bluecluster/README.md) |
 | csmspwdlog (Coursemos PwdLog · 슬랙 관리자 계정 요청 이력) | [csmspwdlog/README.md](csmspwdlog/README.md) |
+| csmspwcycle (Coursemos PwdCycle · 관리자 비밀번호 정기 변경) | [csmspwcycle/README.md](csmspwcycle/README.md) |
 | slackai (WorkHub AI · 테스트베드) | [slackai/README.md](slackai/README.md) |
 | bluecart (BlueCart · 물품 요청) | [bluecart/README.md](bluecart/README.md) |
 | blueledger (BlueExpense · 출장여비) | [blueledger/README.md](blueledger/README.md) |
@@ -1061,6 +1068,7 @@ DELETE api/event_words.php?kind=…       한 종류를 기본값으로         
 |---|---|---|
 | `slackai/worker/.env` | slackai 워커 설정(PHP 경로, Slack 앱 토큰 xapp/xoxb, 개인 xoxp 토큰, API 키, 예산) | `slackai/worker/.env.example` 복사. `config.php` 에 `'slackai'` 절도 추가 |
 | `csmspwdlog/bot/.env` | csmspwdlog 봇 설정(Slack 앱 토큰 xapp/xoxb, 채널 ID, PHP 경로) | `csmspwdlog/bot/.env.example` 복사 |
+| `csmspwcycle/worker/.env` | 비밀번호 정기 변경 작업기 설정(포털 주소, 개인 API 토큰) — 사무실 중계 PC 에만 둔다 | `csmspwcycle/worker/.env.example` 복사. 있으면 envlog 엔진이 작업기를 같이 돌린다 |
 | `config.local.php` (루트) | 포털 SSO 토큰 암호화 키 | **자동 생성됨**(최초 실행 시) |
 | `sso_secret.key` (루트) | book과 공유하는 SSO 서명 키 | **자동 생성됨**(최초 실행 시) |
 | `vapid.key` (루트) | 웹 푸시 서명 키쌍 | **자동 생성됨**(첫 알림 사용 시). 서버를 옮기면 같이 옮겨야 구독이 유지된다 |
@@ -1229,6 +1237,7 @@ location ^~ /moodle/watch/  { deny all; }
 location ^~ /learn/var/     { deny all; }
 location ^~ /envlog/daemon/ { deny all; }
 location ^~ /csmspwdlog/bot/ { deny all; }
+location ^~ /csmspwcycle/worker/ { deny all; }
 location ^~ /book/tools/    { deny all; }
 location ~ \.db$            { deny all; }
 ```
