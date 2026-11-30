@@ -60,6 +60,7 @@ function bcl_schema_alters()
     return [
         "ALTER TABLE `bcl_jobs` ADD COLUMN `model` VARCHAR(20) NOT NULL DEFAULT '" . BCL_MODEL_DEFAULT . "' COMMENT '목표 모델' AFTER `instructions`",
         "ALTER TABLE `bcl_jobs` ADD COLUMN `effort` VARCHAR(20) NOT NULL DEFAULT '" . BCL_EFFORT_DEFAULT . "' COMMENT '목표 추론 깊이' AFTER `model`",
+        "ALTER TABLE `bcl_jobs` ADD COLUMN `fail_reason` VARCHAR(200) NULL COMMENT '실패·취소 이유' AFTER `summary`",
         "ALTER TABLE `bcl_attempts` ADD COLUMN `model_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 모델' AFTER `closed_by`",
         "ALTER TABLE `bcl_attempts` ADD COLUMN `effort_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 추론 깊이' AFTER `model_used`",
     ];
@@ -78,7 +79,7 @@ function bcl_schema()
             `submitter` VARCHAR(190) NOT NULL COMMENT '등록한 사람(포털 이메일)',
             `repos` TEXT NOT NULL COMMENT '대상 저장소 목록(JSON)',
             `instructions` MEDIUMTEXT NOT NULL COMMENT '작업 지시문',
-            `state` VARCHAR(10) NOT NULL DEFAULT 'open' COMMENT 'open|done',
+            `state` VARCHAR(10) NOT NULL DEFAULT 'open' COMMENT 'open|done|failed',
             `leader` VARCHAR(80) COLLATE utf8mb4_bin NULL COMMENT '리더 노드 node_id',
             `epoch` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '리더가 바뀔 때마다 1 증가',
             `lease_until` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '리더 리스 끝 시각(unix)',

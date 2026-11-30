@@ -4,6 +4,7 @@
  */
 require_once __DIR__ . '/inc/bootstrap.php';
 require_once __DIR__ . '/inc/layout.php';
+require_once BCL_PORTAL_ROOT . '/core/board.php';
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/lib/repo.php';
 require_once __DIR__ . '/lib/files.php';
@@ -28,16 +29,27 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
 
   <header class="vhead card">
     <div class="vtitle">
-      <span class="pill st-<?= h($job['state']) ?>"><?= $job['state'] === 'open' ? '진행 중' : '완료' ?></span>
+      <span class="pill st-<?= h($job['state']) ?>"><?= h(bcl_page_job_state_label($job['state'])) ?></span>
       <h1><?= h($job['title']) ?></h1>
     </div>
     <div class="vmeta">
       <span><?= h($job['submitter']) ?> 등록 · <?= h(bcl_page_time($job['created_at'])) ?></span>
       <span>목표 <?= h($job['model']) ?>/<?= h($job['effort']) ?></span>
       <span>리더 PC <?= h($job['leader'] ?? '-') ?></span>
-      <?php if ($job['finished_at']): ?><span>완료 <?= h(bcl_page_time($job['finished_at'])) ?></span><?php endif; ?>
+      <?php if ($job['finished_at']): ?><span><?= h(bcl_page_job_state_label($job['state'])) ?> <?= h(bcl_page_time($job['finished_at'])) ?></span><?php endif; ?>
     </div>
+    <?php if (bcl_job_cancelable($job, $me['email'], board_is_admin($me['email']))): ?>
+      <form method="post" action="cancel.php" onsubmit="return confirm('이 작업을 취소할까요? 실행 중인 PC 도 곧 멈춥니다.')">
+        <input type="hidden" name="_csrf" value="<?= h(bcl_csrf_token()) ?>">
+        <input type="hidden" name="id" value="<?= h($job['job_id']) ?>">
+        <button type="submit" class="btn small">작업 취소</button>
+      </form>
+    <?php endif; ?>
   </header>
+
+  <?php if ($job['fail_reason'] !== null): ?>
+    <div class="banner bad" role="status"><span>실패 이유: <?= h($job['fail_reason']) ?></span></div>
+  <?php endif; ?>
 
   <section class="card" style="margin-bottom:12px">
     <?php if ($job['repos']): ?>

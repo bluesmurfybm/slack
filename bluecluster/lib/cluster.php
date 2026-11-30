@@ -41,6 +41,18 @@ function bcl_is_leader($job, $node_id, $epoch)
 }
 
 /**
+ * 요청자가 끝나지 않은 작업의 현재 리더인가.
+ * @param array $job bcl_jobs 행
+ * @param mixed $node_id
+ * @param mixed $epoch
+ * @return bool
+ */
+function bcl_is_open_leader($job, $node_id, $epoch)
+{
+    return $job['state'] === 'open' && bcl_is_leader($job, $node_id, $epoch);
+}
+
+/**
  * @param PDO $pdo
  * @param array $job bcl_jobs 행
  * @param string $piece_key
@@ -104,7 +116,7 @@ function bcl_job_claim($pdo, $job_key, $node_id, $now)
 {
     return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $now) {
         $held = $job['leader'] !== null && $now < (int)$job['lease_until'];
-        if ($job['state'] === 'done' || $held) {
+        if ($job['state'] !== 'open' || $held) {
             return ['ok' => false, 'leader' => $job['leader'], 'epoch' => (int)$job['epoch']];
         }
 
@@ -127,7 +139,7 @@ function bcl_job_claim($pdo, $job_key, $node_id, $now)
 function bcl_job_lease($pdo, $job_key, $node_id, $epoch, $now)
 {
     return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $now) {
-        if (!bcl_is_leader($job, $node_id, $epoch)) return ['ok' => false];
+        if (!bcl_is_open_leader($job, $node_id, $epoch)) return ['ok' => false];
 
         $pdo->prepare("UPDATE bcl_jobs SET lease_until = ? WHERE id = ?")->execute([$now + BCL_LEASE_S, $job['id']]);
         return ['ok' => true];
@@ -146,7 +158,7 @@ function bcl_job_lease($pdo, $job_key, $node_id, $epoch, $now)
 function bcl_job_pieces($pdo, $job_key, $node_id, $epoch, $pieces)
 {
     return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $pieces) {
-        if (!bcl_is_leader($job, $node_id, $epoch)) return ['ok' => false];
+        if (!bcl_is_open_leader($job, $node_id, $epoch)) return ['ok' => false];
 
         $st = $pdo->prepare("SELECT COUNT(*) FROM bcl_pieces WHERE job_id = ?");
         $st->execute([$job['id']]);
@@ -177,7 +189,7 @@ function bcl_piece_start($pdo, $files_dir, $job_key, $piece_key, $node_id, $acco
     return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $files_dir, $piece_key, $node_id, $account, $token_user, $now) {
         $piece = bcl_piece_row($pdo, $job, $piece_key);
         // 끝내도 결과를 저장할 수 없는 시도는 만들지 않는다
-        if ($job['state'] === 'done' || $piece['state'] !== 'pending' || !bcl_files_prepare_dir($files_dir)) {
+        if ($job['state'] !== 'open' || $piece['state'] !== 'pending' || !bcl_files_prepare_dir($files_dir)) {
             return ['ok' => false, 'attempt_no' => null];
         }
 
@@ -257,9 +269,29 @@ function bcl_piece_close($pdo, $job_key, $piece_key, $node_id, $epoch, $attempt_
 function bcl_job_finish($pdo, $job_key, $node_id, $epoch, $summary, $now)
 {
     return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $summary, $now) {
-        if (!bcl_is_leader($job, $node_id, $epoch)) return ['ok' => false];
+        if (!bcl_is_open_leader($job, $node_id, $epoch)) return ['ok' => false];
 
         $pdo->prepare("UPDATE bcl_jobs SET state = 'done', summary = ?, finished_at = ? WHERE id = ?")->execute([$summary, $now, $job['id']]);
+        return ['ok' => true];
+    });
+}
+
+/**
+ * 리더가 작업을 실패로 끝낸다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @param string $node_id
+ * @param int $epoch
+ * @param string $reason
+ * @param int $now
+ * @return array ['ok' => bool]
+ */
+function bcl_job_fail($pdo, $job_key, $node_id, $epoch, $reason, $now)
+{
+    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $reason, $now) {
+        if (!bcl_is_open_leader($job, $node_id, $epoch)) return ['ok' => false];
+
+        $pdo->prepare("UPDATE bcl_jobs SET state = 'failed', fail_reason = ?, finished_at = ? WHERE id = ?")->execute([$reason, $now, $job['id']]);
         return ['ok' => true];
     });
 }

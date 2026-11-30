@@ -27,6 +27,7 @@ function bcl_route_jobs($ctx, $req)
         'POST /jobs/{id}/lease' => bcl_route_job_lease($ctx, $id, $body),
         'POST /jobs/{id}/pieces' => bcl_route_job_pieces($ctx, $id, $body),
         'POST /jobs/{id}/finish' => bcl_route_job_finish($ctx, $id, $body),
+        'POST /jobs/{id}/fail' => bcl_route_job_fail($ctx, $id, $body),
         'POST /jobs/{id}/pieces/{pid}/start' => bcl_route_piece_start($ctx, $id, $pid, $body),
         'POST /jobs/{id}/pieces/{pid}/finish' => bcl_route_piece_finish($ctx, $id, $pid, $req),
         'POST /jobs/{id}/pieces/{pid}/close' => bcl_route_piece_close($ctx, $id, $pid, $body),
@@ -124,6 +125,21 @@ function bcl_route_job_finish($ctx, $id, $body)
     bcl_api_require($body, ['node_id', 'epoch', 'summary']);
     bcl_api_check_node_id($body['node_id']);
     return bcl_job_finish($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $body['summary'], $ctx['now']);
+}
+
+/**
+ * @param array $ctx
+ * @param string $id
+ * @param array|null $body
+ * @return array
+ */
+function bcl_route_job_fail($ctx, $id, $body)
+{
+    bcl_api_require($body, ['node_id', 'epoch', 'reason']);
+    bcl_api_check_node_id($body['node_id']);
+    $reason = $body['reason'];
+    if (!is_string($reason) || trim($reason) === '' || mb_strlen($reason) > BCL_FAIL_REASON_MAX) throw bcl_api_bad_value('reason', $reason);
+    return bcl_job_fail($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $reason, $ctx['now']);
 }
 
 /**

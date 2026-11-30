@@ -53,7 +53,7 @@ a{color:var(--blue)}
 .pill.st-open,.pill.st-running{color:var(--blue);background:#EAF1FF;border-color:#CFDDF9}
 .pill.st-done{color:var(--lo);background:var(--lo-bg);border-color:var(--lo-line)}
 .pill.st-stopped_by_owner{color:var(--mid);background:var(--mid-bg);border-color:var(--mid-line)}
-.pill.st-lost{color:var(--hi);background:var(--hi-bg);border-color:var(--hi-line)}
+.pill.st-lost,.pill.st-failed{color:var(--hi);background:var(--hi-bg);border-color:var(--hi-line)}
 
 .tbl{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:13.5px}
 .tbl th{text-align:left;font-size:12px;color:var(--muted);font-weight:700;background:#FBFCFF;padding:9px 12px;border-bottom:1px solid var(--line)}

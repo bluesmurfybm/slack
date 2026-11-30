@@ -3,6 +3,7 @@
 namespace Bluecluster\Tests;
 
 use Bluecluster\Tests\Support\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 require_once __DIR__ . '/Support/TestCase.php';
 require_once __DIR__ . '/../lib/files.php';
@@ -167,27 +168,52 @@ final class page_test extends TestCase
         $this->assertSame([$open], array_column($jobs, 'job_id'));
     }
 
-    /** bcl_page_jobs: state done 은 done 작업만, created_at·finished_at 포함 */
-    public function test_jobs_done_탭()
+    /** bcl_page_jobs: closed 는 done·failed 작업, created_at·finished_at 포함 */
+    public function test_jobs_closed_탭()
     {
         bcl_job_create($this->pdo, '열림', 'a@bluesoft.co.kr', ['r'], '지시');
         $done = bcl_job_create($this->pdo, '끝남', 'a@bluesoft.co.kr', ['r'], '지시');
+        $failed = bcl_job_create($this->pdo, '실패', 'a@bluesoft.co.kr', ['r'], '지시');
         $this->pdo->prepare("UPDATE bcl_jobs SET state = 'done', finished_at = 1700000500 WHERE job_key = ?")->execute([$done]);
+        $this->pdo->prepare("UPDATE bcl_jobs SET state = 'failed', finished_at = 1700000600 WHERE job_key = ?")->execute([$failed]);
 
-        $jobs = bcl_page_jobs($this->pdo, 'done');
+        $jobs = bcl_page_jobs($this->pdo, 'closed');
 
-        $this->assertSame([$done], array_column($jobs, 'job_id'));
-        $this->assertSame(1700000500, $jobs[0]['finished_at']);
+        $this->assertSame([$failed, $done], array_column($jobs, 'job_id'));
+        $this->assertSame([1700000600, 1700000500], array_column($jobs, 'finished_at'));
         $this->assertGreaterThan(0, $jobs[0]['created_at']);
     }
 
-    /** bcl_page_tab: open|done 만 받고 나머지는 open */
-    public function test_tab_값()
+    /**
+     * 목록 탭 입력값과 그 탭.
+     * @return array[]
+     */
+    public static function tab_values()
     {
-        $this->assertSame('open', bcl_page_tab('open'));
-        $this->assertSame('done', bcl_page_tab('done'));
-        $this->assertSame('open', bcl_page_tab('all'));
-        $this->assertSame('open', bcl_page_tab(null));
+        return [
+            'closed' => ['closed', 'closed'],
+            '옛 값 done' => ['done', 'closed'],
+            'open' => ['open', 'open'],
+            '모르는 값' => ['all', 'open'],
+            '대문자' => ['Closed', 'open'],
+            'null' => [null, 'open'],
+        ];
+    }
+
+    /** bcl_page_tab: closed·done 은 closed, 나머지는 open */
+    #[DataProvider('tab_values')]
+    public function test_page_tab_closed($raw, $tab)
+    {
+        $this->assertSame($tab, bcl_page_tab($raw));
+    }
+
+    /** bcl_page_job_state_label: open 진행 중, done 완료, failed 실패, 모르는 값 그대로 */
+    public function test_job_state_label()
+    {
+        $this->assertSame('진행 중', bcl_page_job_state_label('open'));
+        $this->assertSame('완료', bcl_page_job_state_label('done'));
+        $this->assertSame('실패', bcl_page_job_state_label('failed'));
+        $this->assertSame('other', bcl_page_job_state_label('other'));
     }
 
     /** bcl_page_job: 시도에 attempt_id·token_user·내려받을 수 있는 files 포함 */

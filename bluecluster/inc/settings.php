@@ -24,6 +24,10 @@ const BCL_NODE_ID_MAX = 80;
 const BCL_FINISH_STATUSES = ['done', 'stopped_by_owner', 'lost'];
 /** 조각 close 가 받는 status */
 const BCL_CLOSE_STATUSES = ['lost'];
+/** 작업 fail_reason 최대 글자 수(bcl_jobs.fail_reason 길이) */
+const BCL_FAIL_REASON_MAX = 200;
+/** 작업 취소의 fail_reason */
+const BCL_CANCEL_REASON = '취소됨';
 
 /** 작업 목표 모델. 뒤로 갈수록 높다 */
 const BCL_MODELS = ['haiku', 'sonnet', 'opus', 'fable'];

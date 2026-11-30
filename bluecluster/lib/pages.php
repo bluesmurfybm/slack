@@ -13,11 +13,24 @@ const BCL_DOWNLOAD_KINDS = [
 /**
  * 목록 탭 값.
  * @param string|null $raw
- * @return string open|done
+ * @return string 목록 탭
  */
 function bcl_page_tab($raw)
 {
-    return $raw === 'done' ? 'done' : 'open';
+    // done 은 closed 탭 이전의 주소다
+    return in_array($raw, ['closed', 'done'], true) ? 'closed' : 'open';
+}
+
+/**
+ * 작업 상태의 한글 이름.
+ * @param string $state
+ * @return string
+ */
+function bcl_page_job_state_label($state)
+{
+    $labels = ['open' => '진행 중', 'done' => '완료', 'failed' => '실패'];
+
+    return $labels[$state] ?? $state;
 }
 
 /**
@@ -109,7 +122,7 @@ function bcl_page_lowered($job, $attempt)
 /**
  * 탭에 맞는 작업 목록. 등록·완료 시각을 더한다.
  * @param PDO $pdo
- * @param string $state open|done
+ * @param string $state 목록 탭
  * @return array[]
  */
 function bcl_page_jobs($pdo, $state)

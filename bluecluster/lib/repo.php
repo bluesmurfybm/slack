@@ -67,7 +67,7 @@ function bcl_job_get($pdo, $job_key)
 function bcl_jobs_open($pdo, $now)
 {
     $st = $pdo->prepare("SELECT * FROM bcl_jobs
-                         WHERE state <> 'done' AND (leader IS NULL OR lease_until <= ?) ORDER BY id");
+                         WHERE state = 'open' AND (leader IS NULL OR lease_until <= ?) ORDER BY id");
     $st->execute([$now]);
 
     return bcl_jobs_shape($pdo, $st->fetchAll());
@@ -76,15 +76,54 @@ function bcl_jobs_open($pdo, $now)
 /**
  * 화면용 작업 목록. 최근에 등록한 것이 먼저다.
  * @param PDO $pdo
- * @param string $state open|done
+ * @param string $state open|closed(끝난 작업)
  * @return array[]
  */
 function bcl_jobs_list($pdo, $state)
 {
-    $st = $pdo->prepare("SELECT * FROM bcl_jobs WHERE state = ? ORDER BY id DESC");
-    $st->execute([$state]);
+    $where = $state === 'closed' ? "state IN ('done', 'failed')" : "state = 'open'";
 
-    return bcl_jobs_shape($pdo, $st->fetchAll());
+    return bcl_jobs_shape($pdo, $pdo->query("SELECT * FROM bcl_jobs WHERE {$where} ORDER BY id DESC")->fetchAll());
+}
+
+/**
+ * 이 사용자가 작업을 취소할 수 있는지.
+ * @param array $job 작업
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @return bool
+ */
+function bcl_job_cancelable($job, $email, $is_admin)
+{
+    return $job['state'] === 'open' && ($is_admin || $job['submitter'] === $email);
+}
+
+/**
+ * 화면에서 작업을 취소한다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @param int $now
+ * @throws InvalidArgumentException 없는 작업이거나 취소할 수 없을 때
+ */
+function bcl_job_cancel($pdo, $job_key, $email, $is_admin, $now)
+{
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare("SELECT id, state, submitter FROM bcl_jobs WHERE job_key = ? FOR UPDATE");
+        $st->execute([$job_key]);
+        $job = $st->fetch();
+        if (!$job) throw new InvalidArgumentException('등록되지 않은 작업');
+        if (!bcl_job_cancelable($job, $email, $is_admin)) throw new InvalidArgumentException('작업을 취소할 수 없음');
+
+        $pdo->prepare("UPDATE bcl_jobs SET state = 'failed', fail_reason = ?, finished_at = ? WHERE id = ?")
+            ->execute([BCL_CANCEL_REASON, $now, $job['id']]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
 }
 
 /**
@@ -178,6 +217,7 @@ function bcl_jobs_shape($pdo, $jobs)
             'epoch' => (int)$row['epoch'],
             'lease_until' => (int)$row['lease_until'],
             'summary' => $row['summary'],
+            'fail_reason' => $row['fail_reason'],
             'pieces' => $pieces_by_job[$row['id']] ?? [],
         ];
     }, $jobs);
