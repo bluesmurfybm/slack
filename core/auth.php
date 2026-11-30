@@ -93,18 +93,39 @@ function portal_auth_via_token() {
 }
 
 /**
- * 개인 API 토큰의 주인.
+ * API 토큰의 주인.
  * @return array|null
  */
 function portal_token_user() {
     static $user = false;
     if ($user === false) {
+        $user = null;
         $token = portal_bearer_token();
-        $user = ($token !== '' && portal_request_is_https())
-            ? portal_api_token_user(portal_db(), $token, $_SERVER['REMOTE_ADDR'] ?? '')
-            : null;
+        if ($token !== '' && portal_request_is_https()) {
+            $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+            $now = time();
+            $found = portal_token_lookup(portal_db(), $token, $method, defined('PORTAL_API_SCOPES') ? PORTAL_API_SCOPES : [], $ip, $now);
+            if ($found['temp']) {
+                portal_api_temp_token_log(portal_db(), $found['temp'], $method, $_SERVER['REQUEST_URI'] ?? '', $ip, $now);
+                if ($found['temp']['result'] !== 'ok') portal_api_deny($found['temp']['result']);
+            }
+            $user = $found['user'];
+        }
     }
     return $user;
+}
+
+/**
+ * 임시 토큰으로 쓸 수 없는 요청을 403 으로 끝낸다.
+ * @param string $result
+ */
+function portal_api_deny($result) {
+    http_response_code(403);
+    header('Content-Type: application/json; charset=utf-8');
+    $error = $result === 'expired' ? '만료된 토큰입니다' : '이 토큰으로 쓸 수 없는 API 입니다';
+    echo json_encode(['error' => $error], JSON_UNESCAPED_UNICODE);
+    exit;
 }
 
 function current_portal_user() {

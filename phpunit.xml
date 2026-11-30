@@ -38,6 +38,7 @@
             <directory>csmspwcycle/routes</directory>
             <file>csmspwcycle/db.php</file>
             <file>core/api_token.php</file>
+            <file>core/bot.php</file>
             <file>core/crypto.php</file>
         </include>
     </source>

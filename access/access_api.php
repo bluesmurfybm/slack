@@ -11,6 +11,8 @@
  * 마스터는 schools 다. 대학명/버전/개발·운영 URL 은 schools 를 고쳐야 하고, 그 외 접속·배포
  * 정보만 school_access 에 들어간다.
  */
+const PORTAL_API_SCOPES = ['GET' => 'envhub.read'];
+
 require_once __DIR__ . '/guard.php';
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/notice_lib.php';

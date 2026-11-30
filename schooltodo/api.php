@@ -15,6 +15,8 @@
  * 모든 경로가 로그인 세션 또는 Authorization: Bearer <개인 API 토큰> 을 받는다.
  */
 
+const PORTAL_API_SCOPES = ['GET' => 'tasksheet.read'];
+
 require_once __DIR__ . '/bootstrap.php';
 
 try {

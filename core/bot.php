@@ -1,0 +1,292 @@
+<?php
+/**
+ * 봇 계정, API 묶음 권한, 작업 임시 토큰과 그 호출 기록.
+ */
+
+require_once __DIR__ . '/api_token.php';
+require_once __DIR__ . '/crypto.php';
+
+const PORTAL_BOT_SCOPES = [
+    'me' => '내 계정 조회',
+    'tasksheet.read' => 'TaskSheet 조회',
+    'envhub.read' => 'EnvHub 서버 접속 정보 조회',
+];
+const PORTAL_BOT_DEFAULT_SCOPES = ['me', 'tasksheet.read'];
+const PORTAL_BOT_NAME = 'ClusterAgent 봇';
+const PORTAL_BOT_EMAIL = 'bluecluster-bot@bot.invalid';
+
+/**
+ * @param PDO $pdo
+ */
+function portal_bot_migrate($pdo) {
+    // 시험 DB 에는 portal_users 가 없을 수 있어 외래 키를 두지 않는다
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `portal_bot` (
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            `scopes` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '켠 묶음. 쉼표로 이음',
+            `updated_by` VARCHAR(190) NOT NULL,
+            `updated_at` DATETIME NOT NULL,
+            PRIMARY KEY (`user_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='봇 계정과 그 묶음 권한'
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `portal_api_temp_token` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            `ref` VARCHAR(80) NOT NULL COMMENT '발급한 곳. 예: bluecluster:<job_id>',
+            `token_hash` CHAR(64) NOT NULL COMMENT 'sha256(토큰) hex',
+            `token_enc` TEXT NOT NULL,
+            `created_at` DATETIME NOT NULL,
+            `expires_at` DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_temptoken_ref` (`ref`),
+            UNIQUE KEY `uq_temptoken_hash` (`token_hash`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='작업마다 발급하는 봇 임시 토큰'
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `portal_api_temp_token_log` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `ref` VARCHAR(80) NOT NULL,
+            `user_id` INT UNSIGNED NOT NULL,
+            `method` VARCHAR(10) NOT NULL,
+            `path` VARCHAR(255) NOT NULL,
+            `scope` VARCHAR(40) NOT NULL COMMENT '진입점이 선언한 묶음. 없으면 빈 값',
+            `result` VARCHAR(10) NOT NULL,
+            `ip` VARCHAR(45) NOT NULL,
+            `created_at` DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            KEY `ix_temptoken_log_ref` (`ref`, `id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='임시 토큰으로 온 요청. 토큰을 지워도 남는다'
+    ");
+}
+
+/**
+ * 진입점이 이 메서드에 요구하는 묶음.
+ * @param array $scopes 메서드 → 묶음 이름
+ * @param string $method
+ * @return string 선언이 없으면 ''
+ */
+function portal_api_scope_for($scopes, $method) {
+    return (string)($scopes[$method] ?? '');
+}
+
+/**
+ * @param PDO $pdo
+ * @return int|null
+ */
+function portal_bot_user_id($pdo) {
+    $id = $pdo->query("SELECT user_id FROM portal_bot ORDER BY user_id LIMIT 1")->fetchColumn();
+    return $id === false ? null : (int)$id;
+}
+
+/**
+ * 봇 계정을 만든다.
+ * @param PDO $pdo
+ * @param string $by 만든 사람 이메일
+ * @param int $now
+ * @return int portal_users.id
+ */
+function portal_bot_create($pdo, $by, $now) {
+    $st = $pdo->prepare("SELECT COUNT(*) FROM portal_users WHERE email = ?");
+    $st->execute([PORTAL_BOT_EMAIL]);
+    if (portal_bot_user_id($pdo) !== null || (int)$st->fetchColumn() > 0) {
+        throw new InvalidArgumentException('봇 계정이 이미 있습니다');
+    }
+
+    $at = date('Y-m-d H:i:s', $now);
+    $pdo->beginTransaction();
+    try {
+        // pw_hash '!' 는 어떤 비밀번호로도 password_verify 를 통과하지 않는다
+        $pdo->prepare("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES (?, ?, '!', ?)")
+            ->execute([PORTAL_BOT_NAME, PORTAL_BOT_EMAIL, $at]);
+        $id = (int)$pdo->lastInsertId();
+        $pdo->prepare("INSERT INTO portal_bot (user_id, scopes, updated_by, updated_at) VALUES (?, ?, ?, ?)")
+            ->execute([$id, implode(',', PORTAL_BOT_DEFAULT_SCOPES), $by, $at]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+    return $id;
+}
+
+/**
+ * 봇에 켠 묶음.
+ * @param PDO $pdo
+ * @param int $userId
+ * @return string[]
+ */
+function portal_bot_scopes($pdo, $userId) {
+    $st = $pdo->prepare("SELECT scopes FROM portal_bot WHERE user_id = ?");
+    $st->execute([$userId]);
+    return array_values(array_filter(explode(',', (string)$st->fetchColumn()), 'strlen'));
+}
+
+/**
+ * 봇에 켤 묶음을 바꾼다.
+ * @param PDO $pdo
+ * @param int $userId
+ * @param string[] $scopes
+ * @param string $by 바꾼 사람 이메일
+ * @param int $now
+ */
+function portal_bot_set_scopes($pdo, $userId, $scopes, $by, $now) {
+    foreach ($scopes as $scope) {
+        if (!isset(PORTAL_BOT_SCOPES[$scope])) throw new InvalidArgumentException('없는 묶음: ' . $scope);
+    }
+    $scopes = array_unique($scopes);
+    sort($scopes);
+    $pdo->prepare("UPDATE portal_bot SET scopes = ?, updated_by = ?, updated_at = ? WHERE user_id = ?")
+        ->execute([implode(',', $scopes), $by, date('Y-m-d H:i:s', $now), $userId]);
+}
+
+/**
+ * 그 ref 의 임시 토큰을 새 값으로 발급한다.
+ * @param PDO $pdo
+ * @param int $userId
+ * @param string $ref
+ * @param int $ttl 초
+ * @param int $now
+ * @return string
+ */
+function portal_api_temp_token_issue($pdo, $userId, $ref, $ttl, $now) {
+    if ($ref === '') throw new InvalidArgumentException('ref 가 비었습니다');
+
+    $token = portal_api_token_new();
+    $pdo->prepare("
+        INSERT INTO portal_api_temp_token (user_id, ref, token_hash, token_enc, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), token_hash = VALUES(token_hash), token_enc = VALUES(token_enc),
+            created_at = VALUES(created_at), expires_at = VALUES(expires_at)
+    ")->execute([$userId, $ref, hash('sha256', $token), enc_token($token), date('Y-m-d H:i:s', $now), date('Y-m-d H:i:s', $now + $ttl)]);
+    return $token;
+}
+
+/**
+ * 그 ref 의 유효한 임시 토큰.
+ * @param PDO $pdo
+ * @param string $ref
+ * @param int $now
+ * @return string 만료됐거나 없으면 ''
+ */
+function portal_api_temp_token_get($pdo, $ref, $now) {
+    $st = $pdo->prepare("SELECT token_enc FROM portal_api_temp_token WHERE ref = ? AND expires_at > ?");
+    $st->execute([$ref, date('Y-m-d H:i:s', $now)]);
+    return dec_token($st->fetchColumn() ?: null);
+}
+
+/**
+ * @param PDO $pdo
+ * @param string $ref
+ */
+function portal_api_temp_token_delete($pdo, $ref) {
+    $pdo->prepare("DELETE FROM portal_api_temp_token WHERE ref = ?")->execute([$ref]);
+}
+
+/**
+ * 그 ref 의 임시 토큰 행이 있는가.
+ * @param PDO $pdo
+ * @param string $ref
+ * @return bool
+ */
+function portal_api_temp_token_exists($pdo, $ref) {
+    $st = $pdo->prepare("SELECT 1 FROM portal_api_temp_token WHERE ref = ?");
+    $st->execute([$ref]);
+    return $st->fetchColumn() !== false;
+}
+
+/**
+ * 임시 토큰을 이 요청에 쓸 수 있는지 판정한다.
+ * @param PDO $pdo
+ * @param string $token
+ * @param string $method
+ * @param array $scopes 진입점이 선언한 메서드 → 묶음
+ * @param int $now
+ * @return array|null ['user' => portal_users 행|null, 'user_id' => int, 'ref' => string, 'scope' => string, 'result' => string]. 임시 토큰이 아니면 null
+ */
+function portal_bot_resolve($pdo, $token, $method, $scopes, $now) {
+    if (!preg_match('/^iwk_[0-9a-f]{64}$/', (string)$token)) return null;
+
+    $st = $pdo->prepare("SELECT user_id, ref, expires_at > ? AS alive FROM portal_api_temp_token WHERE token_hash = ?");
+    $st->execute([date('Y-m-d H:i:s', $now), hash('sha256', $token)]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$row) return null;
+
+    $userId = (int)$row['user_id'];
+    $scope = portal_api_scope_for($scopes, $method);
+    if (!$row['alive']) {
+        $result = 'expired';
+    } elseif (!in_array($scope, portal_bot_scopes($pdo, $userId), true)) {
+        $result = 'scope';
+    } else {
+        $result = 'ok';
+    }
+
+    $st = $pdo->prepare("SELECT * FROM portal_users WHERE id = ?");
+    $st->execute([$userId]);
+    return [
+        'user' => $st->fetch(PDO::FETCH_ASSOC) ?: null,
+        'user_id' => $userId,
+        'ref' => $row['ref'],
+        'scope' => $scope,
+        'result' => $result,
+    ];
+}
+
+/**
+ * Bearer 토큰의 주인을 찾는다.
+ * @param PDO $pdo
+ * @param string $token
+ * @param string $method
+ * @param array $scopes 진입점이 선언한 메서드 → 묶음
+ * @param string $ip
+ * @param int $now
+ * @return array ['user' => portal_users 행|null, 'temp' => 임시 토큰 판정|null]
+ */
+function portal_token_lookup($pdo, $token, $method, $scopes, $ip, $now) {
+    $user = portal_api_token_user($pdo, $token, $ip);
+    if ($user) return ['user' => $user, 'temp' => null];
+
+    $temp = portal_bot_resolve($pdo, $token, $method, $scopes, $now);
+    return ['user' => ($temp && $temp['result'] === 'ok') ? $temp['user'] : null, 'temp' => $temp];
+}
+
+/**
+ * 임시 토큰으로 온 요청을 기록한다.
+ * @param PDO $pdo
+ * @param array $temp 임시 토큰 판정
+ * @param string $method
+ * @param string $path
+ * @param string $ip
+ * @param int $now
+ */
+function portal_api_temp_token_log($pdo, $temp, $method, $path, $ip, $now) {
+    $pdo->prepare("INSERT INTO portal_api_temp_token_log (ref, user_id, method, path, scope, result, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        ->execute([
+            $temp['ref'],
+            $temp['user_id'],
+            substr((string)$method, 0, 10),
+            mb_strcut((string)$path, 0, 255, 'UTF-8'),
+            $temp['scope'],
+            $temp['result'],
+            substr((string)$ip, 0, 45),
+            date('Y-m-d H:i:s', $now),
+        ]);
+}
+
+/**
+ * 그 ref 의 호출 기록. 최신 줄이 먼저.
+ * @param PDO $pdo
+ * @param string $ref
+ * @param int $limit
+ * @return array[]
+ */
+function portal_api_temp_token_log_list($pdo, $ref, $limit) {
+    $st = $pdo->prepare("SELECT * FROM portal_api_temp_token_log WHERE ref = ? ORDER BY id DESC LIMIT ?");
+    $st->bindValue(1, $ref);
+    $st->bindValue(2, (int)$limit, PDO::PARAM_INT);
+    $st->execute();
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+}
