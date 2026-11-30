@@ -26,7 +26,7 @@ abstract class TestCase extends BaseTestCase
 
         // TRUNCATE 는 InnoDB 에서 테이블을 다시 만드는 DDL 이라 DELETE 보다 훨씬 느리다
         $this->pdo->beginTransaction();
-        foreach (['bcl_attempts', 'bcl_pieces', 'bcl_jobs', 'bcl_nodes'] as $table) {
+        foreach (['bcl_attempts', 'bcl_pieces', 'bcl_jobs', 'bcl_nodes', 'portal_bot', 'portal_api_temp_token', 'portal_api_temp_token_log'] as $table) {
             $this->pdo->exec("DELETE FROM {$table}");
         }
         $this->pdo->commit();

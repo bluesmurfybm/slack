@@ -29,8 +29,8 @@ function bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model 
 
     $pdo->beginTransaction();
     try {
-        $pdo->prepare("INSERT INTO bcl_jobs (title, submitter, repos, instructions, model, effort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-            ->execute([$title, $submitter, json_encode(array_values($repos), JSON_UNESCAPED_UNICODE), $instructions, $model, $effort, time()]);
+        $pdo->prepare("INSERT INTO bcl_jobs (title, submitter, repos, instructions, model, effort, peer_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            ->execute([$title, $submitter, json_encode(array_values($repos), JSON_UNESCAPED_UNICODE), $instructions, $model, $effort, bin2hex(random_bytes(32)), time()]);
         $id = (int)$pdo->lastInsertId();
         $key = 'job-' . $id;
         $pdo->prepare("UPDATE bcl_jobs SET job_key = ? WHERE id = ?")->execute([$key, $id]);
@@ -119,11 +119,93 @@ function bcl_job_cancel($pdo, $job_key, $email, $is_admin, $now)
 
         $pdo->prepare("UPDATE bcl_jobs SET state = 'failed', fail_reason = ?, finished_at = ? WHERE id = ?")
             ->execute([BCL_CANCEL_REASON, $now, $job['id']]);
+        portal_api_temp_token_delete($pdo, bcl_bot_token_ref($job_key));
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
     }
+}
+
+/**
+ * 작업 봇 임시 토큰의 ref.
+ * @param string $job_key
+ * @return string
+ */
+function bcl_bot_token_ref($job_key)
+{
+    return BCL_BOT_TOKEN_REF_PREFIX . $job_key;
+}
+
+/**
+ * 작업의 peer_key. 없던 작업은 새로 채운다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @return string 없는 작업이면 ''
+ */
+function bcl_job_ensure_peer_key($pdo, $job_key)
+{
+    // 동시에 채우는 요청이 있어도 먼저 쓴 값 하나만 남게 비어 있을 때만 쓰고 다시 읽는다
+    $pdo->prepare("UPDATE bcl_jobs SET peer_key = ? WHERE job_key = ? AND peer_key IS NULL")->execute([bin2hex(random_bytes(32)), $job_key]);
+    $st = $pdo->prepare("SELECT peer_key FROM bcl_jobs WHERE job_key = ?");
+    $st->execute([$job_key]);
+
+    return (string)$st->fetchColumn();
+}
+
+/**
+ * 그 사용자의 살아 있는 노드 이름.
+ * @param PDO $pdo
+ * @param string $email 토큰 주인 이메일
+ * @param int $now
+ * @return string[]
+ */
+function bcl_node_ids_live_of($pdo, $email, $now)
+{
+    $st = $pdo->prepare("SELECT node_id FROM bcl_nodes WHERE token_user = ? AND last_seen >= ? ORDER BY node_id");
+    $st->execute([$email, $now - BCL_NODE_TTL_S]);
+
+    return $st->fetchAll(PDO::FETCH_COLUMN);
+}
+
+/**
+ * 요청한 토큰 주인에게 줄 작업 비밀값.
+ * @param PDO $pdo
+ * @param array $job 규약 job 모양
+ * @param string $email 토큰 주인 이메일
+ * @param int $now
+ * @return array ['peer_key' => string|null, 'bot_token' => string|null]
+ */
+function bcl_job_secrets($pdo, $job, $email, $now)
+{
+    $live = bcl_node_ids_live_of($pdo, $email, $now);
+    if (!$live) return ['peer_key' => null, 'bot_token' => null];
+
+    $peer_key = bcl_job_ensure_peer_key($pdo, $job['job_id']);
+    if (!in_array($job['leader'], $live, true) && !bcl_job_has_running_attempt_of($pdo, $job['job_id'], $email, $live)) {
+        return ['peer_key' => $peer_key, 'bot_token' => null];
+    }
+    $token = portal_api_temp_token_get($pdo, bcl_bot_token_ref($job['job_id']), $now);
+
+    return ['peer_key' => $peer_key, 'bot_token' => $token === '' ? null : $token];
+}
+
+/**
+ * 그 사용자가 시작한 시도가 그 노드들 중 하나에서 실행 중인가.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @param string $email 토큰 주인 이메일
+ * @param string[] $node_ids
+ * @return bool
+ */
+function bcl_job_has_running_attempt_of($pdo, $job_key, $email, $node_ids)
+{
+    $in = implode(',', array_fill(0, count($node_ids), '?'));
+    $st = $pdo->prepare("SELECT 1 FROM bcl_attempts a JOIN bcl_pieces p ON p.id = a.piece_id JOIN bcl_jobs j ON j.id = p.job_id
+                         WHERE j.job_key = ? AND a.status = 'running' AND a.token_user = ? AND a.node_id IN ({$in}) LIMIT 1");
+    $st->execute(array_merge([$job_key, $email], $node_ids));
+
+    return $st->fetchColumn() !== false;
 }
 
 /**

@@ -21,8 +21,8 @@ function bcl_route_jobs($ctx, $req)
 
     return match ($req['method'] . ' /' . implode('/', $shape)) {
         'POST /jobs' => bcl_route_job_create($ctx, $body),
-        'GET /jobs/open' => ['jobs' => bcl_jobs_open($ctx['pdo'], $ctx['now'])],
-        'GET /jobs/{id}' => bcl_job_get($ctx['pdo'], $id) ?? throw new BclApiError(404, '등록되지 않은 작업'),
+        'GET /jobs/open' => bcl_route_jobs_open($ctx),
+        'GET /jobs/{id}' => bcl_route_job_get($ctx, $id),
         'POST /jobs/{id}/claim' => bcl_route_job_claim($ctx, $id, $body),
         'POST /jobs/{id}/lease' => bcl_route_job_lease($ctx, $id, $body),
         'POST /jobs/{id}/pieces' => bcl_route_job_pieces($ctx, $id, $body),
@@ -50,6 +50,47 @@ function bcl_route_job_create($ctx, $body)
     } catch (InvalidArgumentException $e) {
         throw new BclApiError(400, $e->getMessage());
     }
+}
+
+/**
+ * @param array $ctx
+ * @return array
+ */
+function bcl_route_jobs_open($ctx)
+{
+    $live = bcl_route_via_token($ctx) ? bcl_node_ids_live_of($ctx['pdo'], $ctx['user']['email'], $ctx['now']) : [];
+    $jobs = array_map(
+        fn($job) => $job + ['peer_key' => $live ? bcl_job_ensure_peer_key($ctx['pdo'], $job['job_id']) : null],
+        bcl_jobs_open($ctx['pdo'], $ctx['now'])
+    );
+
+    return ['jobs' => $jobs];
+}
+
+/**
+ * @param array $ctx
+ * @param string $id
+ * @return array
+ * @throws BclApiError 등록되지 않은 작업
+ */
+function bcl_route_job_get($ctx, $id)
+{
+    $job = bcl_job_get($ctx['pdo'], $id) ?? throw new BclApiError(404, '등록되지 않은 작업');
+    $secrets = bcl_route_via_token($ctx)
+        ? bcl_job_secrets($ctx['pdo'], $job, $ctx['user']['email'], $ctx['now'])
+        : ['peer_key' => null, 'bot_token' => null];
+
+    return $job + $secrets;
+}
+
+/**
+ * 요청이 Bearer 토큰으로 들어왔는가.
+ * @param array $ctx
+ * @return bool
+ */
+function bcl_route_via_token($ctx)
+{
+    return !empty($ctx['via_token']);
 }
 
 /**

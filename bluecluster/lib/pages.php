@@ -46,6 +46,48 @@ function bcl_page_status_label($status)
 }
 
 /**
+ * 봇 API 기록 결과의 한글 이름.
+ * @param string $result
+ * @return string
+ */
+function bcl_page_api_result_label($result)
+{
+    $labels = ['ok' => '허용', 'scope' => '묶음 없음', 'expired' => '만료'];
+
+    return $labels[$result] ?? $result;
+}
+
+/**
+ * 이 사용자가 작업의 봇 API 기록을 볼 수 있는지.
+ * @param array $job 작업
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @return bool
+ */
+function bcl_page_api_log_visible($job, $email, $is_admin)
+{
+    return $is_admin || strtolower($job['submitter']) === strtolower($email);
+}
+
+/**
+ * 작업 봇 임시 토큰으로 온 요청의 최근 기록. 최신 줄이 먼저.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @return array[] ['created_at' => 서울 시각 문자열, 'method', 'path', 'scope', 'result']
+ */
+function bcl_page_api_log($pdo, $job_key)
+{
+    return array_map(fn($row) => [
+        'created_at' => $row['created_at'],
+        'method' => $row['method'],
+        // 요청 주소에 토큰을 실어 보낸 요청도 화면에 토큰이 드러나지 않게 한다
+        'path' => preg_replace('/iwk_[0-9a-f]{64}/i', 'iwk_***', $row['path']),
+        'scope' => $row['scope'],
+        'result' => $row['result'],
+    ], portal_api_temp_token_log_list($pdo, bcl_bot_token_ref($job_key), BCL_API_LOG_LIMIT));
+}
+
+/**
  * unix 시각을 화면 표기로 바꾼다.
  * @param int|null $ts
  * @return string

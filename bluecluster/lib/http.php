@@ -50,7 +50,7 @@ function bcl_api_send($res)
 
 /**
  * 요청 하나를 처리한다.
- * @param array $ctx ['pdo' => PDO|null, 'user' => 포털 사용자|null, 'now' => unix 초, 'files_dir' => 결과 폴더, 'content_type' => 요청 Content-Type]
+ * @param array $ctx ['pdo' => PDO|null, 'user' => 포털 사용자|null, 'now' => unix 초, 'files_dir' => 결과 폴더, 'content_type' => 요청 Content-Type, 'via_token' => Bearer 토큰 요청인지(생략하면 거짓)]
  * @param string $method
  * @param string $path 예: /jobs/job-1/claim
  * @param string $raw 요청 본문

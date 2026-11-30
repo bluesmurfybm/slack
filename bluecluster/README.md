@@ -5,7 +5,7 @@
 ## 화면
 
 - 작업 목록(`index.php`): 진행 중·완료 탭. 완료 탭에는 끝난 작업(`done`)과 실패·취소된 작업(`failed`)이 함께 나온다. 옛 주소 `?tab=done` 도 완료 탭이다.
-- 작업 상세(`view.php`): 조각과 시도, 리더, 리스. 실패한 작업은 상태 "실패"와 실패 이유를 보여 준다.
+- 작업 상세(`view.php`): 조각과 시도, 리더, 리스. 실패한 작업은 상태 "실패"와 실패 이유를 보여 준다. 등록한 사람과 포털 관리자에게는 "봇 API 기록"(그 작업의 봇 임시 토큰으로 온 요청 최근 200줄: 시각, 메서드, 경로, 묶음, 결과 `허용`/`묶음 없음`/`만료`)도 보인다. 경로에 든 `iwk_` 토큰은 가려 보인다. `peer_key`·봇 임시 토큰 값은 어느 화면에도 나오지 않는다.
 - 작업 취소(`cancel.php`, POST 전용): 상세 화면의 "작업 취소" 버튼. 진행 중인 작업을 등록한 사람과 포털 관리자만 보이고, 누르면 작업이 `failed`, 이유 "취소됨" 이 된다. 노드 API 로는 취소할 수 없다.
 - 작업 등록(`edit.php`)
 - PC 목록(`nodes.php`): 살아 있는 PC(마지막 신호 30초 안), 3초마다 새로 고침. 주소가 빈 PC(조각을 받지 않는 대기 노드)는 주소 칸에 "대기" 로 나온다.
@@ -20,10 +20,14 @@
 - 리스(`LEASE_S`)와 노드 생존(`NODE_TTL_S`)은 PHP `time()` 한 가지로만 판단한다.
 - `node_id` 는 하트비트를 보낸 토큰 주인의 것이다. 살아 있는 동안 다른 사용자의 토큰으로 하트비트를 보내면 403 이고, 시도는 시작한 토큰 주인만 `finish` 할 수 있다.
 - `node_id`, `piece_id` 는 대소문자를 구분한다(열 정렬 규칙 `utf8mb4_bin`).
+- 작업 비밀값(`GET /jobs/{id}` 의 `peer_key`·`bot_token`, `GET /jobs/open` 의 `peer_key`)은 Bearer 토큰 요청에만 준다. 로그인 세션 요청은 늘 `null` 이다.
+  - `peer_key`: PC 끼리 요청을 서명하는 작업 키(16진수 64자). 요청한 토큰 주인의 살아 있는 노드가 하나라도 있으면 준다. 열이 생기기 전 작업은 처음 줄 때 채운다.
+  - `bot_token`: 작업 봇 임시 토큰(`iwk_` + 16진수 64자, ref `bluecluster:<job_id>`). 요청한 토큰 주인의 살아 있는 노드가 그 작업의 리더이거나, 그 주인이 시작한 `running` 시도가 그 주인의 살아 있는 노드에 있고 토큰이 만료되지 않았을 때만 준다. `/jobs/open` 에는 키가 없다.
+  - 봇 임시 토큰은 리더 `claim` 이 성공했을 때 그 작업의 행이 아예 없고 봇 계정(포털 관리 → 봇 권한)이 있으면 발급한다. 재선출은 같은 토큰이고, 만료(`BCL_BOT_TOKEN_TTL_S` 12시간)된 행은 다시 발급하지 않는다. 작업 `finish`·`fail`·취소 때 지운다. 봇 계정이 없으면 작업은 그대로 돌고 `bot_token` 만 `null` 이다.
 
 ## 데이터
 
-- DB 테이블: `bcl_jobs`, `bcl_pieces`, `bcl_attempts`, `bcl_nodes` (`db.php` 가 `CREATE TABLE IF NOT EXISTS` 로 만든다). 나중에 붙인 열(`bcl_jobs.model`·`effort`·`fail_reason`, `bcl_attempts.model_used`·`effort_used`)은 `bcl_schema_alters()` 에 두고 `add_column_if_missing()` 으로 붙이므로 이미 있는 테이블에도 첫 요청 때 생긴다.
+- DB 테이블: `bcl_jobs`, `bcl_pieces`, `bcl_attempts`, `bcl_nodes` (`db.php` 가 `CREATE TABLE IF NOT EXISTS` 로 만든다). 봇 임시 토큰 표(`portal_bot`, `portal_api_temp_token`, `portal_api_temp_token_log`)도 `bcl_migrate` 가 `core/bot.php` 의 `portal_bot_migrate` 로 만든다. 나중에 붙인 열(`bcl_jobs.model`·`effort`·`fail_reason`·`peer_key`, `bcl_attempts.model_used`·`effort_used`)은 `bcl_schema_alters()` 에 두고 `add_column_if_missing()` 으로 붙이므로 이미 있는 테이블에도 첫 요청 때 생긴다.
 - 모델·추론 깊이: 작업은 목표 `model`(`haiku` < `sonnet` < `opus` < `fable`, 기본 `sonnet`)과 `effort`(`low` < `medium` < `high` < `xhigh` < `max`, 기본 `medium`)를 가진다. 목록은 `inc/settings.php` 에 있다. 목표는 거절 사유가 아니다. 각 PC 는 주인이 설치 때 정한 상한(기본 `opus`/`high`)과 비교해 축마다 낮은 쪽으로 실행하고, 실제로 쓴 값을 조각 `finish` 의 `model_used`, `effort_used` 로 보낸다. 상세 화면은 시도마다 실제 값을 보여 주고 목표보다 낮으면 "(상한으로 낮춤)" 을 붙인다.
 - 저장소는 선택이다. `repos` 를 생략하거나 빈 목록으로 보내면 `[]` 로 저장하는 지시만 있는 작업이고, 조각의 `repo` 도 빈 문자열일 수 있다. 두 열 모두 `NOT NULL` 이라 빈 값이 들어가며 테이블 변경은 필요 없다.
 - 작업 상태: `open`(진행 중), `done`(리더가 끝냄), `failed`(리더가 `fail` 로 실패를 알렸거나 화면에서 취소됨, 이유는 `fail_reason`). `open` 이 아닌 작업은 리더 차지·리스·조각 등록·조각 시작·작업 끝·실패가 모두 `ok: false` 이고, 이미 실행 중이던 시도의 `finish`·`close` 만 받아 기록한다.

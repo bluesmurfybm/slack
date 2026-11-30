@@ -123,8 +123,26 @@ function bcl_job_claim($pdo, $job_key, $node_id, $now)
         $epoch = (int)$job['epoch'] + 1;
         $pdo->prepare("UPDATE bcl_jobs SET leader = ?, epoch = ?, lease_until = ? WHERE id = ?")
             ->execute([$node_id, $epoch, $now + BCL_LEASE_S, $job['id']]);
+        bcl_bot_token_issue_once($pdo, $job['job_key'], $now);
         return ['ok' => true, 'leader' => $node_id, 'epoch' => $epoch];
     });
+}
+
+/**
+ * 작업 봇 임시 토큰을 작업마다 한 번만 발급한다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @param int $now
+ */
+function bcl_bot_token_issue_once($pdo, $job_key, $now)
+{
+    $ref = bcl_bot_token_ref($job_key);
+    // 만료된 토큰도 작업이 끝날 때까지 행이 남아 있어 다시 발급되지 않는다
+    if (portal_api_temp_token_exists($pdo, $ref)) return;
+    $bot = portal_bot_user_id($pdo);
+    if ($bot === null) return;
+
+    portal_api_temp_token_issue($pdo, $bot, $ref, BCL_BOT_TOKEN_TTL_S, $now);
 }
 
 /**
@@ -272,6 +290,7 @@ function bcl_job_finish($pdo, $job_key, $node_id, $epoch, $summary, $now)
         if (!bcl_is_open_leader($job, $node_id, $epoch)) return ['ok' => false];
 
         $pdo->prepare("UPDATE bcl_jobs SET state = 'done', summary = ?, finished_at = ? WHERE id = ?")->execute([$summary, $now, $job['id']]);
+        portal_api_temp_token_delete($pdo, bcl_bot_token_ref($job['job_key']));
         return ['ok' => true];
     });
 }
@@ -292,6 +311,7 @@ function bcl_job_fail($pdo, $job_key, $node_id, $epoch, $reason, $now)
         if (!bcl_is_open_leader($job, $node_id, $epoch)) return ['ok' => false];
 
         $pdo->prepare("UPDATE bcl_jobs SET state = 'failed', fail_reason = ?, finished_at = ? WHERE id = ?")->execute([$reason, $now, $job['id']]);
+        portal_api_temp_token_delete($pdo, bcl_bot_token_ref($job['job_key']));
         return ['ok' => true];
     });
 }
