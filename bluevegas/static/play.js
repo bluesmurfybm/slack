@@ -36,19 +36,72 @@ function won(n) { return Number(n || 0).toLocaleString('ko-KR') + '원'; }
 function toNum(v) { const n = parseInt(String(v == null ? '' : v).replace(/[^\d]/g, ''), 10); return n > 0 ? n : 0; }
 function cut(s, n) { s = String(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+/** 놀이판이 쓸 수 있는 너비. 휴대폰에서는 좁아서 사다리·구슬판의 칸을 그만큼 줄인다 */
+function stageWidth() {
+  const el = $('stage');
+  return Math.max(280, ((el && el.clientWidth) || 960) - 36);
+}
+/**
+ * 좁은 칸에 들어갈 글 — 금액은 '20,000원' → '2만', '5,000원' → '5천' 으로 줄이고, 나머지는 자른다.
+ * 온전한 글은 title 에 있어 길게 누르거나 마우스를 올리면 보인다.
+ */
+function fitText(txt, gap) {
+  if (gap > 80) return cut(txt, 8);
+  const m = /^([\d,]+)원$/.exec(txt);
+  if (m && txt.length > (gap >= 56 ? 5 : 4)) {
+    const n = parseInt(m[1].replace(/,/g, ''), 10);
+    if (n >= 10000) return String(Math.round(n / 100) / 100) + '만';
+    if (n >= 1000) return String(Math.round(n / 10) / 100) + '천';
+  }
+  return cut(txt, gap >= 56 ? 5 : 4);
+}
+function fitName(name, gap) { return cut(name, gap > 80 ? 6 : gap >= 56 ? 4 : 3); }
+
 function hue(i) { return Math.round((i * 137.5) % 360); }
 function rand(n) { return Math.floor(Math.random() * n); }
 
 let toastTimer = 0;
 function toast(msg, bad) {
   const t = $('toast');
-  // 열린 dialog 는 화면 맨 위층이라 바깥의 알림을 가린다 — 그동안은 dialog 안으로 옮긴다
-  const host = $('formDlg').open ? $('formDlg') : document.body;
-  if (t.parentNode !== host) host.appendChild(t);
   t.textContent = msg;
   t.className = 'toast show' + (bad ? ' bad' : '');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.className = 'toast'; }, bad ? 4200 : 2600);
+}
+
+const ART = (typeof window !== 'undefined' && window.BV_ART) || {};   // static/art.js — 놀이 그림
+function art(kind) { return ART[kind] || ''; }
+
+/* ---------- 드로어(판 만들기) · 확인창 — dti·learn·sitehub 와 같은 여닫기 ---------- */
+
+function formOpen() { return $('drawer').classList.contains('open'); }
+function openDrawer() {
+  $('drawer').classList.add('open');
+  $('drawer').setAttribute('aria-hidden', 'false');
+  $('scrim').classList.add('open');
+  document.body.style.overflow = 'hidden';   // 뒤 목록이 같이 밀리지 않게
+}
+function closeDrawer() {
+  $('drawer').classList.remove('open');
+  $('drawer').setAttribute('aria-hidden', 'true');
+  $('scrim').classList.remove('open');
+  document.body.style.overflow = '';
+}
+
+let askDone = null;
+/** 확인창. 확인을 누르면 true. 브라우저 기본 confirm 대신 다른 모듈과 같은 창을 쓴다. */
+function ask(title, body, okLabel, danger) {
+  $('askTitle').textContent = title;
+  $('askBody').textContent = body || '';
+  $('askYes').textContent = okLabel || '확인';
+  $('askYes').className = danger ? 'btn-danger' : 'btn-submit';
+  $('askOverlay').classList.add('open');
+  $('askYes').focus();
+  return new Promise(res => { askDone = res; });
+}
+function closeAsk(ok) {
+  $('askOverlay').classList.remove('open');
+  if (askDone) { const f = askDone; askDone = null; f(ok); }
 }
 
 async function api(method, p, body) {
@@ -120,36 +173,48 @@ function renderGrid() {
   const list = S.games.filter(g =>
     S.filter === 'all' ? true : S.filter === 'mine' ? inGame(g) : g.status === S.filter);
   if (!list.length) {
-    $('gameGrid').innerHTML = `<div class="empty">${S.games.length ? '여기에 해당하는 판이 없습니다.' : '아직 판이 없습니다. <b>＋ 새 판 만들기</b>로 첫 판을 열어 보세요.'}</div>`;
+    $('gameGrid').innerHTML = `<div class="empty"><div class="empty-art">${art('balloon')}</div>
+      <div class="big">${S.games.length ? '여기에 해당하는 판이 없습니다' : '아직 판이 없습니다'}</div>
+      ${S.games.length ? '다른 조건으로 걸러 보세요.' : '<b>새 판 만들기</b>로 첫 판을 열어 보세요.'}</div>`;
     return;
   }
   $('gameGrid').innerHTML = list.map(g => {
     const amount = g.status === 'done' ? g.total_amount : prizeSum(g);
     const mine = g.results.find(r => r.mine);
     return `<button class="gcard${g.status === 'done' ? ' done' : ''}" data-id="${esc(g.id)}">
-      <span class="gk gk-${esc(g.kind)}" aria-hidden="true">${KIND_ICON[g.kind] || '🎲'}</span>
-      <span class="gt"><b>${esc(g.title)}</b>
-        <span class="st ${g.status === 'done' ? 'st-done' : 'st-ready'}">${g.status === 'done' ? '끝남' : '대기'}</span></span>
-      <span class="gmeta">${esc(g.kind_label)} · ${g.purpose === 'pay' ? '내기' : '받기'} · ${g.players.length}명${amount ? ' · ' + won(amount) : ''}</span>
-      ${mine ? `<span class="gmine ${mine.blank ? 'blank' : 'hit'}">나: ${esc(slotText(g, mine))}</span>`
-             : (g.status !== 'done' && inGame(g) ? '<span class="gmine wait">참가 중</span>' : '')}
-      <span class="gfoot">${esc(g.creator)} · ${esc((g.run_at || g.created_at).slice(5))}</span>
+      <span class="gart">${art(g.kind)}
+        <span class="badge ${g.status === 'done' ? 'st-done' : 'st-ready'}">${g.status === 'done' ? '끝남' : '대기'}</span>
+        <span class="gkind">${esc(g.kind_label)}</span></span>
+      <span class="gbody">
+        <b class="card-title">${esc(g.title)}</b>
+        <span class="gmeta">${g.purpose === 'pay' ? '💸 내기' : '🎁 받기'} · ${g.players.length}명${amount ? ' · ' + won(amount) : ''}</span>
+        ${mine ? `<span class="gmine ${mine.blank ? 'blank' : 'hit'}">나 · ${esc(slotText(g, mine))}</span>`
+               : (g.status !== 'done' && inGame(g) ? '<span class="gmine wait">참가 중</span>' : '')}
+        <span class="card-foot"><span>${esc(g.creator)}</span><span>${esc((g.run_at || g.created_at).slice(5))}</span></span>
+      </span>
     </button>`;
   }).join('');
+}
+
+/** 목록 위 띠 — 놀이 그림을 누르면 그 놀이로 바로 판을 만든다 */
+function renderHero() {
+  const names = { ladder: '사다리', wheel: '돌림판', card: '카드 뽑기', race: '달리기', plinko: '구슬', slot: '슬롯머신', balloon: '풍선' };
+  $('hero').innerHTML = `<div class="hero-tx"><b>오늘은 누가 쏠까요?</b><span>놀이를 골라 바로 판을 열어 보세요. 추첨은 서버가 공정하게 뽑습니다.</span></div>
+    <div class="hero-arts">${Object.keys(names).map(k => `<button type="button" data-kind="${k}" title="${names[k]}로 새 판 만들기">${art(k)}<i>${names[k]}</i></button>`).join('')}</div>`;
 }
 
 function renderStats() {
   const st = S.stats;
   $('yearSel').innerHTML = st.years.map(y => `<option${y === st.year ? ' selected' : ''}>${esc(y)}</option>`).join('');
   if (!st.people.length) {
-    $('statsPane').innerHTML = `<div class="empty">${esc(st.year)}년에는 추첨한 판이 없습니다.</div>`;
+    $('statsPane').innerHTML = `<div class="empty"><div class="big">${esc(st.year)}년에는 추첨한 판이 없습니다</div>판을 열고 추첨하면 여기에 쌓입니다.</div>`;
     return;
   }
   $('statsPane').innerHTML = `
-    <div class="tiles">
-      <div class="tile"><span>추첨한 판</span><b class="num">${st.games}</b></div>
-      <div class="tile"><span>받은 금액 합</span><b class="num">${won(st.gift_total)}</b></div>
-      <div class="tile"><span>내기로 낸 금액 합</span><b class="num">${won(st.pay_total)}</b></div>
+    <div class="stats">
+      <div class="stat"><span>추첨한 판</span><b class="num">${st.games}</b></div>
+      <div class="stat"><span>받은 금액 합</span><b class="num">${won(st.gift_total)}</b></div>
+      <div class="stat"><span>내기로 낸 금액 합</span><b class="num">${won(st.pay_total)}</b></div>
     </div>
     <div class="panel tablewrap">
       <table class="tbl">
@@ -161,7 +226,7 @@ function renderStats() {
         </tr>`).join('')}</tbody>
       </table>
     </div>
-    <p class="hint">재미로 보는 집계입니다. 추첨이 끝난 판만 셉니다.</p>`;
+    <p class="muted">재미로 보는 집계입니다. 추첨이 끝난 판만 셉니다.</p>`;
 }
 
 /* ================= 판 하나 ================= */
@@ -265,13 +330,14 @@ function renderGame() {
   if (!g) { closeGame(); return; }
   $('viewList').hidden = true;
   $('viewGame').hidden = false;
-  $('gTitle').innerHTML = `${KIND_ICON[g.kind] || ''} ${esc(g.title)} <span class="st ${g.status === 'done' ? 'st-done' : 'st-ready'}">${g.status === 'done' ? '끝남' : '대기'}</span>`;
+  $('gThumb').innerHTML = art(g.kind);
+  $('gTitle').innerHTML = `${esc(g.title)} <span class="badge ${g.status === 'done' ? 'st-done' : 'st-ready'}">${g.status === 'done' ? '끝남' : '대기'}</span>`;
 
   $('gActions').innerHTML =
-    (g.can_edit ? '<button class="btn" data-act="edit">고치기</button>' : '') +
-    '<button class="btn" data-act="copy" title="같은 참가자·상품으로 새 판을 만듭니다">복사해서 새 판</button>' +
-    '<button class="btn" data-act="link">주소 복사</button>' +
-    (g.can_delete ? '<button class="btn danger" data-act="delete">지우기</button>' : '');
+    (g.can_edit ? '<button class="btn-mini" data-act="edit">고치기</button>' : '') +
+    '<button class="btn-mini" data-act="copy" title="같은 참가자·상품으로 새 판을 만듭니다">복사해서 새 판</button>' +
+    '<button class="btn-mini" data-act="link">주소 복사</button>' +
+    (g.can_delete ? '<button class="btn-mini danger" data-act="delete">지우기</button>' : '');
 
   const sum = prizeSum(g);
   $('gInfo').innerHTML = [
@@ -301,7 +367,7 @@ function renderStageBar(g) {
     if (g.can_pick_all) {
       const t = pickTarget(g);
       who = t == null ? '<span class="hint">모두 골랐습니다</span>'
-        : `<label class="pickfor">고를 사람 <select id="pickFor" class="btn sm">${g.players.map((p, i) => g.picks[i] != null ? '' :
+        : `<label class="pickfor">고를 사람 <select id="pickFor">${g.players.map((p, i) => g.picks[i] != null ? '' :
             `<option value="${i}"${i === t ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>`;
     } else if (g.my_seq != null) {
       who = g.picks[g.my_seq] != null ? `<span class="hint">내 번호 <b>${g.picks[g.my_seq] + 1}번</b> · 다시 누르면 내려놓습니다</span>`
@@ -309,24 +375,24 @@ function renderStageBar(g) {
     }
     bar.innerHTML = `<span class="turn">${g.can_pick ? '번호를 고르세요' : '번호 고르는 중'} <span class="hint">${picked}/${n} 선택 · 안 고른 사람은 추첨 때 남은 번호를 무작위로 받습니다</span></span>
       ${who}<span class="hspace"></span>
-      ${g.can_run ? '<button class="btn primary big" data-act="run">🎲 추첨 시작</button>' : ''}`;
+      ${g.can_run ? '<button class="btn-new big" data-act="run">🎲 추첨 시작</button>' : ''}`;
     return;
   }
   if (g.status !== 'done') {
     bar.innerHTML = g.can_run
-      ? '<span class="turn">준비가 끝났으면 추첨을 시작하세요.</span><span class="hspace"></span><button class="btn primary big" data-act="run">🎲 추첨 시작</button>'
+      ? '<span class="turn">준비가 끝났으면 추첨을 시작하세요.</span><span class="hspace"></span><button class="btn-new big" data-act="run">🎲 추첨 시작</button>'
       : `<span class="turn">${esc(g.creator)} 님이 추첨을 시작하면 여기에 결과가 나옵니다.</span>`;
     return;
   }
   if (allRevealed(g)) {
-    bar.innerHTML = '<span class="turn">추첨이 끝났습니다.</span><span class="hspace"></span><button class="btn" data-act="replay">↺ 다시 보기</button>';
+    bar.innerHTML = '<span class="turn">추첨이 끝났습니다.</span><span class="hspace"></span><button class="btn-ghost" data-act="replay">↺ 다시 보기</button>';
     return;
   }
   if (g.kind === 'race') {   // 달리기는 모두 한꺼번에 뛴다 — 한 사람씩 공개가 없다
     bar.innerHTML = `<span class="turn">모두 출발선에 섰습니다. <span class="hint">먼저 들어온 순서대로 좋은 것을 받습니다</span></span>
       <span class="hspace"></span>
-      <button class="btn primary big" data-act="step">🏁 출발</button>
-      <button class="btn ghost" data-act="skip">결과 바로 보기</button>`;
+      <button class="btn-new big" data-act="step">🏁 출발</button>
+      <button class="btn-mini ghost" data-act="skip">결과 바로 보기</button>`;
     return;
   }
   const p = nextPlayer(g);
@@ -334,9 +400,9 @@ function renderStageBar(g) {
   const tip = { ladder: '이름을 눌러도 됩니다', card: '카드를 직접 골라도 됩니다', balloon: '풍선을 직접 골라도 됩니다' }[g.kind] || '';
   bar.innerHTML = `<span class="turn">차례 <b>${esc(g.players[p].name)}</b> <span class="hint">${S.rev.size}/${g.players.length} 공개${tip ? ' · ' + tip : ''}</span></span>
     <span class="hspace"></span>
-    <button class="btn primary" data-act="step">${stepLabel}</button>
-    <button class="btn" data-act="auto">${S.auto ? '■ 멈춤' : '끝까지 자동'}</button>
-    <button class="btn ghost" data-act="skip">결과 바로 보기</button>`;
+    <button class="btn-new" data-act="step">${stepLabel}</button>
+    <button class="btn-ghost" data-act="auto">${S.auto ? '■ 멈춤' : '끝까지 자동'}</button>
+    <button class="btn-mini ghost" data-act="skip">결과 바로 보기</button>`;
 }
 
 function renderResult(g) {
@@ -419,6 +485,7 @@ async function autoRun() {
 
 function drawStage(g) {
   const m = model(g);
+  $('stage').dataset.kind = g.kind;   // 놀이마다 판 바탕이 다르다(styles/play.css 의 .stage[data-kind])
   ({ ladder: drawLadder, wheel: drawWheel, card: drawCards, race: drawRace, plinko: drawPlinko, slot: drawSlot, balloon: drawBalloons }[g.kind] || drawCards)(g, m);
 }
 
@@ -437,8 +504,9 @@ function play(el, frames, opts) {
 
 function ladderGeo(g, m) {
   const n = g.players.length;
-  const gap = Math.max(58, Math.min(116, Math.floor(900 / n)));
-  const padX = Math.max(40, gap / 2 + 8), top = 44, rowH = 20;
+  // 칸 너비는 화면에 다 들어가게 잡되 40 아래로는 줄이지 않는다(그보다 사람이 많으면 옆으로 민다)
+  const gap = Math.max(40, Math.min(116, Math.floor((stageWidth() - 8) / n)));
+  const padX = gap / 2 + 4, top = 44, rowH = 20;
   const H = top + m.rows * rowH;
   const has = new Set((m.rungs || []).map(r => r[0] + ':' + r[1]));
   return { n, gap, padX, top, rowH, H, has, W: padX * 2 + (n - 1) * gap,
@@ -460,7 +528,7 @@ function drawLadder(g, m) {
   const geo = ladderGeo(g, m);
   const shown = new Set();   // 공개된 아래 자리
   if (m.live) S.rev.forEach(p => shown.add(m.assign[p]));
-  let s = `<svg class="ladder" viewBox="0 0 ${geo.W} ${geo.H + 44}" width="${geo.W}" height="${geo.H + 44}" role="img" aria-label="사다리">`;
+  let s = `<svg class="ladder${geo.gap < 56 ? ' tight' : ''}" viewBox="0 0 ${geo.W} ${geo.H + 44}" width="${geo.W}" height="${geo.H + 44}" role="img" aria-label="사다리">`;
   for (let c = 0; c < geo.n; c++) s += `<line class="rail" x1="${geo.x(c)}" y1="${geo.top}" x2="${geo.x(c)}" y2="${geo.H}"/>`;
   (m.rungs || []).forEach(r => { s += `<line class="rung" x1="${geo.x(r[1])}" y1="${geo.y(r[0])}" x2="${geo.x(r[1] + 1)}" y2="${geo.y(r[0])}"/>`; });
   if (m.live) {
@@ -468,7 +536,7 @@ function drawLadder(g, m) {
       s += `<polyline class="trace done" style="stroke:hsl(${hue(p)} 70% 48%)" points="${ladderPath(geo, m.rows, colOf(m, p)).map(q => q.join(',')).join(' ')}"/>`;
     });
   }
-  const nameLen = geo.gap > 80 ? 6 : 4;
+  const nameLen = geo.gap > 80 ? 6 : geo.gap >= 56 ? 4 : 3;
   const pill = (c, cls, attrs, title, text, fill) => `<g class="${cls}" ${attrs}>
       <title>${esc(title)}</title>
       <rect x="${geo.x(c) - geo.gap / 2 + 3}" y="6" width="${geo.gap - 6}" height="26" rx="13" style="${fill != null ? `fill:hsl(${fill} 70% 48%)` : ''}"/>
@@ -482,14 +550,14 @@ function drawLadder(g, m) {
       } else {
         const mine = g.can_pick_all || owner === g.my_seq;
         s += pill(c, 'lname done picked' + (mine ? ' can' : ''), `data-unpick="${c}" tabindex="${mine ? 0 : -1}"`,
-          `${c + 1}번 — ${g.players[owner].name}` + (mine ? ' (누르면 내려놓습니다)' : ''), `${c + 1}·${cut(g.players[owner].name, nameLen)}`, hue(owner));
+          `${c + 1}번 — ${g.players[owner].name}` + (mine ? ' (누르면 내려놓습니다)' : ''), `${c + 1}·${(geo.gap >= 56 ? cut(g.players[owner].name, nameLen) : g.players[owner].name.slice(0, 2))}`, hue(owner));
       }
     }
   } else {
     g.players.forEach((p, i) => {
       const done = S.rev.has(i), c = colOf(m, i);
       s += pill(c, `lname${done ? ' done' : ''}${m.live && !done ? ' can' : ''}`, `data-player="${i}" tabindex="${m.live && !done ? 0 : -1}"`,
-        (m.cols ? (c + 1) + '번 — ' : '') + p.name, (m.cols ? (c + 1) + '·' : '') + cut(p.name, nameLen), done ? hue(i) : null);
+        (m.cols ? (c + 1) + '번 — ' : '') + p.name, (m.cols ? (c + 1) + '·' : '') + (m.cols && geo.gap < 56 ? p.name.slice(0, 2) : cut(p.name, nameLen)), done ? hue(i) : null);
     });
   }
   for (let c = 0; c < geo.n; c++) {
@@ -499,8 +567,8 @@ function drawLadder(g, m) {
     const txt = open ? slotText(g, slot) : '?';
     s += `<g class="lslot${open && slot.blank ? ' blank' : ''}${open && !slot.blank ? ' hit' : ''}${shown.has(c) ? ' shown' : ''}">
       <title>${esc(open ? txt + (extraAmount(g, slot) ? ' ' + extraAmount(g, slot) : '') : '아직 모릅니다')}</title>
-      <rect x="${geo.x(c) - geo.gap / 2 + 3}" y="${geo.H + 8}" width="${geo.gap - 6}" height="28" rx="6"/>
-      <text x="${geo.x(c)}" y="${geo.H + 27}">${esc(cut(txt, geo.gap > 80 ? 8 : 5))}</text></g>`;
+      <rect x="${geo.x(c) - geo.gap / 2 + 2}" y="${geo.H + 8}" width="${geo.gap - 6}" height="28" rx="6"/>
+      <text x="${geo.x(c)}" y="${geo.H + 27}">${esc(fitText(txt, geo.gap))}</text></g>`;
   }
   s += '<g id="traceLive"></g></svg>';
   $('stage').innerHTML = `<div class="scrollx">${s}</div>`;
@@ -537,12 +605,14 @@ function drawWheel(g, m) {
   const rem = wheelRemain(g, m), M = rem.length, R = 100;
   if (!M) { $('stage').innerHTML = '<div class="wheelwrap"><div class="wheeldone">🎉 모두 뽑았습니다</div></div>'; return; }
   const a = 360 / M;
-  const pt = deg => { const t = deg * Math.PI / 180; return [(R * Math.sin(t)).toFixed(2), (-R * Math.cos(t)).toFixed(2)]; };
+  const pt = (deg, r) => { const t = deg * Math.PI / 180; return [((r || R) * Math.sin(t)).toFixed(2), (-(r || R) * Math.cos(t)).toFixed(2)]; };
+  const PAL = ['#ff6b6b', '#ffa94d', '#ffd43b', '#69db7c', '#38d9a9', '#4dabf7', '#748ffc', '#b197fc', '#f783ac'];
   let s = '';
   rem.forEach((si, k) => {
     const slot = m.slots[si];
     const hidden = g.hide_prize;   // 돌림판에 남아 있는 것은 아직 아무도 안 뽑은 자리다
-    const fill = hidden ? `hsl(${hue(k)} 45% 62%)` : (slot.blank ? 'var(--wedge-blank)' : `hsl(${hue(si)} 68% 58%)`);
+    // 색은 자리 번호에 묶는다 — 한 조각이 빠져도 남은 조각의 색이 바뀌지 않는다. 꽝은 옅은 두 가지 회색을 번갈아
+    const fill = !hidden && slot.blank ? (k % 2 ? '#e4e9f4' : '#f1f4fa') : PAL[(hidden ? k : si) % PAL.length];
     if (M === 1) s += `<circle r="${R}" fill="${fill}"/>`;
     else {
       const p0 = pt(k * a), p1 = pt((k + 1) * a);
@@ -550,14 +620,27 @@ function drawWheel(g, m) {
     }
     const txt = hidden ? '?' : slotText(g, slot);
     const fs = M > 20 ? 5.5 : M > 12 ? 7 : M > 6 ? 8.5 : 10;
-    s += `<text class="${slot.blank && !hidden ? 'wblank' : ''}" font-size="${fs}" transform="rotate(${(k + 0.5) * a - 90}) translate(${M === 1 ? 0 : 60},0)${M > 1 && (k + 0.5) * a > 180 ? ' rotate(180)' : ''}">${esc(cut(txt, M > 12 ? 7 : 9))}</text>`;
+    s += `<text class="${slot.blank && !hidden ? 'wblank' : ''}" font-size="${fs}" transform="rotate(${(k + 0.5) * a - 90}) translate(${M === 1 ? 0 : 62},0)${M > 1 && (k + 0.5) * a > 180 ? ' rotate(180)' : ''}">${esc(cut(txt, M > 12 ? 7 : 9))}</text>`;
   });
+  // 테두리 전구 — 조각 수와 상관없이 24개
+  let bulbs = '';
+  for (let i = 0; i < 24; i++) { const q = pt(i * 15, 107); bulbs += `<circle class="wbulb${i % 2 ? ' alt' : ''}" cx="${q[0]}" cy="${q[1]}" r="2.6"/>`; }
   $('stage').innerHTML = `<div class="wheelwrap">
-    <svg class="wheel" viewBox="-112 -118 224 232" role="img" aria-label="돌림판">
-      <circle r="106" class="wrim"/>
-      <g id="wheelG">${s}</g>
-      <circle r="9" class="whub"/>
-      <path class="wpin" d="M-9,-118 L9,-118 L0,-96 Z"/>
+    <svg class="wheel" viewBox="-122 -128 244 272" role="img" aria-label="돌림판">
+      <defs>
+        <radialGradient id="bvw-gloss" cx="35%" cy="28%" r="80%"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient>
+        <linearGradient id="bvw-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset=".5" stop-color="#f2b632"/><stop offset="1" stop-color="#c98a12"/></linearGradient>
+      </defs>
+      <path class="wstand" d="M-26,140 L-9,60 L9,60 L26,140 Z"/>
+      <ellipse class="wshadow" cx="0" cy="140" rx="62" ry="6"/>
+      <circle r="114" fill="url(#bvw-gold)"/>
+      <circle r="101.5" class="wrim"/>
+      ${bulbs}
+      <g id="wheelG">${s}<circle r="${R}" fill="none" class="wline"/></g>
+      <circle r="${R}" fill="url(#bvw-gloss)" pointer-events="none"/>
+      <circle r="13" fill="url(#bvw-gold)" class="whub"/>
+      <path class="wstar" d="M0,-7 L2.1,-2.3 L7,-1.9 L3.2,1.4 L4.4,6.3 L0,3.6 L-4.4,6.3 L-3.2,1.4 L-7,-1.9 L-2.1,-2.3 Z"/>
+      <path class="wpin" d="M-11,-128 L11,-128 L0,-100 Z"/>
     </svg></div>`;
 }
 
@@ -601,7 +684,7 @@ function drawCards(g, m) {
     const p = S.cards[c];
     const open = m.live && p != null && S.rev.has(p);
     s += `<button class="card${open ? ' open' : ''}${m.live && !open ? ' can' : ''}" data-card="${c}"${m.live && !open ? '' : ' tabindex="-1"'} aria-label="${open ? esc(g.players[p].name) + ' 카드' : (c + 1) + '번 카드'}">
-      <span class="card-in"><span class="cf front">${c + 1}</span><span class="cf back">${open ? cardBack(g, m, p) : ''}</span></span></button>`;
+      <span class="card-in"><span class="cf front"><i>${c + 1}</i></span><span class="cf back">${open ? cardBack(g, m, p) : ''}</span></span></button>`;
   }
   $('stage').innerHTML = `<div class="cards" style="--cols:${Math.min(n, n > 12 ? 8 : 6)}">${s}</div>`;
 }
@@ -643,12 +726,13 @@ function drawRace(g, m) {
   const rank = {};
   if (m.live) raceOrder(g, m).forEach((p, r) => { rank[p] = r; });
   const order = fin ? raceOrder(g, m) : g.players.map((_, i) => i);
-  $('stage').innerHTML = `<div class="race">${order.map(p => {
+  const medal = r => (r < 3 ? ['🥇', '🥈', '🥉'][r] : `${r + 1}등`);
+  $('stage').innerHTML = `<div class="race">${order.map((p, k) => {
     const slot = m.live ? m.slots[m.assign[p]] : null;
     return `<div class="lane${fin ? ' fin' : ''}" data-p="${p}">
-      <span class="rn" title="${esc(g.players[p].name)}">${esc(g.players[p].name)}</span>
+      <span class="rn" title="${esc(g.players[p].name)}"><i>${k + 1}</i>${esc(g.players[p].name)}</span>
       <div class="track"><span class="runner" style="left:${fin ? 'calc(100% - 30px)' : '0'}">${RUNNERS[p % RUNNERS.length]}</span></div>
-      <span class="rres ${fin ? (slot.blank ? 'blank' : 'hit') : ''}">${fin ? `<i>${rank[p] + 1}등</i> ${esc(slotText(g, slot))}` : ''}</span>
+      <span class="rres ${fin ? (slot.blank ? 'blank' : 'hit') : ''}">${fin ? `<i>${medal(rank[p])}</i> ${esc(slotText(g, slot))}` : ''}</span>
     </div>`;
   }).join('')}</div>`;
 }
@@ -681,8 +765,8 @@ function revealRace(g) {
 
 function plinkoGeo(g) {
   const n = g.players.length;
-  const gap = Math.max(46, Math.min(96, Math.floor(900 / n)));
-  const pad = 14, R = 10, rowH = 26, top = 50;   // R 은 짝수여야 한다(아래 animPlinko 의 홀짝 맞춤)
+  const gap = Math.max(38, Math.min(96, Math.floor((stageWidth() - 20) / n)));
+  const pad = 10, R = 10, rowH = 26, top = 50;   // R 은 짝수여야 한다(아래 animPlinko 의 홀짝 맞춤)
   const H = top + R * rowH + 6;
   return { n, gap, pad, R, rowH, top, H, W: pad * 2 + n * gap, x: u => pad + u * gap / 2, y: j => top + j * rowH };
 }
@@ -691,7 +775,7 @@ function drawPlinko(g, m) {
   const geo = plinkoGeo(g);
   const owner = {};   // 자리 번호 → 그 칸에 구슬을 넣은 사람
   if (m.live) S.rev.forEach(p => { owner[m.assign[p]] = p; });
-  let s = `<svg class="plinko ladder" viewBox="0 0 ${geo.W} ${geo.H + 64}" width="${geo.W}" height="${geo.H + 64}" role="img" aria-label="구슬 떨어뜨리기">`;
+  let s = `<svg class="plinko ladder${geo.gap < 56 ? ' tight' : ''}" viewBox="0 0 ${geo.W} ${geo.H + 64}" width="${geo.W}" height="${geo.H + 64}" role="img" aria-label="구슬 떨어뜨리기">`;
   // 가로 위치는 칸 너비의 절반 단위(u)로 센다. 칸 k 의 가운데는 u = 2k+1, 못은 줄마다 엇갈린다
   for (let j = 0; j < geo.R; j++) {
     for (let u = 1; u <= 2 * geo.n - 1; u++) if (u % 2 === (1 + j) % 2) s += `<circle class="peg" cx="${geo.x(u)}" cy="${geo.y(j)}" r="3.2"/>`;
@@ -704,8 +788,8 @@ function drawPlinko(g, m) {
     s += `<g class="lslot${open && slot.blank ? ' blank' : ''}${open && !slot.blank ? ' hit' : ''}${got ? ' shown' : ''}">
       <title>${esc(open ? txt : '아직 모릅니다')}</title>
       <rect x="${geo.x(2 * c) + 3}" y="${geo.H + 8}" width="${geo.gap - 6}" height="28" rx="6"/>
-      <text x="${geo.x(2 * c + 1)}" y="${geo.H + 27}">${esc(cut(txt, geo.gap > 80 ? 8 : 5))}</text>
-      ${got ? `<text class="pwho" x="${geo.x(2 * c + 1)}" y="${geo.H + 54}" style="fill:hsl(${hue(owner[c])} 70% 42%)">${esc(cut(g.players[owner[c]].name, geo.gap > 80 ? 6 : 4))}</text>` : ''}</g>`;
+      <text x="${geo.x(2 * c + 1)}" y="${geo.H + 27}">${esc(fitText(txt, geo.gap))}</text>
+      ${got ? `<text class="pwho" x="${geo.x(2 * c + 1)}" y="${geo.H + 54}" style="fill:hsl(${hue(owner[c])} 90% 78%)">${esc(fitName(g.players[owner[c]].name, geo.gap))}</text>` : ''}</g>`;
   }
   s += '<g id="ballLive"></g></svg>';
   $('stage').innerHTML = `<div class="scrollx">${s}</div>`;
@@ -763,9 +847,15 @@ function drawSlot(g, m) {
   rem.forEach(i => { const t = slotText(g, m.slots[i]); count[t] = (count[t] || 0) + 1; });
   const left = g.hide_prize ? `<span class="chip static">? × ${rem.length}</span>`
     : Object.keys(count).map(t => `<span class="chip static">${esc(t)} × ${count[t]}</span>`).join('');
+  const side = id => `<div class="slot-win side"><div class="slot-strip" id="${id}"><div class="slot-item">🎰</div></div></div>`;
   $('stage').innerHTML = `<div class="slotm">
-    <div class="slot-name">${p >= 0 ? esc(g.players[p].name) : (rem.length ? 'BLUE VEGAS' : '🎉')}</div>
-    <div class="slot-win"><div class="slot-strip" id="slotStrip"><div class="slot-item idle">${rem.length ? '? ? ?' : '끝'}</div></div></div>
+    <div class="slot-sign"><span class="slot-name">${p >= 0 ? esc(g.players[p].name) + ' 님' : (rem.length ? 'BLUE VEGAS' : '🎉 끝')}</span></div>
+    <div class="slot-body">
+      <div class="slot-reels">${side('slotL')}
+        <div class="slot-win"><div class="slot-strip" id="slotStrip"><div class="slot-item idle">${rem.length ? '? ? ?' : '끝'}</div></div></div>
+        ${side('slotR')}</div>
+      <div class="slot-lever" id="slotLever"><span></span></div>
+    </div>
     <div class="slot-left"><span class="hint">남은 것</span> ${left || '<span class="hint">없음</span>'}</div>
   </div>`;
 }
@@ -774,6 +864,7 @@ async function animSlot(g, p) {
   const m = model(g), strip = $('slotStrip');
   if (!strip) return;
   const rem = wheelRemain(g, m), target = m.slots[m.assign[p]];
+  const good = g.purpose === 'pay' ? !!target.blank : !target.blank;
   const items = [];
   for (let i = 0; i < 26; i++) {
     const s = m.slots[rem[rand(rem.length)]];
@@ -781,10 +872,29 @@ async function animSlot(g, p) {
   }
   items.push(`<div class="slot-item final ${target.blank ? 'blank' : 'hit'}">${esc(slotText(g, target))}</div>`);
   strip.innerHTML = items.join('');
-  const end = (items.length - 1) * SLOT_ITEM_H;
-  await play(strip, [{ transform: 'translateY(0)' }, { transform: `translateY(-${end}px)` }],
-    { duration: rem.length > 1 ? 3400 : 1400, easing: 'cubic-bezier(.1,.75,.12,1)', fill: 'forwards' });
-  await sleep(550);
+  // 양옆 그림 칸 — 좋은 결과면 7 이 나란히 서고, 아니면 서로 다른 그림에서 멈춘다(가운데 결과를 따라갈 뿐이다)
+  const SYM = ['🍒', '🍋', '🔔', '💎', '🍀', '⭐'];
+  const a = rand(SYM.length), b = (a + 1 + rand(SYM.length - 1)) % SYM.length;
+  const sideStrip = (el, n, last) => {
+    if (!el) return 0;
+    const it = [];
+    for (let i = 0; i < n; i++) it.push(`<div class="slot-item">${SYM[rand(SYM.length)]}</div>`);
+    it.push(`<div class="slot-item">${last}</div>`);
+    el.innerHTML = it.join('');
+    return n * SLOT_ITEM_H;
+  };
+  const endL = sideStrip($('slotL'), 14, good ? '7️⃣' : SYM[a]);
+  const endR = sideStrip($('slotR'), 34, good ? '7️⃣' : SYM[b]);
+  const lever = $('slotLever');
+  if (lever) { lever.classList.add('pull'); setTimeout(() => lever.classList.remove('pull'), 600); }
+  const long = rem.length > 1, ease = 'cubic-bezier(.1,.75,.12,1)';
+  const spin = (el, end, ms) => (el ? play(el, [{ transform: 'translateY(0)' }, { transform: `translateY(-${end}px)` }], { duration: ms, easing: ease, fill: 'forwards' }) : null);
+  await Promise.all([
+    spin($('slotL'), endL, long ? 2200 : 1000),
+    spin(strip, (items.length - 1) * SLOT_ITEM_H, long ? 3000 : 1300),
+    spin($('slotR'), endR, long ? 3700 : 1600),
+  ]);
+  await sleep(500);
 }
 
 /* ---------- 풍선 터뜨리기 ---------- */
@@ -862,6 +972,7 @@ function openForm(src, asCopy) {
     prizes: g ? g.prizes.map(p => ({ label: p.label, amount: p.amount, qty: p.qty })) : [{ label: '', amount: 0, qty: 1 }],
   };
   $('formTitle').textContent = S.form.id ? '판 고치기' : '새 판 만들기';
+  $('formKind').textContent = S.form.id ? '고치는 중' : (asCopy ? '복사' : '새 판');
   $('fTitle').value = g ? (asCopy ? g.title + ' (다시)' : g.title).slice(0, 80) : '';
   $('fBudget').value = g && g.budget ? g.budget.toLocaleString('ko-KR') : '';
   $('fCap').value = g && g.cap ? g.cap.toLocaleString('ko-KR') : '';
@@ -872,7 +983,8 @@ function openForm(src, asCopy) {
   $('fMemo').value = g ? g.memo : '';
   $('fGuest').value = '';
   renderForm();
-  $('formDlg').showModal();
+  openDrawer();
+  $('form').scrollTop = 0;
   $('fTitle').focus();
 }
 
@@ -898,7 +1010,7 @@ function renderForm() {
       <input data-k="amount" class="num" inputmode="numeric" placeholder="금액" value="${p.amount ? p.amount.toLocaleString('ko-KR') : ''}" aria-label="금액">
       <span class="x2">×</span>
       <input data-k="qty" class="num qty" inputmode="numeric" value="${p.qty}" aria-label="갯수">
-      <button type="button" class="btn sm ghost" data-del="${i}" aria-label="이 줄 지우기">삭제</button>
+      <button type="button" class="btn-mini ghost" data-del="${i}" aria-label="이 줄 지우기">삭제</button>
     </div>`).join('');
   updateCheck();
 }
@@ -1009,7 +1121,7 @@ async function saveForm() {
       players: f.players, prizes: f.prizes,
     });
     putGame(d.game);
-    $('formDlg').close();
+    closeDrawer();
     toast(f.id ? '고쳤습니다' : '판을 만들었습니다');
     openGame(d.game.id);
   } catch (e) { toast(e.message, true); }
@@ -1029,7 +1141,7 @@ async function gameAction(act) {
       try { await navigator.clipboard.writeText(url); toast('주소를 복사했습니다'); } catch (e) { prompt('이 주소를 복사하세요', url); }
     }
     else if (act === 'delete') {
-      if (!confirm(`'${g.title}' 판을 지울까요?` + (g.status === 'done' ? '\n결과와 통계에서도 사라집니다.' : ''))) return;
+      if (!await ask(`'${g.title}' 판을 지울까요?`, g.status === 'done' ? '결과와 통계에서도 사라집니다. 되돌릴 수 없습니다.' : '지우면 되돌릴 수 없습니다.', '지우기', true)) return;
       await api('POST', 'games/delete', { id: g.id });
       S.games = S.games.filter(x => x.id !== g.id);
       toast('지웠습니다');
@@ -1037,7 +1149,7 @@ async function gameAction(act) {
       loadState().catch(() => {});
     }
     else if (act === 'run') {
-      if (!confirm(`'${g.title}' 추첨을 시작할까요?\n\n추첨은 한 번뿐이고, 시작하면 고치거나 되돌릴 수 없습니다.`)) return;
+      if (!await ask(`'${g.title}' 추첨을 시작할까요?`, '추첨은 한 번뿐이고, 시작하면 고치거나 되돌릴 수 없습니다.', '추첨 시작')) return;
       const d = await api('POST', 'games/run', { id: g.id });
       putGame(d.game);
       openGame(d.game.id, true);
@@ -1051,9 +1163,29 @@ async function gameAction(act) {
 }
 
 function bind() {
-  // 상단바 사용자 메뉴
-  $('hdrChip').addEventListener('click', e => { e.stopPropagation(); $('hdrUserMenu').classList.toggle('open'); });
-  document.addEventListener('click', e => { if (!$('hdrUserMenu').contains(e.target)) $('hdrUserMenu').classList.remove('open'); });
+  // 상단바 사용자 메뉴는 포털 공통(core/usermenu.php)이 스스로 여닫는다
+
+  // 놀이 그림 — 목록 위 띠와 놀이 고르기 단추에 넣는다
+  renderHero();
+  $('hero').addEventListener('click', e => {
+    const b = e.target.closest('[data-kind]');
+    if (!b) return;
+    openForm(null);
+    S.form.kind = b.dataset.kind;
+    renderForm();
+  });
+  document.querySelectorAll('#fKind button').forEach(b => b.insertAdjacentHTML('afterbegin', art(b.dataset.v)));
+
+  // 드로어·확인창 닫기 — 바깥(어두운 곳)을 누르거나 Esc
+  $('scrim').addEventListener('click', closeDrawer);
+  $('askYes').addEventListener('click', () => closeAsk(true));
+  $('askNo').addEventListener('click', () => closeAsk(false));
+  $('askOverlay').addEventListener('click', e => { if (e.target === $('askOverlay')) closeAsk(false); });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if ($('askOverlay').classList.contains('open')) closeAsk(false);
+    else if (formOpen()) closeDrawer();
+  });
 
   $('btnNew').addEventListener('click', () => openForm(null));
   $('btnBack').addEventListener('click', closeGame);
@@ -1098,8 +1230,8 @@ function bind() {
   });
 
   // --- 폼 ---
-  $('formX').addEventListener('click', () => $('formDlg').close());
-  $('formCancel').addEventListener('click', () => $('formDlg').close());
+  $('formX').addEventListener('click', closeDrawer);
+  $('formCancel').addEventListener('click', closeDrawer);
   $('formSave').addEventListener('click', saveForm);
   $('fKind').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { S.form.kind = b.dataset.v; renderForm(); } });
   $('fPurpose').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { S.form.purpose = b.dataset.v; renderForm(); } });
@@ -1154,7 +1286,16 @@ function bind() {
   $('fSplitEqual').addEventListener('click', () => doSplit(false));
 
   // 다른 창에 갔다 오면 새로 받는다. 추첨을 기다리는 판을 보고 있으면 5초마다 살핀다.
-  const idle = () => !S.busy && !S.auto && !$('formDlg').open && document.visibilityState === 'visible';
+  // 화면을 돌리거나 창 너비가 바뀌면 놀이판을 그 너비에 맞춰 다시 그린다(연출 중에는 건드리지 않는다)
+  let resizeTimer = 0, lastW = window.innerWidth;
+  window.addEventListener('resize', () => {
+    if (window.innerWidth === lastW) return;   // 휴대폰은 주소창이 접힐 때도 resize 가 온다 — 너비가 그대로면 넘긴다
+    lastW = window.innerWidth;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { const g = game(); if (g && !S.busy && !$('viewGame').hidden) drawStage(g); }, 200);
+  });
+
+  const idle = () => !S.busy && !S.auto && !formOpen() && document.visibilityState === 'visible';
   window.addEventListener('focus', () => { if (idle() && Date.now() - S.lastLoad > 3000) loadState().catch(() => {}); });
   setInterval(() => { const g = game(); if (g && g.status === 'ready' && idle()) loadState().catch(() => {}); }, 5000);
 }
