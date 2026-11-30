@@ -35,12 +35,11 @@ final class auth_temp_token_test extends TestCase
     }
 
     /** portal_token_user: 임시 토큰 + 선언 없는 진입점 → 403 본문, 호출 기록 한 줄 */
-    public function test_임시_토큰_선언_없음_403(): void
+    public function test_임시_토큰_선언_없음_403()
     {
         $pdo = portal_db();
         $bot = portal_bot_create($pdo, 'admin@bot.test', time());
-        // 발급할 때와 검사할 때의 시간대가 달라도 만료되지 않도록 하루로 둔다
-        $token = portal_api_temp_token_issue($pdo, $bot, 'bluecluster:job1', 86400, time());
+        $token = portal_api_temp_token_issue($pdo, $bot, 'bluecluster:job1', 3600, time());
 
         // 토큰은 명령줄에 남지 않게 표준 입력으로 넘긴다
         $child = proc_open([PHP_BINARY, '-r', '
@@ -70,12 +69,11 @@ final class auth_temp_token_test extends TestCase
     /** current_portal_user: 임시 토큰 + GET me 선언 → 봇 행, 호출 기록 result ok */
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
-    public function test_임시_토큰_선언_me(): void
+    public function test_임시_토큰_선언_me()
     {
         $pdo = portal_db();
         $bot = portal_bot_create($pdo, 'admin@bot.test', time());
-        // 발급할 때와 검사할 때의 시간대가 달라도 만료되지 않도록 하루로 둔다
-        $token = portal_api_temp_token_issue($pdo, $bot, 'bluecluster:job1', 86400, time());
+        $token = portal_api_temp_token_issue($pdo, $bot, 'bluecluster:job1', 3600, time());
         $_SERVER['HTTP_HOST'] = 'iworks.example.com';
         $_SERVER['HTTPS'] = 'on';
         $_SERVER['REQUEST_METHOD'] = 'GET';
@@ -94,7 +92,7 @@ final class auth_temp_token_test extends TestCase
     /** current_portal_user: 개인 토큰 + 선언 없는 진입점 POST → 토큰 주인, 호출 기록 없음 */
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
-    public function test_개인_토큰_선언_없음(): void
+    public function test_개인_토큰_선언_없음()
     {
         $pdo = portal_db();
         $pdo->exec("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES ('김토큰', 't@bot.test', 'x', '2026-11-25 09:00:00')");

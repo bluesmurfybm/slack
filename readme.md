@@ -409,6 +409,8 @@ blue-aidd 스킬처럼 사람 대신 iWorks API 를 부르는 도구용이다. �
 선언이 없는 진입점, 선언에 없는 메서드, 꺼진 묶음은 403 `이 토큰으로 쓸 수 없는 API 입니다`, 만료된 토큰은 403 `만료된 토큰입니다` 이다.
 묶음은 `me`(`GET api/me.php`), `tasksheet.read`(`GET schooltodo/api.php`), `envhub.read`(`GET access/access_api.php`)이고 봇을 만들 때
 앞의 둘만 켠다. 임시 토큰으로 온 요청은 허용·거절 모두 `portal_api_temp_token_log` 에 남고, 토큰을 지워도 기록은 남는다.
+기록되지 않는 경우: HTTPS 가 아닌 요청(토큰을 찾지 않고 401), 브라우저 로그인 전용 진입점(`require_session_login()`, 토큰을 찾기 전에 403),
+이미 지운 토큰(모르는 토큰과 같아 401). 판정은 `portal_token_decide()`(`core/bot.php`)가 하고, 시각은 프로세스 시간대와 상관없이 서울 시각으로 쓴다.
 개인 토큰은 선언을 보지 않는다(지금과 같다).
 
 **API 문서**: 토큰으로 부를 수 있는 API(내 계정·EnvHub·TaskSheet)는 `apidocs/`(마이페이지 API 토큰 칸의 "API 문서" 링크)에

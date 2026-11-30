@@ -16,6 +16,16 @@ const PORTAL_BOT_NAME = 'ClusterAgent 봇';
 const PORTAL_BOT_EMAIL = 'bluecluster-bot@bot.invalid';
 
 /**
+ * DB 에 쓰고 견주는 서울 시각.
+ * @param int $now unix 초
+ * @return string
+ */
+function portal_bot_datetime($now) {
+    // 프로세스 시간대(CLI 는 UTC)와 상관없이 발급과 검사가 같은 시각 문자열을 쓰게 한다
+    return (new DateTimeImmutable('@' . $now))->setTimezone(new DateTimeZone('Asia/Seoul'))->format('Y-m-d H:i:s');
+}
+
+/**
  * @param PDO $pdo
  */
 function portal_bot_migrate($pdo) {
@@ -96,7 +106,7 @@ function portal_bot_create($pdo, $by, $now) {
         throw new InvalidArgumentException('봇 계정이 이미 있습니다');
     }
 
-    $at = date('Y-m-d H:i:s', $now);
+    $at = portal_bot_datetime($now);
     $pdo->beginTransaction();
     try {
         // pw_hash '!' 는 어떤 비밀번호로도 password_verify 를 통과하지 않는다
@@ -140,7 +150,7 @@ function portal_bot_set_scopes($pdo, $userId, $scopes, $by, $now) {
     $scopes = array_unique($scopes);
     sort($scopes);
     $pdo->prepare("UPDATE portal_bot SET scopes = ?, updated_by = ?, updated_at = ? WHERE user_id = ?")
-        ->execute([implode(',', $scopes), $by, date('Y-m-d H:i:s', $now), $userId]);
+        ->execute([implode(',', $scopes), $by, portal_bot_datetime($now), $userId]);
 }
 
 /**
@@ -160,7 +170,7 @@ function portal_api_temp_token_issue($pdo, $userId, $ref, $ttl, $now) {
         INSERT INTO portal_api_temp_token (user_id, ref, token_hash, token_enc, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), token_hash = VALUES(token_hash), token_enc = VALUES(token_enc),
             created_at = VALUES(created_at), expires_at = VALUES(expires_at)
-    ")->execute([$userId, $ref, hash('sha256', $token), enc_token($token), date('Y-m-d H:i:s', $now), date('Y-m-d H:i:s', $now + $ttl)]);
+    ")->execute([$userId, $ref, hash('sha256', $token), enc_token($token), portal_bot_datetime($now), portal_bot_datetime($now + $ttl)]);
     return $token;
 }
 
@@ -173,7 +183,7 @@ function portal_api_temp_token_issue($pdo, $userId, $ref, $ttl, $now) {
  */
 function portal_api_temp_token_get($pdo, $ref, $now) {
     $st = $pdo->prepare("SELECT token_enc FROM portal_api_temp_token WHERE ref = ? AND expires_at > ?");
-    $st->execute([$ref, date('Y-m-d H:i:s', $now)]);
+    $st->execute([$ref, portal_bot_datetime($now)]);
     return dec_token($st->fetchColumn() ?: null);
 }
 
@@ -210,7 +220,7 @@ function portal_bot_resolve($pdo, $token, $method, $scopes, $now) {
     if (!preg_match('/^iwk_[0-9a-f]{64}$/', (string)$token)) return null;
 
     $st = $pdo->prepare("SELECT user_id, ref, expires_at > ? AS alive FROM portal_api_temp_token WHERE token_hash = ?");
-    $st->execute([date('Y-m-d H:i:s', $now), hash('sha256', $token)]);
+    $st->execute([portal_bot_datetime($now), hash('sha256', $token)]);
     $row = $st->fetch(PDO::FETCH_ASSOC);
     if (!$row) return null;
 
@@ -254,6 +264,52 @@ function portal_token_lookup($pdo, $token, $method, $scopes, $ip, $now) {
 }
 
 /**
+ * 토큰이 평문으로 오가지 않을 요청인가.
+ * @param array $server $_SERVER 모양
+ * @return bool
+ */
+function portal_server_is_https($server) {
+    // X-Forwarded-Proto 는 리버스 프록시 뒤에서 온다
+    if ((!empty($server['HTTPS']) && strtolower($server['HTTPS']) !== 'off')
+        || strtolower($server['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') return true;
+    // 개발용 주소는 평문도 받는다
+    $host = trim(strtolower((string)parse_url('http://' . ($server['HTTP_HOST'] ?? ''), PHP_URL_HOST)), '[]');
+    return in_array($host, ['localhost', '127.0.0.1', '::1'], true) || str_ends_with($host, '.localhost');
+}
+
+/**
+ * 이번 요청에서 Bearer 토큰의 주인과 거절 이유를 정한다.
+ * @param callable $db PDO 를 돌려주는 함수
+ * @param string $token
+ * @param array $server $_SERVER 모양
+ * @param array $scopes 진입점이 선언한 메서드 → 묶음
+ * @param int $now
+ * @return array ['user' => portal_users 행|null, 'deny' => 거절 이유, 거절이 아니면 '']
+ */
+function portal_token_decide($db, $token, $server, $scopes, $now) {
+    if ($token === '' || !portal_server_is_https($server)) return ['user' => null, 'deny' => ''];
+
+    $method = $server['REQUEST_METHOD'] ?? 'GET';
+    $ip = $server['REMOTE_ADDR'] ?? '';
+    $pdo = $db();
+    $found = portal_token_lookup($pdo, $token, $method, $scopes, $ip, $now);
+    if (!$found['temp']) return ['user' => $found['user'], 'deny' => ''];
+
+    portal_api_temp_token_log($pdo, $found['temp'], $method, $server['REQUEST_URI'] ?? '', $ip, $now);
+    return ['user' => $found['user'], 'deny' => $found['temp']['result'] === 'ok' ? '' : $found['temp']['result']];
+}
+
+/**
+ * 임시 토큰을 거절할 때의 응답 본문.
+ * @param string $deny
+ * @return string JSON
+ */
+function portal_api_deny_body($deny) {
+    $error = $deny === 'expired' ? '만료된 토큰입니다' : '이 토큰으로 쓸 수 없는 API 입니다';
+    return json_encode(['error' => $error], JSON_UNESCAPED_UNICODE);
+}
+
+/**
  * 임시 토큰으로 온 요청을 기록한다.
  * @param PDO $pdo
  * @param array $temp 임시 토큰 판정
@@ -268,11 +324,11 @@ function portal_api_temp_token_log($pdo, $temp, $method, $path, $ip, $now) {
             $temp['ref'],
             $temp['user_id'],
             substr((string)$method, 0, 10),
-            mb_strcut((string)$path, 0, 255, 'UTF-8'),
+            mb_substr(mb_scrub((string)$path, 'UTF-8'), 0, 255, 'UTF-8'),
             $temp['scope'],
             $temp['result'],
             substr((string)$ip, 0, 45),
-            date('Y-m-d H:i:s', $now),
+            portal_bot_datetime($now),
         ]);
 }
 
