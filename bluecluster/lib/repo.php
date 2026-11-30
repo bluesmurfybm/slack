@@ -8,17 +8,20 @@
  * @param PDO $pdo
  * @param string $title
  * @param string $submitter 포털 이메일
- * @param string[] $repos
+ * @param string[] $repos 비어 있으면 지시만 있는 작업
  * @param string $instructions
  * @return string job_key
- * @throws InvalidArgumentException 필수 값이 비었을 때
+ * @throws InvalidArgumentException 필수 값이 없거나 repos 가 잘못됐을 때
  */
 function bcl_job_create($pdo, $title, $submitter, $repos, $instructions)
 {
     foreach (['title' => $title, 'submitter' => $submitter, 'instructions' => $instructions] as $field => $value) {
         if (trim((string)$value) === '') throw new InvalidArgumentException('필수 값 없음: ' . $field);
     }
-    if (!is_array($repos) || !$repos) throw new InvalidArgumentException('필수 값 없음: repos');
+    // repos 는 비어 있어도 된다(지시만 있는 작업)
+    if (!is_array($repos) || array_filter($repos, fn($repo) => !is_string($repo) || $repo === '')) {
+        throw new InvalidArgumentException('repos 값 오류');
+    }
 
     $pdo->beginTransaction();
     try {

@@ -41,10 +41,10 @@ function bcl_route_jobs($ctx, $req)
  */
 function bcl_route_job_create($ctx, $body)
 {
-    bcl_api_require($body, ['title', 'repos', 'instructions']);
+    bcl_api_require($body, ['title', 'instructions']);
     try {
-        // 등록자는 본문이 아니라 토큰 주인으로 남긴다
-        return ['job_id' => bcl_job_create($ctx['pdo'], $body['title'], $ctx['user']['email'], $body['repos'], $body['instructions'])];
+        // 등록자는 본문이 아니라 토큰 주인으로 남긴다. repos 는 생략하면 지시만 있는 작업이다
+        return ['job_id' => bcl_job_create($ctx['pdo'], $body['title'], $ctx['user']['email'], array_key_exists('repos', $body) ? $body['repos'] : [], $body['instructions'])];
     } catch (InvalidArgumentException $e) {
         throw new BclApiError(400, $e->getMessage());
     }

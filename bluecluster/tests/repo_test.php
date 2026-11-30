@@ -169,13 +169,60 @@ final class repo_test extends TestCase
         bcl_job_create($this->pdo, '제목', '', ['lms-a'], '지시');
     }
 
-    /** bcl_job_create: repos 없음 */
-    public function test_job_create_repos_없음()
+    /** bcl_job_create: repos 빈 목록은 [] 로 저장 */
+    public function test_job_create_repos_빈_목록()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+
+        $this->assertSame([], bcl_job_get($this->pdo, $key)['repos']);
+    }
+
+    /** bcl_job_create: repos 가 목록이 아니면 오류 */
+    public function test_job_create_repos_목록_아님()
     {
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('필수 값 없음: repos');
+        $this->expectExceptionMessage('repos 값 오류');
 
-        bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', 'lms-a', '지시');
+    }
+
+    /** bcl_job_create: repos 에 빈 문자열이 있으면 오류 */
+    public function test_job_create_repos_빈_문자열_원소()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('repos 값 오류');
+
+        bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a', ''], '지시');
+    }
+
+    /** bcl_job_create: repos 에 문자열이 아닌 원소가 있으면 오류 */
+    public function test_job_create_repos_문자열_아닌_원소()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('repos 값 오류');
+
+        bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a', 5], '지시');
+    }
+
+    /** bcl_job_create: repos 가 null 이면 오류 */
+    public function test_job_create_repos_null()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('repos 값 오류');
+
+        bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', null, '지시');
+    }
+
+    /** bcl_jobs_shape: repo 가 빈 조각도 repo "" 로 조회 */
+    public function test_jobs_shape_repo_빈_조각()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        $id = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) VALUES ({$id}, 'p1', '', '설명')");
+
+        $pieces = bcl_job_get($this->pdo, $key)['pieces'];
+
+        $this->assertSame('', $pieces[0]['repo']);
     }
 
     /** bcl_job_create: instructions 없음 */

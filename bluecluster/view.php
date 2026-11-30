@@ -40,7 +40,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
 
   <section class="card" style="margin-bottom:12px">
     <h2 class="sec-h">저장소 <span class="muted"><?= count($job['repos']) ?>개</span></h2>
-    <p style="margin:0 0 16px"><?= h(implode(', ', $job['repos'])) ?></p>
+    <p style="margin:0 0 16px"><?= $job['repos'] ? h(implode(', ', $job['repos'])) : '<span class="muted">지시만</span>' ?></p>
     <h2 class="sec-h">지시</h2>
     <div class="prompt-box"><?= h($job['instructions']) ?></div>
     <?php if ($job['summary'] !== null): ?>
@@ -54,7 +54,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     <?php if (!$job['pieces']): ?><p class="muted">리더 PC 가 아직 조각을 나누지 않았습니다.</p><?php endif; ?>
     <?php foreach ($job['pieces'] as $piece): ?>
       <div class="piece">
-        <h3><?= h($piece['piece_id']) ?> <span class="muted">· <?= h($piece['repo']) ?> · <?= h($piece['state']) ?></span></h3>
+        <h3><?= h($piece['piece_id']) ?> <span class="muted">· <?= $piece['repo'] === '' ? '지시만' : h($piece['repo']) ?> · <?= h($piece['state']) ?></span></h3>
         <p class="small muted" style="margin:0 0 6px"><?= h($piece['desc']) ?></p>
         <?php if (!$piece['attempts']): ?><p class="small muted">시도가 아직 없습니다.</p><?php else: ?>
         <div class="tbl-wrap">

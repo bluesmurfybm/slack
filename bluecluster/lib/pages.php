@@ -71,7 +71,7 @@ function bcl_page_redactions($redactions)
  * 작업을 등록한다.
  * @param PDO $pdo
  * @param string $submitter 로그인 사용자 이메일
- * @param array $input title, repos(줄마다 하나), instructions
+ * @param array $input title, repos(줄마다 하나, 생략 가능), instructions
  * @return array ['job_key' => string|null, 'errors' => string[]]
  */
 function bcl_page_submit($pdo, $submitter, $input)
@@ -82,7 +82,6 @@ function bcl_page_submit($pdo, $submitter, $input)
 
     $errors = [];
     if ($title === '') $errors[] = '제목을 입력하세요.';
-    if (!$repos) $errors[] = '저장소를 한 줄에 하나씩 입력하세요.';
     if ($instructions === '') $errors[] = '지시를 입력하세요.';
     if ($errors) return ['job_key' => null, 'errors' => $errors];
 

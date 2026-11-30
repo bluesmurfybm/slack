@@ -44,9 +44,9 @@ bcl_page_head($me, '새 작업 · ClusterAgent');
         <input type="text" id="f_title" name="title" maxlength="200" required value="<?= h($input['title']) ?>">
       </div>
       <div class="field">
-        <label for="f_repos">저장소</label>
-        <textarea id="f_repos" name="repos" rows="4" required placeholder="한 줄에 하나씩"><?= h($input['repos']) ?></textarea>
-        <p class="help">작업이 다룰 저장소 이름을 한 줄에 하나씩 적습니다.</p>
+        <label for="f_repos">저장소 (선택)</label>
+        <textarea id="f_repos" name="repos" rows="4" placeholder="한 줄에 하나씩"><?= h($input['repos']) ?></textarea>
+        <p class="help">비워 두면 지시만 있는 작업입니다.</p>
       </div>
       <div class="field">
         <label for="f_instructions">지시</label>

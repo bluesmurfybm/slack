@@ -212,14 +212,15 @@ final class api_test extends TestCase
         $this->assertSame(['status' => 400, 'data' => ['reason' => '필수 값 없음: title']], $res);
     }
 
-    /** bcl_route_job_create: repos 없음 */
-    public function testPostJobsWithoutRepos400()
+    /** bcl_route_job_create: repos 없으면 repos [] 로 등록 */
+    public function testPostJobsWithoutRepos()
     {
         $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
 
         $res = bcl_api_handle($ctx, 'POST', '/jobs', json_encode(['title' => 't', 'instructions' => 'i']));
 
-        $this->assertSame(['status' => 400, 'data' => ['reason' => '필수 값 없음: repos']], $res);
+        $this->assertSame(200, $res['status']);
+        $this->assertSame([], bcl_job_get($this->pdo, $res['data']['job_id'])['repos']);
     }
 
     /** bcl_route_job_create: instructions 없음 */
@@ -243,15 +244,75 @@ final class api_test extends TestCase
         $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
     }
 
-    /** bcl_route_job_create: 빈 repos 는 400, 작업을 만들지 않음 */
-    public function testPostJobsEmptyRepos400()
+    /** bcl_route_job_create: 빈 repos 는 repos [] 로 등록 */
+    public function testPostJobsEmptyRepos()
     {
         $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
 
         $res = bcl_api_handle($ctx, 'POST', '/jobs', json_encode(['title' => 't', 'repos' => [], 'instructions' => 'i']));
 
-        $this->assertSame(['status' => 400, 'data' => ['reason' => '필수 값 없음: repos']], $res);
+        $this->assertSame(200, $res['status']);
+        $this->assertSame([], bcl_job_get($this->pdo, $res['data']['job_id'])['repos']);
+    }
+
+    /** bcl_route_job_create: repos 가 목록이 아니면 400, 작업을 만들지 않음 */
+    public function testPostJobsReposNotList400()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
+
+        $res = bcl_api_handle($ctx, 'POST', '/jobs', json_encode(['title' => 't', 'repos' => 'r', 'instructions' => 'i']));
+
+        $this->assertSame(['status' => 400, 'data' => ['reason' => 'repos 값 오류']], $res);
         $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
+    }
+
+    /** bcl_route_job_create: repos 에 빈 문자열 원소가 있으면 400 */
+    public function testPostJobsReposEmptyStringItem400()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
+
+        $res = bcl_api_handle($ctx, 'POST', '/jobs', json_encode(['title' => 't', 'repos' => ['r', ''], 'instructions' => 'i']));
+
+        $this->assertSame(['status' => 400, 'data' => ['reason' => 'repos 값 오류']], $res);
+        $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
+    }
+
+    /** bcl_route_job_create: repos 에 문자열이 아닌 원소가 있으면 400 */
+    public function testPostJobsReposNonStringItem400()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
+
+        $res = bcl_api_handle($ctx, 'POST', '/jobs', json_encode(['title' => 't', 'repos' => [5], 'instructions' => 'i']));
+
+        $this->assertSame(['status' => 400, 'data' => ['reason' => 'repos 값 오류']], $res);
+        $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
+    }
+
+    /** bcl_route_job_create: repos null 은 400 */
+    public function testPostJobsReposNull400()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
+
+        $res = bcl_api_handle($ctx, 'POST', '/jobs', json_encode(['title' => 't', 'repos' => null, 'instructions' => 'i']));
+
+        $this->assertSame(['status' => 400, 'data' => ['reason' => 'repos 값 오류']], $res);
+        $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
+    }
+
+    /** bcl_job_pieces: pieces 항목의 repo 가 빈 문자열이어도 등록 */
+    public function testPiecesItemEmptyRepo()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+
+        $res = bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode([
+            'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'p1', 'repo' => '', 'desc' => '지시만']],
+        ]));
+
+        $this->assertSame(['status' => 200, 'data' => ['ok' => true]], $res);
+        $this->assertSame([['piece_id' => 'p1', 'repo' => '', 'desc' => '지시만', 'state' => 'pending', 'attempts' => []]],
+            bcl_job_get($this->pdo, $job)['pieces']);
     }
 
     /** bcl_route_jobs: GET 미등록 작업 404 */

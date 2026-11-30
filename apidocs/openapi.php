@@ -217,10 +217,10 @@ return <<<'JSON'
       "post": {
         "tags": ["ClusterAgent"],
         "summary": "작업 등록",
-        "description": "등록자(submitter)는 본문으로 받지 않고 인증된 사용자(토큰 주인)로 정해집니다.",
+        "description": "등록자(submitter)는 본문으로 받지 않고 인증된 사용자(토큰 주인)로 정해집니다. repos 는 생략하거나 빈 목록으로 보낼 수 있고(지시만 있는 작업), 보낸다면 빈 문자열이 없는 문자열 목록이어야 합니다.",
         "security": [{"bearerAuth": []}, {"sessionCookie": []}],
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/jobs"}}],
-        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["title", "repos", "instructions"], "properties": {"title": {"type": "string"}, "repos": {"type": "array", "items": {"type": "string"}}, "instructions": {"type": "string"}}}}}},
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["title", "instructions"], "properties": {"title": {"type": "string"}, "repos": {"type": "array", "items": {"type": "string", "minLength": 1}}, "instructions": {"type": "string"}}}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"job_id": {"type": "string"}}}}}},
           "400": {"$ref": "#/components/responses/BclError"},
@@ -293,7 +293,7 @@ return <<<'JSON'
         "description": "현재 리더·epoch 가 아니면 `ok: false`. 이미 조각이 있으면 바꾸지 않고 `ok: true` 입니다.",
         "security": [{"bearerAuth": []}, {"sessionCookie": []}],
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/jobs/job-1/pieces"}}],
-        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["node_id", "epoch", "pieces"], "properties": {"node_id": {"type": "string"}, "epoch": {"type": "integer"}, "pieces": {"type": "array", "items": {"type": "object", "required": ["piece_id", "repo", "desc"], "properties": {"piece_id": {"type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$", "description": "Windows 예약 이름(CON, PRN, AUX, NUL, COM1~9, LPT1~9, 확장자가 붙어도)은 안 됩니다"}, "repo": {"type": "string"}, "desc": {"type": "string"}}}}}}}}},
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["node_id", "epoch", "pieces"], "properties": {"node_id": {"type": "string"}, "epoch": {"type": "integer"}, "pieces": {"type": "array", "items": {"type": "object", "required": ["piece_id", "repo", "desc"], "properties": {"piece_id": {"type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$", "description": "Windows 예약 이름(CON, PRN, AUX, NUL, COM1~9, LPT1~9, 확장자가 붙어도)은 안 됩니다"}, "repo": {"type": "string", "description": "지시만 있는 조각은 빈 문자열"}, "desc": {"type": "string"}}}}}}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BclOk"}}}},
           "400": {"$ref": "#/components/responses/BclError"},

@@ -39,13 +39,22 @@ final class page_test extends TestCase
         $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
     }
 
-    /** bcl_page_submit: repos 가 빈 줄뿐이면 오류 */
+    /** bcl_page_submit: repos 가 빈 줄뿐이면 repos [] 로 저장(지시만 있는 작업) */
     public function test_submit_repos_비어있음()
     {
         $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'repos' => " \r\n\n  ", 'instructions' => '지시']);
 
-        $this->assertNull($result['job_key']);
-        $this->assertSame(['저장소를 한 줄에 하나씩 입력하세요.'], $result['errors']);
+        $this->assertSame([], $result['errors']);
+        $this->assertSame([], bcl_job_get($this->pdo, $result['job_key'])['repos']);
+    }
+
+    /** bcl_page_submit: repos 입력 자체가 없어도 repos [] 로 저장 */
+    public function test_submit_repos_입력_없음()
+    {
+        $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시']);
+
+        $this->assertSame([], $result['errors']);
+        $this->assertSame([], bcl_job_get($this->pdo, $result['job_key'])['repos']);
     }
 
     /** bcl_page_submit: instructions 없으면 오류 */
@@ -63,7 +72,7 @@ final class page_test extends TestCase
         $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', []);
 
         $this->assertNull($result['job_key']);
-        $this->assertCount(3, $result['errors']);
+        $this->assertSame(['제목을 입력하세요.', '지시를 입력하세요.'], $result['errors']);
     }
 
     /** bcl_page_submit: 정상이면 repos 를 줄 단위로 나눠 공백·빈 줄 없이 submitter 와 함께 저장 */
