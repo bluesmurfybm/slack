@@ -55,7 +55,7 @@ function bv_identity() {
 function bv_members(PDO $pdo) {
     static $rows = null;
     if ($rows !== null) return $rows;
-    $rows = $pdo->query("SELECT name, LOWER(email) AS email FROM portal_users ORDER BY name, id")->fetchAll(PDO::FETCH_ASSOC);
+    $rows = $pdo->query("SELECT name, LOWER(email) AS email FROM portal_users WHERE " . portal_bot_hide_sql('email') . " ORDER BY name, id")->fetchAll(PDO::FETCH_ASSOC);
     return $rows;
 }
 

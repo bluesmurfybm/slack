@@ -1150,6 +1150,7 @@ final class bot_test extends TestCase
             'api/admins.php' => ['api/admins.php', 'portal_bot_hide_sql(', 1],
             'api/deploy_users.php' => ['api/deploy_users.php', 'portal_bot_hide_sql(', 1],
             'blueledger/guard.php' => ['blueledger/guard.php', 'portal_bot_hide_sql(', 1],
+            'bluevegas/guard.php' => ['bluevegas/guard.php', 'portal_bot_hide_sql(', 1],
             'book/db.php' => ['book/db.php', 'portal_bot_hide_sql(', 1],
             'dti/lib/members.php' => ['dti/lib/members.php', 'portal_bot_hide_sql(', 1],
             'learn/guard.php' => ['learn/guard.php', 'portal_bot_hide_sql(', 1],
