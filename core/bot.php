@@ -122,24 +122,31 @@ function portal_bot_user_id($pdo) {
  * @return int portal_users.id
  */
 function portal_bot_create($pdo, $by, $now) {
-    $st = $pdo->prepare("SELECT COUNT(*) FROM portal_users WHERE email = ?");
-    $st->execute([PORTAL_BOT_EMAIL]);
-    if (portal_bot_user_id($pdo) !== null || (int)$st->fetchColumn() > 0) {
-        throw new InvalidArgumentException('봇 계정이 이미 있습니다');
-    }
+    if (portal_bot_user_id($pdo) !== null) throw new InvalidArgumentException('봇 계정이 이미 있습니다');
 
     $at = portal_bot_datetime($now);
     $pdo->beginTransaction();
     try {
+        $st = $pdo->prepare("SELECT id FROM portal_users WHERE email = ?");
+        $st->execute([PORTAL_BOT_EMAIL]);
+        $id = $st->fetchColumn();
         // pw_hash '!' 는 어떤 비밀번호로도 password_verify 를 통과하지 않는다
-        $pdo->prepare("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES (?, ?, '!', ?)")
-            ->execute([PORTAL_BOT_NAME, PORTAL_BOT_EMAIL, $at]);
-        $id = (int)$pdo->lastInsertId();
+        if ($id === false) {
+            $pdo->prepare("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES (?, ?, '!', ?)")
+                ->execute([PORTAL_BOT_NAME, PORTAL_BOT_EMAIL, $at]);
+            $id = $pdo->lastInsertId();
+        } else {
+            // 누가 넣었든 봇 이메일 계정은 비밀번호로 들어올 수 없어야 한다
+            $pdo->prepare("UPDATE portal_users SET pw_hash = '!' WHERE id = ?")->execute([$id]);
+        }
+        $id = (int)$id;
         $pdo->prepare("INSERT INTO portal_bot (user_id, scopes, updated_by, updated_at) VALUES (?, ?, ?, ?)")
             ->execute([$id, implode(',', PORTAL_BOT_DEFAULT_SCOPES), $by, $at]);
         $pdo->commit();
     } catch (Throwable $e) {
         $pdo->rollBack();
+        // 동시에 만든 다른 요청이 먼저 넣은 경우(중복 키)
+        if ($e instanceof PDOException && $e->getCode() === '23000') throw new InvalidArgumentException('봇 계정이 이미 있습니다');
         throw $e;
     }
     return $id;
@@ -171,8 +178,28 @@ function portal_bot_set_scopes($pdo, $userId, $scopes, $by, $now) {
     }
     $scopes = array_unique($scopes);
     sort($scopes);
+    $before = portal_bot_scopes($pdo, $userId);
+    $at = portal_bot_datetime($now);
     $pdo->prepare("UPDATE portal_bot SET scopes = ?, updated_by = ?, updated_at = ? WHERE user_id = ?")
-        ->execute([implode(',', $scopes), $by, portal_bot_datetime($now), $userId]);
+        ->execute([implode(',', $scopes), $by, $at, $userId]);
+
+    foreach (PORTAL_BOT_CONFIRM_SCOPES as $scope) {
+        $on = in_array($scope, $scopes, true);
+        if ($on === in_array($scope, $before, true)) continue;
+        [$level, $message] = $on ? ['WARNING', '봇 묶음을 켬'] : ['INFO', '봇 묶음을 끔'];
+        portal_bot_log($level, $message, ['scope' => $scope, 'user_id' => (int)$userId, 'by' => $by, 'at' => $at]);
+    }
+}
+
+/**
+ * PHP 오류 로그에 PSR-3 형식으로 기록한다.
+ * @param string $level PSR-3 레벨(ERROR, WARNING, INFO)
+ * @param string $message 메시지
+ * @param array $context 부가 정보
+ */
+function portal_bot_log($level, $message, $context) {
+    // 부가 정보에 줄바꿈·따옴표가 섞여도 기록이 한 줄로 남도록 JSON 으로 적는다
+    error_log('BOT.' . $level . ': ' . $message . ' ' . json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR));
 }
 
 /**

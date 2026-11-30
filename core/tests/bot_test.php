@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../api_token.php';
 require_once __DIR__ . '/../bot.php';
+require_once __DIR__ . '/../../book/routes/identity.php';
 
 /**
  * 봇 계정·묶음 권한·작업 임시 토큰·호출 기록.
@@ -21,6 +22,8 @@ final class bot_test extends TestCase
     private static $pdo;
     /** @var string 테스트가 바꾼 시간대를 되돌릴 값 */
     private static $timezone;
+    /** @var array 시험 DB 접속 정보 */
+    private static $db;
 
     public static function setUpBeforeClass(): void
     {
@@ -41,6 +44,7 @@ final class bot_test extends TestCase
             `email` VARCHAR(190) NOT NULL,
             `pw_hash` VARCHAR(255) NOT NULL,
             `slack_token_enc` TEXT NULL,
+            `color` VARCHAR(7) NULL,
             `created_at` DATETIME NOT NULL,
             PRIMARY KEY (`id`),
             UNIQUE KEY `uq_email` (`email`)
@@ -48,6 +52,7 @@ final class bot_test extends TestCase
         portal_api_token_migrate($pdo);
         portal_bot_migrate($pdo);
         self::$pdo = $pdo;
+        self::$db = $d;
         self::$timezone = date_default_timezone_get();
     }
 
@@ -166,16 +171,56 @@ final class bot_test extends TestCase
         portal_bot_create($pdo, 'admin@bot.test', 1800000001);
     }
 
-    /** portal_bot_create: 봇 이메일의 portal_users 행만 있고 portal_bot 행이 없어도 InvalidArgumentException */
+    /** portal_bot_create: 봇 이메일의 portal_users 행만 있고 portal_bot 행이 없으면 그 행을 봇으로 삼음(pw_hash '!', 기본 묶음, updated_by·updated_at) */
     public function test_bot_create_이메일만_있음()
     {
         $pdo = self::$pdo;
-        $pdo->prepare("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES ('옛 봇', ?, '!', '2026-11-25 09:00:00')")->execute([PORTAL_BOT_EMAIL]);
+        $pdo->prepare("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES ('옛 봇', ?, 'x', '2026-11-25 09:00:00')")->execute([PORTAL_BOT_EMAIL]);
+        $old = (int)$pdo->lastInsertId();
 
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('봇 계정이 이미 있습니다');
+        $id = portal_bot_create($pdo, 'admin@bot.test', 1800000000);
 
-        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+        $this->assertSame($old, $id);
+        $st = $pdo->prepare("SELECT name, pw_hash FROM portal_users WHERE id = ?");
+        $st->execute([$id]);
+        $this->assertSame(['name' => '옛 봇', 'pw_hash' => '!'], $st->fetch());
+        $this->assertSame($id, portal_bot_user_id($pdo));
+        $this->assertSame(['me', 'tasksheet.read'], portal_bot_scopes($pdo, $id));
+        $st = $pdo->prepare("SELECT updated_by, updated_at FROM portal_bot WHERE user_id = ?");
+        $st->execute([$id]);
+        $this->assertSame(['updated_by' => 'admin@bot.test', 'updated_at' => '2027-01-15 17:00:00'], $st->fetch());
+    }
+
+    /** portal_bot_create: 확인 뒤 다른 요청이 봇 이메일 행을 먼저 넣으면(중복 키) InvalidArgumentException, portal_bot 행 없음 */
+    public function test_bot_create_이메일_경합()
+    {
+        $pdo = self::$pdo;
+        $d = self::$db;
+        $racing = new class("mysql:host={$d['host']};port={$d['port']};dbname={$d['name']};charset={$d['charset']}", $d['user'], $d['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]) extends PDO {
+            /** @var callable|null */
+            public $before;
+
+            #[\ReturnTypeWillChange]
+            public function prepare($query, $options = [])
+            {
+                if ($this->before && str_starts_with($query, 'INSERT INTO portal_users')) {
+                    ($this->before)();
+                    $this->before = null;
+                }
+                return parent::prepare($query, $options);
+            }
+        };
+        $racing->before = fn() => $pdo->prepare("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES ('다른 요청', ?, '!', '2026-11-25 09:00:00')")->execute([PORTAL_BOT_EMAIL]);
+
+        try {
+            portal_bot_create($racing, 'admin@bot.test', 1800000000);
+            $this->fail('InvalidArgumentException 이 나야 합니다');
+        } catch (InvalidArgumentException $e) {
+            $this->assertSame('봇 계정이 이미 있습니다', $e->getMessage());
+        }
+
+        $this->assertNull($racing->before);
+        $this->assertNull(portal_bot_user_id($pdo));
     }
 
     /** portal_bot_user_id: 봇이 없으면 null */
@@ -196,6 +241,61 @@ final class bot_test extends TestCase
         $st = $pdo->prepare("SELECT scopes, updated_by, updated_at FROM portal_bot WHERE user_id = ?");
         $st->execute([$id]);
         $this->assertSame(['scopes' => 'envhub.read,me', 'updated_by' => 'other@bot.test', 'updated_at' => '2027-01-15 17:01:40'], $st->fetch());
+    }
+
+    /** portal_bot_set_scopes: envhub.read 를 켜면 오류 로그에 BOT.WARNING 한 줄(scope·user_id·by·서울 시각 at) */
+    public function test_bot_set_scopes_envhub_켬_기록()
+    {
+        $pdo = self::$pdo;
+        $id = portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+        $log = tempnam(sys_get_temp_dir(), 'botlog');
+        $old = ini_set('error_log', $log);
+
+        portal_bot_set_scopes($pdo, $id, ['me', 'envhub.read'], 'other@bot.test', 1800000100);
+
+        ini_set('error_log', (string)$old);
+        $lines = file($log, FILE_IGNORE_NEW_LINES);
+        unlink($log);
+        $this->assertSame(1, count($lines));
+        $this->assertStringEndsWith('BOT.WARNING: 봇 묶음을 켬 {"scope":"envhub.read","user_id":' . $id . ',"by":"other@bot.test","at":"2027-01-15 17:01:40"}', $lines[0]);
+    }
+
+    /** portal_bot_set_scopes: envhub.read 를 끄면 오류 로그에 BOT.INFO 한 줄(scope·user_id·by·서울 시각 at) */
+    public function test_bot_set_scopes_envhub_끔_기록()
+    {
+        $pdo = self::$pdo;
+        $id = portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+        $pdo->prepare("UPDATE portal_bot SET scopes = 'envhub.read,me' WHERE user_id = ?")->execute([$id]);
+        $log = tempnam(sys_get_temp_dir(), 'botlog');
+        $old = ini_set('error_log', $log);
+
+        portal_bot_set_scopes($pdo, $id, ['me'], 'other@bot.test', 1800000100);
+
+        ini_set('error_log', (string)$old);
+        $lines = file($log, FILE_IGNORE_NEW_LINES);
+        unlink($log);
+        $this->assertSame(1, count($lines));
+        $this->assertStringEndsWith('BOT.INFO: 봇 묶음을 끔 {"scope":"envhub.read","user_id":' . $id . ',"by":"other@bot.test","at":"2027-01-15 17:01:40"}', $lines[0]);
+    }
+
+    /** portal_bot_set_scopes: envhub.read 가 그대로면(꺼진 채 me 만 바꿈, 켜진 채 다시 저장) 오류 로그 없음 */
+    public function test_bot_set_scopes_envhub_그대로_기록_없음()
+    {
+        $pdo = self::$pdo;
+        $id = portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+        $pdo->prepare("UPDATE portal_bot SET scopes = 'envhub.read,me' WHERE user_id = ?")->execute([$id]);
+        $log = tempnam(sys_get_temp_dir(), 'botlog');
+        $old = ini_set('error_log', $log);
+
+        portal_bot_set_scopes($pdo, $id, ['envhub.read', 'tasksheet.read'], 'other@bot.test', 1800000100);
+        portal_bot_set_scopes($pdo, $id, ['envhub.read'], 'other@bot.test', 1800000200);
+        $pdo->prepare("UPDATE portal_bot SET scopes = 'me' WHERE user_id = ?")->execute([$id]);
+        portal_bot_set_scopes($pdo, $id, ['tasksheet.read'], 'other@bot.test', 1800000300);
+
+        ini_set('error_log', (string)$old);
+        $lines = file($log, FILE_IGNORE_NEW_LINES);
+        unlink($log);
+        $this->assertSame([], $lines);
     }
 
     /** portal_bot_set_scopes: 없는 이름 → InvalidArgumentException */
@@ -827,6 +927,23 @@ final class bot_test extends TestCase
         $this->assertSame([['updated_by' => 'admin@bot.test', 'updated_at' => '2027-01-15 17:00:00']], $st->fetchAll());
     }
 
+    /** portal_bot_admin_post: action create 두 번 → 두 번째는 InvalidArgumentException(422), 봇은 하나 */
+    public function test_admin_post_create_두_번()
+    {
+        $pdo = self::$pdo;
+        portal_bot_admin_post($pdo, ['action' => 'create'], 'admin@bot.test', 1800000000);
+
+        try {
+            portal_bot_admin_post($pdo, ['action' => 'create'], 'other@bot.test', 1800000100);
+            $this->fail('InvalidArgumentException 이 나야 합니다');
+        } catch (InvalidArgumentException $e) {
+            $this->assertSame('봇 계정이 이미 있습니다', $e->getMessage());
+        }
+
+        $this->assertSame(1, (int)$pdo->query("SELECT COUNT(*) FROM portal_bot")->fetchColumn());
+        $this->assertSame('admin@bot.test', $pdo->query("SELECT updated_by FROM portal_bot")->fetchColumn());
+    }
+
     /** portal_bot_admin_post: action scopes → 묶음을 바꾸고 바뀐 보기, 바꾼 사람·서울 시각 기록 */
     public function test_admin_post_scopes()
     {
@@ -1034,7 +1151,6 @@ final class bot_test extends TestCase
             'api/deploy_users.php' => ['api/deploy_users.php', 'portal_bot_hide_sql(', 1],
             'blueledger/guard.php' => ['blueledger/guard.php', 'portal_bot_hide_sql(', 1],
             'book/db.php' => ['book/db.php', 'portal_bot_hide_sql(', 1],
-            'book/routes/identity.php' => ['book/routes/identity.php', 'portal_bot_hide_sql(', 1],
             'dti/lib/members.php' => ['dti/lib/members.php', 'portal_bot_hide_sql(', 1],
             'learn/guard.php' => ['learn/guard.php', 'portal_bot_hide_sql(', 1],
             'sitehub/api.php' => ['sitehub/api.php', 'portal_bot_hide_sql(', 2],
@@ -1042,8 +1158,55 @@ final class bot_test extends TestCase
             'studio/inc/repo/MemberRepo.php' => ['studio/inc/repo/MemberRepo.php', 'portal_bot_hide_sql(', 1],
             'studio/inc/service/IdeaNotice.php' => ['studio/inc/service/IdeaNotice.php', 'portal_bot_hide_sql(', 1],
             'core/push.php' => ['core/push.php', 'portal_bot_hide_sql(', 1],
-            'core/board.php 관리자 추가' => ['core/board.php', 'portal_bot_is_email(', 1],
         ];
+    }
+
+    /** book_members: 봇 이메일(대문자 포함)은 빠지고 사람은 남음 */
+    public function test_book_members_봇_숨김()
+    {
+        $pdo = self::$pdo;
+        $pdo->exec("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES ('홍길동', 'a@bot.test', 'x', '2026-11-25 09:00:00')");
+        $pdo->exec("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES ('대문자 봇', 'X@BOT.INVALID', '!', '2026-11-25 09:00:00')");
+        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        $emails = array_column(book_members($pdo), 'email');
+
+        $this->assertContains('a@bot.test', $emails);
+        $this->assertSame([], array_filter($emails, fn($e) => portal_bot_is_email($e)));
+    }
+
+    /**
+     * 봇 이메일을 넣는 관리 함수와 그 거절 문구.
+     * @return array[]
+     */
+    public static function bot_rejecting_adds()
+    {
+        return [
+            'board_add_admin' => ['board_add_admin', '봇 계정은 관리자로 넣을 수 없습니다'],
+            'deploy_add_user' => ['deploy_add_user', '봇 계정은 배포 가능 사용자로 넣을 수 없습니다'],
+        ];
+    }
+
+    /** board_add_admin·deploy_add_user: 봇 이메일(대소문자·앞뒤 공백 섞임) → BoardError 422 */
+    #[DataProvider('bot_rejecting_adds')]
+    public function test_관리_명단_봇_거절($function, $message)
+    {
+        // core/deploy.php 는 auth.php 를 읽어 세션을 연다. Bearer 를 주면 세션 없이 읽힌다
+        $child = proc_open([PHP_BINARY, '-r', '
+            $_SERVER["HTTP_AUTHORIZATION"] = "Bearer x";
+            require $argv[1] . "/deploy.php";
+            try {
+                $argv[2](" BlueCluster-Bot@BOT.invalid ", "admin@bot.test");
+                echo "거절되지 않음";
+            } catch (BoardError $e) {
+                echo $e->getCode(), " ", $e->getMessage();
+            }
+        ', dirname(__DIR__), $function], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $out = stream_get_contents($pipes[1]);
+        $err = stream_get_contents($pipes[2]);
+        proc_close($child);
+
+        $this->assertSame(['422 ' . $message, ''], [$out, $err]);
     }
 
     /** portal_bot_hide_sql: 사용자 목록·고르기 쿼리가 봇을 빼는지 원문 검사(빠뜨린 회귀 방지) */
@@ -1064,7 +1227,7 @@ final class bot_test extends TestCase
         $this->assertNull(portal_api_token_get($pdo, $bot)['last_used_at']);
     }
 
-    /** portal_api_token_user: 사람의 개인 토큰 → portal_users 행 그대로 */
+    /** portal_api_token_user: 사람의 개인 토큰 → portal_users 행 그대로, last_used_at·last_used_ip 기록 */
     public function test_api_token_user_사람_개인_토큰()
     {
         $pdo = self::$pdo;
@@ -1077,6 +1240,9 @@ final class bot_test extends TestCase
         $st = $pdo->prepare("SELECT * FROM portal_users WHERE id = ?");
         $st->execute([$uid]);
         $this->assertSame($st->fetch(), $user);
+        $have = portal_api_token_get($pdo, $uid);
+        $this->assertNotNull($have['last_used_at']);
+        $this->assertSame('203.0.113.7', $have['last_used_ip']);
     }
 
     /** portal_token_decide: 봇 계정의 개인 토큰 → user null, deny '', 호출 기록 없음 */
