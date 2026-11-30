@@ -20,13 +20,14 @@ const BV_SCHEMA = [
         'cols' => [
             'id'              => ['VARCHAR(20)',  false, 'g+난수'],
             'title'           => ['VARCHAR(80)',  '',    '판 이름'],
-            'kind'            => ['VARCHAR(10)',  'ladder', 'ladder(사다리)/wheel(돌림판)/card(카드 뽑기)'],
+            'kind'            => ['VARCHAR(10)',  'ladder', 'ladder/wheel/card/race/plinko/slot/balloon — lib/games.php 의 BV_KINDS'],
             'purpose'         => ['VARCHAR(10)',  'gift', 'gift(받기 — 간식·선물)/pay(내기 — 걸린 사람이 낸다)'],
             'memo'            => ['VARCHAR(300)', '',    ''],
             'budget'          => ['INT',          0,     '전체금액(원). 0 이면 따지지 않는다'],
             'cap'             => ['INT',          0,     '1인 상한액(원). 0 이면 따지지 않는다'],
             'blank_count'     => ['INT',          0,     '꽝 갯수'],
             'hide_prize'      => ['INT',          0,     '1 이면 뽑힐 때까지 상품을 가린다'],
+            'price_only'      => ['INT',          0,     '1 이면 상품 이름 대신 가격만 보여 준다(이름은 지우지 않고 남겨 둔다)'],
             'pick_number'     => ['INT',          0,     '1 이면 사다리 위쪽을 이름 대신 번호로 두고 각자 번호를 고른다'],
             'picks'           => ['TEXT',         null,  '{"참가자 순번":세로줄 번호} — 번호 고르기에서 고른 것. 추첨 전까지만 쓴다'],
             'players'         => ['TEXT',         null,  '[{"name":..,"email":..}] — email 은 포털 구성원일 때만'],
@@ -67,6 +68,7 @@ const BV_SCHEMA = [
 const BV_ADDED_COLS = [
     ['bv_game', 'pick_number'],   // 2026-11-30 사다리 번호 고르기
     ['bv_game', 'picks'],
+    ['bv_game', 'price_only'],    // 2026-11-30 가격만 표시
 ];
 
 function bv_db() {

@@ -58,7 +58,7 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
 </div>
 
 <header class="bv">
-  <h1>BlueVegas <small>사다리 · 돌림판 · 카드 뽑기</small></h1>
+  <h1>BlueVegas <small>사다리 · 돌림판 · 뽑기 놀이</small></h1>
   <span class="hspace"></span>
   <button class="btn primary" id="btnNew">＋ 새 판 만들기</button>
 </header>
@@ -108,14 +108,18 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
     <div class="db">
       <label class="f"><span class="req">판 이름</span><input id="fTitle" maxlength="80" placeholder="예: 금요일 간식 사다리"></label>
 
-      <div class="frow">
-        <div class="f"><span>놀이</span>
-          <div class="seg pick" id="fKind">
-            <button type="button" data-v="ladder">🪜 사다리</button>
-            <button type="button" data-v="wheel">🎡 돌림판</button>
-            <button type="button" data-v="card">🃏 카드 뽑기</button>
-          </div>
+      <div class="f"><span>놀이</span>
+        <div class="seg pick wrap" id="fKind">
+          <button type="button" data-v="ladder" title="가로줄을 타고 내려가 아래 상품에 닿는다">🪜 사다리</button>
+          <button type="button" data-v="wheel" title="한 사람씩 판을 돌린다">🎡 돌림판</button>
+          <button type="button" data-v="card" title="뒤집힌 카드를 한 장씩 고른다">🃏 카드 뽑기</button>
+          <button type="button" data-v="race" title="모두 한꺼번에 달려 들어온 순서대로 좋은 것을 받는다">🏁 달리기 경주</button>
+          <button type="button" data-v="plinko" title="구슬이 못에 튕기며 떨어져 아래 칸에 들어간다">🔮 구슬 떨어뜨리기</button>
+          <button type="button" data-v="slot" title="레버를 당기면 그림판이 돌다가 멈춘다">🎰 슬롯머신</button>
+          <button type="button" data-v="balloon" title="풍선을 하나씩 골라 터뜨린다">🎈 풍선 터뜨리기</button>
         </div>
+      </div>
+      <div class="frow">
         <div class="f"><span>구분</span>
           <div class="seg pick" id="fPurpose">
             <button type="button" data-v="gift" title="뽑힌 사람이 받는다 — 간식·선물">🎁 받기</button>
@@ -159,6 +163,7 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
 
       <fieldset>
         <legend id="fPrizeLegend">상품</legend>
+        <label class="ck"><input type="checkbox" id="fPriceOnly"> <span>가격으로만 표시 <span class="hint">(상품 이름 대신 금액만 보여 줍니다 — 사다리·돌림판·카드·결과 모두)</span></span></label>
         <div class="prows" id="fPrizes"></div>
         <div class="minirow">
           <button type="button" class="btn sm" id="fPrizeAdd">＋ 줄 추가</button>

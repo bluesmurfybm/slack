@@ -7,12 +7,22 @@
  *
  *  세 놀이 모두 모양은 같다 — 참가자 N 명에 자리 N 개(상품 + 꽝)를 하나씩 맞춘다.
  *   - 사다리: 가로줄을 무작위로 놓고 아래 자리도 섞는다. 누가 무엇을 뽑는지는 사다리를 타면 나온다
- *   - 돌림판·카드: 자리를 섞어 참가자 순서대로 하나씩 준다
+ *   - 그 밖(돌림판·카드·달리기·구슬·슬롯머신·풍선): 자리를 섞어 참가자 순서대로 하나씩 준다
  *
  *  이 파일의 함수는 PDO 를 인자로 받는다 — 시험(tests/games_test.php)이 메모리 SQLite 로 돌린다.
  */
 
-const BV_KINDS    = ['ladder' => '사다리', 'wheel' => '돌림판', 'card' => '카드 뽑기'];
+// 놀이를 늘릴 때는 여기와 화면(static/play.js 의 KIND_ICON·drawStage·ANIM, index.php 의 #fKind)만 고친다.
+// 사다리 말고는 모두 '자리를 섞어 하나씩 준다' 는 같은 추첨이고, 보여 주는 방법만 다르다.
+const BV_KINDS    = [
+    'ladder'  => '사다리',
+    'wheel'   => '돌림판',
+    'card'    => '카드 뽑기',
+    'race'    => '달리기 경주',
+    'plinko'  => '구슬 떨어뜨리기',
+    'slot'    => '슬롯머신',
+    'balloon' => '풍선 터뜨리기',
+];
 const BV_PURPOSES = ['gift' => '받기', 'pay' => '내기'];
 
 const BV_MIN_PLAYERS = 2;
@@ -36,6 +46,7 @@ function bv_clean_game(array $in, array $members) {
         'blank_count'=> max(0, (int)($in['blank_count'] ?? 0)),
         'hide_prize' => empty($in['hide_prize']) ? 0 : 1,
         'pick_number'=> empty($in['pick_number']) ? 0 : 1,
+        'price_only' => empty($in['price_only']) ? 0 : 1,
     ];
     if ($g['title'] === '') throw new BvError('판 이름을 적어 주세요');
     if (!isset(BV_KINDS[$g['kind']])) throw new BvError('놀이 종류를 골라 주세요');
@@ -73,6 +84,8 @@ function bv_clean_game(array $in, array $members) {
         $qty    = (int)($p['qty'] ?? 1);
         if ($label === '' && $amount === 0) continue;
         if ($qty < 1) continue;
+        // 가격만 보여 주는 판에서 금액이 없으면 화면에 보일 것이 없다
+        if ($g['price_only'] && $amount === 0) throw new BvError("가격만 표시하려면 '{$label}' 에도 금액을 적어 주세요");
         if ($label === '') $label = number_format($amount) . '원';
         if ($g['cap'] > 0 && $amount > $g['cap']) {
             throw new BvError("'{$label}' 이(가) 1인 상한액 " . number_format($g['cap']) . '원을 넘습니다');
@@ -270,15 +283,15 @@ function bv_save_game(PDO $pdo, array $me, array $in, array $members) {
     $id  = (string)($in['id'] ?? '');
     $now = bv_now();
     $vals = [
-        $g['title'], $g['kind'], $g['purpose'], $g['memo'], $g['budget'], $g['cap'], $g['blank_count'], $g['hide_prize'], $g['pick_number'],
+        $g['title'], $g['kind'], $g['purpose'], $g['memo'], $g['budget'], $g['cap'], $g['blank_count'], $g['hide_prize'], $g['pick_number'], $g['price_only'],
         json_encode($g['players'], JSON_UNESCAPED_UNICODE), json_encode($g['prizes'], JSON_UNESCAPED_UNICODE), $now,
     ];
 
     if ($id === '') {
         $id = 'g' . bin2hex(random_bytes(6));
-        $pdo->prepare("INSERT INTO bv_game (title, kind, purpose, memo, budget, cap, blank_count, hide_prize, pick_number, players, prizes,
+        $pdo->prepare("INSERT INTO bv_game (title, kind, purpose, memo, budget, cap, blank_count, hide_prize, pick_number, price_only, players, prizes,
                                             updated_at, id, status, created_by, created_by_name, created_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?,?)")
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?,?)")
             ->execute(array_merge($vals, [$id, $me['email'], $me['name'], $now]));
         return $id;
     }
@@ -288,7 +301,7 @@ function bv_save_game(PDO $pdo, array $me, array $in, array $members) {
         $row = bv_find_game($pdo, $id, true);
         if (!bv_can_manage($row, $me)) throw new BvError('만든 사람만 고칠 수 있습니다', 403);
         if ($row['status'] !== 'ready') throw new BvError('추첨이 끝난 판은 고칠 수 없습니다');
-        $pdo->prepare("UPDATE bv_game SET title=?, kind=?, purpose=?, memo=?, budget=?, cap=?, blank_count=?, hide_prize=?, pick_number=?,
+        $pdo->prepare("UPDATE bv_game SET title=?, kind=?, purpose=?, memo=?, budget=?, cap=?, blank_count=?, hide_prize=?, pick_number=?, price_only=?,
                                           players=?, prizes=?, updated_at=? WHERE id=?")
             ->execute(array_merge($vals, [$id]));
         // 참가자가 바뀌면 순번이 달라져 고른 번호가 엉뚱한 사람에게 붙는다 — 처음부터 다시 고른다
@@ -384,6 +397,7 @@ function bv_present_game(array $row, array $me, array $results = []) {
         'blank_count' => (int)$row['blank_count'],
         'hide_prize'  => (bool)(int)$row['hide_prize'],
         'pick_number' => (bool)$pickOn,
+        'price_only'  => (bool)(int)($row['price_only'] ?? 0),
         'picks'       => $picks,
         'my_seq'      => $mySeq,
         'can_pick'    => $pickOn && !$done && ($manage || $mySeq !== null),

@@ -186,12 +186,22 @@ ok(bv_clean_game(['kind' => 'wheel', 'pick_number' => 1] + $base, $members)['pic
 $old = new PDO('sqlite::memory:');
 $old->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $oldDef = BV_SCHEMA['bv_game'];
-unset($oldDef['cols']['pick_number'], $oldDef['cols']['picks']);
+unset($oldDef['cols']['pick_number'], $oldDef['cols']['picks'], $oldDef['cols']['price_only']);
 foreach (bv_ddl($old, 'bv_game', $oldDef) as $sql) $old->exec($sql);
 $old->exec("INSERT INTO bv_game (id, title, players, prizes) VALUES ('gold', '옛 판', '[]', '[]')");
 bv_install($old);
 $oldRow = bv_find_game($old, 'gold');
 ok(array_key_exists('picks', $oldRow) && (int)$oldRow['pick_number'] === 0, '옛 표에 새 컬럼을 더한다');
+
+/* ---------- 가격만 표시 ---------- */
+$po = bv_clean_game(['price_only' => 1] + $base, $members);
+ok($po['price_only'] === 1 && $po['prizes'][1]['label'] === '커피', '가격만 표시 — 이름은 지우지 않고 남긴다');
+throws(fn() => bv_clean_game(['price_only' => 1, 'prizes' => [['label' => '피자', 'amount' => 0, 'qty' => 3]]] + $base, $members), '금액을 적어', '가격만 표시인데 금액이 없음');
+$poId = bv_save_game($pdo, $alice, ['price_only' => 1] + $base, $members);
+ok(bv_one_game($pdo, $alice, $poId)['price_only'] === true && bv_one_game($pdo, $alice, $pk)['price_only'] === false, '가격만 표시 저장·조회');
+bv_save_game($pdo, $alice, ['id' => $poId] + $base, $members);
+ok(bv_one_game($pdo, $alice, $poId)['price_only'] === false, '가격만 표시 끄기');
+bv_delete_game($pdo, $alice, $poId);
 
 /* ---------- 지우기 ---------- */
 $tmp = bv_save_game($pdo, $alice, $base, $members);

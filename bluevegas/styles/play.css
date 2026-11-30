@@ -49,6 +49,8 @@ main{max-width:1200px;margin:0 auto;padding:16px 22px 60px}
 .seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px}
 .seg button{border:0;background:transparent;padding:6px 14px;border-radius:8px;font-weight:600;color:var(--sub);cursor:pointer}
 .seg button[aria-selected="true"],.seg.pick button.on{background:var(--brand);color:#fff}
+.seg.wrap{display:flex;flex-wrap:wrap}
+.seg.wrap button{padding:6px 11px}
 .chips{display:flex;gap:6px;align-items:center}
 .chips.wrap{flex-wrap:wrap}
 .chip{border:1px solid var(--line);border-radius:99px;padding:4px 11px;background:var(--panel);cursor:pointer;font-size:13px;white-space:nowrap}
@@ -177,6 +179,49 @@ main{max-width:1200px;margin:0 auto;padding:16px 22px 60px}
 .camt{font-size:11.5px;color:var(--sub)}
 .cwho{font-size:11.5px;background:var(--soft);border-radius:99px;padding:1px 8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
+/* 달리기 경주 */
+.race{width:100%;display:flex;flex-direction:column;gap:6px}
+.lane{display:grid;grid-template-columns:86px minmax(0,1fr) minmax(96px,150px);align-items:center;gap:10px}
+.lane .rn{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.lane .track{position:relative;height:30px;border-bottom:2px dashed var(--line);border-right:4px double var(--brand);background:linear-gradient(90deg,transparent,var(--soft))}
+.lane .runner{position:absolute;bottom:0;left:0;width:30px;font-size:22px;line-height:30px;text-align:center;transform:scaleX(-1)}
+.lane .rres{font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lane .rres i{font-style:normal;font-weight:600;color:var(--sub);font-size:12px;margin-right:4px}
+.lane .rres.hit{color:var(--ok)}
+.lane .rres.blank{color:var(--sub);font-weight:500}
+
+/* 구슬 떨어뜨리기 — 아래 칸은 사다리의 .lslot 을 같이 쓴다 */
+.plinko .peg{fill:var(--rail)}
+.plinko .rail{stroke-width:2}
+.plinko .pball{stroke:var(--panel);stroke-width:2}
+.plinko text.pwho{font-size:11.5px}
+
+/* 슬롯머신 */
+.slotm{width:min(420px,100%);background:linear-gradient(180deg,var(--brand),#B8430A);border-radius:22px;padding:16px 18px 14px;box-shadow:0 10px 26px rgba(20,33,61,.18)}
+.slot-name{color:#fff;font-weight:700;font-size:17px;text-align:center;letter-spacing:.02em;margin-bottom:10px;font-family:"Space Grotesk","IBM Plex Sans KR",sans-serif}
+.slot-win{height:72px;overflow:hidden;background:var(--panel);border-radius:12px;box-shadow:inset 0 6px 10px rgba(0,0,0,.18),inset 0 -6px 10px rgba(0,0,0,.18)}
+.slot-item{height:72px;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slot-item.idle{color:var(--sub);letter-spacing:.2em}
+.slot-item.blank{color:var(--sub);font-weight:500}
+.slot-item.final.hit{color:var(--ok)}
+.slot-left{margin-top:12px;background:var(--panel);border-radius:10px;padding:8px 10px;display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.slot-left .chip{font-size:12px;padding:2px 9px}
+
+/* 풍선 터뜨리기 */
+.bals{row-gap:18px}
+.bal{position:relative;border:0;background:none;padding:0;aspect-ratio:3/4;cursor:default;display:flex;flex-direction:column;align-items:center}
+.bal-b{width:86%;aspect-ratio:1/1.12;border-radius:50% 50% 50% 50%/46% 46% 54% 54%;background:radial-gradient(circle at 32% 28%,hsl(var(--h) 85% 78%),hsl(var(--h) 72% 54%) 62%);
+  display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:19px;font-family:"Space Grotesk",sans-serif;
+  animation:bal-float 3s ease-in-out var(--d,0s) infinite}
+.bal-s{flex:1;width:1px;background:var(--rail)}
+.bal.can{cursor:pointer}
+.bal.can:hover .bal-b{filter:brightness(1.1);animation-play-state:paused;transform:scale(1.06)}
+.bal.pop .bal-b{animation:bal-pop .4s ease-out forwards}
+.bal.pop .bal-s{opacity:0}
+.bal.popped{justify-content:center;gap:4px;border:2px dashed var(--line);border-radius:12px;padding:4px;text-align:center}
+@keyframes bal-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+@keyframes bal-pop{0%{transform:scale(1)}45%{transform:scale(1.35);opacity:1}100%{transform:scale(1.7);opacity:0}}
+
 /* ---------- 폼 ---------- */
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);padding:0;width:min(640px,96vw)}
 dialog::backdrop{background:rgba(10,15,30,.45)}
@@ -203,6 +248,9 @@ legend b{color:var(--brand);margin-left:4px}
 .prows{display:flex;flex-direction:column;gap:6px}
 .prow{display:grid;grid-template-columns:minmax(0,1fr) 110px 12px 56px auto;gap:6px;align-items:center}
 .prow .x2{color:var(--sub);text-align:center}
+/* 가격만 표시 — 이름 칸을 접고 금액 칸을 넓힌다 */
+.prows.priceonly .prow{grid-template-columns:minmax(0,1fr) 12px 56px auto}
+.prows.priceonly [data-k=label]{display:none}
 .check{display:flex;flex-wrap:wrap;gap:4px 14px;border-radius:8px;padding:8px 10px;font-size:13px}
 .check.ok{background:var(--ok-soft)}
 .check.bad{background:var(--no-soft)}
@@ -226,9 +274,11 @@ legend b{color:var(--brand);margin-left:4px}
   .frow,.frow.three{grid-template-columns:1fr}
   .prow{grid-template-columns:minmax(0,1fr) 84px 10px 44px auto}
   .cards{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .lane{grid-template-columns:60px minmax(0,1fr) 92px;gap:6px}
   .stagebar .hspace{flex-basis:100%;height:0}
   .gactions{width:100%}
 }
 @media (prefers-reduced-motion:reduce){
+  .bal-b{animation:none}
   .card-in{transition:none}
 }
