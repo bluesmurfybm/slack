@@ -394,8 +394,8 @@ final class repo_test extends TestCase
     /** bcl_nodes_live: last_seen 이 now 보다 BCL_NODE_TTL_S 앞이면 생존 */
     public function test_nodes_live_경계()
     {
-        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
-            VALUES ('n-edge', 'acct1', 'a@bluesoft.co.kr', '10.0.0.1:9000', 2.5, 4096, 1, '[\"job-1/p1/1\"]', 997)");
+        $this->pdo->prepare("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('n-edge', 'acct1', 'a@bluesoft.co.kr', '10.0.0.1:9000', 2.5, 4096, 1, '[\"job-1/p1/1\"]', ?)")->execute([1000 - BCL_NODE_TTL_S]);
 
         $nodes = bcl_nodes_live($this->pdo, 1000);
 
@@ -407,15 +407,15 @@ final class repo_test extends TestCase
             'free_mem' => 4096,
             'running' => 1,
             'attempts' => ['job-1/p1/1'],
-            'last_seen' => 997,
+            'last_seen' => 1000 - BCL_NODE_TTL_S,
         ]], $nodes);
     }
 
     /** bcl_nodes_live: last_seen 이 now 보다 BCL_NODE_TTL_S 넘게 앞이면 제외 */
     public function test_nodes_live_만료()
     {
-        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
-            VALUES ('n-old', 'acct1', 'a@bluesoft.co.kr', '10.0.0.1:9000', 2, 4096, 0, '[]', 996)");
+        $this->pdo->prepare("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('n-old', 'acct1', 'a@bluesoft.co.kr', '10.0.0.1:9000', 2, 4096, 0, '[]', ?)")->execute([1000 - BCL_NODE_TTL_S - 1]);
 
         $this->assertSame([], bcl_nodes_live($this->pdo, 1000));
     }
@@ -430,5 +430,37 @@ final class repo_test extends TestCase
         $nodes = bcl_nodes_live($this->pdo, 1000);
 
         $this->assertSame(['n-a', 'n-b'], array_column($nodes, 'node_id'));
+    }
+
+    /** BCL_LEASE_S: 30초 */
+    public function test_settings_lease_s()
+    {
+        $this->assertSame(30, BCL_LEASE_S);
+    }
+
+    /** BCL_NODE_TTL_S: 30초 */
+    public function test_settings_node_ttl_s()
+    {
+        $this->assertSame(30, BCL_NODE_TTL_S);
+    }
+
+    /** bcl_nodes_live: last_seen 이 now - 30 인 노드 포함 */
+    public function test_nodes_live_30초_전()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('n-30', 'acct1', 'a@bluesoft.co.kr', '10.0.0.1:9000', 1, 1024, 0, '[]', 970)");
+
+        $nodes = bcl_nodes_live($this->pdo, 1000);
+
+        $this->assertSame(['n-30'], array_column($nodes, 'node_id'));
+    }
+
+    /** bcl_nodes_live: last_seen 이 now - 31 인 노드 제외 */
+    public function test_nodes_live_31초_전()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('n-31', 'acct1', 'a@bluesoft.co.kr', '10.0.0.1:9000', 1, 1024, 0, '[]', 969)");
+
+        $this->assertSame([], bcl_nodes_live($this->pdo, 1000));
     }
 }
