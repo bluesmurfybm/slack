@@ -103,7 +103,7 @@ function bcl_route_job_claim($ctx, $id, $body)
 {
     bcl_api_require($body, ['node_id']);
     bcl_api_check_node_id($body['node_id']);
-    return bcl_job_claim($ctx['pdo'], $id, $body['node_id'], $ctx['now']);
+    return bcl_job_claim($ctx['pdo'], $id, $body['node_id'], $ctx['user']['email'], $ctx['now']);
 }
 
 /**
@@ -116,7 +116,7 @@ function bcl_route_job_lease($ctx, $id, $body)
 {
     bcl_api_require($body, ['node_id', 'epoch']);
     bcl_api_check_node_id($body['node_id']);
-    return bcl_job_lease($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $ctx['now']);
+    return bcl_job_lease($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $ctx['user']['email'], $ctx['now']);
 }
 
 /**
@@ -130,7 +130,7 @@ function bcl_route_job_pieces($ctx, $id, $body)
     bcl_api_require($body, ['node_id', 'epoch', 'pieces']);
     bcl_api_check_node_id($body['node_id']);
     bcl_route_pieces_check($body['pieces']);
-    return bcl_job_pieces($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $body['pieces']);
+    return bcl_job_pieces($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $ctx['user']['email'], $body['pieces']);
 }
 
 /**
@@ -165,7 +165,7 @@ function bcl_route_job_finish($ctx, $id, $body)
 {
     bcl_api_require($body, ['node_id', 'epoch', 'summary']);
     bcl_api_check_node_id($body['node_id']);
-    return bcl_job_finish($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $body['summary'], $ctx['now']);
+    return bcl_job_finish($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $body['summary'], $ctx['user']['email'], $ctx['now']);
 }
 
 /**
@@ -180,7 +180,7 @@ function bcl_route_job_fail($ctx, $id, $body)
     bcl_api_check_node_id($body['node_id']);
     $reason = $body['reason'];
     if (!is_string($reason) || trim($reason) === '' || mb_strlen($reason) > BCL_FAIL_REASON_MAX) throw bcl_api_bad_value('reason', $reason);
-    return bcl_job_fail($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $reason, $ctx['now']);
+    return bcl_job_fail($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $reason, $ctx['user']['email'], $ctx['now']);
 }
 
 /**
@@ -247,5 +247,5 @@ function bcl_route_piece_close($ctx, $id, $pid, $body)
     bcl_api_require($body, ['node_id', 'epoch', 'attempt_no', 'status']);
     bcl_api_check_node_id($body['node_id']);
     if (!in_array($body['status'], BCL_CLOSE_STATUSES, true)) throw bcl_api_bad_value('status', $body['status']);
-    return bcl_piece_close($ctx['pdo'], $id, $pid, $body['node_id'], $body['epoch'], $body['attempt_no'], $body['status'], $ctx['now']);
+    return bcl_piece_close($ctx['pdo'], $id, $pid, $body['node_id'], $body['epoch'], $body['attempt_no'], $body['status'], $ctx['user']['email'], $ctx['now']);
 }

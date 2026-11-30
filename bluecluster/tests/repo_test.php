@@ -24,11 +24,11 @@ final class repo_test extends TestCase
         ];
     }
 
-    /** bcl_migrate: model·effort·fail_reason·peer_key·model_used·effort_used 가 없던 테이블에 열 추가, 이전 작업은 sonnet/medium·fail_reason null·peer_key null, 이전 시도는 null */
+    /** bcl_migrate: model·effort·fail_reason·peer_key·leader_user·model_used·effort_used 가 없던 테이블에 열 추가, 이전 작업은 sonnet/medium·fail_reason null·peer_key null, 이전 시도는 null */
     public function test_migrate_열_추가()
     {
         // INSTANT 로 지우면 지운 열이 행에 남아 돌릴 때마다 쌓이다가 Row size too large 가 난다. 테이블을 다시 짓게 한다
-        $this->pdo->exec("ALTER TABLE bcl_jobs DROP COLUMN model, DROP COLUMN effort, DROP COLUMN fail_reason, DROP COLUMN peer_key, ALGORITHM=INPLACE");
+        $this->pdo->exec("ALTER TABLE bcl_jobs DROP COLUMN model, DROP COLUMN effort, DROP COLUMN fail_reason, DROP COLUMN peer_key, DROP COLUMN leader_user, ALGORITHM=INPLACE");
         $this->pdo->exec("ALTER TABLE bcl_attempts DROP COLUMN model_used, DROP COLUMN effort_used, ALGORITHM=INPLACE");
         $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
             VALUES ('job-old', '옛 작업', 'a@bluesoft.co.kr', '[]', '지시', 100)");
@@ -47,9 +47,9 @@ final class repo_test extends TestCase
         $this->assertSame([null, null], [$attempt['model_used'], $attempt['effort_used']]);
         $this->assertNull($this->pdo->query("SELECT peer_key FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn());
         $comments = $this->pdo->query("SELECT column_name, column_comment FROM information_schema.columns
-            WHERE table_schema = DATABASE() AND column_name IN ('model', 'effort', 'fail_reason', 'peer_key', 'model_used', 'effort_used')
+            WHERE table_schema = DATABASE() AND column_name IN ('model', 'effort', 'fail_reason', 'peer_key', 'leader_user', 'model_used', 'effort_used')
             AND table_name IN ('bcl_jobs', 'bcl_attempts') ORDER BY column_name")->fetchAll(\PDO::FETCH_KEY_PAIR);
-        $this->assertSame(['effort', 'effort_used', 'fail_reason', 'model', 'model_used', 'peer_key'], array_keys($comments));
+        $this->assertSame(['effort', 'effort_used', 'fail_reason', 'leader_user', 'model', 'model_used', 'peer_key'], array_keys($comments));
         $this->assertNotContains('', $comments);
     }
 
@@ -99,6 +99,25 @@ final class repo_test extends TestCase
         $stored = $this->pdo->query("SELECT peer_key FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
 
         $this->assertSame($stored, bcl_job_ensure_peer_key($this->pdo, $key));
+    }
+
+    /** bcl_job_ensure_peer_key: peer_key 가 있으면 다른 연결이 작업 행을 잠가 둬도 기다리지 않고 읽음 */
+    public function test_job_ensure_peer_key_잠금_없이_읽음()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        $stored = $this->pdo->query("SELECT peer_key FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
+        $other = bcl_connect($this->db);
+        $other->beginTransaction();
+        $other->prepare("SELECT id FROM bcl_jobs WHERE job_key = ? FOR UPDATE")->execute([$key]);
+        $this->pdo->exec("SET SESSION innodb_lock_wait_timeout = 1");
+        try {
+            $read = bcl_job_ensure_peer_key($this->pdo, $key);
+        } finally {
+            $other->rollBack();
+            $this->pdo->exec("SET SESSION innodb_lock_wait_timeout = DEFAULT");
+        }
+
+        $this->assertSame($stored, $read);
     }
 
     /** bcl_job_ensure_peer_key: 없는 작업은 빈 문자열 */

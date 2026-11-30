@@ -81,7 +81,7 @@ function bcl_page_api_log($pdo, $job_key)
         'created_at' => $row['created_at'],
         'method' => $row['method'],
         // 요청 주소에 토큰을 실어 보낸 요청도 화면에 토큰이 드러나지 않게 한다
-        'path' => preg_replace('/iwk_[0-9a-f]{64}/i', 'iwk_***', $row['path']),
+        'path' => preg_replace('/iwk_[0-9a-f]+/i', 'iwk_***', $row['path']),
         'scope' => $row['scope'],
         'result' => $row['result'],
     ], portal_api_temp_token_log_list($pdo, bcl_bot_token_ref($job_key), BCL_API_LOG_LIMIT));
