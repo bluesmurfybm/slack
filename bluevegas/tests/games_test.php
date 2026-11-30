@@ -140,6 +140,59 @@ ok(array_sum(array_column($st['people'], 'picked')) === 1 && array_sum(array_col
 ok(bv_stats($pdo, $alice, '1999')['people'] === [], '다른 해는 비어 있다');
 ok(count(bv_list_games($pdo, $alice)) === 2, '목록');
 
+/* ---------- 사다리 번호 고르기 ---------- */
+$carol = ['id' => 3, 'email' => 'c@x.kr', 'name' => '다솜', 'admin' => false];
+$outsider = ['id' => 7, 'email' => 'q@x.kr', 'name' => '구경꾼', 'admin' => false];
+$pk = bv_save_game($pdo, $alice, ['pick_number' => 1] + $base, $members);
+$v = bv_one_game($pdo, $bob, $pk);
+ok($v['pick_number'] && $v['picks'] === [null, null, null, null, null] && $v['my_seq'] === 1 && $v['can_pick'] && !$v['can_pick_all'], '번호 판 — 참가자는 자기 번호만 고를 수 있다');
+ok(bv_one_game($pdo, $alice, $pk)['can_pick_all'] && !bv_one_game($pdo, $outsider, $pk)['can_pick'], '만든 사람은 모두의 번호를, 구경꾼은 못 고른다');
+bv_pick_number($pdo, $bob, $pk, null, 3);
+ok(bv_one_game($pdo, $bob, $pk)['picks'] === [null, 3, null, null, null], '내 번호 고르기');
+throws(fn() => bv_pick_number($pdo, $carol, $pk, null, 3), '먼저 골랐습니다', '남이 고른 번호');
+throws(fn() => bv_pick_number($pdo, $carol, $pk, 0, 1), '자기 번호만', '남의 번호를 대신 고르기');
+throws(fn() => bv_pick_number($pdo, $outsider, $pk, null, 1), '참가자가 아닙니다', '참가자가 아닌 사람');
+throws(fn() => bv_pick_number($pdo, $bob, $pk, null, 5), '없는 번호', '범위 밖 번호');
+bv_pick_number($pdo, $bob, $pk, null, 0);
+ok(bv_one_game($pdo, $bob, $pk)['picks'] === [null, 0, null, null, null], '번호 바꾸기 — 앞서 고른 번호는 풀린다');
+bv_pick_number($pdo, $alice, $pk, 4, 2);   // 만든 사람이 손님 몫을 고른다
+bv_pick_number($pdo, $carol, $pk, null, 4);
+bv_pick_number($pdo, $carol, $pk, null, -1);
+ok(bv_one_game($pdo, $bob, $pk)['picks'] === [null, 0, null, null, 2], '대신 고르기 · 내려놓기');
+bv_save_game($pdo, $alice, ['id' => $pk, 'pick_number' => 1, 'memo' => '메모만 고침'] + $base, $members);
+ok(bv_one_game($pdo, $bob, $pk)['picks'] === [null, 0, null, null, 2], '참가자가 그대로면 고른 번호도 남는다');
+throws(fn() => bv_pick_number($pdo, $bob, $id, null, 1), '', '번호 판이 아니거나 끝난 판');
+
+bv_run_game($pdo, $alice, $pk);
+$pd = bv_one_game($pdo, $bob, $pk);
+$cols = $pd['result']['cols'];
+$sorted = $cols; sort($sorted);
+ok($cols[1] === 0 && $cols[4] === 2 && $sorted === [0, 1, 2, 3, 4], '추첨 — 고른 번호는 그대로, 안 고른 사람은 남은 번호');
+$same = true;
+foreach ($pd['results'] as $r) {
+    $col = bv_ladder_trace($pd['result']['rungs'], $pd['result']['rows'], $cols[$r['seq']]);
+    $slot = $pd['result']['slots'][$col];
+    if ($col !== $pd['result']['assign'][$r['seq']] || $slot['amount'] !== $r['amount'] || (bool)$slot['blank'] !== $r['blank']) $same = false;
+}
+ok($same && $pd['picks'] === [] && !$pd['can_pick'], '고른 번호에서 사다리를 탄 결과가 표와 같다');
+throws(fn() => bv_pick_number($pdo, $bob, $pk, null, 1), '이미 추첨', '추첨 뒤 번호 고르기');
+$chg = bv_save_game($pdo, $alice, ['pick_number' => 1] + $base, $members);
+bv_pick_number($pdo, $bob, $chg, null, 2);
+bv_save_game($pdo, $alice, ['id' => $chg, 'pick_number' => 1, 'blank_count' => 1, 'players' => array_slice($base['players'], 1)] + $base, $members);
+ok(bv_one_game($pdo, $bob, $chg)['picks'] === [null, null, null, null], '참가자가 바뀌면 고른 번호를 비운다');
+ok(bv_clean_game(['kind' => 'wheel', 'pick_number' => 1] + $base, $members)['pick_number'] === 0, '번호 고르기는 사다리에만');
+
+// 컬럼이 늘기 전에 만든 표 — 다시 설치하면 컬럼이 붙고 옛 행은 그대로 읽힌다
+$old = new PDO('sqlite::memory:');
+$old->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$oldDef = BV_SCHEMA['bv_game'];
+unset($oldDef['cols']['pick_number'], $oldDef['cols']['picks']);
+foreach (bv_ddl($old, 'bv_game', $oldDef) as $sql) $old->exec($sql);
+$old->exec("INSERT INTO bv_game (id, title, players, prizes) VALUES ('gold', '옛 판', '[]', '[]')");
+bv_install($old);
+$oldRow = bv_find_game($old, 'gold');
+ok(array_key_exists('picks', $oldRow) && (int)$oldRow['pick_number'] === 0, '옛 표에 새 컬럼을 더한다');
+
 /* ---------- 지우기 ---------- */
 $tmp = bv_save_game($pdo, $alice, $base, $members);
 throws(fn() => bv_delete_game($pdo, $bob, $tmp), '만든 사람만', '남이 지우기');

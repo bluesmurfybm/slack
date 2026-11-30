@@ -23,6 +23,7 @@ const S = {
   cards: {},          // 카드 뽑기: 카드 번호 → 참가자 순번
   token: 0,           // 판을 바꾸거나 건너뛰면 올린다 — 돌던 연출이 끝나도 반영하지 않게
   busy: false, auto: false,
+  pickFor: null,      // 번호 고르기: 만든 사람이 지금 누구 번호를 고르는 중인지(참가자 순번)
   form: null, lastLoad: 0,
 };
 
@@ -187,9 +188,60 @@ function closeGame() {
   renderList();
 }
 
+/** 그 참가자가 선 세로줄. 번호 고르기 판이 아니면 참가자 순서 그대로다. */
+function colOf(m, p) { return m && m.cols ? m.cols[p] : p; }
+
+/** 다음에 공개할 사람 — 사다리는 왼쪽 세로줄부터 */
 function nextPlayer(g) {
-  for (let i = 0; i < g.players.length; i++) if (!S.rev.has(i)) return i;
+  const cols = g.result && g.result.cols;
+  const order = g.players.map((_, i) => i);
+  if (cols) order.sort((a, b) => cols[a] - cols[b]);
+  for (const i of order) if (!S.rev.has(i)) return i;
   return -1;
+}
+
+/* ---------- 사다리 번호 고르기(추첨 전) ---------- */
+
+/** 만든 사람이 지금 번호를 골라 줄 사람. 아직 안 고른 사람 가운데 — 내가 참가자면 나부터 */
+function pickTarget(g) {
+  const free = g.players.map((_, i) => i).filter(i => g.picks[i] == null);
+  if (!free.length) return null;
+  if (S.pickFor != null && free.includes(S.pickFor)) return S.pickFor;
+  return g.my_seq != null && free.includes(g.my_seq) ? g.my_seq : free[0];
+}
+
+async function pickNumber(col) {
+  const g = game();
+  if (!g || !g.can_pick || S.busy) return;
+  const seq = g.can_pick_all ? pickTarget(g) : g.my_seq;
+  if (seq == null) { toast('모두 번호를 골랐습니다. 바꾸려면 이름을 눌러 내려놓으세요'); return; }
+  await sendPick(g, seq, col);
+}
+
+/** 이미 고른 번호를 누르면 내려놓는다 — 자기 것, 또는 만든 사람이면 누구 것이든 */
+async function unpickNumber(col) {
+  const g = game();
+  if (!g || !g.can_pick || S.busy) return;
+  const seq = g.picks.indexOf(col);
+  if (seq < 0) return;
+  if (!g.can_pick_all && seq !== g.my_seq) { toast(`${col + 1}번은 ${g.players[seq].name} 님이 골랐습니다`, true); return; }
+  await sendPick(g, seq, -1);
+}
+
+async function sendPick(g, seq, col) {
+  S.busy = true;
+  try {
+    const d = await api('POST', 'games/pick', { id: g.id, seq, col });
+    putGame(d.game);
+    S.pickFor = null;
+  } catch (e) {
+    toast(e.message, true);
+    S.busy = false;
+    loadState().catch(() => {});   // 남이 먼저 골랐을 수 있다 — 새로 받아 보여 준다
+    return;
+  }
+  S.busy = false;
+  if (S.cur === g.id) renderGame();
 }
 function allRevealed(g) { return g.status === 'done' && S.rev.size >= g.players.length; }
 
@@ -224,6 +276,7 @@ function renderGame() {
     g.cap ? `<span class="tag">1인 상한 ${won(g.cap)}</span>` : '',
     `<span class="tag">${blankText(g)} ${g.blank_count}개</span>`,
     g.hide_prize ? '<span class="tag">상품 가림</span>' : '',
+    g.pick_number ? '<span class="tag">번호 고르기</span>' : '',
     `<span class="who">${esc(g.creator)} 님이 ${esc(g.created_at)} 에 만듦${g.run_at ? ' · ' + esc(g.run_by) + ' 님이 ' + esc(g.run_at) + ' 에 추첨' : ''}</span>`,
     g.memo ? `<p class="memo">${esc(g.memo)}</p>` : '',
   ].join('');
@@ -235,6 +288,23 @@ function renderGame() {
 
 function renderStageBar(g) {
   const bar = $('stageBar');
+  if (g.status !== 'done' && g.pick_number) {
+    const n = g.players.length, picked = g.picks.filter(c => c != null).length;
+    let who = '';
+    if (g.can_pick_all) {
+      const t = pickTarget(g);
+      who = t == null ? '<span class="hint">모두 골랐습니다</span>'
+        : `<label class="pickfor">고를 사람 <select id="pickFor" class="btn sm">${g.players.map((p, i) => g.picks[i] != null ? '' :
+            `<option value="${i}"${i === t ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>`;
+    } else if (g.my_seq != null) {
+      who = g.picks[g.my_seq] != null ? `<span class="hint">내 번호 <b>${g.picks[g.my_seq] + 1}번</b> · 다시 누르면 내려놓습니다</span>`
+                                      : '<span class="hint">아직 번호를 안 골랐습니다</span>';
+    }
+    bar.innerHTML = `<span class="turn">${g.can_pick ? '번호를 고르세요' : '번호 고르는 중'} <span class="hint">${picked}/${n} 선택 · 안 고른 사람은 추첨 때 남은 번호를 무작위로 받습니다</span></span>
+      ${who}<span class="hspace"></span>
+      ${g.can_run ? '<button class="btn primary big" data-act="run">🎲 추첨 시작</button>' : ''}`;
+    return;
+  }
   if (g.status !== 'done') {
     bar.innerHTML = g.can_run
       ? '<span class="turn">준비가 끝났으면 추첨을 시작하세요.</span><span class="hspace"></span><button class="btn primary big" data-act="run">🎲 추첨 시작</button>'
@@ -261,7 +331,8 @@ function renderResult(g) {
     const rows = g.prizes.map(p => `<li><b>${g.hide_prize ? '?' : esc(p.label)}</b>${!g.hide_prize && p.amount ? ' <span class="num">' + won(p.amount) + '</span>' : ''} × ${p.qty}</li>`).join('')
       + (g.blank_count ? `<li class="blank"><b>${blankText(g)}</b> × ${g.blank_count}</li>` : '');
     box.innerHTML = `<h3>${g.purpose === 'pay' ? '걸려 있는 것' : '상품'}</h3><ul class="plist">${rows}</ul>
-      <h3>참가자</h3><div class="chips wrap">${g.players.map(p => `<span class="chip static${p.email && p.email === S.me.email ? ' on' : ''}">${esc(p.name)}</span>`).join('')}</div>`;
+      <h3>참가자</h3><div class="chips wrap">${g.players.map((p, i) => `<span class="chip static${p.email && p.email === S.me.email ? ' on' : ''}">${esc(p.name)}${
+        g.pick_number ? (g.picks[i] != null ? ` · <b>${g.picks[i] + 1}번</b>` : ' · <span class="nopick">미선택</span>') : ''}</span>`).join('')}</div>`;
     return;
   }
   if (!allRevealed(g)) {
@@ -379,16 +450,33 @@ function drawLadder(g, m) {
   (m.rungs || []).forEach(r => { s += `<line class="rung" x1="${geo.x(r[1])}" y1="${geo.y(r[0])}" x2="${geo.x(r[1] + 1)}" y2="${geo.y(r[0])}"/>`; });
   if (m.live) {
     S.rev.forEach(p => {
-      s += `<polyline class="trace done" style="stroke:hsl(${hue(p)} 70% 48%)" points="${ladderPath(geo, m.rows, p).map(q => q.join(',')).join(' ')}"/>`;
+      s += `<polyline class="trace done" style="stroke:hsl(${hue(p)} 70% 48%)" points="${ladderPath(geo, m.rows, colOf(m, p)).map(q => q.join(',')).join(' ')}"/>`;
     });
   }
-  g.players.forEach((p, i) => {
-    const done = S.rev.has(i);
-    s += `<g class="lname${done ? ' done' : ''}${m.live && !done ? ' can' : ''}" data-player="${i}" tabindex="${m.live && !done ? 0 : -1}">
-      <title>${esc(p.name)}</title>
-      <rect x="${geo.x(i) - geo.gap / 2 + 3}" y="6" width="${geo.gap - 6}" height="26" rx="13" style="${done ? `fill:hsl(${hue(i)} 70% 48%)` : ''}"/>
-      <text x="${geo.x(i)}" y="24">${esc(cut(p.name, geo.gap > 80 ? 6 : 4))}</text></g>`;
-  });
+  const nameLen = geo.gap > 80 ? 6 : 4;
+  const pill = (c, cls, attrs, title, text, fill) => `<g class="${cls}" ${attrs}>
+      <title>${esc(title)}</title>
+      <rect x="${geo.x(c) - geo.gap / 2 + 3}" y="6" width="${geo.gap - 6}" height="26" rx="13" style="${fill != null ? `fill:hsl(${fill} 70% 48%)` : ''}"/>
+      <text x="${geo.x(c)}" y="24">${esc(text)}</text></g>`;
+  if (!m.live && g.pick_number) {
+    // 번호 고르기 — 위쪽은 번호다. 누가 고른 번호에는 이름이 붙고, 빈 번호를 누르면 고른다
+    for (let c = 0; c < geo.n; c++) {
+      const owner = g.picks.indexOf(c);
+      if (owner < 0) {
+        s += pill(c, 'lnum' + (g.can_pick ? ' can' : ''), `data-pick="${c}" tabindex="${g.can_pick ? 0 : -1}"`, `${c + 1}번 — 비어 있습니다`, String(c + 1), null);
+      } else {
+        const mine = g.can_pick_all || owner === g.my_seq;
+        s += pill(c, 'lname done picked' + (mine ? ' can' : ''), `data-unpick="${c}" tabindex="${mine ? 0 : -1}"`,
+          `${c + 1}번 — ${g.players[owner].name}` + (mine ? ' (누르면 내려놓습니다)' : ''), `${c + 1}·${cut(g.players[owner].name, nameLen)}`, hue(owner));
+      }
+    }
+  } else {
+    g.players.forEach((p, i) => {
+      const done = S.rev.has(i), c = colOf(m, i);
+      s += pill(c, `lname${done ? ' done' : ''}${m.live && !done ? ' can' : ''}`, `data-player="${i}" tabindex="${m.live && !done ? 0 : -1}"`,
+        (m.cols ? (c + 1) + '번 — ' : '') + p.name, (m.cols ? (c + 1) + '·' : '') + cut(p.name, nameLen), done ? hue(i) : null);
+    });
+  }
   for (let c = 0; c < geo.n; c++) {
     const slot = m.slots[c];
     // 추첨 전에는 아래 자리가 정해지지 않았다 — 전부 ? 로 둔다(상품은 아래 목록에 있다)
@@ -405,7 +493,8 @@ function drawLadder(g, m) {
 
 async function animLadder(g, p) {
   const m = model(g), geo = ladderGeo(g, m);
-  const pts = ladderPath(geo, m.rows, p);
+  const start = colOf(m, p);
+  const pts = ladderPath(geo, m.rows, start);
   let len = 0;
   for (let i = 1; i < pts.length; i++) len += Math.abs(pts[i][0] - pts[i - 1][0]) + Math.abs(pts[i][1] - pts[i - 1][1]);
   const layer = $('traceLive');
@@ -414,7 +503,7 @@ async function animLadder(g, p) {
   const line = layer.firstChild;
   // 내려가는 끝을 따라 화면도 옆으로 따라간다(사람이 많으면 가로로 넘친다)
   const wrap = $('stage').querySelector('.scrollx');
-  if (wrap && wrap.scrollWidth > wrap.clientWidth) wrap.scrollTo({ left: Math.max(0, geo.x(p) - wrap.clientWidth / 2), behavior: 'smooth' });
+  if (wrap && wrap.scrollWidth > wrap.clientWidth) wrap.scrollTo({ left: Math.max(0, geo.x(start) - wrap.clientWidth / 2), behavior: 'smooth' });
   const dur = Math.max(900, Math.min(2600, len * 2.2));
   await play(line, [{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: dur, easing: 'linear', fill: 'forwards' });
   await sleep(200);
@@ -565,6 +654,7 @@ function openForm(src, asCopy) {
   $('fCap').value = g && g.cap ? g.cap.toLocaleString('ko-KR') : '';
   $('fBlank').value = g ? g.blank_count : 0;
   $('fHide').checked = !!(g && g.hide_prize);
+  $('fPick').checked = !!(g && g.pick_number);
   $('fMemo').value = g ? g.memo : '';
   $('fGuest').value = '';
   renderForm();
@@ -577,6 +667,7 @@ function renderForm() {
   document.querySelectorAll('#fKind button').forEach(b => b.classList.toggle('on', b.dataset.v === f.kind));
   document.querySelectorAll('#fPurpose button').forEach(b => b.classList.toggle('on', b.dataset.v === f.purpose));
   const pay = f.purpose === 'pay';
+  $('fPickRow').hidden = f.kind !== 'ladder';   // 번호 고르기는 사다리에만 있다
   $('fPrizeLegend').textContent = pay ? '걸릴 것 (예: 커피 사기, 5,000원 내기)' : '상품';
   $('fBlankLab').textContent = pay ? '통과(안 걸림) 갯수' : '꽝 갯수';
   $('fFit').textContent = pay ? '남는 자리 통과로 채우기' : '남는 자리 꽝으로 채우기';
@@ -698,6 +789,7 @@ async function saveForm() {
     const d = await api('POST', 'games', {
       id: f.id, title: $('fTitle').value, kind: f.kind, purpose: f.purpose, memo: $('fMemo').value,
       budget: c.budget, cap: c.cap, blank_count: c.blank, hide_prize: $('fHide').checked,
+      pick_number: f.kind === 'ladder' && $('fPick').checked,
       players: f.players, prizes: f.prizes,
     });
     putGame(d.game);
@@ -758,7 +850,13 @@ function bind() {
     const a = e.target.closest('[data-act]');
     if (a) { gameAction(a.dataset.act); return; }
     const g = game();
-    if (!g || g.status !== 'done') return;
+    if (!g) return;
+    if (g.status !== 'done') {
+      const free = e.target.closest('[data-pick].can'), taken = e.target.closest('[data-unpick].can');
+      if (free) pickNumber(parseInt(free.dataset.pick, 10));
+      else if (taken) unpickNumber(parseInt(taken.dataset.unpick, 10));
+      return;
+    }
     const nm = e.target.closest('.lname.can');
     if (nm) { step({ player: parseInt(nm.dataset.player, 10) }); return; }
     const cd = e.target.closest('.card.can');
@@ -766,9 +864,14 @@ function bind() {
   });
   $('viewGame').addEventListener('keydown', e => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
-    const nm = e.target.closest && e.target.closest('.lname.can');
-    if (nm) { e.preventDefault(); step({ player: parseInt(nm.dataset.player, 10) }); }
+    const el = e.target.closest && e.target.closest('.lname.can, .lnum.can');
+    if (!el) return;
+    e.preventDefault();
+    if (el.dataset.pick != null) pickNumber(parseInt(el.dataset.pick, 10));
+    else if (el.dataset.unpick != null) unpickNumber(parseInt(el.dataset.unpick, 10));
+    else step({ player: parseInt(el.dataset.player, 10) });
   });
+  $('stageBar').addEventListener('change', e => { if (e.target.id === 'pickFor') S.pickFor = parseInt(e.target.value, 10); });
   $('resultBox').addEventListener('change', async e => {
     const cb = e.target.closest('[data-paid]');
     if (!cb) return;

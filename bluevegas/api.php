@@ -4,6 +4,7 @@
  *
  *   GET  state&year=      로그인 사용자 + 구성원 명단 + 판 목록(결과 포함) + 그해 통계
  *   POST games            판 저장 — 새로 만들기·(대기 중인 판) 고치기
+ *   POST games/pick       사다리 번호 고르기 — {id, col, seq?}. col<0 이면 내려놓기 (참가자 본인 / 만든 사람은 누구 것이든)
  *   POST games/run        추첨 (만든 사람·포털 관리자, 한 판에 한 번)
  *   POST games/delete     지우기 (대기: 만든 사람 / 끝난 판: 포털 관리자)
  *   POST results/paid     지급·납부 끝 표시 (만든 사람·포털 관리자)
@@ -44,6 +45,11 @@ try {
             $game  = bv_one_game($pdo, $me, $id);
             if ($isNew) bv_notify_game($me, $game, 'open');
             bv_send(['ok' => true, 'game' => $game]);
+
+        case 'POST games/pick':
+            $body = bv_body();
+            bv_pick_number($pdo, $me, $body['id'] ?? '', isset($body['seq']) ? (int)$body['seq'] : null, $body['col'] ?? -1);
+            bv_send(['ok' => true, 'game' => bv_one_game($pdo, $me, $body['id'])]);
 
         case 'POST games/run':
             bv_run_game($pdo, $me, bv_body()['id'] ?? '');

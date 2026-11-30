@@ -134,6 +134,15 @@ main{max-width:1200px;margin:0 auto;padding:16px 22px 60px}
 .lname.can:focus-visible{outline:none}
 .lname.done rect{stroke:none}
 .lname.done text{fill:#fff}
+/* 번호 고르기 — 빈 번호는 점선, 누가 고른 번호는 그 사람 색 */
+.lnum rect{fill:var(--panel);stroke:var(--rail);stroke-dasharray:4 3}
+.lnum text{font-family:"Space Grotesk",sans-serif;font-size:14px}
+.lnum.can{cursor:pointer}
+.lnum.can:hover rect,.lnum.can:focus-visible rect{stroke:var(--brand);stroke-width:2;stroke-dasharray:none;fill:var(--brand-soft)}
+.lnum.can:focus-visible{outline:none}
+.lname.picked.can:hover rect{opacity:.75}
+.pickfor{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--sub)}
+.nopick{opacity:.6}
 .lslot rect{fill:var(--soft);stroke:var(--line)}
 .lslot text{fill:var(--sub)}
 .lslot.hit text{fill:var(--ok)}

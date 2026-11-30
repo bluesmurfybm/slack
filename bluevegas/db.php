@@ -27,6 +27,8 @@ const BV_SCHEMA = [
             'cap'             => ['INT',          0,     '1인 상한액(원). 0 이면 따지지 않는다'],
             'blank_count'     => ['INT',          0,     '꽝 갯수'],
             'hide_prize'      => ['INT',          0,     '1 이면 뽑힐 때까지 상품을 가린다'],
+            'pick_number'     => ['INT',          0,     '1 이면 사다리 위쪽을 이름 대신 번호로 두고 각자 번호를 고른다'],
+            'picks'           => ['TEXT',         null,  '{"참가자 순번":세로줄 번호} — 번호 고르기에서 고른 것. 추첨 전까지만 쓴다'],
             'players'         => ['TEXT',         null,  '[{"name":..,"email":..}] — email 은 포털 구성원일 때만'],
             'prizes'          => ['TEXT',         null,  '[{"label":..,"amount":..,"qty":..}]'],
             'status'          => ['VARCHAR(10)',  'ready', 'ready(대기)/done(추첨 끝). 끝난 판은 고칠 수 없다'],
@@ -61,6 +63,12 @@ const BV_SCHEMA = [
     ],
 ];
 
+// 첫 배포 뒤에 더한 컬럼 [표, 컬럼]. 새로 컬럼을 늘리면 BV_SCHEMA 와 여기 두 곳에 적는다.
+const BV_ADDED_COLS = [
+    ['bv_game', 'pick_number'],   // 2026-11-30 사다리 번호 고르기
+    ['bv_game', 'picks'],
+];
+
 function bv_db() {
     static $pdo = null;
     if ($pdo) return $pdo;
@@ -74,6 +82,27 @@ function bv_install(PDO $pdo) {
     foreach (BV_SCHEMA as $table => $def) {
         foreach (bv_ddl($pdo, $table, $def) as $sql) $pdo->exec($sql);
     }
+    // 표를 만든 뒤에 늘어난 컬럼. CREATE TABLE IF NOT EXISTS 는 이미 있는 표를 고치지 않으므로 따로 더한다.
+    foreach (BV_ADDED_COLS as [$table, $col]) {
+        try {
+            $pdo->query("SELECT `$col` FROM `$table` LIMIT 1");
+        } catch (PDOException $e) {
+            $pdo->exec("ALTER TABLE `$table` ADD COLUMN " . bv_col_line($pdo, $col, BV_SCHEMA[$table]['cols'][$col]));
+        }
+    }
+}
+
+/** 컬럼 한 줄 — `이름` 타입 NULL여부 기본값 (MySQL 은 COMMENT 까지) */
+function bv_col_line(PDO $pdo, $name, array $col) {
+    [$type, $default, $comment] = $col;
+    $sqlite = bv_is_sqlite($pdo);
+    if ($sqlite) $type = preg_match('/INT/', $type) ? 'INTEGER' : 'TEXT';
+    $line = "`$name` $type";
+    if ($default === null) $line .= ' NULL';
+    elseif ($default === false) $line .= ' NOT NULL';
+    else $line .= ' NOT NULL DEFAULT ' . (is_int($default) ? $default : $pdo->quote($default));
+    if (!$sqlite && $comment !== '') $line .= ' COMMENT ' . $pdo->quote($comment);
+    return $line;
 }
 
 function bv_is_sqlite(PDO $pdo) {
@@ -84,15 +113,7 @@ function bv_is_sqlite(PDO $pdo) {
 function bv_ddl(PDO $pdo, $table, array $def) {
     $sqlite = bv_is_sqlite($pdo);
     $lines = [];
-    foreach ($def['cols'] as $name => [$type, $default, $comment]) {
-        if ($sqlite) $type = preg_match('/INT/', $type) ? 'INTEGER' : 'TEXT';
-        $line = "`$name` $type";
-        if ($default === null) $line .= ' NULL';
-        elseif ($default === false) $line .= ' NOT NULL';
-        else $line .= ' NOT NULL DEFAULT ' . (is_int($default) ? $default : $pdo->quote($default));
-        if (!$sqlite && $comment !== '') $line .= ' COMMENT ' . $pdo->quote($comment);
-        $lines[] = $line;
-    }
+    foreach ($def['cols'] as $name => $col) $lines[] = bv_col_line($pdo, $name, $col);
     $lines[] = 'PRIMARY KEY (`' . implode('`,`', $def['pk']) . '`)';
     $out = [];
     if ($sqlite) {

@@ -35,10 +35,12 @@ function bv_clean_game(array $in, array $members) {
         'cap'        => bv_won($in['cap'] ?? 0),
         'blank_count'=> max(0, (int)($in['blank_count'] ?? 0)),
         'hide_prize' => empty($in['hide_prize']) ? 0 : 1,
+        'pick_number'=> empty($in['pick_number']) ? 0 : 1,
     ];
     if ($g['title'] === '') throw new BvError('판 이름을 적어 주세요');
     if (!isset(BV_KINDS[$g['kind']])) throw new BvError('놀이 종류를 골라 주세요');
     if (!isset(BV_PURPOSES[$g['purpose']])) throw new BvError('받기/내기 구분이 올바르지 않습니다');
+    if ($g['kind'] !== 'ladder') $g['pick_number'] = 0;   // 번호 고르기는 사다리에만 있다
 
     // 참가자 — 같은 구성원을 두 번 넣지 못한다. 외부 사람은 이름만 있다.
     $players = [];
@@ -166,7 +168,7 @@ function bv_ladder_trace(array $rungs, $rows, $start) {
  *   assign — assign[참가자 순번] = 그 사람이 뽑은 자리 번호
  *   rungs·rows — 사다리일 때만
  */
-function bv_build_result($kind, $playerCount, array $prizes, $blankCount) {
+function bv_build_result($kind, $playerCount, array $prizes, $blankCount, $cols = null) {
     $slots = bv_shuffle(bv_slots($prizes, $blankCount));
     if (count($slots) !== $playerCount) throw new BvError('상품·꽝 갯수가 참가자 수와 맞지 않습니다');
 
@@ -174,10 +176,78 @@ function bv_build_result($kind, $playerCount, array $prizes, $blankCount) {
         $rows  = max(10, min(26, $playerCount + 8));
         $rungs = bv_ladder_rungs($playerCount, $rows);
         $assign = [];
-        for ($i = 0; $i < $playerCount; $i++) $assign[] = bv_ladder_trace($rungs, $rows, $i);
-        return ['slots' => $slots, 'assign' => $assign, 'rungs' => $rungs, 'rows' => $rows];
+        for ($i = 0; $i < $playerCount; $i++) $assign[] = bv_ladder_trace($rungs, $rows, $cols === null ? $i : $cols[$i]);
+        $out = ['slots' => $slots, 'assign' => $assign, 'rungs' => $rungs, 'rows' => $rows];
+        // 번호 고르기 — cols[참가자 순번] = 그 사람이 선 세로줄. 없으면 참가자 순서대로 선 것이다
+        if ($cols !== null) $out['cols'] = $cols;
+        return $out;
     }
     return ['slots' => $slots, 'assign' => bv_shuffle(range(0, $playerCount - 1))];
+}
+
+/* ================= 번호 고르기 (사다리) ================= */
+
+/** DB 의 picks(JSON) → [참가자 순번 => 세로줄]. 범위를 벗어났거나 겹친 것은 버린다. */
+function bv_picks(array $row, $playerCount) {
+    $raw = json_decode((string)($row['picks'] ?? ''), true);
+    $out = [];
+    $used = [];
+    foreach (is_array($raw) ? $raw : [] as $seq => $col) {
+        $seq = (int)$seq; $col = (int)$col;
+        if ($seq < 0 || $seq >= $playerCount || $col < 0 || $col >= $playerCount || isset($used[$col])) continue;
+        $out[$seq] = $col;
+        $used[$col] = true;
+    }
+    return $out;
+}
+
+/** 고른 번호는 그대로 두고, 안 고른 사람에게 남은 번호를 무작위로 준다 → cols[참가자 순번] */
+function bv_fill_cols(array $picks, $playerCount) {
+    $free = bv_shuffle(array_values(array_diff(range(0, $playerCount - 1), array_values($picks))));
+    $cols = [];
+    for ($i = 0; $i < $playerCount; $i++) $cols[] = isset($picks[$i]) ? $picks[$i] : array_shift($free);
+    return $cols;
+}
+
+/**
+ * 번호를 고르거나($col >= 0) 내려놓는다($col < 0).
+ * 참가자는 자기 번호만, 만든 사람·포털 관리자는 누구 것이든(포털에 없는 사람·자리에 없는 사람 몫) 고른다.
+ * $seq 가 null 이면 '나' — 참가자 명단에서 내 이메일을 찾는다.
+ */
+function bv_pick_number(PDO $pdo, array $me, $id, $seq, $col) {
+    $pdo->beginTransaction();
+    try {
+        $row = bv_find_game($pdo, $id, true);
+        if ($row['status'] !== 'ready') throw new BvError('이미 추첨이 끝난 판입니다');
+        if ($row['kind'] !== 'ladder' || !(int)$row['pick_number']) throw new BvError('번호를 고르는 판이 아닙니다');
+        $players = json_decode((string)$row['players'], true) ?: [];
+        $n = count($players);
+        $mine = null;
+        foreach ($players as $i => $p) if ($p['email'] !== '' && $p['email'] === $me['email']) $mine = $i;
+        $seq = $seq === null ? $mine : (int)$seq;
+        if ($seq === null) throw new BvError('이 판의 참가자가 아닙니다', 403);
+        if ($seq < 0 || $seq >= $n) throw new BvError('없는 참가자입니다');
+        if ($seq !== $mine && !bv_can_manage($row, $me)) throw new BvError('자기 번호만 고를 수 있습니다', 403);
+
+        $picks = bv_picks($row, $n);
+        $col = (int)$col;
+        if ($col < 0) {
+            unset($picks[$seq]);
+        } else {
+            if ($col >= $n) throw new BvError('없는 번호입니다');
+            $owner = array_search($col, $picks, true);
+            if ($owner !== false && $owner !== $seq) {
+                throw new BvError(($col + 1) . '번은 ' . $players[$owner]['name'] . ' 님이 먼저 골랐습니다');
+            }
+            $picks[$seq] = $col;
+        }
+        $pdo->prepare("UPDATE bv_game SET picks=?, updated_at=? WHERE id=?")
+            ->execute([$picks ? json_encode($picks) : null, bv_now(), $row['id']]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
 }
 
 /* ================= 저장·조회 ================= */
@@ -200,15 +270,15 @@ function bv_save_game(PDO $pdo, array $me, array $in, array $members) {
     $id  = (string)($in['id'] ?? '');
     $now = bv_now();
     $vals = [
-        $g['title'], $g['kind'], $g['purpose'], $g['memo'], $g['budget'], $g['cap'], $g['blank_count'], $g['hide_prize'],
+        $g['title'], $g['kind'], $g['purpose'], $g['memo'], $g['budget'], $g['cap'], $g['blank_count'], $g['hide_prize'], $g['pick_number'],
         json_encode($g['players'], JSON_UNESCAPED_UNICODE), json_encode($g['prizes'], JSON_UNESCAPED_UNICODE), $now,
     ];
 
     if ($id === '') {
         $id = 'g' . bin2hex(random_bytes(6));
-        $pdo->prepare("INSERT INTO bv_game (title, kind, purpose, memo, budget, cap, blank_count, hide_prize, players, prizes,
+        $pdo->prepare("INSERT INTO bv_game (title, kind, purpose, memo, budget, cap, blank_count, hide_prize, pick_number, players, prizes,
                                             updated_at, id, status, created_by, created_by_name, created_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?,?)")
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?,?)")
             ->execute(array_merge($vals, [$id, $me['email'], $me['name'], $now]));
         return $id;
     }
@@ -218,9 +288,13 @@ function bv_save_game(PDO $pdo, array $me, array $in, array $members) {
         $row = bv_find_game($pdo, $id, true);
         if (!bv_can_manage($row, $me)) throw new BvError('만든 사람만 고칠 수 있습니다', 403);
         if ($row['status'] !== 'ready') throw new BvError('추첨이 끝난 판은 고칠 수 없습니다');
-        $pdo->prepare("UPDATE bv_game SET title=?, kind=?, purpose=?, memo=?, budget=?, cap=?, blank_count=?, hide_prize=?,
+        $pdo->prepare("UPDATE bv_game SET title=?, kind=?, purpose=?, memo=?, budget=?, cap=?, blank_count=?, hide_prize=?, pick_number=?,
                                           players=?, prizes=?, updated_at=? WHERE id=?")
             ->execute(array_merge($vals, [$id]));
+        // 참가자가 바뀌면 순번이 달라져 고른 번호가 엉뚱한 사람에게 붙는다 — 처음부터 다시 고른다
+        if (!$g['pick_number'] || json_decode((string)$row['players'], true) != $g['players']) {
+            $pdo->prepare("UPDATE bv_game SET picks=NULL WHERE id=?")->execute([$id]);
+        }
         $pdo->commit();
     } catch (Throwable $e) {
         $pdo->rollBack();
@@ -239,7 +313,9 @@ function bv_run_game(PDO $pdo, array $me, $id) {
 
         $players = json_decode((string)$row['players'], true) ?: [];
         $prizes  = json_decode((string)$row['prizes'], true) ?: [];
-        $result  = bv_build_result($row['kind'], count($players), $prizes, (int)$row['blank_count']);
+        $cols    = $row['kind'] === 'ladder' && (int)$row['pick_number']
+                 ? bv_fill_cols(bv_picks($row, count($players)), count($players)) : null;
+        $result  = bv_build_result($row['kind'], count($players), $prizes, (int)$row['blank_count'], $cols);
         $now     = bv_now();
 
         $ins = $pdo->prepare("INSERT INTO bv_result (game_id, seq, player_name, player_email, label, amount, is_blank, purpose, paid, paid_at, run_at)
@@ -287,6 +363,15 @@ function bv_set_paid(PDO $pdo, array $me, $id, $seq, $paid) {
 function bv_present_game(array $row, array $me, array $results = []) {
     $manage = bv_can_manage($row, $me);
     $done   = $row['status'] === 'done';
+    $players = json_decode((string)$row['players'], true) ?: [];
+    $pickOn = $row['kind'] === 'ladder' && (int)($row['pick_number'] ?? 0);
+    $mySeq  = null;
+    foreach ($players as $i => $p) if ($p['email'] !== '' && $p['email'] === $me['email']) $mySeq = $i;
+    $picks = [];   // 화면에는 [참가자 순번] = 세로줄 또는 null 로 준다
+    if ($pickOn && !$done) {
+        $got = bv_picks($row, count($players));
+        foreach ($players as $i => $p) $picks[] = $got[$i] ?? null;
+    }
     $out = [
         'id'          => $row['id'],
         'title'       => $row['title'],
@@ -298,7 +383,12 @@ function bv_present_game(array $row, array $me, array $results = []) {
         'cap'         => (int)$row['cap'],
         'blank_count' => (int)$row['blank_count'],
         'hide_prize'  => (bool)(int)$row['hide_prize'],
-        'players'     => json_decode((string)$row['players'], true) ?: [],
+        'pick_number' => (bool)$pickOn,
+        'picks'       => $picks,
+        'my_seq'      => $mySeq,
+        'can_pick'    => $pickOn && !$done && ($manage || $mySeq !== null),
+        'can_pick_all'=> $pickOn && !$done && $manage,
+        'players'     => $players,
         'prizes'      => json_decode((string)$row['prizes'], true) ?: [],
         'status'      => $row['status'],
         'result'      => $done ? json_decode((string)$row['result'], true) : null,

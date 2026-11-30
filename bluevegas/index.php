@@ -167,6 +167,7 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
         <div class="check" id="fCheck" role="status"></div>
       </fieldset>
 
+      <label class="ck" id="fPickRow"><input type="checkbox" id="fPick"> <span>번호 고르기 <span class="hint">(사다리 위쪽에 이름 대신 번호를 두고, 추첨 전에 각자 번호를 고릅니다. 포털에 없는 사람 몫은 만든 사람이 골라 줍니다)</span></span></label>
       <label class="ck"><input type="checkbox" id="fHide"> <span>뽑힐 때까지 상품을 가린다 <span class="hint">(화면에 ? 로 보입니다)</span></span></label>
       <label class="f"><span>메모</span><input id="fMemo" maxlength="300" placeholder="예: 당첨자는 금요일 3시에 탕비실로"></label>
     </div>
