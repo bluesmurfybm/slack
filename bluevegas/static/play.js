@@ -38,6 +38,7 @@ function cut(s, n) { s = String(s); return s.length > n ? s.slice(0, n - 1) + '�
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 /** 놀이판이 쓸 수 있는 너비. 휴대폰에서는 좁아서 사다리·구슬판의 칸을 그만큼 줄인다 */
 function stageWidth() {
+  if (S.focus) return 924;   // 전체 화면에서는 넉넉한 기준 너비로 그리고, 화면 크기에는 통째로 키워 맞춘다(fitStage)
   const el = $('stage');
   return Math.max(280, ((el && el.clientWidth) || 960) - 36);
 }
@@ -263,6 +264,7 @@ function openGame(id, fresh) {
 }
 
 function closeGame() {
+  setFocus(false);
   S.cur = null; S.token++; S.busy = false; S.auto = false;
   S.liveId = null; S.liveData = null;
   setUrl('');
@@ -369,7 +371,17 @@ function renderGame() {
   renderResult(g);
 }
 
+/** 놀이판 위 띠 — 진행 안내·단추(stageBarInner) + 전체 화면 단추. 전체 화면에서는 판 이름도 같이 보인다. */
 function renderStageBar(g) {
+  stageBarInner(g);
+  const bar = $('stageBar');
+  bar.insertAdjacentHTML('afterbegin', `<span class="fs-title">${esc(g.title)}</span>`);
+  bar.insertAdjacentHTML('beforeend', S.focus
+    ? '<button class="btn-mini fs-btn" data-act="focus" title="전체 화면 끝내기 (Esc)">✕ 나가기</button>'
+    : '<button class="btn-mini fs-btn" data-act="focus" title="놀이판만 화면 가득 띄웁니다 (F)">⛶ 전체 화면</button>');
+}
+
+function stageBarInner(g) {
   const bar = $('stageBar');
   if (g.is_live) { bar.innerHTML = liveBar(g); return; }
   if (g.status !== 'done' && g.pick_number) {
@@ -495,6 +507,44 @@ async function autoRun() {
 /* ================= 연출 ================= */
 
 function drawStage(g) {
+  drawStageInner(g);
+  fitStage();
+}
+
+/* ---------- 전체 화면 ----------
+ * 놀이판만 화면 가득 띄운다 — 회의실 화면에 띄워 놓고 같이 볼 때 쓴다.
+ * 판 화면(#viewGame)을 화면 전체에 깔고(body.focus) 브라우저도 전체 화면으로 바꾼다. 브라우저의 전체 화면을
+ * 놀이판 요소 하나에만 걸지 않는 것은, 그러면 그 바깥에 있는 알림·꽃가루·확인창이 안 보이기 때문이다.
+ * 전체 화면을 못 쓰는 브라우저(아이폰 등)에서도 화면 가득 까는 것까지는 된다.
+ */
+
+/** 놀이판을 화면에 맞춰 통째로 키운다(또는 줄인다). 전체 화면이 아니면 원래 크기. */
+function fitStage() {
+  const st = $('stage'), el = st && st.firstElementChild;
+  if (!el) return;
+  el.style.transform = '';
+  if (!S.focus) return;
+  const w = el.offsetWidth, h = el.offsetHeight;
+  if (!w || !h) return;
+  const k = Math.max(0.5, Math.min(2.4, (st.clientWidth - 48) / w, (st.clientHeight - 48) / h));
+  el.style.transformOrigin = 'center center';
+  el.style.transform = `scale(${k.toFixed(3)})`;
+}
+
+function setFocus(on) {
+  if (!!S.focus === on) return;
+  S.focus = on;
+  document.body.classList.toggle('focus', on);
+  const root = document.documentElement;
+  try {
+    if (on && root.requestFullscreen && !document.fullscreenElement) { const p = root.requestFullscreen(); if (p && p.catch) p.catch(() => {}); }
+    if (!on && document.fullscreenElement && document.exitFullscreen) { const p = document.exitFullscreen(); if (p && p.catch) p.catch(() => {}); }
+  } catch (e) { /* 전체 화면을 못 써도 화면 가득 까는 것은 된다 */ }
+  if (game() && !S.busy) renderGame(); else fitStage();
+  window.scrollTo(0, 0);
+}
+
+function drawStageInner(g) {
   const m = model(g);
   $('stage').dataset.kind = g.kind;   // 놀이마다 판 바탕이 다르다(styles/play.css 의 .stage[data-kind])
   if (g.is_live) { drawLive(g, m); return; }
@@ -975,6 +1025,7 @@ function confetti(count) {
 /* ================= 판 만들기 ================= */
 
 function openForm(src, asCopy) {
+  setFocus(false);   // 전체 화면 위로는 드로어가 안 보인다
   const g = src || null;
   S.form = {
     id: g && !asCopy ? g.id : '',
@@ -1362,7 +1413,8 @@ async function gameAction(act) {
   const g = game();
   if (!g) return;
   try {
-    if (act === 'edit') openForm(g, false);
+    if (act === 'focus') setFocus(!S.focus);
+    else if (act === 'edit') openForm(g, false);
     else if (act === 'copy') openForm(g, true);
     else if (act === 'link') {
       const url = location.origin + location.pathname + '?g=' + encodeURIComponent(g.id);
@@ -1417,7 +1469,17 @@ function bind() {
   $('askNo').addEventListener('click', () => closeAsk(false));
   $('askOverlay').addEventListener('click', e => { if (e.target === $('askOverlay')) closeAsk(false); });
   document.addEventListener('keydown', e => {
+    // 전체 화면 — F 로 켜고 끄고, 스페이스·→ 로 다음 차례(화면을 띄워 놓고 진행하기 편하게)
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target.tagName || ''));
+    if (!typing && !formOpen() && S.cur && !$('askOverlay').classList.contains('open')) {
+      if (e.key === 'f' || e.key === 'F') { e.preventDefault(); setFocus(!S.focus); return; }
+      if (S.focus && (e.key === ' ' || e.key === 'ArrowRight')) {
+        const b = document.querySelector('#stageBar [data-act=step], #stageBar [data-act=run]');
+        if (b && e.target.tagName !== 'BUTTON') { e.preventDefault(); b.click(); return; }
+      }
+    }
     if (e.key !== 'Escape') return;
+    if (S.focus && !$('askOverlay').classList.contains('open')) { setFocus(false); return; }
     if ($('askOverlay').classList.contains('open')) closeAsk(false);
     else if (formOpen()) closeDrawer();
   });
@@ -1537,6 +1599,11 @@ function bind() {
     lastW = window.innerWidth;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => { const g = game(); if (g && !S.busy && !$('viewGame').hidden) drawStage(g); }, 200);
+  });
+  // 높이만 바뀌어도(전체 화면 전환 등) 놀이판 크기는 다시 맞춘다. Esc 로 브라우저 전체 화면을 끄면 같이 나온다.
+  window.addEventListener('resize', () => { if (S.focus) setTimeout(fitStage, 60); });
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && S.focus) setFocus(false); else setTimeout(fitStage, 80);
   });
 
   const idle = () => !S.busy && !S.auto && !formOpen() && document.visibilityState === 'visible';

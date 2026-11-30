@@ -184,6 +184,8 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
 .turn{font-size:14px;font-weight:600;color:var(--tx-secondary)}
 .turn b{font-size:18px;color:var(--cos50);margin:0 4px;font-weight:700}
 .turn .hint{margin-left:4px}
+.fs-title{display:none}
+.fs-btn{flex:none;margin-left:auto}
 .pickfor{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--tx-tertiary)}
 
 /* ================= 놀이판 =================
@@ -508,8 +510,37 @@ input.num{text-align:right}
 .ck{display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13.5px;font-weight:600;color:var(--tx-secondary)}
 .ck input{margin-top:3px;width:16px;height:16px;flex:none;accent-color:var(--cos50)}
 
+/* ---------- 전체 화면 ----------
+   놀이판만 화면 가득. 판 화면(#viewGame)을 통째로 깔고 머리·정보는 숨긴다. 놀이판 크기는 JS(fitStage)가 맞춘다. */
+body.focus{overflow:hidden}
+body.focus #viewGame{position:fixed;inset:0;z-index:350;display:flex;flex-direction:column;background:#0b1028;padding-top:env(safe-area-inset-top,0px)}
+body.focus .ghead,body.focus .gtitle{display:none}
+body.focus .stagepanel{flex:1;min-height:0;margin:0;border:0;border-radius:0;display:flex;flex-direction:column;background:none}
+body.focus .stagebar{background:#0b1028;color:#fff;border-bottom:1px solid rgba(255,255,255,.14);padding:14px 26px;min-height:76px;gap:12px}
+body.focus .fs-title{display:inline-block;font-family:var(--disp);font-weight:700;font-size:20px;letter-spacing:-.02em;color:#ffd166;
+  padding-right:16px;margin-right:4px;border-right:1px solid rgba(255,255,255,.2);max-width:32vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.focus .turn{color:#fff;font-size:17px}
+body.focus .turn b{color:#ffd166;font-size:26px}
+body.focus .turn .hint,body.focus .stagebar .hint{color:rgba(255,255,255,.7);font-size:14px}
+body.focus .stagebar .btn-new{height:48px;padding:0 26px;font-size:16.5px;font-weight:700}
+body.focus .stagebar .btn-ghost{height:48px;background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.3);color:#fff}
+body.focus .stagebar .btn-ghost:hover{background:rgba(255,255,255,.18)}
+body.focus .stagebar .btn-mini{background:transparent;border-color:rgba(255,255,255,.3);color:rgba(255,255,255,.85)}
+body.focus .stagebar .btn-mini.ghost{border-color:transparent}
+body.focus .stagebar .btn-mini:hover{background:rgba(255,255,255,.12)}
+body.focus .pickfor{color:rgba(255,255,255,.8)}
+body.focus .stage{flex:1;min-height:0;padding:24px;align-items:center}
+body.focus .stage>*{flex:none}
+body.focus .scrollx{max-width:none;overflow:visible;padding:0}
+body.focus .cards{width:760px}
+body.focus .race{width:860px}
+body.focus .lv{width:820px}
+body.focus #resultBox{flex:none;margin:0;border:0;border-radius:0;max-height:24vh;overflow:auto;padding:12px 26px;background:#fff}
+body.focus #resultBox h3{margin-bottom:6px}
+body.focus .toast{bottom:auto;top:96px;font-size:24px;font-weight:700;padding:16px 30px;border-radius:var(--r16);box-shadow:0 14px 40px rgba(0,0,0,.45)}
+
 /* ---------- 확인창 ---------- */
-.overlay{position:fixed;inset:0;background:rgba(22,24,25,.45);display:none;align-items:flex-start;justify-content:center;z-index:300;padding:120px 16px 48px;overflow:auto}
+.overlay{position:fixed;inset:0;background:rgba(22,24,25,.45);display:none;align-items:flex-start;justify-content:center;z-index:420;padding:120px 16px 48px;overflow:auto}
 .overlay.open{display:flex}
 .cdialog{background:var(--bg-card);width:100%;max-width:400px;border-radius:14px;border:1px solid var(--bo-primary);box-shadow:var(--shadow-lg);padding:24px;animation:pop .16s ease}
 .cdialog h3{font-size:17px;font-weight:700;margin:0 0 6px;letter-spacing:-.02em;overflow-wrap:anywhere}
@@ -566,6 +597,13 @@ input.num{text-align:right}
   .stagebar .hspace{display:none}
   .stagebar .btn-new{flex:1;height:44px}
   .stagebar .btn-ghost{height:44px;padding:0 14px}
+  body.focus .stagebar{padding:10px 12px;min-height:0;gap:8px}
+  body.focus .fs-title{flex-basis:100%;border-right:0;max-width:none;font-size:16px;padding:0;margin:0}
+  body.focus .turn{font-size:14.5px}
+  body.focus .turn b{font-size:20px}
+  body.focus .stage{padding:10px}
+  body.focus #resultBox{padding:10px 12px;max-height:22vh}
+  body.focus .toast{top:auto;bottom:26vh;font-size:17px;padding:12px 18px}
   .pickfor{flex-basis:100%}
   .stage{padding:18px 6px;min-height:220px}
   .stage[data-kind="race"]{padding:14px 10px}
