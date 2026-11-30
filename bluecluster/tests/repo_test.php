@@ -27,8 +27,9 @@ final class repo_test extends TestCase
     /** bcl_migrate: model·effort·fail_reason·model_used·effort_used 가 없던 테이블에 열 추가, 이전 작업은 sonnet/medium·fail_reason null, 이전 시도는 null */
     public function test_migrate_열_추가()
     {
-        $this->pdo->exec("ALTER TABLE bcl_jobs DROP COLUMN model, DROP COLUMN effort, DROP COLUMN fail_reason");
-        $this->pdo->exec("ALTER TABLE bcl_attempts DROP COLUMN model_used, DROP COLUMN effort_used");
+        // INSTANT 로 지우면 지운 열이 행에 남아 돌릴 때마다 쌓이다가 Row size too large 가 난다. 테이블을 다시 짓게 한다
+        $this->pdo->exec("ALTER TABLE bcl_jobs DROP COLUMN model, DROP COLUMN effort, DROP COLUMN fail_reason, ALGORITHM=INPLACE");
+        $this->pdo->exec("ALTER TABLE bcl_attempts DROP COLUMN model_used, DROP COLUMN effort_used, ALGORITHM=INPLACE");
         $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
             VALUES ('job-old', '옛 작업', 'a@bluesoft.co.kr', '[]', '지시', 100)");
         $jobid = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn();
