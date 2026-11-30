@@ -1,6 +1,6 @@
-// 상세 드로어 — 사이트 한 곳의 모든 것. 탭 여덟 개, 주소 ?site=<id>&tab=<key> 와 같이 움직인다.
+// 상세 드로어 — 사이트 한 곳의 모든 것. 탭은 TABS, 주소 ?site=<id>&tab=<key> 와 같이 움직인다.
 
-const TABS = [["basic", "기본"], ["accounts", "접속 정보"], ["contacts", "담당자"], ["contracts", "계약"], ["costs", "비용"], ["method", "유지보수 방법"], ["monitor", "감시 설정"], ["history", "이력"], ["changes", "변경 이력"]];
+const TABS = [["basic", "기본"], ["accounts", "접속 정보"], ["contacts", "담당자"], ["contracts", "계약"], ["costs", "비용"], ["method", "작업 방법"], ["monitor", "감시"], ["history", "이력"], ["report", "보고서"], ["changes", "변경 이력"]];
 const ICON_PENCIL = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
 
 function openDrawer(id, tab, push = true) {
@@ -18,6 +18,7 @@ function openDrawer(id, tab, push = true) {
   const d = $("drawer");
   const scrollTop = wasOpen ? (d.querySelector(".d-body") || {}).scrollTop || 0 : 0;
   d.innerHTML = drawerHtml(s);
+  wheelScrollTabs(d.querySelector(".tabs"));
   d.classList.add("open");
   d.setAttribute("aria-hidden", "false");
   $("scrim").classList.add("open");
@@ -31,6 +32,14 @@ function revealTab() {
   const nav = document.querySelector("#drawer .tabs"), on = nav && nav.querySelector("a.on");
   if (!on) return;
   if (on.offsetLeft + on.offsetWidth > nav.scrollLeft + nav.clientWidth || on.offsetLeft < nav.scrollLeft) nav.scrollLeft = on.offsetLeft - 22;
+}
+
+function wheelScrollTabs(nav) {
+  nav.addEventListener("wheel", e => {
+    if (nav.scrollWidth <= nav.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    nav.scrollLeft += e.deltaY;
+  }, { passive: false });
 }
 
 function hideDrawer() {
@@ -99,6 +108,7 @@ function renderTab(s) {
   else if (tab === "method") body.innerHTML = kvSection(s, "method") + procSection(s);
   else if (tab === "history") { body.innerHTML = `<div class="d-sec"><div class="sh-synced">불러오는 중…</div></div>`; loadHistory(s); }
   else if (tab === "changes") { body.innerHTML = `<div class="d-sec"><div class="sh-synced">불러오는 중…</div></div>`; loadChanges(s); }
+  else if (tab === "report") { body.innerHTML = `<div class="d-sec"><div class="sh-synced">불러오는 중…</div></div>`; loadReport(s); }
   else if (tab === "monitor") { body.innerHTML = monitorSection(s); if (SH.canManage && !APP.blumoLink) loadBlumoLink().then(() => { if (APP.open.id === s.id && APP.open.tab === "monitor") refreshDrawer(); }); }
   else body.innerHTML = subSection(s, tab);
 }
@@ -322,11 +332,12 @@ function monitorRow(s, m, on) {
     if (st.total_ms !== null) parts.push(`${Number(st.total_ms).toLocaleString("ko-KR")}ms`);
     if (st.cert_days !== null) parts.push(`SSL ${st.cert_days}일`);
     if (st.avail_24h !== null && st.avail_24h !== undefined) parts.push(`24시간 ${st.avail_24h}%`);
+    if (st.usage) parts.push(monUsageText(st, m.disk_quota_mb));
     if (st.checked_at) parts.push(`${esc(agoText(st.checked_at))} 점검`);
     line = parts.join(" · ");
   }
   if (m.mute_until) line += ` <span class="badge off" title="알림만 끔 — 점검은 계속">알림 무음 ~${esc(String(m.mute_until).slice(5, 16))}</span>`;
-  const opts = [m.slow_ms ? `느림 ${Number(m.slow_ms).toLocaleString("ko-KR")}ms` : "", m.timeout ? `대기 ${m.timeout}초` : "", m.min_size ? `최소 ${Number(m.min_size).toLocaleString("ko-KR")}bytes` : ""].filter(Boolean);
+  const opts = [m.slow_ms ? `느림 ${Number(m.slow_ms).toLocaleString("ko-KR")}ms` : "", m.timeout ? `대기 ${m.timeout}초` : "", m.min_size ? `최소 ${Number(m.min_size).toLocaleString("ko-KR")}bytes` : "", m.disk_quota_mb ? `용량 한도 ${monMB(m.disk_quota_mb)}` : ""].filter(Boolean);
   const shown = (m.url || "").replace(/^https?:\/\//, "").replace(/\/$/, "");
   return `<li>
     <div>
@@ -335,7 +346,7 @@ function monitorRow(s, m, on) {
       <div class="s">
         <span><b>정상 판정 문구</b> ${m.expect ? esc(m.expect) : `<span class="muted">없음 — 응답 크기로만 판단</span>`}</span>
         ${opts.length ? `<span><b>기준</b> ${esc(opts.join(" · "))}</span>` : ""}
-        <span><b>에이전트</b> ${m.health ? `<a href="${esc(m.health)}" target="_blank" rel="noopener">${esc(m.health.replace(/^https?:\/\//, ""))}</a> ${cpBtn(m.health, "복사", "에이전트 주소 복사")} ` : `<span class="muted">주소 없음</span> `}<button type="button" class="btn-mini ghost" onclick="downloadAgent(${s.id}, ${m.id})" title="키가 들어간 blumo-agent.php — 사이트 최상위에 올린다">blumo-agent.php 받기</button></span>
+        <span><b>에이전트</b> ${m.health ? `<a href="${esc(m.health)}" target="_blank" rel="noopener">${esc(m.health.replace(/^https?:\/\//, ""))}</a> ${cpBtn(m.health_key ? m.health + (m.health.includes("?") ? "&" : "?") + "key=" + encodeURIComponent(m.health_key) : m.health, "복사", "에이전트 주소 복사 (키 포함)")} ` : `<span class="muted">주소 없음</span> `}<button type="button" class="btn-mini ghost" onclick="downloadAgent(${s.id}, ${m.id})" title="키가 들어간 blumo-agent.php — 사이트 최상위에 올린다">blumo-agent.php 받기</button></span>
         ${m.health_key ? `<span><b>에이전트 키</b> ${cpBtn(m.health_key, "복사", "에이전트 키 복사")}</span>` : ""}
       </div>
       ${m.note ? `<div class="n">${esc(m.note)}</div>` : ""}
@@ -437,7 +448,7 @@ function historyRow(h, kids = []) {
   const files = (h.attachments || []).length ? `<span><b>첨부</b> ${h.attachments.length}건</span>` : "";
   const kidsBtn = kids.length ? `<button type="button" class="btn-mini ghost sh-kids-btn" onclick="this.closest('li').classList.toggle('open')">하위 작업 ${kids.length}</button>` : "";
   const sub = asg + done + files + histProcChips(h) + kidsBtn;
-  return `<li data-id="${esc(h.id)}">
+  return `<li class="sh-hist-row" data-id="${esc(h.id)}">
     <div>
       <div class="t">${historyStatusBadge(h.status)}${date}${prio}</div>
       <div class="sh-hist-line"><button type="button" class="linkish sh-hist-head" onclick="this.closest('li').classList.toggle('open')" title="${esc(h.title || "")}">${esc(head)}</button></div>
@@ -465,7 +476,7 @@ async function openHistForm(siteId, id) {
     sel("channel", "요청구분"),
     { key: "body", label: "작업내용", type: "area", required: 1 },
     sel("status", "처리상태"), sel("paid", "무/유상"), sel("priority", "우선순위"),
-    { key: "remark", label: "완료시간 · 비고", type: "text" },
+    { key: "remark", label: "완료시간 · 비고", type: "area", rows: 5 },
   ];
   const v = row ? { req_at: row.req_at ? String(row.req_at).slice(0, 16) : (row.date || ""), channel: row.channel, body: row.body, status: row.status, paid: row.paid, priority: row.priority, remark: row.remark }
     : { req_at: HIST_NOW(), channel: "", body: "", status: (APP.histOpts.status || []).find(x => /시작전/.test(x)) || "", paid: "", priority: "", remark: "" };
@@ -522,7 +533,7 @@ async function deleteHist(id) {
 
 /* ── 변경 이력 — api.php?changes=<id> (audit_lib.php). 한 번 저장에 칸이 여럿 바뀌면 한 묶음으로 보인다. ── */
 const CHG_ACTION = { create: "추가", update: "수정", delete: "삭제", archive: "보관", restore: "복원", import: "엑셀 가져오기" };
-const CHG_TARGET = { site: "사이트", accounts: "접속 정보", contacts: "담당자", contracts: "계약", costs: "비용", monitors: "감시 주소", procedures: "처리 절차" };
+const CHG_TARGET = { site: "사이트", accounts: "접속 정보", contacts: "담당자", contracts: "계약", costs: "비용", monitors: "감시 주소", procedures: "처리 절차", report_tpl: "내역서 양식", reports: "유지보수 내역서", bill_cfg: "청구서 규칙", bills: "청구서" };
 
 async function loadChanges(s) {
   try {

@@ -3,9 +3,9 @@ require_once __DIR__ . '/../core/auth.php';
 require_once __DIR__ . '/../core/board.php';   // board_bg_pref()
 header('Content-Type: application/json; charset=utf-8');
 
-$u = require_portal_login();
-
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    // 토큰으로는 누구 것인지 조회만 한다
+    $u = require_portal_login();
     echo json_encode([
         'name'        => $u['name'],
         'email'       => $u['email'],
@@ -16,11 +16,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         'needs_setup' => needs_setup($u),
         'color'       => user_color($u),
         'bg_pref'     => board_bg_pref($u),
+        'has_api_token' => portal_api_token_get(portal_db(), $u['id'])['has'],
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'PUT') {
+    // 토큰이 새도 비밀번호 등 계정을 바꿀 수 없어야 한다
+    $u = require_session_login();
     $body   = json_decode(file_get_contents('php://input'), true) ?: [];
     $fields = [];
     $vals   = [];
@@ -30,6 +33,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'PUT') {
     if (!empty($body['password'])) {
         $fields[] = 'pw_hash=?';
         $vals[]   = password_hash($body['password'], PASSWORD_DEFAULT);
+        // 비밀번호가 샜을 때 그사이 만들어 둔 토큰으로 계속 들어오지 못하게 한다
+        portal_api_token_delete(portal_db(), $u['id']);
     }
     if (isset($body['slack_token']) && trim((string)$body['slack_token']) !== '') {
         $fields[] = 'slack_token_enc=?';

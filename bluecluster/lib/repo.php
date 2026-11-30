@@ -1,0 +1,224 @@
+<?php
+/**
+ * 작업·조각·시도·노드 조회와 작업 등록.
+ */
+
+/**
+ * 작업을 등록한다.
+ * @param PDO $pdo
+ * @param string $title
+ * @param string $submitter 포털 이메일
+ * @param string[] $repos 비어 있으면 지시만 있는 작업
+ * @param string $instructions
+ * @param string $model 목표 모델
+ * @param string $effort 목표 추론 깊이
+ * @return string job_key
+ * @throws InvalidArgumentException 필수 값이 없거나 repos·model·effort 가 잘못됐을 때
+ */
+function bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model = BCL_MODEL_DEFAULT, $effort = BCL_EFFORT_DEFAULT)
+{
+    foreach (['title' => $title, 'submitter' => $submitter, 'instructions' => $instructions] as $field => $value) {
+        if (trim((string)$value) === '') throw new InvalidArgumentException('필수 값 없음: ' . $field);
+    }
+    // repos 는 비어 있어도 된다(지시만 있는 작업)
+    if (!is_array($repos) || array_filter($repos, fn($repo) => !is_string($repo) || $repo === '')) {
+        throw new InvalidArgumentException('repos 값 오류');
+    }
+    if (!in_array($model, BCL_MODELS, true)) throw new InvalidArgumentException('model 값 오류');
+    if (!in_array($effort, BCL_EFFORTS, true)) throw new InvalidArgumentException('effort 값 오류');
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare("INSERT INTO bcl_jobs (title, submitter, repos, instructions, model, effort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            ->execute([$title, $submitter, json_encode(array_values($repos), JSON_UNESCAPED_UNICODE), $instructions, $model, $effort, time()]);
+        $id = (int)$pdo->lastInsertId();
+        $key = 'job-' . $id;
+        $pdo->prepare("UPDATE bcl_jobs SET job_key = ? WHERE id = ?")->execute([$key, $id]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+
+    return $key;
+}
+
+/**
+ * 작업 하나를 조각·시도와 함께 가져온다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @return array|null
+ */
+function bcl_job_get($pdo, $job_key)
+{
+    $st = $pdo->prepare("SELECT * FROM bcl_jobs WHERE job_key = ?");
+    $st->execute([$job_key]);
+    $rows = $st->fetchAll();
+
+    return $rows ? bcl_jobs_shape($pdo, $rows)[0] : null;
+}
+
+/**
+ * 리더가 필요한 작업 목록.
+ * @param PDO $pdo
+ * @param int $now
+ * @return array[]
+ */
+function bcl_jobs_open($pdo, $now)
+{
+    $st = $pdo->prepare("SELECT * FROM bcl_jobs
+                         WHERE state = 'open' AND (leader IS NULL OR lease_until <= ?) ORDER BY id");
+    $st->execute([$now]);
+
+    return bcl_jobs_shape($pdo, $st->fetchAll());
+}
+
+/**
+ * 화면용 작업 목록. 최근에 등록한 것이 먼저다.
+ * @param PDO $pdo
+ * @param string $state open|closed(끝난 작업)
+ * @return array[]
+ */
+function bcl_jobs_list($pdo, $state)
+{
+    $where = $state === 'closed' ? "state IN ('done', 'failed')" : "state = 'open'";
+
+    return bcl_jobs_shape($pdo, $pdo->query("SELECT * FROM bcl_jobs WHERE {$where} ORDER BY id DESC")->fetchAll());
+}
+
+/**
+ * 이 사용자가 작업을 취소할 수 있는지.
+ * @param array $job 작업
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @return bool
+ */
+function bcl_job_cancelable($job, $email, $is_admin)
+{
+    return $job['state'] === 'open' && ($is_admin || strtolower($job['submitter']) === strtolower($email));
+}
+
+/**
+ * 화면에서 작업을 취소한다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @param int $now
+ * @throws InvalidArgumentException 없는 작업이거나 취소할 수 없을 때
+ */
+function bcl_job_cancel($pdo, $job_key, $email, $is_admin, $now)
+{
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare("SELECT id, state, submitter FROM bcl_jobs WHERE job_key = ? FOR UPDATE");
+        $st->execute([$job_key]);
+        $job = $st->fetch();
+        if (!$job) throw new InvalidArgumentException('등록되지 않은 작업');
+        if (!bcl_job_cancelable($job, $email, $is_admin)) throw new InvalidArgumentException('작업을 취소할 수 없음');
+
+        $pdo->prepare("UPDATE bcl_jobs SET state = 'failed', fail_reason = ?, finished_at = ? WHERE id = ?")
+            ->execute([BCL_CANCEL_REASON, $now, $job['id']]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/**
+ * 살아 있는 노드 목록.
+ * @param PDO $pdo
+ * @param int $now
+ * @return array[]
+ */
+function bcl_nodes_live($pdo, $now)
+{
+    $st = $pdo->prepare("SELECT * FROM bcl_nodes WHERE last_seen >= ? ORDER BY node_id");
+    $st->execute([$now - BCL_NODE_TTL_S]);
+
+    return array_map(function ($row) {
+        return [
+            'node_id' => $row['node_id'],
+            'account' => $row['account'],
+            'addr' => $row['addr'],
+            'free_cpu' => (float)$row['free_cpu'],
+            'free_mem' => (int)$row['free_mem'],
+            'running' => (int)$row['running'],
+            'attempts' => json_decode($row['attempts'], true),
+            'last_seen' => (int)$row['last_seen'],
+        ];
+    }, $st->fetchAll());
+}
+
+/**
+ * 작업 행들을 규약의 job 모양으로 바꾼다.
+ * @param PDO $pdo
+ * @param array[] $jobs bcl_jobs 행
+ * @return array[]
+ */
+function bcl_jobs_shape($pdo, $jobs)
+{
+    if (!$jobs) return [];
+
+    $job_ids = array_column($jobs, 'id');
+    $in = implode(',', array_fill(0, count($job_ids), '?'));
+    $st = $pdo->prepare("SELECT * FROM bcl_pieces WHERE job_id IN ({$in}) ORDER BY id");
+    $st->execute($job_ids);
+    $piece_rows = $st->fetchAll();
+
+    $attempts_by_piece = [];
+    if ($piece_rows) {
+        $piece_ids = array_column($piece_rows, 'id');
+        $in = implode(',', array_fill(0, count($piece_ids), '?'));
+        $st = $pdo->prepare("SELECT * FROM bcl_attempts WHERE piece_id IN ({$in}) ORDER BY piece_id, attempt_no");
+        $st->execute($piece_ids);
+        foreach ($st->fetchAll() as $row) {
+            $attempts_by_piece[$row['piece_id']][] = [
+                'attempt_no' => (int)$row['attempt_no'],
+                'node_id' => $row['node_id'],
+                'account' => $row['account'],
+                'status' => $row['status'],
+                'started' => (int)$row['started'],
+                'ended' => $row['ended'] === null ? null : (int)$row['ended'],
+                'result_path' => $row['result_path'],
+                'patch_path' => $row['patch_path'],
+                'log_path' => $row['log_path'],
+                'redactions' => $row['redactions'] === null ? null : (json_decode($row['redactions'], true) ?: new stdClass()),
+                'closed_by' => $row['closed_by'],
+                'model_used' => $row['model_used'],
+                'effort_used' => $row['effort_used'],
+            ];
+        }
+    }
+
+    $pieces_by_job = [];
+    foreach ($piece_rows as $row) {
+        $pieces_by_job[$row['job_id']][] = [
+            'piece_id' => $row['piece_key'],
+            'repo' => $row['repo'],
+            'desc' => $row['piece_desc'],
+            'state' => $row['state'],
+            'attempts' => $attempts_by_piece[$row['id']] ?? [],
+        ];
+    }
+
+    return array_map(function ($row) use ($pieces_by_job) {
+        return [
+            'job_id' => $row['job_key'],
+            'title' => $row['title'],
+            'submitter' => $row['submitter'],
+            'repos' => json_decode($row['repos'], true),
+            'instructions' => $row['instructions'],
+            'model' => $row['model'],
+            'effort' => $row['effort'],
+            'state' => $row['state'],
+            'leader' => $row['leader'],
+            'epoch' => (int)$row['epoch'],
+            'lease_until' => (int)$row['lease_until'],
+            'summary' => $row['summary'],
+            'fail_reason' => $row['fail_reason'],
+            'pieces' => $pieces_by_job[$row['id']] ?? [],
+        ];
+    }, $jobs);
+}

@@ -26,7 +26,7 @@ envlogd.py — Coursemos EnvLog 의 SSH 로그 엔진 (포털 서버에서 상�
   를 읽고, test_srv 복호화 키도 그 서버의 config.local.php / config.php 에서 읽는다(로컬에 아무것도 안 남김).
   SSH 비밀번호(키 파일이 없을 때)와 DB 비밀번호는 실행할 때 콘솔에서 묻는다(환경변수로도 줄 수 있음).
   api.php 는 로컬 시험(SQLite) 포털이면 자동으로 ?a=schools 와 접속(school_id)을 데몬에 넘긴다.
-    설정: 환경변수 또는 인자 — ENVLOG_BASTION / --bastion  amitoa@35.184.155.46[:22]
+    설정: 환경변수 또는 인자 — ENVLOG_BASTION / --bastion  amitoa@8.230.4.174[:22]
           ENVLOG_BASTION_KEY / --key  …/gcp_key.ppk     ENVLOG_BASTION_PASSWORD (키 대신)
           ENVLOG_REMOTE_ROOT / --remote-root  /home/blueapp_core (서버의 포털 루트)
           ENVLOG_DB / --db  slack_db    ENVLOG_DB_USER / --db-user  root    ENVLOG_DB_PASSWORD
@@ -53,6 +53,7 @@ EXIT_IDLE = int(os.environ.get('ENVLOG_EXIT_IDLE', '3600'))   # 아무 요청도
 LAST_REQUEST = time.time()
 LOCAL_FOLDERS = []                                              # --local-test
 MANUAL = False                                                  # 손으로 띄운 모드(--local-test/--iworks-db)면 유휴 종료 안 함
+PWCYCLE = None                                                  # 비밀번호 정기 변경 작업기 스레드(csmspwcycle/worker). 돌고 있으면 유휴 종료 안 함
 
 app = Flask(__name__)
 
@@ -269,7 +270,7 @@ def parse_test_srv(text):
 class SchoolDB:
     """배스천(iWorks 서버) SSH → 127.0.0.1:3306 포워딩 → pymysql. 복호화 키는 서버의 config 에서 읽는다."""
     def __init__(self):
-        spec = os.environ.get('ENVLOG_BASTION', 'amitoa@35.184.155.46')
+        spec = os.environ.get('ENVLOG_BASTION', 'amitoa@8.230.4.174')
         m = re.match(r'^(?:([^@]+)@)?([^:]+)(?::(\d+))?$', spec)
         self.user, self.host, self.port = (m.group(1) or 'amitoa'), m.group(2), int(m.group(3) or 22)
         self.key = os.environ.get('ENVLOG_BASTION_KEY', '')
@@ -451,7 +452,7 @@ def reaper():
     while True:
         time.sleep(60)
         now = time.time()
-        if EXIT_IDLE and not MANUAL and now - LAST_REQUEST > EXIT_IDLE:
+        if EXIT_IDLE and not MANUAL and PWCYCLE is None and now - LAST_REQUEST > EXIT_IDLE:
             print(f'[envlogd] {EXIT_IDLE}초 동안 요청이 없어 종료합니다 (필요하면 api.php 가 다시 띄움)', flush=True)
             for s in list(SESSIONS.values()):
                 try: s.close()
@@ -704,6 +705,24 @@ def takeover_port(port):
     time.sleep(1.5)
 
 
+def start_pwcycle():
+    """비밀번호 정기 변경 작업기(csmspwcycle/worker/pwc_worker.py)를 이 프로세스 안에서 스레드로 같이 돌린다.
+    사무실 중계(office_relay) 하나만 실행하면 EnvLog 와 비밀번호 변경이 같이 돈다. csmspwcycle/worker/.env 가
+    없으면 켜지 않는다 — 포털 서버·개발 PC 에서 자동 기동되는 엔진은 지금처럼 돈다.
+    작업기에서 무슨 일이 나도 엔진은 멈추지 않는다(작업기가 자기 오류를 잡아 로그에 남긴다)."""
+    global PWCYCLE
+    folder = os.path.normpath(os.path.join(HERE, '..', '..', 'csmspwcycle', 'worker'))
+    if not os.path.isfile(os.path.join(folder, '.env')):
+        return
+    try:
+        if folder not in sys.path:
+            sys.path.insert(0, folder)
+        import pwc_worker
+        PWCYCLE = pwc_worker.start_in_thread(lambda m: print(m, flush=True))
+    except Exception as e:
+        print(f'[envlogd] 비밀번호 정기 변경 작업기를 켜지 못했습니다(EnvLog 는 그대로 돕니다): {type(e).__name__}: {e}', flush=True)
+
+
 # ---------------------------------------------------------------------------
 def main():
     port = int(os.environ.get('ENVLOG_PORT', '8766'))
@@ -736,6 +755,8 @@ def main():
         takeover_port(port)
         rows = SCHOOLS.load(force=True)
         print(f'[envlogd] 대학 {len(rows)}개' if not SCHOOLS.error else f'[envlogd] {SCHOOLS.error} — 화면에서 다시 시도할 수 있음')
+    if '--local-test' not in sys.argv:
+        start_pwcycle()
     print(f'[envlogd] http://127.0.0.1:{port}  (종료: Ctrl+C) — envlog/api.php 가 이 주소로 넘긴다')
     try:
         app.run(host='127.0.0.1', port=port, debug=False, threaded=True)

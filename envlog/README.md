@@ -178,6 +178,10 @@ api.php 는 어차피 `127.0.0.1:8766` 으로 HTTP 만 보내므로 코드 변�
   ```
   `sudo systemctl enable --now envlog-relay` · 상태 `systemctl status envlog-relay` · 엔진 로그 `var/relay.log`.
 - 윈도우 PC 용은 `office_relay.bat` (plink 사용). 둘 중 하나만 돌린다 — 서버의 8766 포트는 한 터널만 잡을 수 있다.
+- **비밀번호 정기 변경(csmspwcycle)도 이 엔진 프로세스 안에서 같이 돈다.** 중계를 띄운 곳에 `csmspwcycle/worker/.env` 가 있으면
+  `envlogd.py` 가 시작할 때 작업기(`csmspwcycle/worker/pwc_worker.py`)를 스레드로 켠다. 따로 실행할 파일은 없다.
+  작업기가 켜져 있으면 엔진은 유휴 종료를 하지 않는다. 엔진을 다시 띄우면 진행 중이던 비밀번호 변경도 멈추고,
+  멈춘 줄은 30분 뒤 화면에 '작업기 중단'으로 남는다. 자세한 것은 [csmspwcycle/README.md](../csmspwcycle/README.md).
 
 ## 개발 PC 에서 돌려 보기
 
@@ -194,7 +198,7 @@ python envlogd.py --local-test <로그폴더1> [<로그폴더2> ...]
 
 ### 실제 대학에 붙어 보기 — 대학 목록은 iWorks 서버 DB 에서 (`--iworks-db`)
 
-개발 PC 의 포털 DB 에는 대학 접속 정보가 없다. 이 모드로 띄우면 **데몬이 iWorks 서버(35.184.155.46)에
+개발 PC 의 포털 DB 에는 대학 접속 정보가 없다. 이 모드로 띄우면 **데몬이 iWorks 서버(8.230.4.174)에
 SSH 로 붙어 MySQL 을 터널로 읽고, `test_srv` 복호화 키도 그 서버의 `config.local.php` 에서 읽는다.**
 로컬에는 아무것도 저장하지 않는다. 비밀번호는 실행할 때 콘솔에서 묻는다.
 
@@ -212,3 +216,25 @@ python envlogd.py --iworks-db --key G:\01_Bluesoft\0000_iWorks\02_산출물\gcp_
 
 포털은 로컬 WAMP(`dev.iworks.co.kr`) 또는 `로컬_실행.bat`(`http://127.0.0.1:8780/`) 어느 쪽이든 된다 —
 `envlog/index.php` 를 연다.
+
+## 포털 관점 요약
+
+- **DB 는 PHP 가 `config.php` 로 직접 읽는다.** 포털과 같은 서버라 DB 용 SSH 터널도 DB 비밀번호 입력도
+  없다. `test_srv` 복호화는 `access/db.php::access_dec()` 그대로.
+- **SSH 는 데몬(`envlog/daemon/envlogd.py`)이 한다.** 테스트서버 → 운영서버 2단 접속을 요청마다
+  새로 맺을 수 없어서다. 데몬은 127.0.0.1 에만 묶고 DB·인증을 모른다 — 포털 세션 확인은 `api.php` 가
+  하고, 사용자 id(`X-Envlog-User`)별로 세션을 나눈다. 30분 유휴면 SSH 를 닫는다.
+- **서비스 등록 없음.** 데몬이 없으면 `api.php` 가 웹 서버 계정으로 띄우고(처음엔 `daemon/venv` 도 자동 생성),
+  한 시간 요청이 없으면 데몬이 스스로 끝난다. 서버엔 `python3`(venv) 와 `envlog/daemon/` 쓰기 권한만 있으면 된다.
+- 데몬 주소는 `config.php` 의 `'envlog_url'`(없으면 `http://127.0.0.1:8766`). nginx 프록시 블록은
+  필요 없고(`api.php` 가 중계), 대신 `envlog/daemon/` 은 문서루트에서 막는다(포털 `readme.md` 의 nginx 절).
+- 개발 PC 에는 대학 접속 정보가 없으므로 `python envlogd.py --iworks-db --key …\gcp_key.ppk` 로 띄우면
+  데몬이 iWorks 서버 DB 를 SSH 터널로 읽어 준다(`envlog/README.md`).
+- 큰 로그도 전체를 읽지 않는다 — 원격에서 `envlog_remote.sh`(bash/awk/grep)로 바이트 구간 읽기 ·
+  시간 이진탐색 · grep 만 한다. 서버에 설치할 것이 없다.
+- 로컬 검증: `python envlogd.py --local-test <로그폴더>…` 로 실서버 없이 화면 전체를 돌려 볼 수 있다.
+- **AI 분석**: 패널 아래 상자에서 IP·시간 범위(최대 2시간)로 php_errors·access_log 를 서버에서 추려 확인한 뒤 Claude(기본 Haiku 5.5)에
+  묻는다. 1회 50원·월 $100 상한, 사용액은 머리글에 표시. 키는 `config.php` 의 `anthropic_api_key`. 자세한 건 `envlog/README.md`.
+- 대시보드에서는 **Coursemos 묶음**에 들어간다 — `worksystems.json` 의 `"group": "Coursemos"` 힌트를
+  `core/board.php::board_apply_tile_group_hints()` 가 그 이름의 묶음이 있을 때 한 번만 적용한다
+  (기록은 `portal_tile_group_hint`). 그 뒤 관리자가 옮기거나 빼도 다시 넣지 않는다. 새 모듈을 더할 때 같은 방법을 쓴다.

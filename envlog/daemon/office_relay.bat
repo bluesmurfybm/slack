@@ -10,9 +10,14 @@ rem  이 창 하나가 ① envlogd(127.0.0.1:8766, 유휴 종료 없음) ② pli
 rem  포털 서버 config.php 에는 'envlog_autostart' => false 를 둔다(서버에서 자기 데몬을 띄우지 않도록).
 rem  서버 sshd 는 기본값(AllowTcpForwarding yes)이면 된다. 터널은 서버의 127.0.0.1 에만 묶인다.
 rem  엔진 출력은 var\relay.log 에 남는다 (접속 실패 원인을 나중에 볼 수 있게).
+rem
+rem  비밀번호 정기 변경(csmspwcycle)도 이 엔진 프로세스 안에서 같이 돈다 — 따로 띄울 것이 없다.
+rem  ..\..\csmspwcycle\worker\.env 가 있을 때만 켜진다(.env.example 참고). 로그는 csmspwcycle\worker\var\worker.log
 rem ============================================================================
 setlocal
-set PORTAL_HOST=35.184.155.46
+set PORTAL_HOST=8.230.4.174
+rem 서버 호스트키 지문 — 서버를 옮기면 IP 와 함께 바꾼다. -batch 는 저장된 호스트키가 없으면 바로 끝나므로 여기서 직접 준다
+set PORTAL_HOSTKEY=SHA256:t9uUFRBZRUsfqdKuD3mIY5+QkCdXhedQYOXzmjQxGLI
 set PORTAL_USER=amitoa
 set PORTAL_KEY=G:\01_Bluesoft\0000_iWorks\02_산출물\gcp_key.ppk
 set PORT=8766
@@ -39,6 +44,7 @@ title EnvLog 사무실 중계 (envlogd + 터널 → %PORTAL_HOST%)
 echo ========================================================
 echo   EnvLog 사무실 중계 실행 중 - 이 창을 닫으면 포털의 EnvLog 가 멈춥니다.
 echo   엔진: 127.0.0.1:%PORT%  (로그: var\relay.log)
+if exist ..\..\csmspwcycle\worker\.env echo   비밀번호 정기 변경 작업기도 이 엔진에서 같이 돕니다.
 echo   터널: %PORTAL_USER%@%PORTAL_HOST% 의 127.0.0.1:%PORT% ← 이 PC
 echo ========================================================
 
@@ -50,7 +56,7 @@ start "EnvLog 엔진 (envlogd)" /min cmd /c "venv\Scripts\python.exe envlogd.py 
 rem ② 역방향 터널 — 끊기면 10초 뒤 다시 연결
 :loop
 echo [%date% %time%] 터널 연결...
-"%PLINK%" -batch -N -i "%PORTAL_KEY%" -R 127.0.0.1:%PORT%:127.0.0.1:%PORT% %PORTAL_USER%@%PORTAL_HOST%
-echo [%date% %time%] 터널이 끊겼습니다. 10초 뒤 다시 연결합니다. (Ctrl+C 로 종료)
+"%PLINK%" -ssh -batch -N -hostkey "%PORTAL_HOSTKEY%" -i "%PORTAL_KEY%" -R 127.0.0.1:%PORT%:127.0.0.1:%PORT% %PORTAL_USER%@%PORTAL_HOST%
+echo [%date% %time%] 터널이 끊겼습니다 ^(plink 종료 코드 %errorlevel%^). 10초 뒤 다시 연결합니다. (Ctrl+C 로 종료)
 timeout /t 10 /nobreak >nul
 goto loop
