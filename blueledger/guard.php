@@ -70,7 +70,7 @@ function bl_role_of($email) {
 function bl_members() {
     static $rows = null;
     if ($rows !== null) return $rows;
-    $rows = bl_db()->query("SELECT name, LOWER(email) AS email FROM portal_users ORDER BY id")->fetchAll();
+    $rows = bl_db()->query("SELECT name, LOWER(email) AS email FROM portal_users WHERE " . portal_bot_hide_sql('email') . " ORDER BY id")->fetchAll();
     return $rows;
 }
 

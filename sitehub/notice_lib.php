@@ -114,7 +114,7 @@ function sitehub_notice_recipients(array $me, ?string $quietUrl): array {
         $st->execute([$quietUrl, addcslashes($quietUrl, '%_\\') . '&%']);
         foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $e) $skip[] = strtolower((string)$e);
     }
-    $emails = $pdo->query("SELECT email FROM portal_users")->fetchAll(PDO::FETCH_COLUMN);
+    $emails = $pdo->query("SELECT email FROM portal_users WHERE " . portal_bot_hide_sql('email'))->fetchAll(PDO::FETCH_COLUMN);
     return array_values(array_filter($emails, fn($e) => !in_array(strtolower((string)$e), $skip, true)));
 }
 

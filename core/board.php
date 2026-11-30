@@ -456,6 +456,9 @@ function board_add_admin($email, $by)
     if ($email === '') {
         throw new BoardError('이메일을 입력하세요', 422);
     }
+    if (portal_bot_is_email($email)) {
+        throw new BoardError('봇 계정은 관리자로 넣을 수 없습니다', 422);
+    }
     // 포털 계정이 있는 사람만 받는다. 오타로 아무 주소나 들어가면 명단이 지저분해진다.
     if (board_name_of($email) === '') {
         throw new BoardError('포털 계정에 없는 이메일입니다', 422);

@@ -54,7 +54,7 @@ final class bot_test extends TestCase
     protected function setUp(): void
     {
         $pdo = self::$pdo;
-        $pdo->prepare("DELETE FROM portal_users WHERE email LIKE '%@bot.test' OR email = ?")->execute([PORTAL_BOT_EMAIL]);
+        $pdo->prepare("DELETE FROM portal_users WHERE email LIKE '%@bot.test' OR email = ? OR email LIKE '%@bot.invalid'")->execute([PORTAL_BOT_EMAIL]);
         $pdo->exec("DELETE FROM portal_bot");
         $pdo->exec("DELETE FROM portal_api_temp_token");
         $pdo->exec("DELETE FROM portal_api_temp_token_log");
@@ -785,5 +785,335 @@ final class bot_test extends TestCase
         $rows = portal_api_temp_token_log_list($pdo, 'bluecluster:job1', 2);
 
         $this->assertSame(['/third', '/second'], array_column($rows, 'path'));
+    }
+
+    /** portal_bot_admin_view: 봇이 없으면 bot null */
+    public function test_admin_view_봇_없음()
+    {
+        $this->assertNull(portal_bot_admin_view(self::$pdo)['bot']);
+    }
+
+    /** portal_bot_admin_view: 봇이 있으면 name·email·scopes */
+    public function test_admin_view_봇_있음()
+    {
+        $pdo = self::$pdo;
+        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        $view = portal_bot_admin_view($pdo);
+
+        $this->assertSame(['name' => 'ClusterAgent 봇', 'email' => 'bluecluster-bot@bot.invalid', 'scopes' => ['me', 'tasksheet.read']], $view['bot']);
+    }
+
+    /** portal_bot_admin_view: 묶음마다 name·label·default */
+    public function test_admin_view_묶음_목록()
+    {
+        $this->assertSame([
+            ['name' => 'me', 'label' => '내 계정 조회', 'default' => true],
+            ['name' => 'tasksheet.read', 'label' => 'TaskSheet 조회', 'default' => true],
+            ['name' => 'envhub.read', 'label' => 'EnvHub 서버 접속 정보 조회', 'default' => false],
+        ], portal_bot_admin_view(self::$pdo)['scopes']);
+    }
+
+    /** portal_bot_admin_post: action create → 봇을 만들고 바뀐 보기, 만든 사람·서울 시각 기록 */
+    public function test_admin_post_create()
+    {
+        $pdo = self::$pdo;
+
+        $view = portal_bot_admin_post($pdo, ['action' => 'create'], 'admin@bot.test', 1800000000);
+
+        $this->assertSame(['name' => 'ClusterAgent 봇', 'email' => 'bluecluster-bot@bot.invalid', 'scopes' => ['me', 'tasksheet.read']], $view['bot']);
+        $this->assertSame(3, count($view['scopes']));
+        $st = $pdo->query("SELECT updated_by, updated_at FROM portal_bot");
+        $this->assertSame([['updated_by' => 'admin@bot.test', 'updated_at' => '2027-01-15 17:00:00']], $st->fetchAll());
+    }
+
+    /** portal_bot_admin_post: action scopes → 묶음을 바꾸고 바뀐 보기, 바꾼 사람·서울 시각 기록 */
+    public function test_admin_post_scopes()
+    {
+        $pdo = self::$pdo;
+        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        $view = portal_bot_admin_post($pdo, ['action' => 'scopes', 'scopes' => ['me']], 'other@bot.test', 1800000100);
+
+        $this->assertSame(['me'], $view['bot']['scopes']);
+        $st = $pdo->query("SELECT scopes, updated_by, updated_at FROM portal_bot");
+        $this->assertSame([['scopes' => 'me', 'updated_by' => 'other@bot.test', 'updated_at' => '2027-01-15 17:01:40']], $st->fetchAll());
+    }
+
+    /** portal_bot_admin_post: scopes 빈 목록 → 묶음을 모두 끈다 */
+    public function test_admin_post_scopes_빈_목록()
+    {
+        $pdo = self::$pdo;
+        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        $view = portal_bot_admin_post($pdo, ['action' => 'scopes', 'scopes' => []], 'admin@bot.test', 1800000100);
+
+        $this->assertSame([], $view['bot']['scopes']);
+    }
+
+    /** portal_bot_admin_post: 모르는 action → InvalidArgumentException */
+    public function test_admin_post_알_수_없는_action()
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('알 수 없는 action');
+
+        portal_bot_admin_post(self::$pdo, ['action' => 'delete'], 'admin@bot.test', 1800000000);
+    }
+
+    /** portal_bot_admin_post: action 없음 → InvalidArgumentException */
+    public function test_admin_post_action_없음()
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('알 수 없는 action');
+
+        portal_bot_admin_post(self::$pdo, [], 'admin@bot.test', 1800000000);
+    }
+
+    /** portal_bot_admin_post: action scopes 에 scopes 없음 → InvalidArgumentException */
+    public function test_admin_post_scopes_없음()
+    {
+        $pdo = self::$pdo;
+        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('필수 값 없음: scopes');
+
+        portal_bot_admin_post($pdo, ['action' => 'scopes'], 'admin@bot.test', 1800000100);
+    }
+
+    /** portal_bot_admin_post: scopes 가 목록이 아님 → InvalidArgumentException */
+    public function test_admin_post_scopes_목록_아님()
+    {
+        $pdo = self::$pdo;
+        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('scopes 는 묶음 이름 목록이어야 합니다');
+
+        portal_bot_admin_post($pdo, ['action' => 'scopes', 'scopes' => 'me'], 'admin@bot.test', 1800000100);
+    }
+
+    /** portal_bot_admin_post: scopes 에 문자열이 아닌 값 → InvalidArgumentException */
+    public function test_admin_post_scopes_문자열_아님()
+    {
+        $pdo = self::$pdo;
+        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('scopes 는 묶음 이름 목록이어야 합니다');
+
+        portal_bot_admin_post($pdo, ['action' => 'scopes', 'scopes' => ['me', ['envhub.read']]], 'admin@bot.test', 1800000100);
+    }
+
+    /** portal_bot_admin_post: 봇 없이 action scopes → InvalidArgumentException */
+    public function test_admin_post_봇_없이_scopes()
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('봇 계정이 없습니다');
+
+        portal_bot_admin_post(self::$pdo, ['action' => 'scopes', 'scopes' => ['me']], 'admin@bot.test', 1800000000);
+    }
+
+    /** portal_bot_admin_post: envhub.read 를 켜는데 confirm 없음 → InvalidArgumentException, 묶음 그대로 */
+    public function test_admin_post_envhub_confirm_없음()
+    {
+        $pdo = self::$pdo;
+        $id = portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        try {
+            portal_bot_admin_post($pdo, ['action' => 'scopes', 'scopes' => ['me', 'envhub.read']], 'other@bot.test', 1800000100);
+            $this->fail('InvalidArgumentException 이 나야 합니다');
+        } catch (InvalidArgumentException $e) {
+            $this->assertSame('envhub.read 를 켜려면 confirm 이 필요합니다', $e->getMessage());
+        }
+
+        $this->assertSame(['me', 'tasksheet.read'], portal_bot_scopes($pdo, $id));
+        $this->assertSame('admin@bot.test', $pdo->query("SELECT updated_by FROM portal_bot")->fetchColumn());
+    }
+
+    /** portal_bot_admin_post: envhub.read 를 켜는데 confirm 이 true 가 아닌 값('1') → InvalidArgumentException */
+    public function test_admin_post_envhub_confirm_문자열()
+    {
+        $pdo = self::$pdo;
+        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('envhub.read 를 켜려면 confirm 이 필요합니다');
+
+        portal_bot_admin_post($pdo, ['action' => 'scopes', 'scopes' => ['envhub.read'], 'confirm' => '1'], 'admin@bot.test', 1800000100);
+    }
+
+    /** portal_bot_admin_post: envhub.read 를 confirm true 로 켬 */
+    public function test_admin_post_envhub_confirm_true()
+    {
+        $pdo = self::$pdo;
+        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        $view = portal_bot_admin_post($pdo, ['action' => 'scopes', 'scopes' => ['me', 'envhub.read'], 'confirm' => true], 'other@bot.test', 1800000100);
+
+        $this->assertSame(['envhub.read', 'me'], $view['bot']['scopes']);
+        $this->assertSame('other@bot.test', $pdo->query("SELECT updated_by FROM portal_bot")->fetchColumn());
+    }
+
+    /** portal_bot_admin_post: envhub.read 가 이미 켜져 있으면 confirm 없이 저장 */
+    public function test_admin_post_envhub_이미_켬()
+    {
+        $pdo = self::$pdo;
+        $id = portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+        portal_bot_set_scopes($pdo, $id, ['me', 'envhub.read'], 'admin@bot.test', 1800000050);
+
+        $view = portal_bot_admin_post($pdo, ['action' => 'scopes', 'scopes' => ['envhub.read', 'tasksheet.read']], 'admin@bot.test', 1800000100);
+
+        $this->assertSame(['envhub.read', 'tasksheet.read'], $view['bot']['scopes']);
+    }
+
+    /** portal_bot_admin_post: envhub.read 를 끌 때는 confirm 없이 저장 */
+    public function test_admin_post_envhub_끄기()
+    {
+        $pdo = self::$pdo;
+        $id = portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+        portal_bot_set_scopes($pdo, $id, ['me', 'envhub.read'], 'admin@bot.test', 1800000050);
+
+        $view = portal_bot_admin_post($pdo, ['action' => 'scopes', 'scopes' => ['me']], 'admin@bot.test', 1800000100);
+
+        $this->assertSame(['me'], $view['bot']['scopes']);
+    }
+
+    /**
+     * 봇 이메일인지 가릴 값.
+     * @return array[]
+     */
+    public static function bot_emails()
+    {
+        return [
+            '봇 이메일' => ['bluecluster-bot@bot.invalid', true],
+            '대문자' => ['X@BOT.INVALID', true],
+            '앞뒤 공백' => [' a@bot.invalid ', true],
+            '사람' => ['a@bluesoft.co.kr', false],
+            '뒤에 더 붙음' => ['a@bot.invalid.com', false],
+            '앞쪽에만 있음' => ['bot.invalid@bluesoft.co.kr', false],
+            '빈 값' => ['', false],
+            'null' => [null, false],
+        ];
+    }
+
+    /** portal_bot_is_email: @bot.invalid 로 끝나는가(대소문자·앞뒤 공백 무시) */
+    #[DataProvider('bot_emails')]
+    public function test_bot_is_email($email, $expected)
+    {
+        $this->assertSame($expected, portal_bot_is_email($email));
+    }
+
+    /** portal_bot_hide_sql: 그 열의 @bot.invalid 를 빼는 조건 */
+    public function test_bot_hide_sql_조건()
+    {
+        $this->assertSame("u.email NOT LIKE '%@bot.invalid'", portal_bot_hide_sql('u.email'));
+    }
+
+    /** portal_bot_hide_sql: 사람은 남고 봇 이메일(대문자 포함)은 빠진다 */
+    public function test_bot_hide_sql_조회()
+    {
+        $pdo = self::$pdo;
+        $pdo->exec("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES ('홍길동', 'a@bot.test', 'x', '2026-11-25 09:00:00')");
+        $pdo->exec("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES ('대문자 봇', 'X@BOT.INVALID', '!', '2026-11-25 09:00:00')");
+        portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+
+        $emails = $pdo->query("SELECT email FROM portal_users WHERE (email LIKE '%@bot.test' OR email LIKE '%@bot.invalid') AND " . portal_bot_hide_sql('email'))->fetchAll(PDO::FETCH_COLUMN);
+
+        $this->assertSame(['a@bot.test'], $emails);
+    }
+
+    /**
+     * 봇을 빼야 하는 파일과 그 안에 있어야 할 호출 수.
+     * @return array[]
+     */
+    public static function bot_hidden_files()
+    {
+        return [
+            'api/admins.php' => ['api/admins.php', 'portal_bot_hide_sql(', 1],
+            'api/deploy_users.php' => ['api/deploy_users.php', 'portal_bot_hide_sql(', 1],
+            'blueledger/guard.php' => ['blueledger/guard.php', 'portal_bot_hide_sql(', 1],
+            'book/db.php' => ['book/db.php', 'portal_bot_hide_sql(', 1],
+            'book/routes/identity.php' => ['book/routes/identity.php', 'portal_bot_hide_sql(', 1],
+            'dti/lib/members.php' => ['dti/lib/members.php', 'portal_bot_hide_sql(', 1],
+            'learn/guard.php' => ['learn/guard.php', 'portal_bot_hide_sql(', 1],
+            'sitehub/api.php' => ['sitehub/api.php', 'portal_bot_hide_sql(', 2],
+            'sitehub/notice_lib.php' => ['sitehub/notice_lib.php', 'portal_bot_hide_sql(', 1],
+            'studio/inc/repo/MemberRepo.php' => ['studio/inc/repo/MemberRepo.php', 'portal_bot_hide_sql(', 1],
+            'studio/inc/service/IdeaNotice.php' => ['studio/inc/service/IdeaNotice.php', 'portal_bot_hide_sql(', 1],
+            'core/push.php' => ['core/push.php', 'portal_bot_hide_sql(', 1],
+            'core/board.php 관리자 추가' => ['core/board.php', 'portal_bot_is_email(', 1],
+        ];
+    }
+
+    /** portal_bot_hide_sql: 사용자 목록·고르기 쿼리가 봇을 빼는지 원문 검사(빠뜨린 회귀 방지) */
+    #[DataProvider('bot_hidden_files')]
+    public function test_봇_숨김_쿼리($file, $needle, $count)
+    {
+        $this->assertSame($count, substr_count(file_get_contents(dirname(__DIR__, 2) . '/' . $file), $needle), $file);
+    }
+
+    /** portal_api_token_user: 봇 계정의 개인 토큰 → null, last_used_at 그대로 */
+    public function test_api_token_user_봇_개인_토큰()
+    {
+        $pdo = self::$pdo;
+        $bot = portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+        $token = portal_api_token_ensure($pdo, $bot);
+
+        $this->assertNull(portal_api_token_user($pdo, $token, '203.0.113.7'));
+        $this->assertNull(portal_api_token_get($pdo, $bot)['last_used_at']);
+    }
+
+    /** portal_api_token_user: 사람의 개인 토큰 → portal_users 행 그대로 */
+    public function test_api_token_user_사람_개인_토큰()
+    {
+        $pdo = self::$pdo;
+        $pdo->exec("INSERT INTO portal_users (name, email, pw_hash, created_at) VALUES ('홍길동', 'a@bot.test', 'x', '2026-11-25 09:00:00')");
+        $uid = (int)$pdo->lastInsertId();
+        $token = portal_api_token_ensure($pdo, $uid);
+
+        $user = portal_api_token_user($pdo, $token, '203.0.113.7');
+
+        $st = $pdo->prepare("SELECT * FROM portal_users WHERE id = ?");
+        $st->execute([$uid]);
+        $this->assertSame($st->fetch(), $user);
+    }
+
+    /** portal_token_decide: 봇 계정의 개인 토큰 → user null, deny '', 호출 기록 없음 */
+    public function test_decide_봇_개인_토큰()
+    {
+        $pdo = self::$pdo;
+        $bot = portal_bot_create($pdo, 'admin@bot.test', 1800000000);
+        $token = portal_api_token_ensure($pdo, $bot);
+
+        $decided = portal_token_decide(fn() => $pdo, $token, ['HTTP_HOST' => 'iworks.example.com', 'HTTPS' => 'on', 'REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/api/me.php', 'REMOTE_ADDR' => '203.0.113.7'], ['GET' => 'me'], 1800000000);
+
+        $this->assertSame(['user' => null, 'deny' => ''], $decided);
+        $this->assertSame(0, (int)$pdo->query("SELECT COUNT(*) FROM portal_api_temp_token_log")->fetchColumn());
+    }
+
+    /**
+     * $_SERVER 모양과 JSON 요청인지.
+     * @return array[]
+     */
+    public static function json_requests()
+    {
+        return [
+            'application/json' => [['CONTENT_TYPE' => 'application/json'], true],
+            'charset 붙음' => [['CONTENT_TYPE' => 'application/json; charset=utf-8'], true],
+            '대문자' => [['CONTENT_TYPE' => 'Application/JSON'], true],
+            'text/plain' => [['CONTENT_TYPE' => 'text/plain'], false],
+            '폼' => [['CONTENT_TYPE' => 'application/x-www-form-urlencoded'], false],
+            'multipart' => [['CONTENT_TYPE' => 'multipart/form-data; boundary=x'], false],
+            'json 이 뒤에만' => [['CONTENT_TYPE' => 'text/plain; x=application/json'], false],
+            '없음' => [[], false],
+        ];
+    }
+
+    /** portal_request_is_json: Content-Type 이 application/json 인가 */
+    #[DataProvider('json_requests')]
+    public function test_request_is_json($server, $expected)
+    {
+        $this->assertSame($expected, portal_request_is_json($server));
     }
 }

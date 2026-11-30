@@ -14,6 +14,28 @@ const PORTAL_BOT_SCOPES = [
 const PORTAL_BOT_DEFAULT_SCOPES = ['me', 'tasksheet.read'];
 const PORTAL_BOT_NAME = 'ClusterAgent 봇';
 const PORTAL_BOT_EMAIL = 'bluecluster-bot@bot.invalid';
+// 봇 계정 이메일이 끝나는 도메인
+const PORTAL_BOT_EMAIL_DOMAIN = '@bot.invalid';
+// 켤 때 관리자의 확인을 한 번 더 받는 묶음
+const PORTAL_BOT_CONFIRM_SCOPES = ['envhub.read'];
+
+/**
+ * 봇 계정의 이메일인가.
+ * @param string|null $email
+ * @return bool
+ */
+function portal_bot_is_email($email) {
+    return str_ends_with(strtolower(trim((string)$email)), PORTAL_BOT_EMAIL_DOMAIN);
+}
+
+/**
+ * 봇 계정을 빼는 SQL 조건.
+ * @param string $column 이메일 열. 예: 'email', 'u.email'
+ * @return string
+ */
+function portal_bot_hide_sql($column) {
+    return $column . " NOT LIKE '%" . PORTAL_BOT_EMAIL_DOMAIN . "'";
+}
 
 /**
  * DB 에 쓰고 견주는 서울 시각.
@@ -151,6 +173,82 @@ function portal_bot_set_scopes($pdo, $userId, $scopes, $by, $now) {
     sort($scopes);
     $pdo->prepare("UPDATE portal_bot SET scopes = ?, updated_by = ?, updated_at = ? WHERE user_id = ?")
         ->execute([implode(',', $scopes), $by, portal_bot_datetime($now), $userId]);
+}
+
+/**
+ * 봇 권한 관리 화면의 봇 계정과 묶음 목록.
+ * @param PDO $pdo
+ * @return array ['bot' => null|['name', 'email', 'scopes'], 'scopes' => [['name', 'label', 'default']]]
+ */
+function portal_bot_admin_view($pdo) {
+    $bot = null;
+    $id = portal_bot_user_id($pdo);
+    if ($id !== null) {
+        $st = $pdo->prepare("SELECT name, email FROM portal_users WHERE id = ?");
+        $st->execute([$id]);
+        // portal_bot 은 외래 키가 없어 portal_users 행이 지워졌을 수 있다
+        $user = $st->fetch(PDO::FETCH_ASSOC) ?: ['name' => '', 'email' => ''];
+        $bot = ['name' => $user['name'], 'email' => $user['email'], 'scopes' => portal_bot_scopes($pdo, $id)];
+    }
+
+    $scopes = [];
+    foreach (PORTAL_BOT_SCOPES as $name => $label) {
+        $scopes[] = ['name' => $name, 'label' => $label, 'default' => in_array($name, PORTAL_BOT_DEFAULT_SCOPES, true)];
+    }
+    return ['bot' => $bot, 'scopes' => $scopes];
+}
+
+/**
+ * 봇 권한 관리 화면의 고치기 요청을 처리한다.
+ * @param PDO $pdo
+ * @param array $body ['action' => create|scopes, 'scopes' => string[], 'confirm' => bool]
+ * @param string $by 고친 사람 이메일
+ * @param int $now
+ * @return array 바뀐 뒤의 봇 권한 화면 데이터
+ */
+function portal_bot_admin_post($pdo, $body, $by, $now) {
+    $action = $body['action'] ?? '';
+    if ($action === 'create') {
+        portal_bot_create($pdo, $by, $now);
+    } elseif ($action === 'scopes') {
+        portal_bot_admin_set_scopes($pdo, $body, $by, $now);
+    } else {
+        throw new InvalidArgumentException('알 수 없는 action');
+    }
+    return portal_bot_admin_view($pdo);
+}
+
+/**
+ * 봇 권한 관리 화면에서 고른 묶음으로 바꾼다.
+ * @param PDO $pdo
+ * @param array $body ['scopes' => string[], 'confirm' => bool]
+ * @param string $by 고친 사람 이메일
+ * @param int $now
+ */
+function portal_bot_admin_set_scopes($pdo, $body, $by, $now) {
+    if (!array_key_exists('scopes', $body)) throw new InvalidArgumentException('필수 값 없음: scopes');
+    $scopes = $body['scopes'];
+    if (!is_array($scopes) || array_filter($scopes, fn($s) => !is_string($s))) {
+        throw new InvalidArgumentException('scopes 는 묶음 이름 목록이어야 합니다');
+    }
+    $id = portal_bot_user_id($pdo);
+    if ($id === null) throw new InvalidArgumentException('봇 계정이 없습니다');
+
+    // 서버 비밀번호를 여는 묶음이 실수로 켜지지 않게, 화면에서 한 번 더 확인받은 요청만 켠다
+    $turningOn = array_diff(array_intersect($scopes, PORTAL_BOT_CONFIRM_SCOPES), portal_bot_scopes($pdo, $id));
+    if ($turningOn && ($body['confirm'] ?? null) !== true) {
+        throw new InvalidArgumentException(reset($turningOn) . ' 를 켜려면 confirm 이 필요합니다');
+    }
+    portal_bot_set_scopes($pdo, $id, $scopes, $by, $now);
+}
+
+/**
+ * 본문이 JSON 인 요청인가.
+ * @param array $server $_SERVER 모양
+ * @return bool
+ */
+function portal_request_is_json($server) {
+    return strtolower(trim(explode(';', (string)($server['CONTENT_TYPE'] ?? ''))[0])) === 'application/json';
 }
 
 /**
