@@ -11,7 +11,7 @@ require_once __DIR__ . '/lib/pages.php';
 $me = bcl_require_login();
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
-$input = ['title' => '', 'repos' => '', 'instructions' => ''];
+$input = ['title' => '', 'instructions' => ''];
 $errors = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $input = array_merge($input, array_intersect_key($_POST, $input));
@@ -42,11 +42,6 @@ bcl_page_head($me, '새 작업 · ClusterAgent');
       <div class="field">
         <label for="f_title">제목</label>
         <input type="text" id="f_title" name="title" maxlength="200" required value="<?= h($input['title']) ?>">
-      </div>
-      <div class="field">
-        <label for="f_repos">저장소 (선택)</label>
-        <textarea id="f_repos" name="repos" rows="4" placeholder="한 줄에 하나씩"><?= h($input['repos']) ?></textarea>
-        <p class="help">비워 두면 지시만 있는 작업입니다.</p>
       </div>
       <div class="field">
         <label for="f_instructions">지시</label>
