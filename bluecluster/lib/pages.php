@@ -71,7 +71,7 @@ function bcl_page_redactions($redactions)
  * 작업을 등록한다.
  * @param PDO $pdo
  * @param string $submitter 로그인 사용자 이메일
- * @param array $input title, repos(줄마다 하나, 생략 가능), instructions
+ * @param array $input title, repos(줄마다 하나, 생략 가능), instructions, model·effort(생략 가능)
  * @return array ['job_key' => string|null, 'errors' => string[]]
  */
 function bcl_page_submit($pdo, $submitter, $input)
@@ -79,13 +79,31 @@ function bcl_page_submit($pdo, $submitter, $input)
     $title = trim((string)($input['title'] ?? ''));
     $instructions = trim((string)($input['instructions'] ?? ''));
     $repos = array_values(array_filter(array_map('trim', preg_split('/\R/', (string)($input['repos'] ?? '')))));
+    $model = $input['model'] ?? BCL_MODEL_DEFAULT;
+    $effort = $input['effort'] ?? BCL_EFFORT_DEFAULT;
 
     $errors = [];
     if ($title === '') $errors[] = '제목을 입력하세요.';
     if ($instructions === '') $errors[] = '지시를 입력하세요.';
+    if (!in_array($model, BCL_MODELS, true)) $errors[] = '모델을 목록에서 고르세요.';
+    if (!in_array($effort, BCL_EFFORTS, true)) $errors[] = '추론 깊이를 목록에서 고르세요.';
     if ($errors) return ['job_key' => null, 'errors' => $errors];
 
-    return ['job_key' => bcl_job_create($pdo, $title, $submitter, $repos, $instructions), 'errors' => []];
+    return ['job_key' => bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model, $effort), 'errors' => []];
+}
+
+/**
+ * 시도가 실제로 쓴 모델·추론 깊이가 작업 목표보다 낮은지.
+ * @param array $job model, effort
+ * @param array $attempt model_used, effort_used
+ * @return bool
+ */
+function bcl_page_lowered($job, $attempt)
+{
+    if ($attempt['model_used'] === null || $attempt['effort_used'] === null) return false;
+
+    return array_search($attempt['model_used'], BCL_MODELS, true) < array_search($job['model'], BCL_MODELS, true)
+        || array_search($attempt['effort_used'], BCL_EFFORTS, true) < array_search($job['effort'], BCL_EFFORTS, true);
 }
 
 /**

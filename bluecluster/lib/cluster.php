@@ -197,7 +197,7 @@ function bcl_piece_start($pdo, $files_dir, $job_key, $piece_key, $node_id, $acco
  * @param string $files_dir
  * @param string $job_key
  * @param string $piece_key
- * @param array $finish ['node_id' => 노드, 'token_user' => 요청한 토큰의 주인 이메일, 'attempt_no' => 시도 번호, 'status' => 상태, 'result' => 결과, 'patch' => 패치, 'log_json' => 로그 JSON, 'redactions_json' => 가린 횟수 JSON]
+ * @param array $finish ['node_id' => 노드, 'token_user' => 요청한 토큰의 주인 이메일, 'attempt_no' => 시도 번호, 'status' => 상태, 'result' => 결과, 'patch' => 패치, 'log_json' => 로그 JSON, 'redactions_json' => 가린 횟수 JSON, 'model_used' => 실제 모델|null, 'effort_used' => 실제 추론 깊이|null]
  * @param int $now
  * @return array ['ok' => bool]
  * @throws BclApiError 다른 사용자의 시도
@@ -212,8 +212,8 @@ function bcl_piece_finish($pdo, $files_dir, $job_key, $piece_key, $finish, $now)
 
         $paths = bcl_files_save_attempt($files_dir, $job['job_key'], $piece['piece_key'], (int)$attempt['attempt_no'],
             $finish['result'], $finish['patch'], $finish['log_json']);
-        $pdo->prepare("UPDATE bcl_attempts SET result_path = ?, patch_path = ?, log_path = ?, redactions = ? WHERE id = ?")
-            ->execute([$paths['result_path'], $paths['patch_path'], $paths['log_path'], $finish['redactions_json'], $attempt['id']]);
+        $pdo->prepare("UPDATE bcl_attempts SET result_path = ?, patch_path = ?, log_path = ?, redactions = ?, model_used = ?, effort_used = ? WHERE id = ?")
+            ->execute([$paths['result_path'], $paths['patch_path'], $paths['log_path'], $finish['redactions_json'], $finish['model_used'], $finish['effort_used'], $attempt['id']]);
         bcl_attempt_end($pdo, $piece, $attempt, $finish['status'], $now);
         return ['ok' => true];
     });

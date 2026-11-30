@@ -33,6 +33,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     </div>
     <div class="vmeta">
       <span><?= h($job['submitter']) ?> 등록 · <?= h(bcl_page_time($job['created_at'])) ?></span>
+      <span>목표 <?= h($job['model']) ?>/<?= h($job['effort']) ?></span>
       <span>리더 PC <?= h($job['leader'] ?? '-') ?></span>
       <?php if ($job['finished_at']): ?><span>완료 <?= h(bcl_page_time($job['finished_at'])) ?></span><?php endif; ?>
     </div>
@@ -62,7 +63,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
         <div class="tbl-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>#</th><th>PC</th><th>계정</th><th>토큰 주인</th><th>상태</th><th>시작</th><th>종료</th><th>가림</th><th>닫은 노드</th><th>내려받기</th></tr>
+            <tr><th>#</th><th>PC</th><th>계정</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>가림</th><th>닫은 노드</th><th>내려받기</th></tr>
           </thead>
           <tbody>
           <?php foreach ($piece['attempts'] as $attempt): ?>
@@ -72,6 +73,12 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
               <td><?= h($attempt['account']) ?></td>
               <td><?= h($attempt['token_user'] ?: '-') ?></td>
               <td><span class="pill st-<?= h($attempt['status']) ?>"><?= h(bcl_page_status_label($attempt['status'])) ?></span></td>
+              <td>
+                <?php if ($attempt['model_used'] === null): ?>-<?php else: ?>
+                  실제 <?= h($attempt['model_used']) ?>/<?= h($attempt['effort_used']) ?>
+                  <?php if (bcl_page_lowered($job, $attempt)): ?><span class="small muted">(상한으로 낮춤)</span><?php endif; ?>
+                <?php endif; ?>
+              </td>
               <td><?= h(bcl_page_time($attempt['started'])) ?></td>
               <td><?= h(bcl_page_time($attempt['ended'])) ?></td>
               <td><?= h(bcl_page_redactions($attempt['redactions'])) ?></td>

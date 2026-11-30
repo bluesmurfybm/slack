@@ -92,6 +92,69 @@ final class page_test extends TestCase
         $this->assertSame('결석 표시를 고친다', $job['instructions']);
     }
 
+    /** bcl_page_submit: model·effort 저장 */
+    public function test_submit_model_effort()
+    {
+        $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시', 'model' => 'opus', 'effort' => 'xhigh']);
+
+        $this->assertSame([], $result['errors']);
+        $job = bcl_job_get($this->pdo, $result['job_key']);
+        $this->assertSame(['opus', 'xhigh'], [$job['model'], $job['effort']]);
+    }
+
+    /** bcl_page_submit: model·effort 입력이 없으면 sonnet/medium */
+    public function test_submit_model_effort_입력_없음()
+    {
+        $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시']);
+
+        $job = bcl_job_get($this->pdo, $result['job_key']);
+        $this->assertSame(['sonnet', 'medium'], [$job['model'], $job['effort']]);
+    }
+
+    /** bcl_page_submit: model 이 목록에 없으면 오류, 작업 만들지 않음 */
+    public function test_submit_model_값_오류()
+    {
+        $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시', 'model' => 'gpt', 'effort' => 'medium']);
+
+        $this->assertNull($result['job_key']);
+        $this->assertSame(['모델을 목록에서 고르세요.'], $result['errors']);
+        $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
+    }
+
+    /** bcl_page_submit: effort 가 목록에 없으면 오류, 작업 만들지 않음 */
+    public function test_submit_effort_값_오류()
+    {
+        $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시', 'model' => 'sonnet', 'effort' => 'huge']);
+
+        $this->assertNull($result['job_key']);
+        $this->assertSame(['추론 깊이를 목록에서 고르세요.'], $result['errors']);
+        $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
+    }
+
+    /** bcl_page_lowered: model_used·effort_used 가 목표와 같으면 false */
+    public function test_lowered_목표와_같음()
+    {
+        $this->assertFalse(bcl_page_lowered(['model' => 'opus', 'effort' => 'high'], ['model_used' => 'opus', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_lowered: model_used 가 목표보다 낮으면 true */
+    public function test_lowered_model_낮음()
+    {
+        $this->assertTrue(bcl_page_lowered(['model' => 'fable', 'effort' => 'high'], ['model_used' => 'opus', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_lowered: effort_used 가 목표보다 낮으면 true */
+    public function test_lowered_effort_낮음()
+    {
+        $this->assertTrue(bcl_page_lowered(['model' => 'sonnet', 'effort' => 'max'], ['model_used' => 'sonnet', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_lowered: model_used·effort_used 가 null(기록 없음)이면 false */
+    public function test_lowered_기록_없음()
+    {
+        $this->assertFalse(bcl_page_lowered(['model' => 'fable', 'effort' => 'max'], ['model_used' => null, 'effort_used' => null]));
+    }
+
     /** bcl_page_jobs: state open 은 open 작업만 */
     public function test_jobs_open_탭()
     {

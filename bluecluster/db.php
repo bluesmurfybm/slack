@@ -1,6 +1,6 @@
 <?php
 
-if (is_file(__DIR__ . '/../core/sqlite_compat.php')) require_once __DIR__ . '/../core/sqlite_compat.php';
+require_once __DIR__ . '/../core/db.php';   // add_column_if_missing()
 
 /**
  * @param array $db host, port, charset, user, pass, name
@@ -46,6 +46,23 @@ function bcl_migrate($pdo)
     foreach (bcl_schema() as $sql) {
         $pdo->exec($sql);
     }
+    foreach (bcl_schema_alters() as $sql) {
+        add_column_if_missing($pdo, $sql);
+    }
+}
+
+/**
+ * 테이블을 만든 뒤에 붙인 열.
+ * @return string[]
+ */
+function bcl_schema_alters()
+{
+    return [
+        "ALTER TABLE `bcl_jobs` ADD COLUMN `model` VARCHAR(20) NOT NULL DEFAULT '" . BCL_MODEL_DEFAULT . "' COMMENT '목표 모델' AFTER `instructions`",
+        "ALTER TABLE `bcl_jobs` ADD COLUMN `effort` VARCHAR(20) NOT NULL DEFAULT '" . BCL_EFFORT_DEFAULT . "' COMMENT '목표 추론 깊이' AFTER `model`",
+        "ALTER TABLE `bcl_attempts` ADD COLUMN `model_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 모델' AFTER `closed_by`",
+        "ALTER TABLE `bcl_attempts` ADD COLUMN `effort_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 추론 깊이' AFTER `model_used`",
+    ];
 }
 
 /**

@@ -24,3 +24,12 @@ const BCL_NODE_ID_MAX = 80;
 const BCL_FINISH_STATUSES = ['done', 'stopped_by_owner', 'lost'];
 /** 조각 close 가 받는 status */
 const BCL_CLOSE_STATUSES = ['lost'];
+
+/** 작업 목표 모델. 뒤로 갈수록 높다 */
+const BCL_MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
+/** 작업 목표 추론 깊이. 뒤로 갈수록 높다 */
+const BCL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** 목표 모델을 고르지 않았을 때 */
+const BCL_MODEL_DEFAULT = 'sonnet';
+/** 목표 추론 깊이를 고르지 않았을 때 */
+const BCL_EFFORT_DEFAULT = 'medium';

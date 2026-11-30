@@ -11,7 +11,7 @@ require_once __DIR__ . '/lib/pages.php';
 $me = bcl_require_login();
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
-$input = ['title' => '', 'instructions' => ''];
+$input = ['title' => '', 'instructions' => '', 'model' => BCL_MODEL_DEFAULT, 'effort' => BCL_EFFORT_DEFAULT];
 $errors = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $input = array_merge($input, array_intersect_key($_POST, $input));
@@ -46,6 +46,27 @@ bcl_page_head($me, '새 작업 · ClusterAgent');
       <div class="field">
         <label for="f_instructions">지시</label>
         <textarea id="f_instructions" name="instructions" rows="12" required><?= h($input['instructions']) ?></textarea>
+      </div>
+      <div class="field">
+        <div class="field-row">
+          <div class="field">
+            <label for="f_model">모델</label>
+            <select id="f_model" name="model">
+              <?php foreach (BCL_MODELS as $model): ?>
+                <option value="<?= h($model) ?>"<?= $model === $input['model'] ? ' selected' : '' ?>><?= h($model) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f_effort">추론 깊이</label>
+            <select id="f_effort" name="effort">
+              <?php foreach (BCL_EFFORTS as $effort): ?>
+                <option value="<?= h($effort) ?>"<?= $effort === $input['effort'] ? ' selected' : '' ?>><?= h($effort) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+        </div>
+        <p class="help">목표값입니다. PC 주인이 정한 상한보다 높으면 그 PC에서는 상한으로 낮춰 실행합니다.</p>
       </div>
     </div>
     <div class="form-foot">

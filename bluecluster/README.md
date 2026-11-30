@@ -22,7 +22,8 @@
 
 ## 데이터
 
-- DB 테이블: `bcl_jobs`, `bcl_pieces`, `bcl_attempts`, `bcl_nodes` (`db.php` 가 `CREATE TABLE IF NOT EXISTS` 로 만든다)
+- DB 테이블: `bcl_jobs`, `bcl_pieces`, `bcl_attempts`, `bcl_nodes` (`db.php` 가 `CREATE TABLE IF NOT EXISTS` 로 만든다). 나중에 붙인 열(`bcl_jobs.model`·`effort`, `bcl_attempts.model_used`·`effort_used`)은 `bcl_schema_alters()` 에 두고 `add_column_if_missing()` 으로 붙이므로 이미 있는 테이블에도 첫 요청 때 생긴다.
+- 모델·추론 깊이: 작업은 목표 `model`(`haiku` < `sonnet` < `opus` < `fable`, 기본 `sonnet`)과 `effort`(`low` < `medium` < `high` < `xhigh` < `max`, 기본 `medium`)를 가진다. 목록은 `inc/settings.php` 에 있다. 목표는 거절 사유가 아니다. 각 PC 는 주인이 설치 때 정한 상한(기본 `opus`/`high`)과 비교해 축마다 낮은 쪽으로 실행하고, 실제로 쓴 값을 조각 `finish` 의 `model_used`, `effort_used` 로 보낸다. 상세 화면은 시도마다 실제 값을 보여 주고 목표보다 낮으면 "(상한으로 낮춤)" 을 붙인다.
 - 저장소는 선택이다. `repos` 를 생략하거나 빈 목록으로 보내면 `[]` 로 저장하는 지시만 있는 작업이고, 조각의 `repo` 도 빈 문자열일 수 있다. 두 열 모두 `NOT NULL` 이라 빈 값이 들어가며 테이블 변경은 필요 없다.
 - 시도 결과 원본 파일: `files_dir/{job_id}/{piece_id}-{attempt_no}.{result.txt,patch,log.json}`
 

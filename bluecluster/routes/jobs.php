@@ -44,7 +44,8 @@ function bcl_route_job_create($ctx, $body)
     bcl_api_require($body, ['title', 'instructions']);
     try {
         // 등록자는 본문이 아니라 토큰 주인으로 남긴다. repos 는 생략하면 지시만 있는 작업이다
-        return ['job_id' => bcl_job_create($ctx['pdo'], $body['title'], $ctx['user']['email'], array_key_exists('repos', $body) ? $body['repos'] : [], $body['instructions'])];
+        return ['job_id' => bcl_job_create($ctx['pdo'], $body['title'], $ctx['user']['email'], array_key_exists('repos', $body) ? $body['repos'] : [], $body['instructions'],
+            array_key_exists('model', $body) ? $body['model'] : BCL_MODEL_DEFAULT, array_key_exists('effort', $body) ? $body['effort'] : BCL_EFFORT_DEFAULT)];
     } catch (InvalidArgumentException $e) {
         throw new BclApiError(400, $e->getMessage());
     }
@@ -155,6 +156,9 @@ function bcl_route_piece_finish($ctx, $id, $pid, $req)
     foreach (['result', 'patch'] as $field) {
         if (!is_string($body[$field])) throw bcl_api_bad_value($field, $body[$field]);
     }
+    foreach (['model_used' => BCL_MODELS, 'effort_used' => BCL_EFFORTS] as $field => $allowed) {
+        if (array_key_exists($field, $body) && !in_array($body[$field], $allowed, true)) throw bcl_api_bad_value($field, $body[$field]);
+    }
 
     $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION;
     // 연관 배열로 읽은 본문은 빈 객체 {} 가 [] 로 바뀌므로 log 는 객체로 다시 읽는다
@@ -169,6 +173,8 @@ function bcl_route_piece_finish($ctx, $id, $pid, $req)
         'patch' => $body['patch'],
         'log_json' => json_encode($log, $flags),
         'redactions_json' => empty($body['redactions']) ? '{}' : json_encode($body['redactions'], $flags),
+        'model_used' => $body['model_used'] ?? null,
+        'effort_used' => $body['effort_used'] ?? null,
     ], $ctx['now']);
 }
 

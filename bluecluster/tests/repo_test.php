@@ -3,11 +3,54 @@
 namespace Bluecluster\Tests;
 
 use Bluecluster\Tests\Support\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 require_once __DIR__ . '/Support/TestCase.php';
 
 final class repo_test extends TestCase
 {
+    /**
+     * 목록에 없는 model·effort 값.
+     * @return array[]
+     */
+    public static function bad_targets()
+    {
+        return [
+            '모르는 이름' => ['gpt'],
+            '대문자' => ['Opus'],
+            '빈 문자열' => [''],
+            'null' => [null],
+            '숫자' => [3],
+        ];
+    }
+
+    /** bcl_migrate: model·effort·model_used·effort_used 가 없던 테이블에 열 추가, 이전 작업은 sonnet/medium, 이전 시도는 null */
+    public function test_migrate_열_추가()
+    {
+        $this->pdo->exec("ALTER TABLE bcl_jobs DROP COLUMN model, DROP COLUMN effort");
+        $this->pdo->exec("ALTER TABLE bcl_attempts DROP COLUMN model_used, DROP COLUMN effort_used");
+        $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
+            VALUES ('job-old', '옛 작업', 'a@bluesoft.co.kr', '[]', '지시', 100)");
+        $jobid = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn();
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) VALUES ({$jobid}, 'p1', '', '조각')");
+        $pid = (int)$this->pdo->query("SELECT id FROM bcl_pieces WHERE piece_key = 'p1'")->fetchColumn();
+        $this->pdo->exec("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started)
+            VALUES ({$pid}, 1, 'n1', 'acct1', 'running', 100)");
+
+        bcl_migrate($this->pdo);
+        bcl_migrate($this->pdo);
+
+        $job = bcl_job_get($this->pdo, 'job-old');
+        $this->assertSame(['sonnet', 'medium'], [$job['model'], $job['effort']]);
+        $attempt = $job['pieces'][0]['attempts'][0];
+        $this->assertSame([null, null], [$attempt['model_used'], $attempt['effort_used']]);
+        $comments = $this->pdo->query("SELECT column_name, column_comment FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND column_name IN ('model', 'effort', 'model_used', 'effort_used')
+            AND table_name IN ('bcl_jobs', 'bcl_attempts') ORDER BY column_name")->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertSame(['effort', 'effort_used', 'model', 'model_used'], array_keys($comments));
+        $this->assertNotContains('', $comments);
+    }
+
     /** bcl_migrate: 두 번 불러도 오류 없이 테이블 4개 유지 */
     public function test_migrate_두_번()
     {
@@ -30,7 +73,7 @@ final class repo_test extends TestCase
         $this->assertNotSame($first, $second);
     }
 
-    /** bcl_job_get: 규약 job 모양(title, submitter, repos, instructions, state, leader, epoch, lease_until, summary, pieces) */
+    /** bcl_job_get: 규약 job 모양(title, submitter, repos, instructions, model, effort, state, leader, epoch, lease_until, summary, pieces), model·effort 생략은 sonnet/medium */
     public function test_job_get_모양()
     {
         $key = bcl_job_create($this->pdo, '출석부 수정', 'ljy@bluesoft.co.kr', ['lms-a', 'lms-b'], '결석 표시를 고친다');
@@ -43,6 +86,8 @@ final class repo_test extends TestCase
             'submitter' => 'ljy@bluesoft.co.kr',
             'repos' => ['lms-a', 'lms-b'],
             'instructions' => '결석 표시를 고친다',
+            'model' => 'sonnet',
+            'effort' => 'medium',
             'state' => 'open',
             'leader' => null,
             'epoch' => 0,
@@ -50,6 +95,36 @@ final class repo_test extends TestCase
             'summary' => null,
             'pieces' => [],
         ], $job);
+    }
+
+    /** bcl_job_create: model·effort 저장 */
+    public function test_job_create_model_effort()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시', 'fable', 'max');
+
+        $job = bcl_job_get($this->pdo, $key);
+
+        $this->assertSame(['fable', 'max'], [$job['model'], $job['effort']]);
+    }
+
+    /** bcl_job_create: model 이 목록에 없으면 오류 */
+    #[DataProvider('bad_targets')]
+    public function test_job_create_model_값_오류($model)
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('model 값 오류');
+
+        bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시', $model, 'medium');
+    }
+
+    /** bcl_job_create: effort 가 목록에 없으면 오류 */
+    #[DataProvider('bad_targets')]
+    public function test_job_create_effort_값_오류($effort)
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('effort 값 오류');
+
+        bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시', 'sonnet', $effort);
     }
 
     /** bcl_job_get: 없는 job_key 는 null */
@@ -68,11 +143,11 @@ final class repo_test extends TestCase
         $p1 = (int)$this->pdo->query("SELECT id FROM bcl_pieces WHERE piece_key = 'p1'")->fetchColumn();
         $p2 = (int)$this->pdo->query("SELECT id FROM bcl_pieces WHERE piece_key = 'p2'")->fetchColumn();
         $this->pdo->exec("INSERT INTO bcl_attempts
-            (piece_id, attempt_no, node_id, account, token_user, status, started, ended, result_path, patch_path, log_path, redactions, closed_by)
+            (piece_id, attempt_no, node_id, account, token_user, status, started, ended, result_path, patch_path, log_path, redactions, closed_by, model_used, effort_used)
             VALUES
-            ({$p1}, 1, 'n1', 'acct1', 'a@bluesoft.co.kr', 'lost', 100, 105, NULL, NULL, NULL, NULL, 'n2'),
-            ({$p1}, 2, 'n2', 'acct2', 'b@bluesoft.co.kr', 'done', 110, 120, '/f/p1-2.result.txt', '/f/p1-2.patch', '/f/p1-2.log.json', '{\"secret_assign\":2}', NULL),
-            ({$p2}, 1, 'n1', 'acct1', 'a@bluesoft.co.kr', 'running', 130, NULL, NULL, NULL, NULL, NULL, NULL)");
+            ({$p1}, 1, 'n1', 'acct1', 'a@bluesoft.co.kr', 'lost', 100, 105, NULL, NULL, NULL, NULL, 'n2', NULL, NULL),
+            ({$p1}, 2, 'n2', 'acct2', 'b@bluesoft.co.kr', 'done', 110, 120, '/f/p1-2.result.txt', '/f/p1-2.patch', '/f/p1-2.log.json', '{\"secret_assign\":2}', NULL, 'opus', 'high'),
+            ({$p2}, 1, 'n1', 'acct1', 'a@bluesoft.co.kr', 'running', 130, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)");
 
         $job = bcl_job_get($this->pdo, $key);
 
@@ -95,6 +170,8 @@ final class repo_test extends TestCase
                         'log_path' => null,
                         'redactions' => null,
                         'closed_by' => 'n2',
+                        'model_used' => null,
+                        'effort_used' => null,
                     ],
                     [
                         'attempt_no' => 2,
@@ -108,6 +185,8 @@ final class repo_test extends TestCase
                         'log_path' => '/f/p1-2.log.json',
                         'redactions' => ['secret_assign' => 2],
                         'closed_by' => null,
+                        'model_used' => 'opus',
+                        'effort_used' => 'high',
                     ],
                 ],
             ],
@@ -129,6 +208,8 @@ final class repo_test extends TestCase
                         'log_path' => null,
                         'redactions' => null,
                         'closed_by' => null,
+                        'model_used' => null,
+                        'effort_used' => null,
                     ],
                 ],
             ],

@@ -217,10 +217,10 @@ return <<<'JSON'
       "post": {
         "tags": ["ClusterAgent"],
         "summary": "작업 등록",
-        "description": "등록자(submitter)는 본문으로 받지 않고 인증된 사용자(토큰 주인)로 정해집니다. repos 는 생략하거나 빈 목록으로 보낼 수 있고(지시만 있는 작업), 보낸다면 빈 문자열이 없는 문자열 목록이어야 합니다.",
+        "description": "등록자(submitter)는 본문으로 받지 않고 인증된 사용자(토큰 주인)로 정해집니다. repos 는 생략하거나 빈 목록으로 보낼 수 있고(지시만 있는 작업), 보낸다면 빈 문자열이 없는 문자열 목록이어야 합니다. model·effort 는 목표값이고 생략하면 sonnet·medium 입니다. 각 PC 는 주인이 정한 상한보다 높으면 상한으로 낮춰 실행합니다. 목록에 없는 값(null 포함)은 400 입니다.",
         "security": [{"bearerAuth": []}, {"sessionCookie": []}],
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/jobs"}}],
-        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["title", "instructions"], "properties": {"title": {"type": "string"}, "repos": {"type": "array", "items": {"type": "string", "minLength": 1}}, "instructions": {"type": "string"}}}}}},
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["title", "instructions"], "properties": {"title": {"type": "string"}, "repos": {"type": "array", "items": {"type": "string", "minLength": 1}}, "instructions": {"type": "string"}, "model": {"type": "string", "enum": ["haiku", "sonnet", "opus", "fable"], "default": "sonnet"}, "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "default": "medium"}}}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"job_id": {"type": "string"}}}}}},
           "400": {"$ref": "#/components/responses/BclError"},
@@ -322,7 +322,7 @@ return <<<'JSON'
       "post": {
         "tags": ["ClusterAgent"],
         "summary": "조각 시도 끝",
-        "description": "`result`, `patch`, `log` 는 서버 `files_dir` 에 원본 그대로 저장되어 수 MB 일 수 있습니다. 시도를 시작한 토큰 주인이 아니면 403, 이미 끝난 시도이거나 `node_id` 가 시도의 노드가 아니면 `ok: false` 입니다. `status` 는 `done`, `stopped_by_owner`, `lost` 만 받습니다(그 밖은 400).",
+        "description": "`result`, `patch`, `log` 는 서버 `files_dir` 에 원본 그대로 저장되어 수 MB 일 수 있습니다. 시도를 시작한 토큰 주인이 아니면 403, 이미 끝난 시도이거나 `node_id` 가 시도의 노드가 아니면 `ok: false` 입니다. `status` 는 `done`, `stopped_by_owner`, `lost` 만 받습니다(그 밖은 400). `model_used`, `effort_used` 는 노드가 실제로 쓴 값이고 생략하면 null 로 기록하며, 보냈는데 목록에 없으면(null 포함) 400 입니다.",
         "security": [{"bearerAuth": []}, {"sessionCookie": []}],
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/jobs/job-1/pieces/p1/finish"}}],
         "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["node_id", "attempt_no", "status", "result", "patch", "log"], "properties": {
@@ -332,7 +332,9 @@ return <<<'JSON'
           "result": {"type": "string"},
           "patch": {"type": "string"},
           "log": {"type": "array", "items": {}},
-          "redactions": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "노드가 올리기 전에 가린 횟수(종류별)", "example": {"secret_assign": 2}}
+          "redactions": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "노드가 올리기 전에 가린 횟수(종류별)", "example": {"secret_assign": 2}},
+          "model_used": {"type": "string", "enum": ["haiku", "sonnet", "opus", "fable"], "description": "실제로 쓴 모델"},
+          "effort_used": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "실제로 쓴 추론 깊이"}
         }}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BclOk"}}}},
@@ -429,9 +431,9 @@ return <<<'JSON'
     },
     "schemas": {
       "BclOk": {"type": "object", "properties": {"ok": {"type": "boolean", "description": "false 는 오류가 아니라 거절(상태 200)"}}},
-      "BclAttempt": {"type": "object", "properties": {"attempt_no": {"type": "integer"}, "node_id": {"type": "string"}, "account": {"type": "string"}, "status": {"type": "string", "enum": ["running", "done", "stopped_by_owner", "lost"]}, "started": {}, "ended": {"nullable": true}, "result_path": {"type": "string", "nullable": true}, "patch_path": {"type": "string", "nullable": true}, "log_path": {"type": "string", "nullable": true}, "redactions": {"type": "object", "nullable": true, "additionalProperties": {"type": "integer"}}, "closed_by": {"type": "string", "nullable": true}}},
+      "BclAttempt": {"type": "object", "properties": {"attempt_no": {"type": "integer"}, "node_id": {"type": "string"}, "account": {"type": "string"}, "status": {"type": "string", "enum": ["running", "done", "stopped_by_owner", "lost"]}, "started": {}, "ended": {"nullable": true}, "result_path": {"type": "string", "nullable": true}, "patch_path": {"type": "string", "nullable": true}, "log_path": {"type": "string", "nullable": true}, "redactions": {"type": "object", "nullable": true, "additionalProperties": {"type": "integer"}}, "closed_by": {"type": "string", "nullable": true}, "model_used": {"type": "string", "nullable": true, "enum": ["haiku", "sonnet", "opus", "fable", null], "description": "노드가 실제로 쓴 모델(작업 목표와 PC 주인 상한 중 낮은 쪽). 기록하지 않았으면 null"}, "effort_used": {"type": "string", "nullable": true, "enum": ["low", "medium", "high", "xhigh", "max", null], "description": "노드가 실제로 쓴 추론 깊이. 기록하지 않았으면 null"}}},
       "BclPiece": {"type": "object", "properties": {"piece_id": {"type": "string"}, "repo": {"type": "string"}, "desc": {"type": "string"}, "state": {"type": "string", "enum": ["pending", "running", "done"]}, "attempts": {"type": "array", "items": {"$ref": "#/components/schemas/BclAttempt"}}}},
-      "BclJob": {"type": "object", "properties": {"job_id": {"type": "string"}, "title": {"type": "string"}, "submitter": {"type": "string"}, "repos": {"type": "array", "items": {"type": "string"}}, "instructions": {"type": "string"}, "state": {"type": "string", "enum": ["open", "done"]}, "leader": {"type": "string", "nullable": true}, "epoch": {"type": "integer"}, "lease_until": {}, "pieces": {"type": "array", "items": {"$ref": "#/components/schemas/BclPiece"}}}},
+      "BclJob": {"type": "object", "properties": {"job_id": {"type": "string"}, "title": {"type": "string"}, "submitter": {"type": "string"}, "repos": {"type": "array", "items": {"type": "string"}}, "instructions": {"type": "string"}, "model": {"type": "string", "enum": ["haiku", "sonnet", "opus", "fable"], "description": "목표 모델"}, "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "목표 추론 깊이"}, "state": {"type": "string", "enum": ["open", "done"]}, "leader": {"type": "string", "nullable": true}, "epoch": {"type": "integer"}, "lease_until": {}, "pieces": {"type": "array", "items": {"$ref": "#/components/schemas/BclPiece"}}}},
       "Me": {
         "type": "object",
         "properties": {

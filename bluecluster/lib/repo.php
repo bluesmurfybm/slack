@@ -10,10 +10,12 @@
  * @param string $submitter 포털 이메일
  * @param string[] $repos 비어 있으면 지시만 있는 작업
  * @param string $instructions
+ * @param string $model 목표 모델
+ * @param string $effort 목표 추론 깊이
  * @return string job_key
- * @throws InvalidArgumentException 필수 값이 없거나 repos 가 잘못됐을 때
+ * @throws InvalidArgumentException 필수 값이 없거나 repos·model·effort 가 잘못됐을 때
  */
-function bcl_job_create($pdo, $title, $submitter, $repos, $instructions)
+function bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model = BCL_MODEL_DEFAULT, $effort = BCL_EFFORT_DEFAULT)
 {
     foreach (['title' => $title, 'submitter' => $submitter, 'instructions' => $instructions] as $field => $value) {
         if (trim((string)$value) === '') throw new InvalidArgumentException('필수 값 없음: ' . $field);
@@ -22,11 +24,13 @@ function bcl_job_create($pdo, $title, $submitter, $repos, $instructions)
     if (!is_array($repos) || array_filter($repos, fn($repo) => !is_string($repo) || $repo === '')) {
         throw new InvalidArgumentException('repos 값 오류');
     }
+    if (!in_array($model, BCL_MODELS, true)) throw new InvalidArgumentException('model 값 오류');
+    if (!in_array($effort, BCL_EFFORTS, true)) throw new InvalidArgumentException('effort 값 오류');
 
     $pdo->beginTransaction();
     try {
-        $pdo->prepare("INSERT INTO bcl_jobs (title, submitter, repos, instructions, created_at) VALUES (?, ?, ?, ?, ?)")
-            ->execute([$title, $submitter, json_encode(array_values($repos), JSON_UNESCAPED_UNICODE), $instructions, time()]);
+        $pdo->prepare("INSERT INTO bcl_jobs (title, submitter, repos, instructions, model, effort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            ->execute([$title, $submitter, json_encode(array_values($repos), JSON_UNESCAPED_UNICODE), $instructions, $model, $effort, time()]);
         $id = (int)$pdo->lastInsertId();
         $key = 'job-' . $id;
         $pdo->prepare("UPDATE bcl_jobs SET job_key = ? WHERE id = ?")->execute([$key, $id]);
@@ -143,6 +147,8 @@ function bcl_jobs_shape($pdo, $jobs)
                 'log_path' => $row['log_path'],
                 'redactions' => $row['redactions'] === null ? null : (json_decode($row['redactions'], true) ?: new stdClass()),
                 'closed_by' => $row['closed_by'],
+                'model_used' => $row['model_used'],
+                'effort_used' => $row['effort_used'],
             ];
         }
     }
@@ -165,6 +171,8 @@ function bcl_jobs_shape($pdo, $jobs)
             'submitter' => $row['submitter'],
             'repos' => json_decode($row['repos'], true),
             'instructions' => $row['instructions'],
+            'model' => $row['model'],
+            'effort' => $row['effort'],
             'state' => $row['state'],
             'leader' => $row['leader'],
             'epoch' => (int)$row['epoch'],
