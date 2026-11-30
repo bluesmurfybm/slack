@@ -1,0 +1,69 @@
+<?php
+/**
+ * BlueVegas JSON API — 프런트 컨트롤러. 경로는 ?p= 로 받는다.
+ *
+ *   GET  state&year=      로그인 사용자 + 구성원 명단 + 판 목록(결과 포함) + 그해 통계
+ *   POST games            판 저장 — 새로 만들기·(대기 중인 판) 고치기
+ *   POST games/run        추첨 (만든 사람·포털 관리자, 한 판에 한 번)
+ *   POST games/delete     지우기 (대기: 만든 사람 / 끝난 판: 포털 관리자)
+ *   POST results/paid     지급·납부 끝 표시 (만든 사람·포털 관리자)
+ *
+ * POST 는 모두 X-CSRF-Token 머리가 있어야 한다.
+ */
+
+require_once __DIR__ . '/guard.php';
+require_once __DIR__ . '/lib/games.php';
+require_once __DIR__ . '/lib/notify.php';
+
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if ($method === 'HEAD') $method = 'GET';
+$path = trim((string)($_GET['p'] ?? ''), '/');
+
+try {
+    $me = bv_identity();
+    if (!$me) throw new BvError('로그인이 필요합니다', 401);
+    if ($method === 'POST') bv_verify_csrf();
+    // 세션은 더 쓰지 않는다. 쥐고 있으면 같은 사람의 동시 요청이 줄을 선다.
+    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+    $pdo = bv_db();
+
+    switch ("$method $path") {
+        case 'GET state':
+            bv_send([
+                'me'      => ['name' => $me['name'], 'email' => $me['email'], 'admin' => $me['admin']],
+                'members' => bv_members($pdo),
+                'games'   => bv_list_games($pdo, $me),
+                'stats'   => bv_stats($pdo, $me, $_GET['year'] ?? ''),
+                'limits'  => ['min_players' => BV_MIN_PLAYERS, 'max_players' => BV_MAX_PLAYERS],
+            ]);
+
+        case 'POST games':
+            $body  = bv_body();
+            $isNew = (string)($body['id'] ?? '') === '';
+            $id    = bv_save_game($pdo, $me, $body, array_column(bv_members($pdo), 'name', 'email'));
+            $game  = bv_one_game($pdo, $me, $id);
+            if ($isNew) bv_notify_game($me, $game, 'open');
+            bv_send(['ok' => true, 'game' => $game]);
+
+        case 'POST games/run':
+            bv_run_game($pdo, $me, bv_body()['id'] ?? '');
+            $game = bv_one_game($pdo, $me, bv_body()['id']);
+            bv_notify_game($me, $game, 'done');
+            bv_send(['ok' => true, 'game' => $game]);
+
+        case 'POST games/delete':
+            bv_delete_game($pdo, $me, bv_body()['id'] ?? '');
+            bv_send(['ok' => true]);
+
+        case 'POST results/paid':
+            $body = bv_body();
+            bv_set_paid($pdo, $me, $body['id'] ?? '', $body['seq'] ?? -1, !empty($body['paid']));
+            bv_send(['ok' => true, 'game' => bv_one_game($pdo, $me, $body['id'])]);
+    }
+    throw new BvError('없는 주소입니다', 404);
+} catch (BvError $e) {
+    bv_fail($e->getMessage(), $e->getCode() ?: 400);
+} catch (Throwable $e) {
+    error_log('[bluevegas] ' . $e);
+    bv_fail('요청을 처리하지 못했습니다', 500);
+}

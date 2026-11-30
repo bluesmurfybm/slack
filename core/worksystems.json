@@ -36,5 +36,8 @@
     "badge": "inbox" },
   { "key": "sitehub", "emoji": "🗂️", "label": "BlueLab SiteHub", "path": "sitehub/index.php",
     "desc": "유지보수 사이트의 URL·계정·담당자·계약·처리 이력을 한곳에서 찾아 복사합니다.", "color": "#B7472A",
+    "badge": "inbox" },
+  { "key": "bluevegas", "emoji": "🎲", "label": "BlueVegas", "path": "bluevegas/index.php",
+    "desc": "사다리·돌림판·카드 뽑기로 간식과 선물을 나누고 내기를 합니다.", "color": "#E8590C",
     "badge": "inbox" }
 ]

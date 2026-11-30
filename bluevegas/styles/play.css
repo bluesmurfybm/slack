@@ -1,0 +1,225 @@
+/* BlueVegas — 사다리·돌림판·카드 뽑기.
+   뼈대(색 변수·머리말·버튼·dialog·toast)는 blueledger/styles/travel.css 와 같은 모양이다.
+   맨 위에 포털 공통 상단바(../styles/topbar.css)가 붙는다. */
+:root{
+  --tb:61px;
+  --bg:#EEF2F8; --panel:#FFFFFF; --ink:#14213D; --sub:#5B6782; --line:#D5DCE8; --soft:#F5F7FB;
+  --brand:#E8590C; --brand-soft:#FFE8D9; --blue:#2350D8; --blue-soft:#E3EAFD;
+  --ok:#1C7C54; --ok-soft:#DDF3E8; --no:#C0392B; --no-soft:#FBE3E0; --wait:#B7791F; --wait-soft:#FFF3D6;
+  --wedge-blank:#C9D1DF; --rail:#9AA6BD;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0F1524; --panel:#172036; --ink:#E6EBF5; --sub:#99A4BD; --line:#2A3654; --soft:#1C2740;
+  --brand:#FF8A4C; --brand-soft:#3D2414; --blue:#6E92FF; --blue-soft:#22325C;
+  --ok:#4CC28E; --ok-soft:#16362A; --no:#F07A6C; --no-soft:#3D1D1A; --wait:#F0B653; --wait-soft:#3A2F17;
+  --wedge-blank:#3A4664; --rail:#5C6A8A; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#0F1524; --panel:#172036; --ink:#E6EBF5; --sub:#99A4BD; --line:#2A3654; --soft:#1C2740;
+  --brand:#FF8A4C; --brand-soft:#3D2414; --blue:#6E92FF; --blue-soft:#22325C;
+  --ok:#4CC28E; --ok-soft:#16362A; --no:#F07A6C; --no-soft:#3D1D1A; --wait:#F0B653; --wait-soft:#3A2F17;
+  --wedge-blank:#3A4664; --rail:#5C6A8A; color-scheme:dark;}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*,*::before,*::after{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans KR","Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;font-size:14px;line-height:1.5}
+.num{font-variant-numeric:tabular-nums}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+[hidden]{display:none!important}
+
+/* ---------- 머리말·버튼 ---------- */
+header.bv{background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  padding:10px max(22px,calc((100% - 1200px) / 2 + 22px))}
+header.bv h1{font-size:18px;margin:0;font-weight:700;letter-spacing:-.02em}
+header.bv h1 small{font-weight:500;color:var(--sub);font-size:13px;margin-left:6px}
+.hspace{flex:1}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:7px 12px;cursor:pointer;font-weight:500;white-space:nowrap}
+.btn:hover{border-color:var(--blue)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--sub)}
+.btn.danger{color:var(--no)}
+.btn.sm{padding:4px 10px;font-size:12.5px}
+.btn.big{padding:10px 20px;font-size:15px;font-weight:700}
+.hint{color:var(--sub);font-size:12px;font-weight:400}
+
+main{max-width:1200px;margin:0 auto;padding:16px 22px 60px}
+.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{border:0;background:transparent;padding:6px 14px;border-radius:8px;font-weight:600;color:var(--sub);cursor:pointer}
+.seg button[aria-selected="true"],.seg.pick button.on{background:var(--brand);color:#fff}
+.chips{display:flex;gap:6px;align-items:center}
+.chips.wrap{flex-wrap:wrap}
+.chip{border:1px solid var(--line);border-radius:99px;padding:4px 11px;background:var(--panel);cursor:pointer;font-size:13px;white-space:nowrap}
+.chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.chip.static{cursor:default}
+.chip.guest{display:inline-flex;align-items:center;gap:4px;cursor:default}
+.chip.guest button{border:0;background:transparent;color:inherit;cursor:pointer;padding:0 2px;font-size:14px;line-height:1}
+.chip.hitchip{background:var(--ok-soft);border-color:transparent;color:var(--ok);font-weight:600}
+.chip.blankchip{background:var(--soft);color:var(--sub)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:14px}
+.panel h3{font-size:14px;margin:0 0 8px}
+.panel h3+*{margin-top:0}
+.panel .chips+h3,.panel ul+h3{margin-top:16px}
+.empty{grid-column:1/-1;text-align:center;color:var(--sub);padding:56px 12px;background:var(--panel);border:1px dashed var(--line);border-radius:12px}
+
+/* ---------- 판 목록 ---------- */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.gcard{position:relative;text-align:left;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:14px 14px 12px 62px;
+  cursor:pointer;display:flex;flex-direction:column;gap:4px;min-height:104px}
+.gcard:hover{border-color:var(--brand);box-shadow:0 4px 14px rgba(20,33,61,.08)}
+.gcard.done{background:var(--soft)}
+.gk{position:absolute;left:14px;top:14px;width:38px;height:38px;border-radius:10px;background:var(--brand-soft);display:flex;align-items:center;justify-content:center;font-size:20px}
+.gt{display:flex;align-items:center;gap:6px}
+.gt b{font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.st{flex:none;font-size:11px;font-weight:600;border-radius:99px;padding:1px 8px}
+.st-ready{background:var(--wait-soft);color:var(--wait)}
+.st-done{background:var(--ok-soft);color:var(--ok)}
+.gmeta{color:var(--sub);font-size:12.5px}
+.gmine{align-self:flex-start;font-size:12px;font-weight:600;border-radius:6px;padding:1px 7px}
+.gmine.hit{background:var(--ok-soft);color:var(--ok)}
+.gmine.blank{background:var(--soft);color:var(--sub);border:1px solid var(--line)}
+.gmine.wait{background:var(--blue-soft);color:var(--blue)}
+.gfoot{margin-top:auto;color:var(--sub);font-size:11.5px}
+
+/* ---------- 통계·표 ---------- */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;display:flex;flex-direction:column}
+.tile span{color:var(--sub);font-size:12px}
+.tile b{font-size:22px;font-family:"Space Grotesk","IBM Plex Sans KR",sans-serif}
+.tablewrap{overflow-x:auto}
+.panel.tablewrap{padding:4px 8px}
+.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+.tbl th{text-align:left;font-size:12px;color:var(--sub);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl td{padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl tr:last-child td{border-bottom:0}
+.tbl .r{text-align:right}.tbl .c{text-align:center}
+.tbl tr.me td{background:var(--blue-soft)}
+.tbl tr.isblank td{color:var(--sub)}
+.tbl tr.ishit td b{color:var(--ok)}
+.metag{font-size:10.5px;background:var(--blue);color:#fff;border-radius:4px;padding:0 5px;font-weight:600;vertical-align:1px}
+.paid{display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:12.5px}
+
+/* ---------- 판 하나 ---------- */
+.ghead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ghead h2{font-size:19px;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gactions{display:flex;gap:6px;flex-wrap:wrap}
+.ginfo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.tag{font-size:12px;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:2px 8px}
+.tag.gift{background:var(--ok-soft);border-color:transparent;color:var(--ok);font-weight:600}
+.tag.pay{background:var(--no-soft);border-color:transparent;color:var(--no);font-weight:600}
+.ginfo .who{color:var(--sub);font-size:12px;margin-left:4px}
+.ginfo .memo{flex-basis:100%;margin:4px 0 0;padding:8px 12px;background:var(--wait-soft);border-radius:8px;font-size:13px}
+.stagepanel{padding:0;overflow:hidden}
+.stagebar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);min-height:58px}
+.turn{font-size:14px}
+.turn b{font-size:17px;color:var(--brand);margin:0 4px}
+.stage{padding:18px 12px;min-height:260px;display:flex;align-items:center;justify-content:center}
+.scrollx{overflow-x:auto;max-width:100%;padding-bottom:6px}
+.plist{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px}
+.plist li{border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:13px;background:var(--soft)}
+.plist li.blank{color:var(--sub)}
+
+/* 사다리 */
+.ladder{display:block}
+.ladder .rail{stroke:var(--rail);stroke-width:3;stroke-linecap:round}
+.ladder .rung{stroke:var(--rail);stroke-width:3;stroke-linecap:round}
+.ladder .trace{fill:none;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+.ladder .trace.done{opacity:.45;stroke-width:4}
+.ladder text{text-anchor:middle;font-size:12.5px;font-weight:600;fill:var(--ink);pointer-events:none}
+.lname rect{fill:var(--soft);stroke:var(--line)}
+.lname.can{cursor:pointer}
+.lname.can:hover rect,.lname.can:focus-visible rect{stroke:var(--brand);stroke-width:2}
+.lname.can:focus-visible{outline:none}
+.lname.done rect{stroke:none}
+.lname.done text{fill:#fff}
+.lslot rect{fill:var(--soft);stroke:var(--line)}
+.lslot text{fill:var(--sub)}
+.lslot.hit text{fill:var(--ok)}
+.lslot.shown.hit rect{fill:var(--ok-soft);stroke:var(--ok)}
+.lslot.shown.blank rect{fill:var(--panel);stroke:var(--rail);stroke-dasharray:3 3}
+
+/* 돌림판 */
+.wheelwrap{width:min(460px,100%)}
+.wheel{width:100%;height:auto;display:block}
+.wheel .wrim{fill:var(--panel);stroke:var(--line);stroke-width:2}
+.wheel #wheelG path,.wheel #wheelG circle{stroke:var(--panel);stroke-width:1}
+.wheel text{text-anchor:middle;dominant-baseline:central;font-weight:700;fill:#14213D}
+.wheel text.wblank{fill:var(--sub);font-weight:500}
+.wheel .whub{fill:var(--panel);stroke:var(--line);stroke-width:2}
+.wheel .wpin{fill:var(--brand);stroke:var(--panel);stroke-width:1.5;stroke-linejoin:round}
+.wheeldone{text-align:center;font-size:18px;font-weight:700;padding:80px 0;color:var(--sub)}
+
+/* 카드 */
+.cards{display:grid;grid-template-columns:repeat(var(--cols,6),minmax(0,104px));gap:10px;justify-content:center;width:100%}
+.card{border:0;background:none;padding:0;aspect-ratio:3/4;perspective:700px;cursor:default}
+.card.can{cursor:pointer}
+.card.can:hover .front{filter:brightness(1.1);transform:translateY(-3px)}
+.card-in{position:relative;display:block;width:100%;height:100%;transition:transform .6s;transform-style:preserve-3d}
+.card.open .card-in{transform:rotateY(180deg)}
+.cf{position:absolute;inset:0;border-radius:10px;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px;overflow:hidden}
+.cf.front{background:linear-gradient(135deg,var(--brand),#F2A65A);color:#fff;font-size:22px;font-weight:700;font-family:"Space Grotesk",sans-serif;
+  box-shadow:inset 0 0 0 4px rgba(255,255,255,.25);transition:transform .15s,filter .15s}
+.cf.back{background:var(--panel);border:2px solid var(--line);transform:rotateY(180deg);text-align:center}
+.cres{font-weight:700;font-size:14px;line-height:1.25;word-break:keep-all;overflow-wrap:anywhere}
+.cres.hit{color:var(--ok)}
+.cres.blank{color:var(--sub)}
+.camt{font-size:11.5px;color:var(--sub)}
+.cwho{font-size:11.5px;background:var(--soft);border-radius:99px;padding:1px 8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- 폼 ---------- */
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);padding:0;width:min(640px,96vw)}
+dialog::backdrop{background:rgba(10,15,30,.45)}
+dialog .dh{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center}
+dialog .dh h2{font-size:16px;margin:0;flex:1}
+dialog .dh .x{border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:var(--sub);padding:0 4px}
+dialog .db{padding:14px 18px;display:flex;flex-direction:column;gap:14px;max-height:min(70vh,720px);overflow:auto}
+dialog .df{padding:12px 18px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:flex-end;gap:8px}
+dialog .df .hint{margin-right:auto}
+.f{display:flex;flex-direction:column;gap:4px;min-width:0}
+.f>span{font-size:12px;color:var(--sub);font-weight:500}
+.req::after{content:" *";color:var(--no)}
+.f input,.minirow input,.prow input{border:1px solid var(--line);border-radius:7px;padding:7px 9px;background:var(--panel);width:100%;min-width:0}
+input.num{text-align:right}
+.frow{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.frow.three{grid-template-columns:repeat(3,1fr)}
+fieldset{border:1px solid var(--line);border-radius:10px;padding:10px 12px 12px;margin:0;display:flex;flex-direction:column;gap:8px;min-width:0}
+legend{font-size:12.5px;font-weight:600;padding:0 6px}
+legend b{color:var(--brand);margin-left:4px}
+.minirow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.minirow input{flex:1;width:auto}
+.splitbox{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--soft);border-radius:8px;padding:8px 10px}
+.splitbox .hint{flex-basis:100%}
+.prows{display:flex;flex-direction:column;gap:6px}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) 110px 12px 56px auto;gap:6px;align-items:center}
+.prow .x2{color:var(--sub);text-align:center}
+.check{display:flex;flex-wrap:wrap;gap:4px 14px;border-radius:8px;padding:8px 10px;font-size:13px}
+.check.ok{background:var(--ok-soft)}
+.check.bad{background:var(--no-soft)}
+.check .msg{flex-basis:100%;font-weight:600}
+.check.ok .msg{color:var(--ok)}
+.check.bad .msg{color:var(--no)}
+.ck{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.ck input{margin-top:3px}
+
+/* ---------- 알림·꽃가루 ---------- */
+.toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--panel);
+  padding:11px 18px;border-radius:10px;font-weight:600;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:1000;max-width:92vw;text-align:center}
+.toast.show{opacity:1}
+.toast.bad{background:var(--no);color:#fff}
+#confetti{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:999}
+
+@media (max-width:640px){
+  main{padding:12px 12px 60px}
+  header.bv{padding:10px 12px}
+  header.bv h1 small{display:none}
+  .frow,.frow.three{grid-template-columns:1fr}
+  .prow{grid-template-columns:minmax(0,1fr) 84px 10px 44px auto}
+  .cards{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .stagebar .hspace{flex-basis:100%;height:0}
+  .gactions{width:100%}
+}
+@media (prefers-reduced-motion:reduce){
+  .card-in{transition:none}
+}
