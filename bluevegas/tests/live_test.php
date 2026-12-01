@@ -255,6 +255,134 @@ bv_live_poll($pdo, $alice, $tmp);
 bv_delete_game($pdo, $host, $tmp);
 ok((int)$pdo->query("SELECT COUNT(*) FROM bv_presence WHERE game_id = " . $pdo->quote($tmp))->fetchColumn() === 0, '지우면 접속 표시도 지운다');
 
+/* ---------- 장애물 레이스 ---------- */
+ok(bv_clean_opts('dash', ['level' => 'hard']) === ['level' => 'hard'] && bv_clean_opts('dash', ['level' => '???']) === ['level' => 'easy'] && bv_clean_opts('dash', null) === ['level' => 'easy'],
+   '레이스 옵션 — 모르는 난이도는 쉬움');
+ok(bv_is_live_kind('dash') && isset(BV_KINDS['dash']), '레이스는 실시간 놀이다');
+
+// 코스 — 난이도마다 여러 번 만들어 규칙을 본다
+$parOf = [];
+foreach (array_keys(BV_DASH_LEVELS) as $lv) {
+    $bad = '';
+    $pars = [];
+    $sigs = [];
+    for ($k = 0; $k < 150 && $bad === ''; $k++) {
+        $C = bv_dash_course($lv);
+        $pars[] = $C['par_ms'];
+        $sigs[json_encode([$C['zones'], $C['items']])] = true;
+        $prev = 0; $rows = [];
+        foreach ($C['items'] as $it) {
+            if ($it[0] < $prev) $bad = '위치 순서가 아니다';
+            if ($it[0] < 12 || $it[0] > $C['len'] - 8) $bad = '출발선·결승선 가까이에 놓였다';
+            if ($it[1] < 0 || $it[1] >= $C['lanes'] || !in_array($it[2], ['x', 'b'], true)) $bad = '칸·종류가 틀렸다';
+            $rows[$it[0]][] = $it[1];
+            $prev = $it[0];
+        }
+        foreach ($rows as $lanes) if (count($lanes) > 2 || count(array_unique($lanes)) !== count($lanes)) $bad = '한 줄이 다 막혔다';
+        if (count($C['zones']) !== BV_DASH_LEVELS[$lv]['zones']) $bad = '구간 갯수';
+        $end = 30;
+        foreach ($C['zones'] as $z) {
+            if ($z[0] < $end || $z[1] > $C['len'] - 20 || $z[1] - $z[0] < 28 || !isset(BV_DASH_ZONES[$z[2]]) || $z[3] !== BV_DASH_ZONES[$z[2]][1]) $bad = '구간 자리 ' . json_encode($C['zones']);
+            $end = $z[1];
+        }
+        $obst = count(array_filter($C['items'], fn($it) => $it[2] === 'x'));
+        $boost = count($C['items']) - $obst;
+        if ($obst < 15 || $boost < 3) $bad = "장애물 $obst · 부스터 $boost";
+        if ($C['min_ms'] >= $C['par_ms'] || $C['limit'] * 1000 < $C['par_ms'] + 20000) $bad = '기준 시간';
+    }
+    ok($bad === '', "레이스 코스($lv) — $bad");
+    ok(min($pars) > 28000 && max($pars) < 52000, "레이스 코스($lv) — 그냥 달리면 " . round(min($pars) / 1000) . '~' . round(max($pars) / 1000) . '초');
+    ok(count($sigs) > 140, "레이스 코스($lv) — 판마다 다르다");
+    $parOf[$lv] = array_sum($pars) / count($pars);
+}
+ok(BV_DASH_LEVELS['easy']['double'] === 0 && BV_DASH_LEVELS['easy']['speed'] < BV_DASH_LEVELS['normal']['speed'] && BV_DASH_LEVELS['normal']['speed'] < BV_DASH_LEVELS['hard']['speed'],
+   '쉬움은 한 줄에 장애물 하나뿐이고 가장 느리다');
+
+// 진행 — 시각을 인자로 넘겨 건너뛴다
+$P = [['name' => '가', 'email' => 'a@x.kr'], ['name' => '나', 'email' => 'b@x.kr'], ['name' => '다', 'email' => 'c@x.kr'], ['name' => '손님', 'email' => '']];
+$L = bv_live_init('dash', ['level' => 'easy'], 4, 1000.0);
+$C = $L['course'];
+ok($L['phase'] === 'reveal' && $L['intro'] && $L['deadline'] === 1000.0 + BV_DASH_INTRO_SEC && !bv_live_needs_tick($L, $P, 1003), '레이스 — 초읽기부터');
+ok(bv_dash_report($L, 0, 50, 0, false, 1002) === $L, '출발 전에는 진행을 받지 않는다');
+[$L, $fin] = bv_live_tick($L, $P, [], 1006.0);
+ok(!$fin && $L['phase'] === 'pick' && $L['start'] === 1006.0 && $L['deadline'] === 1006.0 + $C['limit'], '출발');
+ok(array_keys($L['bots']) === [3] && $L['bots'][3] >= $C['par_ms'] * 0.98 - 1 && $L['bots'][3] <= $C['par_ms'] * 1.3 + 1, '화면 없는 참가자는 출발 때 기록이 정해진다');
+$L = bv_dash_report($L, 0, 6.0, 0, false, 1007.0);
+ok($L['run'][0]['d'] === 6.0 && $L['run'][0]['t'] === null, '진행을 적는다');
+$L = bv_dash_report($L, 0, 3.0, 0, false, 1007.5);
+ok($L['run'][0]['d'] === 6.0, '거리는 뒤로 가지 않는다');
+$L = bv_dash_report($L, 1, 9999, 0, false, 1008.0);
+ok($L['run'][1]['d'] < 30, '흐른 시간에 갈 수 없는 거리는 깎는다 — ' . $L['run'][1]['d']);
+$L = bv_dash_report($L, 1, $C['len'], 5000, true, 1011.0);
+ok($L['run'][1]['t'] === null, '낼 수 없는 기록(너무 일찍 완주)은 받지 않는다');
+ok(!bv_live_needs_tick($L, $P, 1012.0), '달리는 사람이 있으면 기다린다');
+$v = bv_dash_view($L, $P, 0, 1016.0, false);
+ok($v['course'] === null && $v['runners'][0]['d'] === 6.0 && $v['runners'][3]['d'] > 0 && $v['runners'][3]['t'] === null && $v['runners'][2]['on'] === false && $v['can_pick'], '화면에 줄 모양 — 코스는 달라고 할 때만');
+ok(bv_dash_view($L, $P, null, 1016.0, true)['course']['len'] === $C['len'], '코스 받기');
+$t0 = 1006.0 + 40;   // 40초 뒤
+$L = bv_dash_report($L, 0, $C['len'], 39500, true, $t0);
+ok($L['run'][0]['t'] === 39500 && $L['run'][0]['d'] === $C['len'], '완주 기록');
+$L = bv_dash_report($L, 0, $C['len'], 20000, true, $t0 + 1);
+ok($L['run'][0]['t'] === 39500, '한 번 들어오면 기록은 바뀌지 않는다');
+$L = bv_dash_report($L, 1, $C['len'], 1000, true, $t0 + 2);
+ok($L['run'][1]['t'] === 37500, '기록을 줄여 보내도 처음 알린 뒤로 흐른 시간만큼은 걸린 것으로 본다 — ' . $L['run'][1]['t']);
+ok(bv_live_needs_tick($L, $P, $t0 + 3), '달리던 사람이 모두 들어오면 바로 끝낸다(안 들어온 사람은 기다리지 않는다)');
+[$L2, $fin] = bv_live_tick($L, $P, [], $t0 + 3);
+ok($fin && $L2['phase'] === 'done' && $L2['times'][2] === null && $L2['dists'][2] === 0 && $L2['times'][3] === $L['bots'][3], '끝 — 기록·거리가 남는다');
+$fastest = $L2['times'][3] < 37500 ? 3 : 1;   // 1번은 37.5초, 0번은 39.5초, 손님은 정해 둔 기록
+ok($L2['order'][0] === $fastest && $L2['order'][3] === 2 && bv_live_order($L2) === $L2['order'], '순위 — 빠른 순, 안 달린 사람이 꼴찌');
+$res = bv_live_result($L2, [['label' => '치킨', 'amount' => 20000, 'qty' => 1]], 3, 'gift', 4);
+ok($res['slots'][$res['assign'][$fastest]]['amount'] === 20000 && $res['live']['kind'] === 'dash' && $res['live']['times'] === $L2['times'] && $res['live']['len'] === $C['len'], '1등이 상품을 받고 기록이 결과에 남는다');
+
+// 못 들어온 사람끼리는 멀리 간 순서
+$L = bv_live_init('dash', ['level' => 'normal'], 3, 0.0);
+[$L] = bv_live_tick($L, array_slice($P, 0, 3), [], 6.0);
+$L = bv_dash_report($L, 0, 40, 0, false, 16.0);
+$L = bv_dash_report($L, 1, 70, 0, false, 16.0);
+ok(!bv_live_needs_tick($L, $P, 20.0) && bv_live_needs_tick($L, $P, 6.0 + $L['course']['limit']), '아무도 못 들어오면 제한 시간까지');
+ok(bv_dash_all_done($L, 30.0) === false, '소식이 끊겨도 들어온 사람이 없으면 끝내지 않는다');
+[$L, $fin] = bv_live_tick($L, array_slice($P, 0, 3), [], 6.0 + $L['course']['limit']);
+ok($fin && $L['order'] === [1, 0, 2], '미완주 — 멀리 간 순서');
+
+// DB 흐름
+$df = ['title' => '레이스', 'kind' => 'dash', 'purpose' => 'gift', 'blank_count' => 2, 'opts' => ['level' => 'easy'],
+       'players' => [['email' => 'a@x.kr'], ['email' => 'b@x.kr'], ['name' => '손님']], 'prizes' => [['label' => '치킨', 'amount' => 20000, 'qty' => 1]]];
+$dash = bv_save_game($pdo, $alice, $df, $members);
+ok(bv_one_game($pdo, $bob, $dash)['is_live'] && bv_one_game($pdo, $bob, $dash)['opts'] === ['level' => 'easy'], '레이스 판 저장');
+throws(fn() => bv_run_game($pdo, $alice, $dash), '게임 시작', '레이스는 추첨으로 시작하지 않는다');
+bv_live_start($pdo, $alice, $dash);
+$v = bv_live_poll($pdo, $bob, $dash, true);
+ok($v['status'] === 'live' && $v['live']['kind'] === 'dash' && $v['live']['intro'] && count($v['live']['course']['items']) > 20 && bv_live_poll($pdo, $bob, $dash)['live']['course'] === null, '시작 — 초읽기, 코스는 달라고 할 때만');
+throws(fn() => bv_live_pick($pdo, $bob, $dash, 0, 'r', false), '낼 것이 없는', '레이스에는 손을 낼 수 없다');
+throws(fn() => bv_live_run($pdo, $outsider, $dash, 10, 0, false), '참가자가 아닙니다', '참가자가 아니면 진행을 알릴 수 없다');
+// 시간을 건너뛴다 — 저장된 시각들을 뒤로 민다
+$shift = function ($sec) use ($pdo, $dash) {
+    $L = json_decode($pdo->query("SELECT live FROM bv_game WHERE id = " . $pdo->quote($dash))->fetchColumn(), true);
+    $L['deadline'] -= $sec;
+    if ($L['start'] !== null) $L['start'] -= $sec;
+    foreach ($L['run'] as $s => $r) { $L['run'][$s]['at'] -= $sec; $L['run'][$s]['s0'] -= $sec; }
+    $pdo->prepare("UPDATE bv_game SET live = ? WHERE id = ?")->execute([json_encode($L), $dash]);
+};
+$shift(BV_DASH_INTRO_SEC + 0.1);
+bv_live_run($pdo, $bob, $dash, 3, 0, false);
+$v = bv_live_poll($pdo, $alice, $dash);
+ok($v['live']['phase'] === 'pick' && $v['live']['runners'][1]['d'] > 0 && $v['live']['runners'][1]['on'] && !$v['live']['runners'][0]['on'], '진행 알림이 출발시키고, 남의 화면에 보인다');
+bv_live_run($pdo, $alice, $dash, 5, 0, false);
+$shift(45);
+bv_live_run($pdo, $bob, $dash, 200, 0, false);   // 아직 달리는 중이라고 알린다 — 소식이 끊기면 기다려 주지 않는다
+bv_live_run($pdo, $alice, $dash, 260, 44000, true);
+$v = bv_live_poll($pdo, $alice, $dash);
+ok($v['status'] === 'live' && $v['live']['my_time'] === 44000 && $v['live']['runners'][0]['t'] === 44000, '한 명 완주 — 다른 사람을 기다린다');
+bv_live_run($pdo, $bob, $dash, 260, 46000, true);
+$v = bv_live_poll($pdo, $bob, $dash);
+$dd = bv_one_game($pdo, $bob, $dash);
+ok($v['status'] === 'done' && $dd['status'] === 'done' && count($dd['results']) === 3 && $dd['total_amount'] === 20000, '모두 들어오면 끝 — 결과 저장');
+$lt = $dd['result']['live']['times'];
+ok($lt[0] === 44000 && $lt[1] >= 46000 && $lt[2] > 0 && array_search(0, $dd['result']['order']) < array_search(1, $dd['result']['order']), '기록대로 순위');
+ok(!$dd['results'][$dd['result']['order'][0]]['blank'] && $dd['results'][$dd['result']['order'][2]]['blank'], '1등이 상품, 꼴찌는 꽝');
+bv_live_run($pdo, $bob, $dash, 260, 1, true);
+ok(bv_one_game($pdo, $bob, $dash)['result']['live']['times'] === $lt, '끝난 뒤의 알림은 조용히 무시한다');
+
 /* ---------- 문제 은행 ---------- */
 $bad = 0; $o = 0; $seen = [];
 foreach (BV_OX_BANK as $q) {

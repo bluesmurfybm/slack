@@ -26,6 +26,7 @@ const BV_KINDS    = [
     'balloon' => '풍선 터뜨리기',
     'rps'     => '가위바위보',      // 여기부터 실시간 놀이 — 참가자가 직접 낸다(lib/live.php)
     'ox'      => 'OX 퀴즈',
+    'dash'    => '장애물 레이스',   // 각자 화면에서 직접 달린다(lib/dash.php)
 ];
 const BV_PURPOSES = ['gift' => '받기', 'pay' => '내기'];
 

@@ -119,5 +119,19 @@ window.BV_ART = (() => {
       <circle cx="80" cy="44" r="11" fill="#ffd43b" stroke="#fff" stroke-width="2.5"/><text x="80" y="49" font-size="14" font-weight="800" text-anchor="middle" fill="#7a5200">?</text>
       <rect x="56" y="80" width="48" height="14" rx="7" fill="#16223b" opacity=".78"/><circle cx="66" cy="87" r="3" fill="#ff5c5c"/>
       <text x="85" y="90.5" font-size="8.5" font-weight="800" text-anchor="middle" fill="#fff" font-family="'Space Grotesk',sans-serif">LIVE</text>`),
+
+    dash: wrap('dash', '#39b36b', '#127a5c', `
+      <path d="M52 0 L108 0 L132 100 L28 100 Z" fill="#3a3f4b"/>
+      <path d="M52 0 L28 100" stroke="#fff" stroke-width="3" stroke-dasharray="7 6"/><path d="M108 0 L132 100" stroke="#fff" stroke-width="3" stroke-dasharray="7 6"/>
+      <path d="M71 0 L62 100 M89 0 L98 100" stroke="#fff" stroke-width="2" stroke-dasharray="9 8" opacity=".55"/>
+      <g transform="translate(60 30)"><path d="M-7 8 L0 -9 L7 8 Z" fill="#ff8a3d"/><rect x="-9" y="8" width="18" height="4" rx="1.5" fill="#fff"/><rect x="-4" y="-1" width="8" height="3" fill="#fff"/></g>
+      <circle cx="96" cy="26" r="9" fill="#ffd43b" stroke="#fff" stroke-width="2"/><path d="M98 19 L92 27 h4 l-2 6 6-8 h-4 z" fill="#b06a00"/>
+      <ellipse cx="103" cy="58" rx="10" ry="6" fill="#7a808c"/><ellipse cx="100" cy="56" rx="4" ry="2" fill="#a4aab5"/>
+      <g transform="translate(74 62)"><ellipse cx="2" cy="8" rx="13" ry="19" fill="#000" opacity=".25"/>
+        <rect x="-13" y="-14" width="5" height="10" rx="1.5" fill="#16181d"/><rect x="8" y="-14" width="5" height="10" rx="1.5" fill="#16181d"/>
+        <rect x="-13" y="8" width="5" height="10" rx="1.5" fill="#16181d"/><rect x="8" y="8" width="5" height="10" rx="1.5" fill="#16181d"/>
+        <rect x="-10" y="-20" width="20" height="42" rx="7" fill="#e8553e"/><rect x="-7" y="-9" width="14" height="9" rx="3" fill="#bfe3ff"/><rect x="-1.5" y="-20" width="3" height="9" fill="#fff"/></g>
+      <rect x="56" y="80" width="48" height="14" rx="7" fill="#16223b" opacity=".78"/><circle cx="66" cy="87" r="3" fill="#ff5c5c"/>
+      <text x="85" y="90.5" font-size="8.5" font-weight="800" text-anchor="middle" fill="#fff" font-family="'Space Grotesk',sans-serif">LIVE</text>`),
   };
 })();
