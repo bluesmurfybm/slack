@@ -89,7 +89,10 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
   <!-- ② 판 하나 -->
   <section id="viewGame" hidden>
     <div class="ghead">
-      <button class="btn-mini ghost" id="btnBack">← 목록</button>
+      <button class="btn-back" id="btnBack" type="button" title="판 목록으로 돌아갑니다">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        목록으로
+      </button>
       <span class="grow"></span>
       <div class="gactions" id="gActions"></div>
     </div>

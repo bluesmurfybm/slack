@@ -70,6 +70,12 @@ header.site{background:var(--bg-page)}
 .btn-mini.ghost:hover{background:var(--bg-hover)}
 .btn-mini.danger{color:var(--nega40)}
 .btn-mini.danger:hover{background:var(--nega95);border-color:var(--nega50)}
+/* 판에서 목록으로 돌아가는 단추 — 작은 글자 단추로는 눈에 안 띄어 따로 크게 둔다 */
+.btn-back{font-size:14.5px;font-weight:700;height:40px;padding:0 16px 0 10px;background:var(--bg-card);color:var(--tx-secondary);
+  border:1px solid var(--bo-tertiary);border-radius:var(--r8);cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;
+  box-shadow:var(--shadow-sm);transition:background .15s ease,border-color .15s ease,color .15s ease}
+.btn-back svg{width:20px;height:20px;color:var(--cos50)}
+.btn-back:hover{background:var(--cos95);border-color:var(--cos90);color:var(--cos40)}
 button:disabled{opacity:.5;cursor:default}
 
 /* ---------- 탭 · 툴바 · 칩 · 배지 ---------- */
