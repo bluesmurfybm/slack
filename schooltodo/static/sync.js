@@ -9,6 +9,7 @@ let syncTimer = null;      // 1초마다 돌며 초를 세고, 0이 되면 받�
 let syncLeft = SYNC_EVERY_S;
 let syncBusy = false;
 let syncPending = false;
+let syncMissingId = null; // 칸을 고치는 사이에 볼 수 없게 된 탭
 let syncFreshT = null;
 let syncAuto = false;      // 자동 갱신 체크박스. 기본은 끔, 켠 적이 있으면 브라우저에 기억한다
 
@@ -40,6 +41,7 @@ function showSyncCountdown() {
 const ROW_KEYS = ["name", "code", "ver", "vpn", "status", "done", "note", "updated_by", "updated_at"];
 const sameRow = (a, b) => ROW_KEYS.every((k) => a[k] === b[k]) && String(a.stages) === String(b.stages);
 const sameSheet = (a, b) => a.title === b.title && a.description === b.description && a.archived_at === b.archived_at
+  && a.visibility === b.visibility && a.favorite === b.favorite
   && a.done === b.done && a.target === b.target && String(a.stages) === String(b.stages)
   && JSON.stringify(a.counts) === JSON.stringify(b.counts);
 
@@ -61,8 +63,13 @@ async function syncNow(manual) {
     if (APP.sheetId !== sheetId) return;   // 받는 사이에 탭을 옮겼다
     n = applySync(list, detail);
   } catch (e) {
-    // 잠깐의 네트워크 오류는 조용히 넘기고 다음 번에 다시 받는다 (로그인 풀림은 api() 가 처리)
-    n = -1;
+    if (e.status === 404 && APP.sheetId === sheetId) {
+      n = 0;
+      if (editingGrid()) syncMissingId = sheetId; else dropMissingSheet(sheetId);
+    } else {
+      // 잠깐의 네트워크 오류는 조용히 넘기고 다음 번에 다시 받는다 (로그인 풀림은 api() 가 처리)
+      n = -1;
+    }
   } finally {
     syncBusy = false;
     if (n > 0 || n < 0 || manual) {
@@ -154,9 +161,15 @@ function stopSync() {
 
 // 칸을 벗어나면 미뤄 둔 그리기를 한다. 다른 칸으로 바로 옮겨 가는 경우는 다음 벗어남까지 또 미룬다.
 document.getElementById("gridBody").addEventListener("focusout", () => {
-  if (!syncPending) return;
+  if (!syncPending && !syncMissingId) return;
   setTimeout(() => {
     if (editingGrid()) return;
+    if (syncMissingId) {
+      const id = syncMissingId;
+      syncMissingId = null;
+      if (APP.sheetId === id && APP.sheets.some((s) => s.id === id)) { syncPending = false; dropMissingSheet(id); return; }
+    }
+    if (!syncPending) return;
     syncPending = false;
     renderSheet();
   }, 0);

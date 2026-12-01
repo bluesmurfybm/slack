@@ -8,7 +8,7 @@
  */
 function schooltodo_cells_fill($ctx, $sheetId, $body) {
     $pdo = $ctx['pdo'];
-    $sheet = schooltodo_sheet_find($pdo, $sheetId);
+    $sheet = schooltodo_sheet_find($ctx, $sheetId);
     $stages = schooltodo_stages($sheet);
     $envs = schooltodo_school_envs($pdo);
 
@@ -37,9 +37,9 @@ function schooltodo_cells_fill($ctx, $sheetId, $body) {
         throw $e;
     }
 
-    $all = schooltodo_sheet_rows($pdo, $sheetId);
+    $all = schooltodo_sheet_rows($pdo, $sheet);
     $rows = array_values(array_filter($all, fn($r) => in_array($r['school_id'], $schoolIds, true)));
-    return ['updated' => count($rows), 'rows' => $rows, 'sheet' => schooltodo_sheet_out($sheet, schooltodo_summary($stages, $all))];
+    return ['updated' => count($rows), 'rows' => $rows, 'sheet' => schooltodo_sheet_out($sheet, schooltodo_summary($stages, $all), schooltodo_favorite_ids($pdo, schooltodo_my_id($ctx['identity'])))];
 }
 
 /**
@@ -139,7 +139,7 @@ function schooltodo_history_push($pdo, $sheetId, $schoolId, $cell) {
  */
 function schooltodo_cell_history($ctx, $sheetId, $schoolId) {
     $pdo = $ctx['pdo'];
-    schooltodo_sheet_find($pdo, $sheetId);
+    schooltodo_sheet_find($ctx, $sheetId);
     $schoolId = schooltodo_school_resolve($pdo, ['school_id' => $schoolId]);
 
     $st = $pdo->prepare("SELECT status, note, updated_by, updated_at FROM schooltodo_cell_history

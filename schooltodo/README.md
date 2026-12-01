@@ -1,7 +1,7 @@
 # schooltodo (Coursemos TaskSheet · 대학 일괄 할일)
 
 대학마다 하나씩 해야 하는 일(예: 취약점 조치)을 **탭**으로 만들고, 탭 안에서 대학별 조치 상태를 체크한다.
-화면은 `schooltodo/index.php`, 포털 로그인한 사람은 누구나 보고 고친다.
+화면은 `schooltodo/index.php`, 포털 로그인한 사람은 전체 공개 탭을 누구나 보고 고친다. 지정한 사람만 보게 좁힌 탭은 명단에 든 사람(과 만든 사람·포털 관리자)만 본다.
 
 ## 구조
 - **모양은 book·dti 와 같다** — `lib/`·`routes/` 에 `schooltodo_` 접두사 전역 함수, 라우트는 `['status','data']` 를
@@ -10,37 +10,50 @@
   여럿이면 행도 여럿이다. **VPN** 열은 EnvHub 의 `school_access.vpn` 을 보여 주기만 한다(접속정보가 두 벌이면 합쳐서,
   표가 없으면 빈 값). 고치려면 EnvHub 에서 고친다. 대학 이름 뒤 괄호의 **학교 코드**(`code`)는 `school_access.repo` 의
   저장소 이름이고, 없으면 `schools.dev` 의 moodler.kr 앞머리다.
-- **표는 셋** — `schooltodo_sheets`(탭), `schooltodo_cells`(탭 × 대학의 상태·메모), `schooltodo_cell_history`(셀이
-  바뀌기 전 상태·메모·갱신한 사람·시각). 셀 행이 없는 대학은 `미조치` 다.
+- **표는 다섯** — `schooltodo_sheets`(탭), `schooltodo_cells`(탭 × 대학의 상태·메모), `schooltodo_cell_history`(셀이
+  바뀌기 전 상태·메모·갱신한 사람·시각), `schooltodo_sheet_viewers`(탭을 볼 수 있는 사람 명단, `user_id`),
+  `schooltodo_favorites`(사람별 즐겨찾기 탭, `user_id`). 셀 행이 없는 대학은 `미조치` 다. 탭에는 `visibility`(`all`|`members`)와
+  `created_uid`(만든 사람 `portal_users.id`, 모르면 0)가 있다. 명단·만든 사람·즐겨찾기는 계정 번호로 저장해 이메일을 바꿔도 유지된다.
 - **이력** — 상태나 메모가 실제로 바뀔 때만 바뀌기 전 값을 남기고, 셀마다 최근 10건(`SCHOOLTODO_HISTORY_MAX`)만 둔다.
   같은 값을 다시 보내면 이력도 갱신 시각도 그대로다. 화면에서는 갱신 열을 누르면 보인다.
 - **상태** — 기본 단계는 `미조치` → `진행중` → `개발반영` → `운영반영`, 그리고 `해당없음`. 탭마다 단계를 더할 수 있다(기본 단계는 빼거나 순서를 바꿀 수 없다).
   개발 주소·테스트 서버가 없는 대학은 `개발반영`을, 운영 주소가 없는 대학은 `운영반영`을 고르지 못한다.
   대학이 고를 수 있는 마지막 단계까지 가면 완료다. 진행률은 `완료 / (전체 − 해당없음)`.
-- **탭** — 탭마다 ⋮ 메뉴에서 이름·설명 수정, 링크 복사, 보관, 삭제를 한다. 보관한 탭은 탭 줄에서 빠지고
+- **탭** — 탭마다 ⋮ 메뉴에서 이름·설명 수정, 링크 복사, 공개 범위, 보관, 삭제를 한다. 탭 이름 옆 ☆/★ 로 즐겨찾기를 켜고 끈다. 보관한 탭은 탭 줄에서 빠지고
   머리의 **보관함** 에서 보고, 꺼내거나 지운다. 목록 API(`GET /sheets`)는 보관한 것을 빼고 주므로 봇·스킬(apply-svn-projects 등)에는
   끝난 할일이 보이지 않는다. 화면은 `all=1` 로 전부 받아 `archived_at` 으로 가른다.
+- **공개 범위** — 탭마다 ⋮ 메뉴의 「공개 범위」 창에서 `전체 공개`(기본) 와 `지정한 사람만` 을 고른다. 제한한 탭은
+  이름 앞에 🔒 가 붙는다. 탭을 볼 수 있는 경우는 넷이다 — `visibility` 가 `all` / 명단에 내 계정 번호 / `created_uid` 가
+  내 계정 번호 / 포털 관리자. 그 밖의 사람에게는 없는 탭이라 목록·보관함·링크·모든 API 가 404(`없는 시트입니다`)다.
+  보기와 고치기는 나누지 않는다. 처음 좁힐 때 창에서 봇 계정이 미리 체크되어 있다(서버가 강제로 넣지는 않는다).
+  `지정한 사람만` 으로 저장하면 서버가 저장하는 본인과 만든 사람을 명단에 넣으므로 본인은 명단에서 뺄 수 없다.
+  `viewers`(이메일 배열)를 보내면 그 배열이 명단 전체가 되고, `visibility`·`viewers` 를 보내지 않는 수정(이름·설명·보관·단계)은 명단을 바꾸지 않으며, `전체 공개` 로 되돌려도 명단은 남아 다시 좁힐 때 그대로 쓴다.
+  탭을 지우면 명단도 지운다.
+- **즐겨찾기** — 탭 이름 옆 ☆/★ 로 켜고 끈다. 사람마다 따로이고, 별표한 탭이 탭 줄 맨 앞에 온다(그 안에서는 만든 순서).
 - **표** — 항상 버전별로 나뉜다. 열 머리 ▾ 메뉴에서 정렬·거르기를 하고, 상태·메모 열 메뉴에서는 지금 보이는 대학을 일괄 변경한다.
   **버전별 일괄 변경**(보기 줄 오른쪽)은 무들 버전을 여러 개 골라 그 버전 대학 전부의 상태를 바꾼다 — 거르기·숨김과 무관.
   버전 묶음 머리줄의 ▾ 도 그 버전 전부를 바꾸는 지름길이다. 해당 없는 버전(예: 3.2)을 통째로 `해당없음` 으로 돌릴 때 쓴다.
   `해당없음 숨기기`(기본 켬, 브라우저에 기억)가 켜져 있으면 해당없음 대학은 표에서 빠지고, 상태 거르기에서 해당없음을
   고르면 그때만 보인다. 일괄 변경은 보이는 대학만 대상이라 숨긴 해당없음은 건드리지 않는다.
 - **화면** — 상태는 고르는 즉시, 메모는 칸을 벗어나거나 Enter 를 누르면 저장된다. 단추는 역할별로 나뉜다 — 머리(엑셀(CSV) 내려받기·보관함·새 할일),
-  탭의 ⋮(수정·링크 복사·보관·삭제), 진행률 줄(갱신·자동), 보기 줄(검색·상태 거르기 | 해당없음 숨기기·버전별 일괄 변경).
+  탭의 ⋮(수정·링크 복사·공개 범위·보관·삭제)·☆/★(즐겨찾기), 진행률 줄(갱신·자동), 보기 줄(검색·상태 거르기 | 해당없음 숨기기·버전별 일괄 변경).
 - **따라가기** — `static/sync.js` 가 30초마다 탭 목록과 지금 탭의 행을 다시 받아 다른 사람(봇)이 바꾼 것만 다시 그린다.
   표 안의 칸을 편집 중이면 칸을 벗어날 때까지 미루고, 창이 숨겨지면 멈췄다가 다시 보이면 바로 한 번 받는다.
   `자동 갱신` 체크는 기본이 꺼져 있어 `지금 갱신` 단추로만 받고, 켜면 30초마다 받는다(브라우저에 기억).
 
 ## API
 화면과 AI 도구가 같은 API 를 쓴다. 화면은 포털 로그인 세션으로, 도구는 **개인 API 토큰**으로 부른다
-(아래 "개인 API 토큰"). 둘 다 같은 사람으로 처리되므로 모든 경로가 열리고, 갱신한 사람은 언제나 그 계정 이름으로 남는다.
+(아래 "개인 API 토큰"). 둘 다 같은 사람으로 처리되므로 같은 경로가 열리고, 갱신한 사람은 언제나 그 계정 이름으로 남는다.
+제한한 탭은 그 계정이 명단에 있어야 보인다(위 "공개 범위").
 
 | 호출 | 하는 일 |
 |---|---|
-| `GET api.php?p=/sheets` | 탭 목록과 상태별 대학 수. 보관한 탭은 `&all=1` 일 때만 |
-| `POST api.php?p=/sheets` `{title, description}` | 탭 만들기. 같은 이름이 있으면 409 |
-| `GET api.php?p=/sheets/{id}` | 탭 + 대학별 행. `&status=미조치` 로 거른다 |
-| `PUT api.php?p=/sheets/{id}` `{title, description, archived}` | 이름·설명 수정. `archived: true/false` 로 보관·꺼내기(`archived_at` 에 시각) |
+| `GET api.php?p=/sheets` | 볼 수 있는 탭 목록과 상태별 대학 수(`visibility`, `favorite` 포함). 보관한 탭은 `&all=1` 일 때만 |
+| `POST api.php?p=/sheets` `{title, description, visibility, viewers}` | 탭 만들기. 같은 이름이 있으면 409(내가 볼 수 없는 탭과 같은 이름이어도 409, 이름 바꾸기도 같다). `visibility`·`viewers` 를 안 보내면 `all` |
+| `GET api.php?p=/sheets/{id}` | 탭 + 대학별 행 + `viewers: [{email, name}]`. `&status=미조치` 로 거른다 |
+| `PUT api.php?p=/sheets/{id}` `{title, description, archived, visibility, viewers}` | 이름·설명·공개 범위·명단 수정. `archived: true/false` 로 보관·꺼내기(`archived_at` 에 시각) |
+| `PUT api.php?p=/sheets/{id}/favorite` `{favorite: true/false}` | 내 즐겨찾기 켜고 끄기 |
+| `GET api.php?p=/members` | 명단 후보 — 포털 계정 전원 `[{email, name, bot}]` |
 | `PUT api.php?p=/sheets/{id}/cells` `{items: [...]}` | 대학별 상태·메모 채우기 |
 | `GET api.php?p=/sheets/{id}/cells/{school_id}/history` | 그 대학 셀의 이전 값, 최근 것부터 |
 | `GET api.php?p=/sheets/{id}/versions` | 버전별 대학 상태·갱신 날짜(키·상태는 영문 코드). `&ver=4.5`·`&status=todo` 로 거른다 |
@@ -49,11 +62,16 @@
 
 `items` 한 건은 `{school_id}` 또는 `{school, ver}` 로 대학을 가리키고 `status`·`note` 중 보낸 것만 바꾼다.
 이름이 같은 대학이 여럿인데 `ver` 가 없으면 409, 한 건이라도 오류면 전부 저장하지 않고 `items[n]:` 으로 알려 준다.
+`visibility` 는 `all`·`members` 가 아니면, `viewers`(이메일 배열)는 목록이 아니거나 없는 계정이 있으면 422(`viewers[n]: 없는 계정입니다`)다.
+`PUT` 은 보낸 것만 바꾼다.
 
 ### 개인 API 토큰
 도구·스크립트는 iWorks **마이페이지 → API 토큰**에서 받은 자기 토큰을 `Authorization: Bearer` 로 보낸다.
 포털 공통 규칙(루트 `readme.md` 의 "개인 API 토큰")을 그대로 따르고, 이 모듈에 따로 두는 토큰은 없다.
 봇·서버처럼 사람이 아닌 호출자는 봇 계정을 만들어 그 계정의 토큰을 쓴다.
+
+봇 계정(`bluecluster-bot`, 하나뿐)의 토큰은 `GET` 만 통과한다(`PORTAL_API_SCOPES`). 제한한 탭은 봇을 명단에 넣어야
+봇에게 보인다. 스킬이 상태를 바꾸는 호출(`PUT`)은 사람의 개인 토큰으로 나가므로, 그 사람도 명단에 있어야 한다.
 
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" "https://<포털>/schooltodo/api.php?p=/sheets/1/versions"
@@ -122,5 +140,5 @@ python3 schooltodo/tools/tasksheet.py archive "jQuery 3.5.1"     # unarchive 로
 `core/worksystems.json`(`key: schooltodo`), `styles/icons/schooltodo.svg` → `python dev/gen_favicons.py`.
 
 ## 테스트
-`docker exec -u 1000:1000 -w /var/www/repos/slack php82 php vendor/bin/phpunit --testsuite schooltodo`
+`docker exec -u 1000:1000 -w /var/www/repos/slack php83 php vendor/bin/phpunit --testsuite schooltodo`
 — `slackapi_test` 의 `schooltodo_*`·`schools` 를 매번 비운다(`SCHOOLTODO_TEST_DB` 로 바꾼다).

@@ -155,6 +155,30 @@ $bootJson = json_encode([
     </div>
   </div>
 
+  <div class="overlay" id="accessOverlay" onclick="if(event.target===this)closeAccessForm()">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2 id="accessTitle">공개 범위</h2>
+        <button class="x" onclick="closeAccessForm()" aria-label="닫기">×</button>
+      </div>
+      <div class="sheet-body">
+        <div class="field ac-vis">
+          <label><input type="radio" name="accessVis" value="all" onchange="setAccessVisibility(this.value)"> 전체 공개</label>
+          <label><input type="radio" name="accessVis" value="members" onchange="setAccessVisibility(this.value)"> 지정한 사람만</label>
+        </div>
+        <div class="field" id="accessPick">
+          <input id="accessQ" type="text" placeholder="이름 검색" oninput="renderAccessList()" autocomplete="off">
+          <div class="vb-list" id="accessList"></div>
+        </div>
+        <div class="ac-note">명단에 없는 사람에게는 이 탭이 보이지 않습니다. 포털 관리자는 볼 수 있습니다.</div>
+      </div>
+      <div class="sheet-foot">
+        <button class="btn-ghost" onclick="closeAccessForm()">취소</button>
+        <button class="btn-submit" onclick="submitAccessForm()">저장</button>
+      </div>
+    </div>
+  </div>
+
   <div class="overlay" id="confirmOverlay" onclick="if(event.target===this)closeConfirm()">
     <div class="cdialog">
       <h3>할일 삭제</h3>

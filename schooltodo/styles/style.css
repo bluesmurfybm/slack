@@ -97,6 +97,11 @@ div.tab{padding:0 0 0 14px}
 .tab-more:hover{background:rgba(0,0,0,.08)}
 .tab.on .tab-more:hover{background:rgba(255,255,255,.2)}
 .tab:hover .tab-more,.tab.on .tab-more,.tab-more:focus-visible{opacity:.8}
+.tab-fav{font:inherit;color:inherit;background:none;border:none;cursor:pointer;padding:0;height:100%;width:24px;font-size:14px;opacity:0;border-radius:var(--r6)}
+.tab-fav:hover{background:rgba(0,0,0,.08)}
+.tab.on .tab-fav:hover{background:rgba(255,255,255,.2)}
+.tab:hover .tab-fav,.tab.on .tab-fav,.tab-fav.on,.tab-fav:focus-visible{opacity:.8}
+.tab-fav.on{opacity:1}
 /* 보관한 할일을 보는 중 — 초록(고른 탭)과 구분되게 노란 탭 */
 .tab.archived,.tab.archived.on{background:var(--warn90);border-color:#e6cf7a;color:var(--warn30)}
 .tab.archived .tab-more:hover{background:rgba(0,0,0,.08)}
@@ -353,6 +358,15 @@ div.tab{padding:0 0 0 14px}
   border:1px solid var(--bo-tertiary);border-radius:var(--r8);background:var(--bg-card);color:var(--tx-primary);
 }
 .sheet-body textarea{min-height:96px;resize:vertical}
+.ac-vis{gap:10px}
+.ac-vis label,.ac-row{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
+.sheet-body .ac-vis input,.sheet-body .ac-row input{width:15px;height:15px;margin:0;padding:0;accent-color:var(--xl50)}
+.ac-row{padding:6px 8px;border-radius:var(--r6);font-size:13px}
+.ac-row:hover{background:var(--bg-subtle)}
+.ac-name{font-weight:600}
+.ac-bot{display:inline-block;margin-left:4px;padding:0 6px;border-radius:999px;background:var(--gray95);border:1px solid var(--gray80);font-size:11px;font-weight:600;color:var(--tx-tertiary)}
+.ac-mail{margin-left:auto;font-size:11.5px;color:var(--tx-quinary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ac-note{font-size:12.5px;color:var(--tx-quaternary)}
 .sheet-body input:focus,.sheet-body textarea:focus{outline:none;border-color:var(--xl50);box-shadow:0 0 0 3px var(--xl95)}
 
 .cdialog{

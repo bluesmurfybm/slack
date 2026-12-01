@@ -117,7 +117,7 @@ return <<<'JSON'
         "tags": ["TaskSheet"],
         "summary": "시트 만들기",
         "security": [{"bearerAuth": []}, {"sessionCookie": []}],
-        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}, "description": {"type": "string"}, "stages": {"$ref": "#/components/schemas/Stages"}}}}}},
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}, "description": {"type": "string"}, "visibility": {"$ref": "#/components/schemas/Visibility"}, "viewers": {"$ref": "#/components/schemas/ViewerEmails"}, "stages": {"$ref": "#/components/schemas/Stages"}}}}}},
         "responses": {
           "201": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SheetDetail"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"}
@@ -136,7 +136,8 @@ return <<<'JSON'
         ],
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SheetDetail"}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/SheetNotFound"}
         }
       },
       "put": {
@@ -148,12 +149,15 @@ return <<<'JSON'
           "title": {"type": "string"},
           "description": {"type": "string"},
           "archived": {"type": "boolean"},
+          "visibility": {"$ref": "#/components/schemas/Visibility"},
+          "viewers": {"$ref": "#/components/schemas/ViewerEmails"},
           "stages": {"$ref": "#/components/schemas/Stages"},
           "renames": {"type": "object", "additionalProperties": {"type": "string"}, "description": "이전 단계 이름 → 새 이름", "example": {"검수": "검수완료"}}
         }}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SheetDetail"}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/SheetNotFound"}
         }
       }
     },
@@ -167,7 +171,8 @@ return <<<'JSON'
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CellItems"}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"updated": {"type": "integer"}, "rows": {"type": "array", "items": {"$ref": "#/components/schemas/SheetRow"}}, "sheet": {"$ref": "#/components/schemas/Sheet"}}}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/SheetNotFound"}
         }
       }
     },
@@ -179,7 +184,8 @@ return <<<'JSON'
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/sheets/1/cells/12/history"}}],
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"school_id": {"type": "integer"}, "history": {"type": "array", "items": {"$ref": "#/components/schemas/Cell"}}}}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/SheetNotFound"}
         }
       }
     },
@@ -195,7 +201,8 @@ return <<<'JSON'
         ],
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VersionsResult"}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/SheetNotFound"}
         }
       }
     },
@@ -209,6 +216,32 @@ return <<<'JSON'
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/StatusItems"}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"updated": {"type": "integer"}, "schools": {"type": "array", "items": {"$ref": "#/components/schemas/SchoolStatus"}}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/SheetNotFound"}
+        }
+      }
+    },
+    "/schooltodo/api.php?p=/sheets/:id/favorite": {
+      "put": {
+        "tags": ["TaskSheet"],
+        "summary": "내 즐겨찾기 켜고 끄기",
+        "security": [{"bearerAuth": []}, {"sessionCookie": []}],
+        "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/sheets/1/favorite"}}],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["favorite"], "properties": {"favorite": {"type": "boolean"}}}}}},
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"id": {"type": "integer"}, "favorite": {"type": "boolean"}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/SheetNotFound"}
+        }
+      }
+    },
+    "/schooltodo/api.php?p=/members": {
+      "get": {
+        "tags": ["TaskSheet"],
+        "summary": "공개 범위 명단 후보(포털 계정 전원)",
+        "security": [{"bearerAuth": []}, {"sessionCookie": []}],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Member"}}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"}
         }
       }
@@ -444,6 +477,7 @@ return <<<'JSON'
     "responses": {
       "Unauthorized": {"description": "토큰 없음·틀림"},
       "SessionOnly": {"description": "토큰으로는 불가"},
+      "SheetNotFound": {"description": "없는 시트이거나 볼 수 없는 시트. 응답은 둘 다 `{\"detail\": \"없는 시트입니다\"}` 로 같습니다"},
       "BclError": {"description": "`{\"reason\": \"...\"}` (필수 값 없음·값 오류·JSON 형식 오류·등록되지 않은 작업·없는 조각·없는 시도 등). `node_id` 는 앞뒤 공백 없는 1~80 글자 문자열이어야 합니다. POST 는 `Content-Type: application/json` 만 받습니다(그 밖은 415)", "content": {"application/json": {"schema": {"type": "object", "properties": {"reason": {"type": "string"}}}}}}
     },
     "schemas": {
@@ -564,11 +598,23 @@ return <<<'JSON'
           "title": {"type": "string"},
           "description": {"type": "string"},
           "archived_at": {"type": "string"},
+          "visibility": {"$ref": "#/components/schemas/Visibility"},
+          "favorite": {"type": "boolean", "description": "요청한 사람의 즐겨찾기 여부"},
           "stages": {"type": "array", "items": {"type": "string"}},
           "total": {"type": "integer"},
           "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
           "done": {"type": "integer"},
           "target": {"type": "integer", "description": "해당없음을 뺀 대학 수"}
+        }
+      },
+      "Visibility": {"type": "string", "enum": ["all", "members"], "description": "`members` 면 명단에 든 사람·만든 사람·관리자만 봅니다"},
+      "ViewerEmails": {"type": "array", "items": {"type": "string"}, "description": "명단 이메일 전체. 포털 계정에 없는 이메일은 422. `members` 로 저장하면 저장하는 본인과 만든 사람이 명단에 더해집니다", "example": ["user1@bluesoft.co.kr"]},
+      "Member": {
+        "type": "object",
+        "properties": {
+          "email": {"type": "string"},
+          "name": {"type": "string"},
+          "bot": {"type": "boolean"}
         }
       },
       "School": {
@@ -604,7 +650,7 @@ return <<<'JSON'
       "SheetDetail": {
         "allOf": [
           {"$ref": "#/components/schemas/Sheet"},
-          {"properties": {"rows": {"type": "array", "items": {"$ref": "#/components/schemas/SheetRow"}}}}
+          {"properties": {"rows": {"type": "array", "items": {"$ref": "#/components/schemas/SheetRow"}}, "viewers": {"type": "array", "items": {"type": "object", "properties": {"email": {"type": "string"}, "name": {"type": "string"}}}}}}
         ]
       },
       "VersionsResult": {
