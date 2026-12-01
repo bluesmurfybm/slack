@@ -52,9 +52,10 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
     <div class="brand">
       <span class="eyebrow">BlueFun</span>
       <h1>BlueVegas</h1>
-      <p class="lede">사다리 · 돌림판 · 뽑기 놀이와 실시간 가위바위보 · OX 퀴즈로 간식과 선물을 나누고 내기를 합니다</p>
+      <p class="lede">사다리 · 돌림판 · 뽑기 놀이와 실시간 가위바위보 · OX 퀴즈 · 장애물 레이스로 간식과 선물을 나누고 내기를 합니다</p>
     </div>
     <div class="site-act">
+      <button class="btn-ghost snd-top" type="button" id="btnSound" data-sound title="효과음 켜기·끄기" aria-label="효과음 켜기·끄기">🔊</button>
       <button class="btn-new" type="button" id="btnNew">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
         새 판 만들기
@@ -130,10 +131,11 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
         <button type="button" data-v="balloon"><b>풍선 터뜨리기</b><i>풍선을 골라 터뜨립니다</i></button>
         <button type="button" data-v="rps"><b>가위바위보 <em>실시간</em></b><i>각자 화면에서 직접 냅니다</i></button>
         <button type="button" data-v="ox"><b>OX 퀴즈 <em>실시간</em></b><i>상식 문제로 한 명이 남을 때까지</i></button>
+        <button type="button" data-v="dash"><b>장애물 레이스 <em>실시간</em></b><i>방향키로 피하며 직접 달립니다</i></button>
       </div>
     </div>
 
-    <!-- 실시간 놀이(가위바위보·OX)에서만 보인다 — static/play.js 의 renderLiveOpts 가 채운다 -->
+    <!-- 실시간 놀이(가위바위보·OX·장애물 레이스)에서만 보인다 — static/play.js 의 renderLiveOpts 가 채운다 -->
     <div class="d-sec" id="fLive" hidden></div>
 
     <div class="d-sec">
@@ -224,6 +226,8 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
 <script>window.BV_OPEN = <?= json_encode((string)($_GET['g'] ?? ''), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;</script>
 <!-- 주소에 파일 수정 시각을 붙여, 고치고 배포하면 브라우저가 옛 사본 대신 새 파일을 받게 한다 -->
 <script src="static/art.js?v=<?= $v('static/art.js') ?>"></script>
+<script src="static/sfx.js?v=<?= $v('static/sfx.js') ?>"></script>
+<script src="static/dash.js?v=<?= $v('static/dash.js') ?>"></script>
 <script src="static/play.js?v=<?= $v('static/play.js') ?>"></script>
 </body>
 </html>

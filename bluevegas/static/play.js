@@ -12,7 +12,7 @@
 const HAS_DOM = typeof document !== 'undefined';   // 시험(node)에서는 화면이 없다
 const $ = id => (HAS_DOM ? document.getElementById(id) : null);
 const CSRF = HAS_DOM ? document.querySelector('meta[name="csrf-token"]').content : '';
-const KIND_ICON = { ladder: '🪜', wheel: '🎡', card: '🃏', race: '🏁', plinko: '🔮', slot: '🎰', balloon: '🎈', rps: '✊', ox: '⭕' };
+const KIND_ICON = { ladder: '🪜', wheel: '🎡', card: '🃏', race: '🏁', plinko: '🔮', slot: '🎰', balloon: '🎈', rps: '✊', ox: '⭕', dash: '🏎️' };
 
 const S = {
   me: null, members: [], games: [], stats: null,
@@ -61,8 +61,24 @@ function fitName(name, gap) { return cut(name, gap > 80 ? 6 : gap >= 56 ? 4 : 3)
 function hue(i) { return Math.round((i * 137.5) % 360); }
 function rand(n) { return Math.floor(Math.random() * n); }
 
+/* 효과음(static/sfx.js) — 없거나 꺼져 있으면 아무 일도 없다 */
+const SFX = (typeof window !== 'undefined' && window.BV_SFX) || null;
+function sfx(name) { if (SFX) SFX.play(name); }
+/** 연출 도중에 낼 소리 — 그 사이 판을 닫거나 건너뛰면 내지 않는다 */
+function sfxAt(ms, name) { const token = S.token; setTimeout(() => { if (token === S.token) sfx(name); }, ms); }
+function sfxEvery(gap, until, name) { for (let t = 0; t < until; t += gap) sfxAt(t, name); }
+function soundBtnText() { return SFX && SFX.enabled() ? '🔊' : '🔇'; }
+function toggleSound() {
+  if (!SFX || !SFX.supported()) { toast('이 브라우저는 효과음을 낼 수 없습니다', true); return; }
+  const on = SFX.toggle();
+  if (HAS_DOM) document.querySelectorAll('[data-sound]').forEach(b => { b.textContent = soundBtnText(); });
+  toast(on ? '🔊 효과음을 켰습니다' : '🔇 효과음을 껐습니다');
+}
+function medal(r) { return r < 3 ? ['🥇', '🥈', '🥉'][r] : `${r + 1}등`; }
+
 let toastTimer = 0;
 function toast(msg, bad) {
+  if (bad) sfx('error');
   const t = $('toast');
   t.textContent = msg;
   t.className = 'toast show' + (bad ? ' bad' : '');
@@ -81,8 +97,10 @@ function openDrawer() {
   $('drawer').setAttribute('aria-hidden', 'false');
   $('scrim').classList.add('open');
   document.body.style.overflow = 'hidden';   // 뒤 목록이 같이 밀리지 않게
+  sfx('open');
 }
 function closeDrawer() {
+  if (formOpen()) sfx('close');
   $('drawer').classList.remove('open');
   $('drawer').setAttribute('aria-hidden', 'true');
   $('scrim').classList.remove('open');
@@ -205,7 +223,7 @@ function renderGrid() {
 
 /** 목록 위 띠 — 놀이 그림을 누르면 그 놀이로 바로 판을 만든다 */
 function renderHero() {
-  const names = { ladder: '사다리', wheel: '돌림판', card: '카드 뽑기', race: '달리기', plinko: '구슬', slot: '슬롯머신', balloon: '풍선', rps: '가위바위보', ox: 'OX 퀴즈' };
+  const names = { ladder: '사다리', wheel: '돌림판', card: '카드 뽑기', race: '달리기', plinko: '구슬', slot: '슬롯머신', balloon: '풍선', rps: '가위바위보', ox: 'OX 퀴즈', dash: '장애물 레이스' };
   $('hero').innerHTML = `<div class="hero-tx"><b>오늘은 누가 쏠까요?</b><span>놀이를 골라 바로 판을 열어 보세요. 추첨은 서버가 공정하게 뽑습니다.</span></div>
     <div class="hero-arts">${Object.keys(names).map(k => `<button type="button" data-kind="${k}" title="${names[k]}로 새 판 만들기">${art(k)}<i>${names[k]}</i></button>`).join('')}</div>`;
 }
@@ -258,6 +276,7 @@ function openGame(id, fresh) {
   resetReveal(g.status === 'done' && !fresh);
   setUrl(id);
   S.liveId = null; S.liveData = null;
+  dashReset();
   renderGame();
   if (g.is_live && g.status !== 'done') livePoll();   // 1초를 기다리지 않고 바로 한 번 묻는다
   window.scrollTo(0, 0);
@@ -265,6 +284,7 @@ function openGame(id, fresh) {
 
 function closeGame() {
   setFocus(false);
+  dashReset();
   S.cur = null; S.token++; S.busy = false; S.auto = false;
   S.liveId = null; S.liveData = null;
   setUrl('');
@@ -379,6 +399,7 @@ function renderStageBar(g) {
   bar.insertAdjacentHTML('beforeend', S.focus
     ? '<button class="btn-mini fs-btn" data-act="focus" title="전체 화면 끝내기 (Esc)">✕ 나가기</button>'
     : '<button class="btn-mini fs-btn" data-act="focus" title="놀이판만 화면 가득 띄웁니다 (F)">⛶ 전체 화면</button>');
+  bar.insertAdjacentHTML('beforeend', `<button class="btn-mini snd-btn" data-act="sound" data-sound title="효과음 켜기·끄기">${soundBtnText()}</button>`);
 }
 
 function stageBarInner(g) {
@@ -468,6 +489,8 @@ function reveal(g, p) {
   const slot = g.result.slots[g.result.assign[p]];
   const good = g.purpose === 'pay' ? !!slot.blank : !slot.blank;
   toast(`${g.players[p].name} → ${slotText(g, slot)}${extraAmount(g, slot) ? ' (' + extraAmount(g, slot) + ')' : ''} ${good ? '🎉' : (g.purpose === 'pay' ? '💸' : '😭')}`);
+  // 소리 — 마지막 사람까지 공개했으면 빵빠레, 아니면 좋은 결과는 딩동댕·아쉬운 결과는 띠로리
+  if (allRevealed(g)) sfx('fanfare'); else sfx(good ? 'win' : 'lose');
   if (good) confetti(allRevealed(g) ? 160 : 60);
   renderGame();
 }
@@ -650,6 +673,7 @@ async function animLadder(g, p) {
   const wrap = $('stage').querySelector('.scrollx');
   if (wrap && wrap.scrollWidth > wrap.clientWidth) wrap.scrollTo({ left: Math.max(0, geo.x(start) - wrap.clientWidth / 2), behavior: 'smooth' });
   const dur = Math.max(900, Math.min(2600, len * 2.2));
+  sfxEvery(95, dur, 'step');
   await play(line, [{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: dur, easing: 'linear', fill: 'forwards' });
   await sleep(200);
 }
@@ -714,6 +738,7 @@ async function animWheel(g, p) {
   const a = 360 / M;
   // 바늘은 12시에 있다. 뽑힌 조각의 가운데(조금 어긋나게)가 12시에 오도록 여러 바퀴 돌린다
   const end = 360 * 6 - (k + 0.5) * a + (Math.random() - 0.5) * a * 0.6;
+  for (let t = 0, gap = 42; t < 4100; gap *= 1.085, t += gap) sfxAt(t, 'tick');   // 딸깍 소리가 점점 느려진다
   await play(wheel, [{ transform: 'rotate(0deg)' }, { transform: `rotate(${end}deg)` }],
     { duration: 4200, easing: 'cubic-bezier(.12,.62,.08,1)', fill: 'forwards' });
   await sleep(450);
@@ -763,6 +788,7 @@ async function animCard(g, p, opt) {
   if (!el) return;
   el.querySelector('.back').innerHTML = cardBack(g, m, p);
   el.classList.add('open');
+  sfx('flip');
   await sleep(750);
 }
 
@@ -802,6 +828,8 @@ function drawRace(g, m) {
 async function animRace(g) {
   const m = model(g), order = raceOrder(g, m), n = order.length;
   const gapMs = Math.max(160, Math.min(450, 2600 / n));
+  sfx('whistle');
+  sfxEvery(130, 3200, 'step');
   const at = f => `calc((100% - 30px) * ${f.toFixed(3)})`;
   await Promise.all(order.map((p, r) => {
     const el = $('stage').querySelector(`.lane[data-p="${p}"] .runner`);
@@ -819,6 +847,7 @@ function revealRace(g) {
   g.players.forEach((_, i) => S.rev.add(i));
   const first = m.slots[m.assign[order[0]]];
   toast(`🏁 1등 ${g.players[order[0]].name} → ${slotText(g, first)}`);
+  sfx('fanfare');
   confetti(160);
   renderGame();
 }
@@ -893,6 +922,8 @@ async function animPlinko(g, p) {
   const wrap = $('stage').querySelector('.scrollx');
   if (wrap && wrap.scrollWidth > wrap.clientWidth) wrap.scrollTo({ left: Math.max(0, geo.x(target) - wrap.clientWidth / 2), behavior: 'smooth' });
   await sleep(350);
+  for (let j = 0; j < geo.R; j++) sfxAt(2600 * Math.pow((j + 1) / (geo.R + 1), 0.8), 'bounce');
+  sfxAt(2600, 'stop');
   await play(layer.firstChild, pts.map(q => ({ transform: `translate(${q[0]}px,${q[1]}px)` })), { duration: 2600, easing: 'cubic-bezier(.35,0,.75,1)', fill: 'forwards' });
   await sleep(300);
 }
@@ -950,6 +981,9 @@ async function animSlot(g, p) {
   const lever = $('slotLever');
   if (lever) { lever.classList.add('pull'); setTimeout(() => lever.classList.remove('pull'), 600); }
   const long = rem.length > 1, ease = 'cubic-bezier(.1,.75,.12,1)';
+  sfx('lever');
+  sfxEvery(85, long ? 3500 : 1500, 'reel');
+  (long ? [2200, 3000, 3700] : [1000, 1300, 1600]).forEach(t => sfxAt(t, 'stop'));
   const spin = (el, end, ms) => (el ? play(el, [{ transform: 'translateY(0)' }, { transform: `translateY(-${end}px)` }], { duration: ms, easing: ease, fill: 'forwards' }) : null);
   await Promise.all([
     spin($('slotL'), endL, long ? 2200 : 1000),
@@ -988,6 +1022,7 @@ async function animBalloon(g, p, opt) {
   const el = $('stage').querySelector(`.bal[data-card="${c}"]`);
   if (!el) return;
   el.classList.add('pop');
+  sfx('pop');
   await sleep(420);
 }
 
@@ -997,6 +1032,7 @@ const ANIM = { ladder: animLadder, wheel: animWheel, card: animCard, race: animR
 
 let confRaf = 0;
 function confetti(count) {
+  sfx(count >= 120 ? 'fireworks' : 'firework');   // 꽃가루와 같이 폭죽이 터진다
   if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const cv = $('confetti'), ctx = cv.getContext('2d');
   cv.width = innerWidth; cv.height = innerHeight;
@@ -1033,7 +1069,7 @@ function openForm(src, asCopy) {
     purpose: g ? g.purpose : 'gift',
     players: g ? g.players.map(p => ({ name: p.name, email: p.email || '' })) : [],
     prizes: g ? g.prizes.map(p => ({ label: p.label, amount: p.amount, qty: p.qty })) : [{ label: '', amount: 0, qty: 1 }],
-    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0 }, g && g.opts ? g.opts : {}),
+    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy' }, g && g.opts ? g.opts : {}),
   };
   $('formTitle').textContent = S.form.id ? '판 고치기' : '새 판 만들기';
   $('formKind').textContent = S.form.id ? '고치는 중' : (asCopy ? '복사' : '새 판');
@@ -1187,6 +1223,7 @@ async function saveForm() {
     });
     putGame(d.game);
     closeDrawer();
+    sfx('ok');
     toast(f.id ? '고쳤습니다' : '판을 만들었습니다');
     openGame(d.game.id);
   } catch (e) { toast(e.message, true); }
@@ -1210,6 +1247,7 @@ const RPS_MODES = {
 function liveOf(g) { return S.liveId === g.id ? S.liveData : null; }
 
 function liveDesc(g) {
+  if (g.kind === 'dash') return `← → 방향키로 장애물을 피해 결승선까지 달립니다. 난이도 ${DASH_LEVEL[g.opts.level] || '쉬움'} · 부딪히면 잠깐 느려지고 ⚡ 를 먹으면 빨라집니다. 먼저 들어온 순서대로 좋은 것을 받습니다.`;
   if (g.kind === 'ox') return `상식 OX 문제를 맞힌 사람만 남습니다. 문제마다 ${g.opts.pick_sec}초, 한 명이 남을 때까지 합니다.`;
   const o = g.opts, m = RPS_MODES[o.mode] || RPS_MODES.all;
   const extra = o.mode === 'duel' ? ` · ${o.best_of === 1 ? '단판 승부' : o.best_of + '판 ' + (Math.floor(o.best_of / 2) + 1) + '선승'}` : o.mode === 'group' ? ` · 한 조 ${o.group_size}명 안팎` : '';
@@ -1222,7 +1260,16 @@ async function livePoll() {
   const g = game();
   if (!g || !g.is_live || g.status === 'done' || livePolling || formOpen()) return;
   livePolling = true;
-  try { applyLive(g.id, await api('GET', 'live&id=' + encodeURIComponent(g.id))); } catch (e) { /* 다음 차례에 다시 묻는다 */ }
+  try {
+    // 장애물 레이스를 달리는 중이면 묻는 김에 어디까지 갔는지(들어왔으면 기록을) 알린다. 코스를 아직 못 받았으면 같이 달라고 한다
+    const dash = g.kind === 'dash', mine = dash && D.id === g.id;
+    const course = dash && !(mine && D.course);
+    const running = mine && D.eng && !D.sent && (D.eng.running || D.finishMs != null);
+    const d = running
+      ? await api('POST', 'live/run', { id: g.id, dist: D.eng.state.pos, ms: D.finishMs || 0, done: D.finishMs != null, course })
+      : await api('GET', 'live&id=' + encodeURIComponent(g.id) + (course ? '&c=1' : ''));
+    applyLive(g.id, d);
+  } catch (e) { /* 다음 차례에 다시 묻는다 */ }
   livePolling = false;
 }
 
@@ -1233,6 +1280,8 @@ function applyLive(id, d) {
   if (d.game) {                       // 끝났다 — 결과가 든 판으로 바꾸고 순위를 보여 준다
     putGame(d.game);
     S.liveData = null;
+    dashReset();
+    sfx('fanfare');
     resetReveal(true);
     renderGame();
     const first = d.game.result && d.game.result.order ? d.game.result.order[0] : -1;
@@ -1241,11 +1290,30 @@ function applyLive(id, d) {
     return;
   }
   if (g.status !== d.status) { g.status = d.status; g.can_edit = false; g.can_run = false; }
+  // 장애물 레이스는 1초마다 거리가 바뀐다 — 그것은 순위판만 고치고(dashSync), 완주한 사람 수가 바뀔 때만 다시 그린다
   const sig = x => (x ? JSON.stringify([x.status, x.online, x.live && [x.live.phase, x.live.round, x.live.stage, x.live.intro, x.live.picked,
-    x.live.my_pick, x.live.host_picked, x.live.my_host_pick, x.live.bouts, x.live.out, x.live.question]]) : '');
+    x.live.my_pick, x.live.host_picked, x.live.my_host_pick, x.live.bouts, x.live.out, x.live.question,
+    x.live.runners && x.live.runners.filter(r => r.t != null).length, x.live.my_time]]) : '');
   const changed = S.liveId !== id || sig(S.liveData) !== sig(d);
+  liveSound(S.liveId === id ? S.liveData : null, d);
   S.liveId = id; S.liveData = d; S.liveAt = performance.now();
   if (changed) renderGame();
+  else if (g.kind === 'dash' && d.live) { dashEnsure(g, d); dashSync(g, d); }
+}
+
+/** 단계가 바뀔 때의 소리 — 시작, 새 판, 공개(내가 살았는지 떨어졌는지) */
+function liveSound(prev, d) {
+  const a = prev && prev.live, b = d.live;
+  if (!b) return;
+  if (!a) { if (prev && prev.status === 'ready') sfx('whistle'); return; }
+  if (a.phase === b.phase && a.round === b.round && a.intro === b.intro) return;
+  if (b.kind === 'dash') { if (b.phase === 'pick' && !D.eng) sfx('go'); return; }   // 달리는 사람의 출발 소리는 dashClock 이 낸다
+  if (b.phase === 'pick') { sfx('ding'); return; }
+  if (b.phase === 'reveal' && b.last) {
+    const me = d.my_seq, played = me != null && b.last.hands && b.last.hands[me] !== undefined;
+    if (played) sfx(b.last.out.includes(me) ? (b.kind === 'ox' ? 'wrong' : 'lose') : 'correct');
+    else sfx(b.last.out.length ? 'pop' : 'tick');
+  }
 }
 
 /** 남은 시간 막대 — 서버가 준 남은 시간에서 그 뒤로 흐른 시간을 뺀다 */
@@ -1257,13 +1325,24 @@ function liveClock() {
   bar.parentNode.classList.toggle('hurry', d.live.phase === 'pick' && left < 3000);
   const n = document.getElementById('lvLeft');
   if (n) n.textContent = Math.ceil(left / 1000);
+  // 초읽기 소리 — 시작 전 3·2·1, 내야 하는데 아직 안 냈을 때의 마지막 3초
+  const sec = Math.ceil(left / 1000), key = d.live.phase + d.live.round + ':' + sec;
+  if (key !== liveTickKey && d.live.kind !== 'dash') {
+    liveTickKey = key;
+    if (sec >= 1 && sec <= 3) {
+      if (d.live.intro) sfx('beep');
+      else if (d.live.phase === 'pick' && ((d.live.can_pick && !d.live.my_pick) || (d.live.can_host_pick && !d.live.my_host_pick))) sfx('hurry');
+    }
+  }
 }
+let liveTickKey = '';
 
 async function livePick(pick, asHost) {
   const g = game(), d = g && liveOf(g);
   if (!d || !d.live || d.live.phase !== 'pick') return;
   // 누르자마자 고른 것으로 보여 준다(서버 답을 기다리는 동안 멈춘 것처럼 보이지 않게)
   if (asHost) d.live.my_host_pick = pick; else d.live.my_pick = pick;
+  sfx('pick');
   renderGame();
   try { applyLive(g.id, await api('POST', 'live/pick', { id: g.id, round: d.live.round, pick, host: asHost })); }
   catch (e) { toast(e.message, true); livePoll(); }
@@ -1273,6 +1352,10 @@ async function livePick(pick, asHost) {
 
 function liveBar(g) {
   const d = liveOf(g);
+  if (g.kind === 'dash' && g.status === 'done') {
+    const r = g.result && g.result.live, top = r && r.times ? r.times[g.result.order[0]] : null;
+    return `<span class="turn">레이스가 끝났습니다. <span class="hint">난이도 ${DASH_LEVEL[r && r.level] || ''}${top != null ? ' · 1등 기록 ' + secText(top) : ''}</span></span>`;
+  }
   if (g.status === 'done') {
     const r = g.result && g.result.live;
     return `<span class="turn">게임이 끝났습니다.${r ? ` <span class="hint">${r.rounds}판 만에 결판${r.forced ? ' · 너무 길어져 남은 사람끼리는 추첨' : ''}</span>` : ''}</span>`;
@@ -1286,6 +1369,9 @@ function liveBar(g) {
   }
   const L = d && d.live;
   if (!L) return '<span class="turn">불러오는 중…</span>';
+  if (L.kind === 'dash') {
+    return `<span class="turn"><span class="badge st-live">LIVE</span> 장애물 레이스 <span class="hint">난이도 ${DASH_LEVEL[L.level]} · ${L.intro ? '곧 출발' : '완주 ' + L.runners.filter(r => r.t != null).length + '/' + L.runners.length + '명'}</span></span>`;
+  }
   let alive = 0;
   L.bouts.forEach(b => { alive += b.alive.length; });
   return `<span class="turn"><span class="badge st-live">LIVE</span> ${esc(L.stage)}${L.round ? ' · ' + L.round + '번째 판' : ''} <span class="hint">생존 ${alive}명 · 탈락 ${L.out.length}명</span></span>`;
@@ -1297,6 +1383,7 @@ function drawLive(g, m) {
   if (g.status === 'done') { drawRank(g, m); return; }
   const d = liveOf(g), L = d && d.live;
   if (!L) { drawLobby(g, d); return; }
+  if (L.kind === 'dash') { drawDash(g, d); return; }
   const me = d.my_seq, last = L.last, reveal = L.phase === 'reveal' && !L.intro;
   const name = q => esc(g.players[q].name);
 
@@ -1364,22 +1451,25 @@ function drawLive(g, m) {
 function drawLobby(g, d) {
   const on = d ? d.online : [];
   $('stage').innerHTML = `<div class="lv lobby">
-    <div class="lv-msg"><b>${g.kind === 'ox' ? '⭕ OX 퀴즈 ❌' : '✌️ 가위바위보 ✊'}</b><p>${esc(liveDesc(g))}</p></div>
+    <div class="lv-msg"><b>${g.kind === 'dash' ? '🏎️ 장애물 레이스 🏁' : g.kind === 'ox' ? '⭕ OX 퀴즈 ❌' : '✌️ 가위바위보 ✊'}</b><p>${esc(liveDesc(g))}</p></div>
     <div class="lv-ps">${g.players.map((p, q) => `<span class="lv-p${p.email && !on.includes(q) ? ' off' : ''}${d && d.my_seq === q ? ' me' : ''}"><b>${esc(p.name)}</b><i>${!p.email ? '🤖' : on.includes(q) ? '🟢' : '⚪'}</i></span>`).join('')}</div>
-    <p class="lv-foot">🟢 접속 중 · ⚪ 아직 안 들어옴 · 🤖 화면이 없는 참가자(서버가 대신 냅니다)${g.opts.mode === 'host' ? ` · 주최자 ${on.includes(-1) ? '🟢' : '⚪'}` : ''}</p>
+    <p class="lv-foot">🟢 접속 중 · ⚪ 아직 안 들어옴 · 🤖 화면이 없는 참가자(서버가 대신 ${g.kind === 'dash' ? '달립니다' : '냅니다'})${g.opts.mode === 'host' ? ` · 주최자 ${on.includes(-1) ? '🟢' : '⚪'}` : ''}</p>
   </div>`;
 }
 
 /** 끝난 뒤 — 순위 */
 function drawRank(g, m) {
   const order = (g.result && g.result.order) || g.players.map((_, q) => q);
+  // 장애물 레이스는 기록(못 들어왔으면 어디까지 갔는지)을 같이 보여 준다
+  const dm = g.kind === 'dash' && g.result && g.result.live && g.result.live.times ? g.result.live : null;
+  const rec = q => (!dm ? '' : dm.times[q] != null ? secText(dm.times[q]) : `미완주 ${Math.round(dm.dists[q] / dm.len * 100)}%`);
   const row = (q, r) => {
     const slot = m.slots[m.assign[q]];
-    return `<li class="${slot.blank ? 'blank' : 'hit'}${g.my_seq === q ? ' me' : ''}"><i>${r < 3 ? ['🥇', '🥈', '🥉'][r] : (r + 1) + '등'}</i><b>${esc(g.players[q].name)}</b><span>${esc(slotText(g, slot))}</span></li>`;
+    return `<li class="${slot.blank ? 'blank' : 'hit'}${g.my_seq === q ? ' me' : ''}"><i>${medal(r)}</i><b>${esc(g.players[q].name)}${dm ? ` <small>${rec(q)}</small>` : ''}</b><span>${esc(slotText(g, slot))}</span></li>`;
   };
   const top = order[0], topSlot = m.slots[m.assign[top]];
   $('stage').innerHTML = `<div class="lv rank">
-    <div class="rank-top"><span>👑</span><b>${esc(g.players[top].name)}</b><i>${g.kind === 'ox' ? '퀴즈왕' : '최후의 1인'} · ${esc(slotText(g, topSlot))}</i></div>
+    <div class="rank-top"><span>👑</span><b>${esc(g.players[top].name)}</b><i>${dm ? '레이스 우승 · ' + rec(top) : g.kind === 'ox' ? '퀴즈왕' : '최후의 1인'} · ${esc(slotText(g, topSlot))}</i></div>
     <ol class="rank-list">${order.map(row).join('')}</ol></div>`;
 }
 
@@ -1387,9 +1477,18 @@ function drawRank(g, m) {
 
 function renderLiveOpts() {
   const f = S.form, box = $('fLive'), o = f.opts;
-  const live = f.kind === 'rps' || f.kind === 'ox';
+  const live = f.kind === 'rps' || f.kind === 'ox' || f.kind === 'dash';
   box.hidden = !live;
   if (!live) return;
+  if (f.kind === 'dash') {
+    const tip = { easy: '느긋한 속도, 장애물이 띄엄띄엄 — 처음 하는 사람도 쉽게 들어옵니다', normal: '조금 빠르고 가끔 두 칸이 막힙니다', hard: '빠르고 촘촘합니다 — 손이 바빠집니다' };
+    if (!DASH_LEVEL[o.level]) o.level = 'easy';
+    box.innerHTML = `<h4>놀이 방식</h4>
+      <div class="field"><label>난이도</label><div class="seg">${Object.keys(DASH_LEVEL).map(k => `<button type="button" data-opt="level" data-v="${k}" class="${o.level === k ? 'on' : ''}">${DASH_LEVEL[k]}</button>`).join('')}</div></div>
+      <p class="note">${tip[o.level]}</p>
+      <p class="muted">← → 방향키(휴대폰은 화면 좌우 누르기)로 칸만 옮기면 됩니다. 장애물·부스터 자리와 고속·진흙·장애물 밭 구간은 판마다 새로 만들어지고, 모두 같은 코스를 한 번 달립니다(40초 안팎). 부딪혀도 멈추지 않고 잠깐 느려질 뿐이라 누구나 끝까지 들어옵니다. 먼저 들어온 순서대로 좋은 상품부터 돌아갑니다.</p>`;
+    return;
+  }
   const secs = f.kind === 'ox' ? [8, 12, 20] : [5, 8, 12];
   if (!secs.includes(o.pick_sec)) o.pick_sec = secs[1];
   const seg = (key, vals, label) => `<div class="seg">${vals.map(v => `<button type="button" data-opt="${key}" data-v="${v}" class="${o[key] === v ? 'on' : ''}">${label(v)}</button>`).join('')}</div>`;
@@ -1407,6 +1506,151 @@ function renderLiveOpts() {
   box.innerHTML = html;
 }
 
+/* ================= 장애물 레이스 =================
+ * 달리기 자체는 static/dash.js 가 한다(계산·그리기). 여기는 서버와 잇는 쪽이다 —
+ * 코스를 받아 판을 차리고, 초읽기가 끝나면 출발시키고, 1초마다 어디까지 갔는지 알리고(livePoll), 다른 사람의 진행을 순위판에 그린다.
+ * 놀이판을 매초 통째로 다시 그리면 달리던 화면이 끊기므로, 한 번 차린 판(.drace)은 두고 안쪽만 고친다.
+ */
+
+const DASH_LEVEL = { easy: '쉬움', normal: '보통', hard: '어려움' };
+const DASH_ZONE = { fast: '💨 고속 구간', mud: '🟤 진흙 구간', dense: '⚠️ 장애물 밭' };
+const ENGINE = (typeof window !== 'undefined' && window.BV_DASH) || null;
+const D = { id: null, course: null, eng: null, finishMs: null, sent: false, sec: null };
+
+function secText(ms) { return (ms / 1000).toFixed(2) + '초'; }
+
+function dashReset() {
+  if (D.eng) D.eng.destroy();
+  D.id = null; D.course = null; D.eng = null; D.finishMs = null; D.sent = false; D.sec = null; D.scrolled = false;
+}
+
+function drawDash(g, d) {
+  const me = d.my_seq, playing = me != null;
+  if (D.id !== g.id) { dashReset(); D.id = g.id; }
+  const old = $('stage').querySelector('.drace');
+  if (!old || old.dataset.id !== g.id || playing !== !!old.querySelector('canvas')) {
+    if (D.eng) { D.eng.destroy(); D.eng = null; }
+    $('stage').innerHTML = `<div class="drace${playing ? '' : ' watch'}" data-id="${esc(g.id)}">
+      ${playing ? `<div class="dash-play">
+        <div class="dash-hud"><span id="dashTime">0.00초</span><span id="dashZone"></span><span id="dashPct">0%</span></div>
+        <div class="dash-cv"><canvas id="dashCv" aria-label="장애물 레이스 — 방향키 좌우로 칸을 옮깁니다"></canvas><div class="dash-over" id="dashOver"></div></div>
+        <div class="dash-keys"><button type="button" data-dash="l" aria-label="왼쪽으로">◀</button><span>← → 방향키 · 화면 좌우를 눌러도 됩니다</span><button type="button" data-dash="r" aria-label="오른쪽으로">▶</button></div>
+      </div>` : ''}
+      <div class="dash-side">
+        <div class="lv-clock"><i id="lvBar"></i></div>
+        <div class="dash-msg" id="dashMsg"></div>
+        <div class="race mini" id="dashBoard">${g.players.map((p, q) => `<div class="lane${q === me ? ' me' : ''}" data-p="${q}">
+          <span class="rn" title="${esc(p.name)}"><i>${q + 1}</i>${esc(p.name)}</span>
+          <div class="track"><span class="runner" style="left:0">${p.email ? RUNNERS[q % RUNNERS.length] : '🤖'}</span></div>
+          <span class="rres"></span></div>`).join('')}</div>
+      </div></div>`;
+  }
+  dashEnsure(g, d);
+  dashSync(g, d);
+  liveClock();
+}
+
+/** 코스를 받았으면 달릴 판을 차린다(참가자만). 이미 들어온 뒤에 화면을 다시 연 것이면 기록만 보여 준다. */
+function dashEnsure(g, d) {
+  const L = d.live;
+  if (D.id !== g.id) return;
+  if (L.course && !D.course) D.course = L.course;
+  if (L.my_time != null) { D.sent = true; if (D.finishMs == null) D.finishMs = L.my_time; }
+  if (d.my_seq == null || !D.course || D.eng || !ENGINE || !$('dashCv')) return;
+  D.eng = ENGINE.create($('dashCv'), D.course, { color: `hsl(${hue(d.my_seq)} 75% 50%)`, on: dashEvent, onFrame: dashHud });
+  if (D.finishMs != null) dashOver('done', `<b>완주!</b><em>${secText(D.finishMs)}</em><span>다른 사람이 들어오기를 기다립니다</span>`);
+}
+
+function dashOver(cls, html) {
+  const o = $('dashOver');
+  if (!o) return;
+  o.className = 'dash-over' + (cls ? ' show ' + cls : '');
+  o.innerHTML = html || '';
+}
+
+/** 순위판 — 다른 사람이 어디까지 갔는지. 줄 순서는 바꾸지 않는다(보던 이름이 튀지 않게), 등수만 적는다. */
+function dashSync(g, d) {
+  const L = d.live, board = $('dashBoard');
+  if (!board || !L) return;
+  const me = d.my_seq, len = L.len;
+  const dist = q => (q === me && D.eng ? Math.max(L.runners[q].d, D.eng.state.pos) : L.runners[q].d);
+  const time = q => (q === me && D.finishMs != null && L.runners[q].t == null ? D.finishMs : L.runners[q].t);
+  const idx = L.runners.map((_, q) => q).sort((a, b) => (time(a) == null) - (time(b) == null) || (time(a) || 0) - (time(b) || 0) || dist(b) - dist(a));
+  const rank = {};
+  idx.forEach((q, r) => { rank[q] = r; });
+  L.runners.forEach((r, q) => {
+    const lane = board.querySelector(`.lane[data-p="${q}"]`);
+    if (!lane) return;
+    const f = Math.min(1, dist(q) / len), t = time(q);
+    lane.querySelector('.runner').style.left = `calc((100% - 26px) * ${f.toFixed(3)})`;
+    lane.classList.toggle('fin', t != null);
+    lane.classList.toggle('off', L.phase === 'pick' && t == null && !r.on && q !== me);
+    const res = lane.querySelector('.rres');
+    const txt = t != null ? `${medal(rank[q])} ${secText(t)}` : L.phase !== 'pick' ? '' : (r.on || q === me) ? `${rank[q] + 1}위 · ${Math.round(f * 100)}%` : '아직';
+    if (res.textContent !== txt) res.textContent = txt;
+    res.className = 'rres' + (t != null ? ' hit' : '');
+  });
+  if (D.eng) D.eng.setRivals(L.runners.map((r, q) => (q === me ? null : { f: r.d / len, c: `hsl(${hue(q)} 85% 68%)` })).filter(Boolean));
+  const fin = L.runners.filter(r => r.t != null).length;
+  const msg = L.intro
+    ? `<b>곧 출발합니다</b><span id="dashCount" class="lv-num"></span><span>${esc(liveDesc(g))}</span>`
+    : `<b>🏁 완주 ${fin}/${L.runners.length}명</b><span>${me == null ? '구경 중 — 들어온 순서대로 순위가 정해집니다.' : '먼저 들어온 순서대로 좋은 것을 받습니다.'} 달리던 사람이 모두 들어오면 바로 끝납니다.</span>`;
+  const box = $('dashMsg');
+  if (box.dataset.k !== (L.intro ? 'i' : 'r' + fin)) { box.dataset.k = L.intro ? 'i' : 'r' + fin; box.innerHTML = msg; D.sec = null; }
+}
+
+/** 0.1초마다 — 초읽기를 보여 주다가 0 이 되면 출발시킨다. 서버 시계가 아니라 받은 남은 시간에서 흐른 만큼을 뺀다. */
+function dashClock() {
+  const g = game(), d = g && liveOf(g), L = d && d.live;
+  if (!g || g.kind !== 'dash' || g.status === 'done' || !L || D.id !== g.id) return;
+  const left = L.left_ms - (performance.now() - S.liveAt);
+  if (L.intro && left > 0) {
+    const sec = Math.ceil(left / 1000);
+    if (sec === D.sec) return;
+    D.sec = sec;
+    if (sec <= 3) sfx('beep');
+    const n = $('dashCount');
+    if (n) n.textContent = sec;
+    if (D.eng && D.finishMs == null) {
+      dashOver('count', `<b>${sec}</b><span>← → 로 장애물을 피하세요<br>⚡ 를 먹으면 빨라집니다</span>`);
+      if (!D.scrolled && !S.focus) { D.scrolled = true; const cv = $('dashCv'); if (cv && cv.scrollIntoView) cv.scrollIntoView({ block: 'center' }); }
+    }
+    return;
+  }
+  if (D.eng && !D.eng.running && !D.eng.state.done && D.finishMs == null) {   // 출발 — 늦게 들어왔어도 그때부터 달린다
+    D.eng.start();
+    sfx('go');
+    dashOver('go', '<b>출발!</b>');
+    setTimeout(() => { const o = $('dashOver'); if (o && o.classList.contains('go')) dashOver('', ''); }, 700);
+    dashSend();   // 서버도 출발시킨다(시간이 됐는지는 묻는 요청이 올 때 본다)
+  }
+}
+
+function dashSend() { if (livePolling) setTimeout(dashSend, 120); else livePoll(); }
+
+/** 달리는 화면이 알려 오는 일들 */
+function dashEvent(name, v) {
+  if (name === 'move' || name === 'hit' || name === 'boost') sfx(name);
+  else if (name === 'zone') {
+    if (v) sfx('zone');
+    const z = $('dashZone');
+    if (z) z.textContent = v ? DASH_ZONE[v] : '';
+  } else if (name === 'finish') {
+    const st = D.eng.state;
+    D.finishMs = Math.round(st.t * 1000);
+    sfx('finish');
+    dashHud(st);
+    dashOver('done', `<b>완주!</b><em>${secText(D.finishMs)}</em><span>부딪힘 ${st.hits}번 · 부스터 ${st.boosts}개<br>다른 사람이 들어오기를 기다립니다</span>`);
+    dashSend();
+  }
+}
+
+function dashHud(st) {
+  const t = $('dashTime'), p = $('dashPct');
+  if (t) t.textContent = st.t.toFixed(2) + '초';
+  if (p && D.course) p.textContent = Math.floor(st.pos / D.course.len * 100) + '%';
+}
+
 /* ================= 이벤트 ================= */
 
 async function gameAction(act) {
@@ -1414,6 +1658,7 @@ async function gameAction(act) {
   if (!g) return;
   try {
     if (act === 'focus') setFocus(!S.focus);
+    else if (act === 'sound') toggleSound();
     else if (act === 'edit') openForm(g, false);
     else if (act === 'copy') openForm(g, true);
     else if (act === 'link') {
@@ -1429,7 +1674,9 @@ async function gameAction(act) {
       loadState().catch(() => {});
     }
     else if (act === 'run' && g.is_live) {
-      if (!await ask(`'${g.title}' 을(를) 시작할까요?`, '시작하면 고칠 수 없습니다. 자리에 없는 사람은 서버가 대신 냅니다(OX 는 틀린 것으로 봅니다).', '게임 시작')) return;
+      if (!await ask(`'${g.title}' 을(를) 시작할까요?`, g.kind === 'dash'
+        ? '시작하면 고칠 수 없습니다. 6초 뒤에 모두 같이 출발합니다. 자리에 없는 사람은 못 들어온 것으로 보고 뒤쪽 순위가 됩니다.'
+        : '시작하면 고칠 수 없습니다. 자리에 없는 사람은 서버가 대신 냅니다(OX 는 틀린 것으로 봅니다).', '게임 시작')) return;
       const d = await api('POST', 'live/start', { id: g.id });
       putGame(d.game);
       S.liveId = null;
@@ -1468,9 +1715,25 @@ function bind() {
   $('askYes').addEventListener('click', () => closeAsk(true));
   $('askNo').addEventListener('click', () => closeAsk(false));
   $('askOverlay').addEventListener('click', e => { if (e.target === $('askOverlay')) closeAsk(false); });
+  // 효과음 — 따로 소리가 붙지 않은 단추·칩·탭·판 카드는 누를 때 '딸깍'
+  document.addEventListener('click', e => {
+    const el = e.target.closest && e.target.closest('button, .gcard, .lname.can, .lnum.can');
+    if (!el || el.disabled || el.closest('[data-hand], [data-card], [data-dash], [data-sound], [data-act=step], [data-act=auto]')) return;
+    sfx(el.getAttribute('role') === 'tab' ? 'tab' : 'click');
+  }, true);
+  $('btnSound').textContent = soundBtnText();
+  $('btnSound').addEventListener('click', toggleSound);
+
   document.addEventListener('keydown', e => {
-    // 전체 화면 — F 로 켜고 끄고, 스페이스·→ 로 다음 차례(화면을 띄워 놓고 진행하기 편하게)
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target.tagName || ''));
+    // 장애물 레이스 — 달리는 중에는 ← → (A · D) 가 칸 옮기기다
+    if (D.eng && D.eng.running && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (k === 'ArrowLeft' || k === 'a') { e.preventDefault(); D.eng.left(); return; }
+      if (k === 'ArrowRight' || k === 'd') { e.preventDefault(); D.eng.right(); return; }
+      if (k === 'ArrowUp' || k === 'ArrowDown' || k === ' ') { e.preventDefault(); return; }   // 달리는 중에 화면이 밀리지 않게
+    }
+    // 전체 화면 — F 로 켜고 끄고, 스페이스·→ 로 다음 차례(화면을 띄워 놓고 진행하기 편하게)
     if (!typing && !formOpen() && S.cur && !$('askOverlay').classList.contains('open')) {
       if (e.key === 'f' || e.key === 'F') { e.preventDefault(); setFocus(!S.focus); return; }
       if (S.focus && (e.key === ' ' || e.key === 'ArrowRight')) {
@@ -1508,6 +1771,13 @@ function bind() {
     if (nm) { step({ player: parseInt(nm.dataset.player, 10) }); return; }
     const cd = e.target.closest('[data-card].can');
     if (cd) step({ card: parseInt(cd.dataset.card, 10) });
+  });
+  // 장애물 레이스 — 화면의 ◀ ▶ 단추, 또는 달리는 화면의 왼쪽·오른쪽 절반을 누른다(휴대폰)
+  $('viewGame').addEventListener('pointerdown', e => {
+    if (!D.eng) return;
+    const b = e.target.closest('[data-dash]'), cv = e.target.closest('#dashCv');
+    if (b) { e.preventDefault(); if (b.dataset.dash === 'l') D.eng.left(); else D.eng.right(); }
+    else if (cv) { e.preventDefault(); const r = cv.getBoundingClientRect(); if (e.clientX < r.left + r.width / 2) D.eng.left(); else D.eng.right(); }
   });
   $('viewGame').addEventListener('keydown', e => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -1611,7 +1881,7 @@ function bind() {
   setInterval(() => { const g = game(); if (g && g.status === 'ready' && !g.is_live && idle()) loadState().catch(() => {}); }, 5000);
   // 실시간 놀이 — 1초마다 묻고, 남은 시간은 그 사이를 0.1초마다 채워 그린다
   setInterval(() => { if (document.visibilityState === 'visible') livePoll(); }, 1000);
-  setInterval(liveClock, 100);
+  setInterval(() => { liveClock(); dashClock(); }, 100);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') livePoll(); });
 }
 

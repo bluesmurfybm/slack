@@ -186,6 +186,8 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
 .turn .hint{margin-left:4px}
 .fs-title{display:none}
 .fs-btn{flex:none;margin-left:auto}
+.snd-btn{flex:none;min-width:38px;font-size:15px}
+.snd-top{width:44px;padding:0;font-size:17px;justify-content:center}
 .pickfor{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--tx-tertiary)}
 
 /* ================= 놀이판 =================
@@ -435,6 +437,49 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
 .rank-list li.blank span{color:var(--tx-quinary);font-weight:600}
 .rank-list li.me{border-color:#ffd166}
 
+.rank-list li b small{font-family:var(--disp);font-weight:600;font-size:12px;color:var(--tx-quaternary);margin-left:5px}
+
+/* --- 장애물 레이스: 왼쪽에 내가 달리는 화면(캔버스), 오른쪽에 모두의 진행(달리기 경주의 트랙을 작게) --- */
+.stage[data-kind="dash"]{background:radial-gradient(ellipse at 50% 0%,#2f7a56 0%,#1c4d3b 55%,#0f2a20 100%);align-items:flex-start}
+.drace{width:100%;max-width:900px;margin:0 auto;display:grid;grid-template-columns:330px minmax(0,1fr);gap:20px;align-items:start;color:#fff}
+.drace.watch{grid-template-columns:minmax(0,1fr);max-width:820px}
+.dash-play{display:flex;flex-direction:column;gap:9px;min-width:0}
+.dash-hud{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;font-family:var(--disp);font-weight:700;font-size:15px;background:rgba(0,0,0,.32);border-radius:var(--r10);padding:7px 14px}
+#dashTime{color:#ffd166;font-size:19px}
+#dashZone{font-family:var(--sans);font-size:12.5px;font-weight:700;white-space:nowrap}
+#dashPct{text-align:right}
+.dash-cv{position:relative;border-radius:var(--r16);overflow:hidden;box-shadow:0 0 0 4px #fff,0 12px 26px rgba(0,0,0,.38);aspect-ratio:330/520;background:#3a3f4b}
+.dash-cv canvas{width:100%;height:100%;display:block;touch-action:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.dash-over{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;line-height:1.5;
+  background:rgba(11,16,40,.58);color:#fff;pointer-events:none;padding:18px}
+.dash-over.show{display:flex}
+.dash-over.go{background:none}
+.dash-over b{font-family:var(--disp);font-size:96px;font-weight:700;line-height:1;color:#ffd166;text-shadow:0 6px 22px rgba(0,0,0,.55)}
+.dash-over.go b,.dash-over.done b{font-family:var(--sans);font-size:46px;font-weight:800;letter-spacing:-.02em}
+.dash-over em{font-style:normal;font-family:var(--disp);font-size:36px;font-weight:700;line-height:1.1}
+.dash-over span{font-size:13.5px;font-weight:600;opacity:.94}
+.dash-keys{display:flex;align-items:center;gap:8px}
+.dash-keys span{flex:1;text-align:center;font-size:12px;opacity:.82;line-height:1.4}
+.dash-keys button{flex:none;width:78px;height:52px;border-radius:var(--r12);border:0;background:#fff;color:var(--gray10);font-size:22px;cursor:pointer;
+  box-shadow:0 5px 0 rgba(0,0,0,.3);touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.dash-keys button:active{transform:translateY(4px);box-shadow:0 1px 0 rgba(0,0,0,.3)}
+.dash-side{display:flex;flex-direction:column;gap:12px;min-width:0}
+.dash-msg{display:flex;flex-direction:column;gap:4px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:var(--r12);padding:12px 16px}
+.dash-msg b{font-size:17px;font-weight:800;letter-spacing:-.02em}
+.dash-msg span{font-size:12.5px;opacity:.86;line-height:1.55}
+.dash-msg .lv-num{font-size:56px;opacity:1;align-self:center;line-height:1.1}
+.drace.watch .dash-msg{text-align:center;padding:18px}
+.race.mini .lane{grid-template-columns:88px minmax(0,1fr) 96px}
+.race.mini .lane .track{height:30px}
+.race.mini .lane .runner{width:26px;font-size:19px;line-height:24px;bottom:3px;transition:left 1s linear}
+.race.mini .lane .rn{font-size:12px;padding:0 8px}
+.race.mini .lane .rn i{width:17px;height:17px;font-size:10.5px}
+.race.mini .lane .rres{font-size:12px;padding:0 8px;font-family:var(--disp);font-weight:700;color:var(--tx-tertiary,#555)}
+.race.mini .lane.me .rn{background:#ffd166;color:#5b3d00}
+.race.mini .lane.off{opacity:.5}
+.drace.watch .race.mini .lane{grid-template-columns:110px minmax(0,1fr) 110px}
+.drace.watch .race.mini .lane .track{height:36px}
+
 /* ---------- 드로어(판 만들기) ---------- */
 .scrim{position:fixed;inset:0;background:rgba(22,24,25,.42);z-index:180;opacity:0;pointer-events:none;transition:opacity .18s ease}
 .scrim.open{opacity:1;pointer-events:auto}
@@ -535,6 +580,8 @@ body.focus .scrollx{max-width:none;overflow:visible;padding:0}
 body.focus .cards{width:760px}
 body.focus .race{width:860px}
 body.focus .lv{width:820px}
+body.focus .drace{width:900px}
+body.focus .drace.watch{width:820px}
 body.focus #resultBox{flex:none;margin:0;border:0;border-radius:0;max-height:24vh;overflow:auto;padding:12px 26px;background:#fff}
 body.focus #resultBox h3{margin-bottom:6px}
 body.focus .toast{bottom:auto;top:96px;font-size:24px;font-weight:700;padding:16px 30px;border-radius:var(--r16);box-shadow:0 14px 40px rgba(0,0,0,.45)}
@@ -597,6 +644,11 @@ body.focus .toast{bottom:auto;top:96px;font-size:24px;font-weight:700;padding:16
   .stagebar .hspace{display:none}
   .stagebar .btn-new{flex:1;height:44px}
   .stagebar .btn-ghost{height:44px;padding:0 14px}
+  .drace{grid-template-columns:minmax(0,1fr);gap:14px}
+  .dash-play{width:100%;max-width:min(330px,calc((100vh - 210px)*.6));margin:0 auto}
+  body.focus .drace,body.focus .drace.watch{width:330px}
+  .race.mini .lane,.drace.watch .race.mini .lane{grid-template-columns:76px minmax(0,1fr) 84px}
+  .snd-top{width:40px}
   body.focus .stagebar{padding:10px 12px;min-height:0;gap:8px}
   body.focus .fs-title{flex-basis:100%;border-right:0;max-width:none;font-size:16px;padding:0;margin:0}
   body.focus .turn{font-size:14.5px}

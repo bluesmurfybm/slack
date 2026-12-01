@@ -1,6 +1,6 @@
 <?php
 /**
- * BlueVegas 실시간 놀이 — 가위바위보 · OX 퀴즈.
+ * BlueVegas 실시간 놀이 — 가위바위보 · OX 퀴즈 · 장애물 레이스(lib/dash.php).
  *
  *  다른 놀이는 서버가 결과를 한 번에 뽑고 화면은 그것을 보여 주기만 한다. 여기는 다르다 —
  *  참가자가 각자 화면에서 손(또는 O/X)을 내고, 판마다 누가 살아남는지가 그 선택으로 정해진다.
@@ -24,8 +24,9 @@
  */
 
 require_once __DIR__ . '/ox_bank.php';
+require_once __DIR__ . '/dash.php';   // 장애물 레이스 — 판이 없고 한 번 달려 시간으로 순위를 매긴다
 
-const BV_LIVE_KINDS = ['rps', 'ox'];
+const BV_LIVE_KINDS = ['rps', 'ox', 'dash'];
 const BV_RPS_MODES  = [
     'duel'  => '1:1 토너먼트',
     'group' => '그룹 예선 → 결승',
@@ -60,6 +61,10 @@ function bv_clean_opts($kind, $in) {
     }
     if ($kind === 'ox') {
         return ['pick_sec' => $pick($in['pick_sec'] ?? 12, [8, 12, 20], 12)];
+    }
+    if ($kind === 'dash') {
+        $level = (string)($in['level'] ?? 'easy');
+        return ['level' => isset(BV_DASH_LEVELS[$level]) ? $level : 'easy'];   // 기본은 쉬움 — 처음 하는 사람도 들어올 수 있게
     }
     return [];
 }
@@ -99,6 +104,7 @@ function bv_duel_stage_label($count) {
 
 /** 시작 상태. 자리는 섞어서 짠다(누가 누구와 붙을지·어느 조인지). */
 function bv_live_init($kind, array $opts, $playerCount, $now) {
+    if ($kind === 'dash') return bv_dash_init($opts, $now);
     $seqs = bv_shuffle(range(0, $playerCount - 1));
     $mode = $kind === 'ox' ? 'ox' : $opts['mode'];
     $L = [
@@ -155,6 +161,7 @@ function bv_live_all_in(array $L, array $players) {
 }
 
 function bv_live_needs_tick(array $L, array $players, $now) {
+    if ($L['kind'] === 'dash') return bv_dash_needs_tick($L, $now);
     if ($L['phase'] === 'done') return false;
     return $now >= $L['deadline'] || bv_live_all_in($L, $players);
 }
@@ -164,6 +171,7 @@ function bv_live_needs_tick(array $L, array $players, $now) {
  * 한 번에 여러 단계를 건너뛰지 않는다 — 공개 화면을 아무도 못 보고 지나가면 안 된다.
  */
 function bv_live_tick(array $L, array $players, array $opts, $now) {
+    if ($L['kind'] === 'dash') return bv_dash_tick($L, $players, $now);
     if ($L['phase'] === 'pick' && ($now >= $L['deadline'] || bv_live_all_in($L, $players))) {
         return [bv_live_resolve($L, $players, $now), false];
     }
@@ -309,6 +317,7 @@ function bv_live_finish(array $L) {
 
 /** 순위(참가자 순번의 목록, 1등부터). 같은 판에 떨어진 사람끼리는 추첨으로 순서를 정한다. */
 function bv_live_order(array $L) {
+    if (isset($L['order'])) return $L['order'];   // 장애물 레이스 — 들어온 시간으로 이미 정했다
     $order = [];
     foreach ($L['bouts'] as $b) foreach ($b['alive'] as $s) $order[] = $s;
     foreach (array_reverse($L['elim']) as $group) foreach (bv_shuffle($group) as $s) $order[] = $s;
@@ -332,8 +341,9 @@ function bv_live_result(array $L, array $prizes, $blankCount, $purpose, $playerC
     $order  = bv_live_order($L);
     $assign = array_fill(0, $playerCount, 0);
     foreach ($order as $rank => $seq) $assign[$seq] = $idx[$rank];
-    return ['slots' => $slots, 'assign' => $assign, 'order' => $order,
-            'live' => ['kind' => $L['kind'], 'mode' => $L['mode'], 'rounds' => $L['round'], 'forced' => !empty($L['forced'])]];
+    $meta = ['kind' => $L['kind'], 'mode' => $L['mode'], 'rounds' => $L['round'], 'forced' => !empty($L['forced'])];
+    if ($L['kind'] === 'dash') $meta += bv_dash_meta($L);
+    return ['slots' => $slots, 'assign' => $assign, 'order' => $order, 'live' => $meta];
 }
 
 /* ================= 화면에 줄 모양 ================= */
@@ -453,7 +463,7 @@ function bv_live_step(PDO $pdo, $id) {
 }
 
 /** 화면이 1초마다 묻는 것 — 대기실·진행·끝 어느 때든 같은 모양으로 답한다 */
-function bv_live_poll(PDO $pdo, array $me, $id) {
+function bv_live_poll(PDO $pdo, array $me, $id, $withCourse = false) {
     $row = bv_live_step($pdo, $id);
     if (!bv_is_live_kind($row['kind'])) throw new BvError('실시간 놀이가 아닙니다');
     $players = json_decode((string)$row['players'], true) ?: [];
@@ -467,7 +477,9 @@ function bv_live_poll(PDO $pdo, array $me, $id) {
             'my_seq' => $mySeq, 'is_host' => $isHost, 'live' => null];
     if ($row['status'] === 'live') {
         $opts = bv_clean_opts($row['kind'], json_decode((string)$row['opts'], true));
-        $out['live'] = bv_live_view(json_decode((string)$row['live'], true), $opts, $mySeq, $isHost, microtime(true));
+        $L = json_decode((string)$row['live'], true);
+        $out['live'] = $row['kind'] === 'dash' ? bv_dash_view($L, $players, $mySeq, microtime(true), $withCourse)
+                                               : bv_live_view($L, $opts, $mySeq, $isHost, microtime(true));
     }
     return $out;
 }
@@ -481,6 +493,7 @@ function bv_live_pick(PDO $pdo, array $me, $id, $round, $pick, $asHost) {
     try {
         $row = bv_find_game($pdo, $id, true);
         if ($row['status'] !== 'live') throw new BvError('진행 중인 판이 아닙니다');
+        if ($row['kind'] === 'dash') throw new BvError('낼 것이 없는 놀이입니다');
         $L = json_decode((string)$row['live'], true);
         if ($L['phase'] !== 'pick' || (int)$round !== (int)$L['round']) throw new BvError('이미 지나간 판입니다');
         $allowed = $L['kind'] === 'ox' ? ['o', 'x'] : BV_HANDS;
