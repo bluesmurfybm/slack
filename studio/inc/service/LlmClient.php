@@ -52,7 +52,6 @@ final class LlmSchemaError extends LlmError
  * │ 흔하다.                                                           │
  * └──────────────────────────────────────────────────────────────────┘
  *
- * slackai/worker/llm/prompts.py 의 FENCE_RULE 과 같은 방식이다.
  */
 final class LlmPrompt
 {
@@ -97,9 +96,8 @@ final class LlmResult
  * LLM 클라이언트.
  *
  * ┌──────────────────────────────────────────────────────────────────┐
- * │ 이 계약은 slackai/worker/llm/base.py 의 LLMClient 를 그대로 옮긴  │
- * │ 것이다. 사내에 이미 돌아가는 모양이 있으면 새 모양을 만들지       │
- * │ 않는다 — 나중에 둘을 맞출 일이 생긴다.                            │
+ * │ 이 계약은 예전 slackai 워커(지금은 삭제됨)의 LLMClient 를 그대로  │
+ * │ 옮긴 것이다.                                                      │
  * │                                                                  │
  * │ **아직 실제 백엔드는 없다.** 업무 문서를 사외로 내보낼 수 있는지  │
  * │ 가 정해지지 않았다(명세서 §11-5). 그때까지 available() 은 거짓이  │

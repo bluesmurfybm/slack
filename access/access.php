@@ -434,7 +434,8 @@ function vpnMatch(r) {
    제품을 가르는 건 괄호 앞 업체명이라 필터·자동 완성 후보는 그것만 쓴다.
    괄호 안에 쉼표로 파일을 여럿 적을 수 있어 괄호 밖의 쉼표로만 나눈다. */
 const ssoBase = p => { const b = p.replace(/[(（].*$/, "").trim(); return b || p; };
-const ssoList = r => (r.ops_sso || "").split(/,(?![^(（]*[)）])/).map(t => ssoBase(t.trim())).filter(Boolean);
+const ssoParts = r => (r.ops_sso || "").split(/,(?![^(（]*[)）])/).map(t => t.trim()).filter(Boolean);
+const ssoList = r => ssoParts(r).map(ssoBase);
 function buildSsoFilter() {
   const n = {}, label = {};
   let none = 0;
@@ -453,8 +454,17 @@ function buildSsoFilter() {
   ];
   $("fsso").innerHTML = opts.map(([v, l]) =>
     `<option value="${escA(v)}"${v === fsso ? " selected" : ""}>${esc(l)}</option>`).join("");
-  // 입력칸 자동 완성 후보도 같은 목록으로 — 이미 있는 제품은 골라 넣게 해서 표기를 하나로 모은다
-  $("dl-ops_sso").innerHTML = Object.keys(n).sort().map(p => `<option value="${escA(label[p])}">`).join("");
+  // 입력칸 자동 완성 후보 — 이미 있는 제품은 골라 넣게 해서 표기를 하나로 모은다.
+  // 후보는 실제로 적힌 값 그대로다 — 괄호까지 적혔으면 괄호째('자체 연동 (암/복호화)').
+  // 괄호 없는 업체명은 그렇게 적은 곳이 있을 때만 낸다(괄호 붙은 것과 나란히 두 줄로 뜨지 않게).
+  // 필터는 그대로 업체명만 쓴다.
+  const full = {};   // 공백 뺀 소문자 키 => 적힌 그대로
+  for (const r of DATA) for (const t of ssoParts(r)) {
+    const k = t.toLowerCase().replace(/\s+/g, "");
+    if (!full[k]) full[k] = t;
+  }
+  $("dl-ops_sso").innerHTML = Object.values(full).sort((a, b) => a.localeCompare(b, "ko"))
+    .map(v => `<option value="${escA(v)}">`).join("");
 }
 function ssoMatch(r) {
   if (fsso === "all")  return true;

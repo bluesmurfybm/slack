@@ -61,7 +61,8 @@ async function reloadRows() {
     APP.rows = detail.rows;
     syncCurrentSheet(detail);
   } catch (e) {
-    if (e.message !== "unauthenticated") showToast(e.message);
+    if (e.status === 404) dropMissingSheet(id);
+    else if (e.message !== "unauthenticated") showToast(e.message);
     return;
   }
   renderSheet();
@@ -250,6 +251,7 @@ async function saveCells(items) {
   try {
     res = await sendJSON("PUT", `/sheets/${sheetId}/cells`, { items });
   } catch (e) {
+    if (e.status === 404) { dropMissingSheet(sheetId); return false; }
     showToast(e.message);
     renderGrid();
     return false;

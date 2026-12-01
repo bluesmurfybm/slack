@@ -77,14 +77,14 @@ function slackSelectMaps($token, $listId, $sampleRecordId) {
 
 /**
  * CA 번들 — WAMP 기본 PHP 는 php.ini 에 curl.cainfo 가 없어 HTTPS 가 전부 "unable to get local issuer certificate" 로 실패한다.
- * php.ini 설정이 없으면 slackai/vendor/cacert.pem(Mozilla 묶음, core/push.php 와 같은 파일)을 쓴다. 검증을 끄지는 않는다.
+ * php.ini 설정이 없으면 core/cacert.pem(Mozilla 묶음, core/push.php 와 같은 파일)을 쓴다. 검증을 끄지는 않는다.
  */
 function slackCurlCaOpts() {
     static $opts = null;
     if ($opts !== null) return $opts;
     $opts = [];
     if (is_file((string)ini_get('curl.cainfo'))) return $opts;
-    foreach ([(string)ini_get('openssl.cafile'), dirname(__DIR__) . '/slackai/vendor/cacert.pem'] as $ca) {
+    foreach ([(string)ini_get('openssl.cafile'), dirname(__DIR__) . '/core/cacert.pem'] as $ca) {
         if ($ca !== '' && is_file($ca)) { $opts = [CURLOPT_CAINFO => $ca]; break; }
     }
     return $opts;
