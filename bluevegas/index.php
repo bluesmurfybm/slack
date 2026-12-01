@@ -131,7 +131,7 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
         <button type="button" data-v="race"><b>달리기 경주</b><i>먼저 들어온 순서대로</i></button>
         <button type="button" data-v="plinko"><b>구슬 떨어뜨리기</b><i>못에 튕기며 칸에 들어갑니다</i></button>
         <button type="button" data-v="slot"><b>슬롯머신</b><i>레버를 당겨 멈춥니다</i></button>
-        <button type="button" data-v="balloon"><b>풍선 터뜨리기</b><i>풍선을 골라 터뜨립니다</i></button>
+        <button type="button" data-v="balloon"><b>풍선 터뜨리기</b><i>눌러서, 또는 다트를 던져 터뜨립니다</i></button>
         <button type="button" data-v="rps"><b>가위바위보 <em>실시간</em></b><i>각자 화면에서 직접 냅니다</i></button>
         <button type="button" data-v="ox"><b>OX 퀴즈 <em>실시간</em></b><i>상식 문제로 한 명이 남을 때까지</i></button>
         <button type="button" data-v="dash"><b>장애물 레이스 <em>실시간</em></b><i>방향키로 피하며 직접 달립니다</i></button>
@@ -234,6 +234,7 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
 <script src="static/sfx.js?v=<?= $v('static/sfx.js') ?>"></script>
 <script src="static/dash.js?v=<?= $v('static/dash.js') ?>"></script>
 <script src="static/bak.js?v=<?= $v('static/bak.js') ?>"></script>
+<script src="static/darts.js?v=<?= $v('static/darts.js') ?>"></script>
 <script src="static/play.js?v=<?= $v('static/play.js') ?>"></script>
 </body>
 </html>

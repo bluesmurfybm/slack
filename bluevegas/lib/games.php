@@ -28,6 +28,7 @@ const BV_KINDS    = [
     'ox'      => 'OX 퀴즈',
     'dash'    => '장애물 레이스',   // 각자 화면에서 직접 달린다(lib/dash.php)
     'bak'     => '박 터트리기',     // 팀끼리 콩주머니를 던져 먼저 터트린다(lib/bak.php)
+    'dart'    => '풍선 다트',       // 풍선 터뜨리기의 다른 방식 — 다트를 던져 먼저 터트린 사람이 가져간다(lib/dart.php)
 ];
 const BV_PURPOSES = ['gift' => '받기', 'pay' => '내기'];
 

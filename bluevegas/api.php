@@ -11,6 +11,7 @@
  *   POST live/pick        손(r/s/p)·O/X 내기 — {id, round, pick, host?}
  *   POST live/run         장애물 레이스 진행 알림 — {id, dist, lane, ms, done, course?}. 달리는 화면이 0.5초마다 + 결승선에서
  *   POST live/throw       박 터트리기 던지기 — {id, t, a, p, course?}. 콩주머니가 떨어질 때마다. 맞았는지는 서버가 다시 계산한다
+ *   POST live/dart        풍선 다트 — {id, x, y}. 다트가 꽂힌 자리(칸). 먼저 닿은 사람이 그 풍선을 가져간다
  *   POST games/delete     지우기 (대기: 만든 사람 / 끝난 판: 포털 관리자)
  *   POST results/paid     지급·납부 끝 표시 (만든 사람·포털 관리자)
  *
@@ -97,6 +98,15 @@ try {
             $id   = (string)($body['id'] ?? '');
             $shot = bv_live_throw($pdo, $me, $id, $body['t'] ?? 0, $body['a'] ?? 0, $body['p'] ?? 0);
             $out  = bv_live_poll($pdo, $me, $id, !empty($body['course']));   // 이 던지기로 터졌으면 여기서 바로 끝난다
+            $out['shot'] = $shot;
+            if ($out['status'] === 'done') $out['game'] = bv_one_game($pdo, $me, $id);
+            bv_send($out);
+
+        case 'POST live/dart':
+            $body = bv_body();
+            $id   = (string)($body['id'] ?? '');
+            $shot = bv_live_dart($pdo, $me, $id, $body['x'] ?? -1, $body['y'] ?? -1);
+            $out  = bv_live_poll($pdo, $me, $id);   // 마지막 사람이 터트렸으면 여기서 바로 끝난다
             $out['shot'] = $shot;
             if ($out['status'] === 'done') $out['game'] = bv_one_game($pdo, $me, $id);
             bv_send($out);
