@@ -33,11 +33,13 @@ function bcl_with_job_lock($pdo, $job_key, $fn)
  * @param array $job bcl_jobs 행
  * @param mixed $node_id
  * @param mixed $epoch
+ * @param string $token_user 요청한 토큰의 주인 이메일
  * @return bool
  */
-function bcl_is_leader($job, $node_id, $epoch)
+function bcl_is_leader($job, $node_id, $epoch, $token_user)
 {
-    return $job['leader'] !== null && $job['leader'] === $node_id && $epoch === (int)$job['epoch'];
+    return $job['leader'] !== null && $job['leader'] === $node_id && $epoch === (int)$job['epoch']
+        && strtolower((string)$job['leader_user']) === strtolower($token_user);
 }
 
 /**
@@ -45,11 +47,25 @@ function bcl_is_leader($job, $node_id, $epoch)
  * @param array $job bcl_jobs 행
  * @param mixed $node_id
  * @param mixed $epoch
+ * @param string $token_user 요청한 토큰의 주인 이메일
  * @return bool
  */
-function bcl_is_open_leader($job, $node_id, $epoch)
+function bcl_is_open_leader($job, $node_id, $epoch, $token_user)
 {
-    return $job['state'] === 'open' && bcl_is_leader($job, $node_id, $epoch);
+    return $job['state'] === 'open' && bcl_is_leader($job, $node_id, $epoch, $token_user);
+}
+
+/**
+ * 그 노드가 그 사용자의 살아 있는 노드인가.
+ * @param PDO $pdo
+ * @param string $node_id
+ * @param string $token_user 토큰 주인 이메일
+ * @param int $now
+ * @return bool
+ */
+function bcl_node_is_live_of($pdo, $node_id, $token_user, $now)
+{
+    return in_array($node_id, bcl_node_ids_live_of($pdo, $token_user, $now), true);
 }
 
 /**
@@ -109,22 +125,41 @@ function bcl_attempt_end($pdo, $piece, $attempt, $status, $now)
  * @param PDO $pdo
  * @param string $job_key
  * @param string $node_id
+ * @param string $token_user 요청한 토큰의 주인 이메일
  * @param int $now
  * @return array ['ok' => bool, 'leader' => 리더, 'epoch' => int]
  */
-function bcl_job_claim($pdo, $job_key, $node_id, $now)
+function bcl_job_claim($pdo, $job_key, $node_id, $token_user, $now)
 {
-    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $now) {
+    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $token_user, $now) {
         $held = $job['leader'] !== null && $now < (int)$job['lease_until'];
-        if ($job['state'] !== 'open' || $held) {
+        if ($job['state'] !== 'open' || $held || !bcl_node_is_live_of($pdo, $node_id, $token_user, $now)) {
             return ['ok' => false, 'leader' => $job['leader'], 'epoch' => (int)$job['epoch']];
         }
 
         $epoch = (int)$job['epoch'] + 1;
-        $pdo->prepare("UPDATE bcl_jobs SET leader = ?, epoch = ?, lease_until = ? WHERE id = ?")
-            ->execute([$node_id, $epoch, $now + BCL_LEASE_S, $job['id']]);
+        $pdo->prepare("UPDATE bcl_jobs SET leader = ?, leader_user = ?, epoch = ?, lease_until = ? WHERE id = ?")
+            ->execute([$node_id, $token_user, $epoch, $now + BCL_LEASE_S, $job['id']]);
+        bcl_bot_token_issue_once($pdo, $job['job_key'], $now);
         return ['ok' => true, 'leader' => $node_id, 'epoch' => $epoch];
     });
+}
+
+/**
+ * 작업 봇 임시 토큰을 작업마다 한 번만 발급한다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @param int $now
+ */
+function bcl_bot_token_issue_once($pdo, $job_key, $now)
+{
+    $ref = bcl_bot_token_ref($job_key);
+    // 만료된 토큰도 작업이 끝날 때까지 행이 남아 있어 다시 발급되지 않는다
+    if (portal_api_temp_token_exists($pdo, $ref)) return;
+    $bot = portal_bot_user_id($pdo);
+    if ($bot === null) return;
+
+    portal_api_temp_token_issue($pdo, $bot, $ref, BCL_BOT_TOKEN_TTL_S, $now);
 }
 
 /**
@@ -133,13 +168,14 @@ function bcl_job_claim($pdo, $job_key, $node_id, $now)
  * @param string $job_key
  * @param string $node_id
  * @param int $epoch
+ * @param string $token_user 요청한 토큰의 주인 이메일
  * @param int $now
  * @return array ['ok' => bool]
  */
-function bcl_job_lease($pdo, $job_key, $node_id, $epoch, $now)
+function bcl_job_lease($pdo, $job_key, $node_id, $epoch, $token_user, $now)
 {
-    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $now) {
-        if (!bcl_is_open_leader($job, $node_id, $epoch)) return ['ok' => false];
+    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $token_user, $now) {
+        if (!bcl_is_open_leader($job, $node_id, $epoch, $token_user)) return ['ok' => false];
 
         $pdo->prepare("UPDATE bcl_jobs SET lease_until = ? WHERE id = ?")->execute([$now + BCL_LEASE_S, $job['id']]);
         return ['ok' => true];
@@ -152,13 +188,14 @@ function bcl_job_lease($pdo, $job_key, $node_id, $epoch, $now)
  * @param string $job_key
  * @param string $node_id
  * @param int $epoch
+ * @param string $token_user 요청한 토큰의 주인 이메일
  * @param array[] $pieces [['piece_id' => 이름, 'repo' => 저장소, 'desc' => 설명], ...]
  * @return array ['ok' => bool]
  */
-function bcl_job_pieces($pdo, $job_key, $node_id, $epoch, $pieces)
+function bcl_job_pieces($pdo, $job_key, $node_id, $epoch, $token_user, $pieces)
 {
-    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $pieces) {
-        if (!bcl_is_open_leader($job, $node_id, $epoch)) return ['ok' => false];
+    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $token_user, $pieces) {
+        if (!bcl_is_open_leader($job, $node_id, $epoch, $token_user)) return ['ok' => false];
 
         $st = $pdo->prepare("SELECT COUNT(*) FROM bcl_pieces WHERE job_id = ?");
         $st->execute([$job['id']]);
@@ -189,7 +226,8 @@ function bcl_piece_start($pdo, $files_dir, $job_key, $piece_key, $node_id, $acco
     return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $files_dir, $piece_key, $node_id, $account, $token_user, $now) {
         $piece = bcl_piece_row($pdo, $job, $piece_key);
         // 끝내도 결과를 저장할 수 없는 시도는 만들지 않는다
-        if ($job['state'] !== 'open' || $piece['state'] !== 'pending' || !bcl_files_prepare_dir($files_dir)) {
+        if ($job['state'] !== 'open' || $piece['state'] !== 'pending' || !bcl_node_is_live_of($pdo, $node_id, $token_user, $now)
+            || !bcl_files_prepare_dir($files_dir)) {
             return ['ok' => false, 'attempt_no' => null];
         }
 
@@ -240,15 +278,16 @@ function bcl_piece_finish($pdo, $files_dir, $job_key, $piece_key, $finish, $now)
  * @param int $epoch
  * @param int $attempt_no
  * @param string $status
+ * @param string $token_user 요청한 토큰의 주인 이메일
  * @param int $now
  * @return array ['ok' => bool]
  */
-function bcl_piece_close($pdo, $job_key, $piece_key, $node_id, $epoch, $attempt_no, $status, $now)
+function bcl_piece_close($pdo, $job_key, $piece_key, $node_id, $epoch, $attempt_no, $status, $token_user, $now)
 {
-    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $piece_key, $node_id, $epoch, $attempt_no, $status, $now) {
+    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $piece_key, $node_id, $epoch, $attempt_no, $status, $token_user, $now) {
         $piece = bcl_piece_row($pdo, $job, $piece_key);
         $attempt = bcl_attempt_row($pdo, $piece, $attempt_no);
-        if (!bcl_is_leader($job, $node_id, $epoch) || $attempt['status'] !== 'running') return ['ok' => false];
+        if (!bcl_is_leader($job, $node_id, $epoch, $token_user) || $attempt['status'] !== 'running') return ['ok' => false];
 
         $pdo->prepare("UPDATE bcl_attempts SET closed_by = ? WHERE id = ?")->execute([$node_id, $attempt['id']]);
         bcl_attempt_end($pdo, $piece, $attempt, $status, $now);
@@ -263,15 +302,17 @@ function bcl_piece_close($pdo, $job_key, $piece_key, $node_id, $epoch, $attempt_
  * @param string $node_id
  * @param int $epoch
  * @param string $summary
+ * @param string $token_user 요청한 토큰의 주인 이메일
  * @param int $now
  * @return array ['ok' => bool]
  */
-function bcl_job_finish($pdo, $job_key, $node_id, $epoch, $summary, $now)
+function bcl_job_finish($pdo, $job_key, $node_id, $epoch, $summary, $token_user, $now)
 {
-    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $summary, $now) {
-        if (!bcl_is_open_leader($job, $node_id, $epoch)) return ['ok' => false];
+    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $summary, $token_user, $now) {
+        if (!bcl_is_open_leader($job, $node_id, $epoch, $token_user)) return ['ok' => false];
 
         $pdo->prepare("UPDATE bcl_jobs SET state = 'done', summary = ?, finished_at = ? WHERE id = ?")->execute([$summary, $now, $job['id']]);
+        portal_api_temp_token_delete($pdo, bcl_bot_token_ref($job['job_key']));
         return ['ok' => true];
     });
 }
@@ -283,15 +324,17 @@ function bcl_job_finish($pdo, $job_key, $node_id, $epoch, $summary, $now)
  * @param string $node_id
  * @param int $epoch
  * @param string $reason
+ * @param string $token_user 요청한 토큰의 주인 이메일
  * @param int $now
  * @return array ['ok' => bool]
  */
-function bcl_job_fail($pdo, $job_key, $node_id, $epoch, $reason, $now)
+function bcl_job_fail($pdo, $job_key, $node_id, $epoch, $reason, $token_user, $now)
 {
-    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $reason, $now) {
-        if (!bcl_is_open_leader($job, $node_id, $epoch)) return ['ok' => false];
+    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $reason, $token_user, $now) {
+        if (!bcl_is_open_leader($job, $node_id, $epoch, $token_user)) return ['ok' => false];
 
         $pdo->prepare("UPDATE bcl_jobs SET state = 'failed', fail_reason = ?, finished_at = ? WHERE id = ?")->execute([$reason, $now, $job['id']]);
+        portal_api_temp_token_delete($pdo, bcl_bot_token_ref($job['job_key']));
         return ['ok' => true];
     });
 }

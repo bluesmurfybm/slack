@@ -49,6 +49,7 @@ function bcl_migrate($pdo)
     foreach (bcl_schema_alters() as $sql) {
         add_column_if_missing($pdo, $sql);
     }
+    portal_bot_migrate($pdo);
 }
 
 /**
@@ -61,6 +62,8 @@ function bcl_schema_alters()
         "ALTER TABLE `bcl_jobs` ADD COLUMN `model` VARCHAR(20) NOT NULL DEFAULT '" . BCL_MODEL_DEFAULT . "' COMMENT '목표 모델' AFTER `instructions`",
         "ALTER TABLE `bcl_jobs` ADD COLUMN `effort` VARCHAR(20) NOT NULL DEFAULT '" . BCL_EFFORT_DEFAULT . "' COMMENT '목표 추론 깊이' AFTER `model`",
         "ALTER TABLE `bcl_jobs` ADD COLUMN `fail_reason` VARCHAR(200) NULL COMMENT '실패·취소 이유' AFTER `summary`",
+        "ALTER TABLE `bcl_jobs` ADD COLUMN `leader_user` VARCHAR(190) NULL COMMENT '리더 자리를 차지한 토큰 주인(포털 이메일)' AFTER `leader`",
+        "ALTER TABLE `bcl_jobs` ADD COLUMN `peer_key` CHAR(64) NULL COMMENT 'PC 끼리 요청을 서명하는 작업 키(16진수). 옛 작업은 처음 줄 때 채운다' AFTER `fail_reason`",
         "ALTER TABLE `bcl_attempts` ADD COLUMN `model_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 모델' AFTER `closed_by`",
         "ALTER TABLE `bcl_attempts` ADD COLUMN `effort_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 추론 깊이' AFTER `model_used`",
     ];

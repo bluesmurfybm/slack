@@ -677,8 +677,12 @@ $row = current_portal_user();                // includes/auth.php
 
 주의할 점 두 가지입니다.
 
-- **퇴사 구분 컬럼이 없습니다.** `active_where` 를 비워 두어 전원이 나옵니다.
-  퇴사자 구분이 생기면 그때 조건을 넣으면 됩니다.
+- **퇴사 구분 컬럼이 없습니다.** `active_where` 는 봇 계정(이메일이
+  `@bot.invalid` 로 끝나는 ClusterAgent 봇)만 빼고 전원이 나오게 둡니다.
+  퇴사자 구분이 생기면 그때 조건을 더하면 됩니다.
+  **이미 쓰고 있는 설치본은 `config/config.php` 에 같은 값을 직접 넣어야 합니다**
+  (`'active_where' => "email NOT LIKE '%@bot.invalid'"`). 샘플만 고쳐서는
+  적용되지 않습니다.
 - **슬랙 사용자 ID 컬럼이 없습니다.** `slack_token_enc` 는 개인 토큰이라
   용도가 다릅니다. 슬랙 DM 은 이메일로 `users.lookupByEmail` 을 호출해 찾습니다
   (5.3 참고).

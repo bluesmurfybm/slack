@@ -478,7 +478,7 @@ function push_target_users(string $kind, $to = null, $except = null): array
     $sql = "SELECT u.id, u.email
               FROM portal_users u
          LEFT JOIN portal_push_pref p ON p.user_id = u.id AND p.kind = ?
-             WHERE COALESCE(p.enabled, ?) = 1";
+             WHERE COALESCE(p.enabled, ?) = 1 AND " . portal_bot_hide_sql('u.email');
     $args = [$kind, $kindRow['default'] ? 1 : 0];
 
     if ($to !== null) {

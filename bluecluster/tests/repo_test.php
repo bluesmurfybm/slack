@@ -24,11 +24,12 @@ final class repo_test extends TestCase
         ];
     }
 
-    /** bcl_migrate: model·effort·fail_reason·model_used·effort_used 가 없던 테이블에 열 추가, 이전 작업은 sonnet/medium·fail_reason null, 이전 시도는 null */
+    /** bcl_migrate: model·effort·fail_reason·peer_key·leader_user·model_used·effort_used 가 없던 테이블에 열 추가, 이전 작업은 sonnet/medium·fail_reason null·peer_key null, 이전 시도는 null */
     public function test_migrate_열_추가()
     {
-        $this->pdo->exec("ALTER TABLE bcl_jobs DROP COLUMN model, DROP COLUMN effort, DROP COLUMN fail_reason");
-        $this->pdo->exec("ALTER TABLE bcl_attempts DROP COLUMN model_used, DROP COLUMN effort_used");
+        // INSTANT 로 지우면 지운 열이 행에 남아 돌릴 때마다 쌓이다가 Row size too large 가 난다. MariaDB 는 INPLACE 도 INSTANT 로 처리하므로 COPY 로 테이블을 다시 짓게 한다
+        $this->pdo->exec("ALTER TABLE bcl_jobs DROP COLUMN model, DROP COLUMN effort, DROP COLUMN fail_reason, DROP COLUMN peer_key, DROP COLUMN leader_user, ALGORITHM=COPY");
+        $this->pdo->exec("ALTER TABLE bcl_attempts DROP COLUMN model_used, DROP COLUMN effort_used, ALGORITHM=COPY");
         $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
             VALUES ('job-old', '옛 작업', 'a@bluesoft.co.kr', '[]', '지시', 100)");
         $jobid = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn();
@@ -44,11 +45,104 @@ final class repo_test extends TestCase
         $this->assertSame(['sonnet', 'medium', null], [$job['model'], $job['effort'], $job['fail_reason']]);
         $attempt = $job['pieces'][0]['attempts'][0];
         $this->assertSame([null, null], [$attempt['model_used'], $attempt['effort_used']]);
+        $this->assertNull($this->pdo->query("SELECT peer_key FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn());
         $comments = $this->pdo->query("SELECT column_name, column_comment FROM information_schema.columns
-            WHERE table_schema = DATABASE() AND column_name IN ('model', 'effort', 'fail_reason', 'model_used', 'effort_used')
+            WHERE table_schema = DATABASE() AND column_name IN ('model', 'effort', 'fail_reason', 'peer_key', 'leader_user', 'model_used', 'effort_used')
             AND table_name IN ('bcl_jobs', 'bcl_attempts') ORDER BY column_name")->fetchAll(\PDO::FETCH_KEY_PAIR);
-        $this->assertSame(['effort', 'effort_used', 'fail_reason', 'model', 'model_used'], array_keys($comments));
+        $this->assertSame(['effort', 'effort_used', 'fail_reason', 'leader_user', 'model', 'model_used', 'peer_key'], array_keys($comments));
         $this->assertNotContains('', $comments);
+    }
+
+    /** bcl_migrate: 봇 표 portal_bot·portal_api_temp_token·portal_api_temp_token_log 도 만듦 */
+    public function test_migrate_봇_표()
+    {
+        $this->pdo->exec("DROP TABLE IF EXISTS portal_bot, portal_api_temp_token, portal_api_temp_token_log");
+
+        bcl_migrate($this->pdo);
+
+        $tables = $this->pdo->query("SELECT table_name FROM information_schema.tables
+            WHERE table_schema = DATABASE() AND table_name IN ('portal_bot', 'portal_api_temp_token', 'portal_api_temp_token_log')
+            ORDER BY table_name")->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame(['portal_api_temp_token', 'portal_api_temp_token_log', 'portal_bot'], $tables);
+    }
+
+    /** bcl_job_create: peer_key 는 16진수 64자, 작업마다 다름 */
+    public function test_job_create_peer_key()
+    {
+        $first = bcl_job_create($this->pdo, '제목1', 'a@bluesoft.co.kr', [], '지시1');
+        $second = bcl_job_create($this->pdo, '제목2', 'a@bluesoft.co.kr', [], '지시2');
+
+        $keys = $this->pdo->query("SELECT job_key, peer_key FROM bcl_jobs")->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $keys[$first]);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $keys[$second]);
+        $this->assertNotSame($keys[$first], $keys[$second]);
+    }
+
+    /** bcl_job_ensure_peer_key: peer_key 가 null 인 작업은 16진수 64자로 채우고, 다시 불러도 같은 값 */
+    public function test_job_ensure_peer_key_채움()
+    {
+        $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
+            VALUES ('job-old', '옛 작업', 'a@bluesoft.co.kr', '[]', '지시', 100)");
+
+        $first = bcl_job_ensure_peer_key($this->pdo, 'job-old');
+        $second = bcl_job_ensure_peer_key($this->pdo, 'job-old');
+
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $first);
+        $this->assertSame($first, $second);
+        $this->assertSame($first, $this->pdo->query("SELECT peer_key FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn());
+    }
+
+    /** bcl_job_ensure_peer_key: 이미 있는 peer_key 는 바꾸지 않음 */
+    public function test_job_ensure_peer_key_있음()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        $stored = $this->pdo->query("SELECT peer_key FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
+
+        $this->assertSame($stored, bcl_job_ensure_peer_key($this->pdo, $key));
+    }
+
+    /** bcl_job_ensure_peer_key: peer_key 가 있으면 다른 연결이 작업 행을 잠가 둬도 기다리지 않고 읽음 */
+    public function test_job_ensure_peer_key_잠금_없이_읽음()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        $stored = $this->pdo->query("SELECT peer_key FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
+        $other = bcl_connect($this->db);
+        $other->beginTransaction();
+        $other->prepare("SELECT id FROM bcl_jobs WHERE job_key = ? FOR UPDATE")->execute([$key]);
+        $this->pdo->exec("SET SESSION innodb_lock_wait_timeout = 1");
+        try {
+            $read = bcl_job_ensure_peer_key($this->pdo, $key);
+        } finally {
+            $other->rollBack();
+            $this->pdo->exec("SET SESSION innodb_lock_wait_timeout = DEFAULT");
+        }
+
+        $this->assertSame($stored, $read);
+    }
+
+    /** bcl_job_ensure_peer_key: 없는 작업은 빈 문자열 */
+    public function test_job_ensure_peer_key_없는_작업()
+    {
+        $this->assertSame('', bcl_job_ensure_peer_key($this->pdo, 'job-999999'));
+    }
+
+    /** bcl_bot_token_ref: bluecluster:<job_id> */
+    public function test_bot_token_ref()
+    {
+        $this->assertSame('bluecluster:job-7', bcl_bot_token_ref('job-7'));
+    }
+
+    /** bcl_node_ids_live_of: 그 token_user 의 last_seen 이 now - BCL_NODE_TTL_S 안인 노드만 */
+    public function test_node_ids_live_of()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('pc-b', 'acct', 'a@bluesoft.co.kr', '', 1, 1, 0, '[]', 970),
+            ('pc-a', 'acct', 'a@bluesoft.co.kr', '', 1, 1, 0, '[]', 1000),
+            ('pc-old', 'acct', 'a@bluesoft.co.kr', '', 1, 1, 0, '[]', 969),
+            ('pc-other', 'acct', 'b@bluesoft.co.kr', '', 1, 1, 0, '[]', 1000)");
+
+        $this->assertSame(['pc-a', 'pc-b'], bcl_node_ids_live_of($this->pdo, 'a@bluesoft.co.kr', 1000));
+        $this->assertSame([], bcl_node_ids_live_of($this->pdo, 'c@bluesoft.co.kr', 1000));
     }
 
     /** bcl_migrate: 두 번 불러도 오류 없이 테이블 4개 유지 */
@@ -498,6 +592,36 @@ final class repo_test extends TestCase
         $job = bcl_job_get($this->pdo, $key);
         $this->assertSame(['failed', '취소됨'], [$job['state'], $job['fail_reason']]);
         $this->assertSame(1000, (int)$this->pdo->query("SELECT finished_at FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn());
+    }
+
+    /** bcl_job_cancel: 취소하면 그 작업의 봇 임시 토큰 행을 지우고 다른 작업의 행은 그대로 */
+    public function test_job_cancel_토큰_삭제()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $other = bcl_job_create($this->pdo, '다른 작업', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        portal_api_temp_token_issue($this->pdo, 900, 'bluecluster:' . $key, 43200, 1000);
+        portal_api_temp_token_issue($this->pdo, 900, 'bluecluster:' . $other, 43200, 1000);
+
+        bcl_job_cancel($this->pdo, $key, 'a@bluesoft.co.kr', false, 1001);
+
+        $this->assertFalse(portal_api_temp_token_exists($this->pdo, 'bluecluster:' . $key));
+        $this->assertTrue(portal_api_temp_token_exists($this->pdo, 'bluecluster:' . $other));
+    }
+
+    /** bcl_job_cancel: 취소할 수 없으면 봇 임시 토큰 행 그대로 */
+    public function test_job_cancel_거절_토큰_그대로()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        portal_api_temp_token_issue($this->pdo, 900, 'bluecluster:' . $key, 43200, 1000);
+
+        try {
+            bcl_job_cancel($this->pdo, $key, 'b@bluesoft.co.kr', false, 1001);
+            $this->fail('예외가 나지 않음');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('작업을 취소할 수 없음', $e->getMessage());
+        }
+
+        $this->assertTrue(portal_api_temp_token_exists($this->pdo, 'bluecluster:' . $key));
     }
 
     /** bcl_job_cancel: 포털 관리자는 다른 사람의 open 작업도 취소 */

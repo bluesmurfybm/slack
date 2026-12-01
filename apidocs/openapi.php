@@ -232,7 +232,7 @@ return <<<'JSON'
       "get": {
         "tags": ["ClusterAgent"],
         "summary": "리더가 필요한 작업",
-        "description": "`state` 가 `open` 이고 리더가 없거나 리스가 끝난 작업입니다.",
+        "description": "`state` 가 `open` 이고 리더가 없거나 리스가 끝난 작업입니다. 작업마다 `peer_key` 가 붙고 `bot_token` 키는 없습니다(BclJob 참고).",
         "security": [{"bearerAuth": []}, {"sessionCookie": []}],
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/jobs/open"}}],
         "responses": {
@@ -245,6 +245,7 @@ return <<<'JSON'
       "get": {
         "tags": ["ClusterAgent"],
         "summary": "작업 하나",
+        "description": "`peer_key`, `bot_token` 을 받는 사람은 BclJob 을 참고하세요. 봇 임시 토큰으로 이 API 를 부르면 포털이 403 `{\"error\": \"이 토큰으로 쓸 수 없는 API 입니다\"}`(만료면 `\"만료된 토큰입니다\"`)로 거절합니다.",
         "security": [{"bearerAuth": []}, {"sessionCookie": []}],
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/jobs/job-1"}}],
         "responses": {
@@ -258,7 +259,7 @@ return <<<'JSON'
       "post": {
         "tags": ["ClusterAgent"],
         "summary": "리더 차지",
-        "description": "작업이 `open` 이고 리더가 없거나 리스가 끝났을 때만 `ok: true` 이고 `epoch` 가 1 늘며 리스가 30초 늘어납니다. 아니면 `ok: false` 와 현재 `leader`, `epoch` 를 돌려줍니다.",
+        "description": "작업이 `open` 이고 리더가 없거나 리스가 끝났고 `node_id` 가 요청한 토큰 주인의 살아 있는 노드일 때만 `ok: true` 이고 `epoch` 가 1 늘며 리스가 30초 늘어납니다. 아니면 `ok: false` 와 현재 `leader`, `epoch` 를 돌려줍니다. 성공한 사용자만 이 작업의 리더 요청(lease, pieces, 조각 close, 작업 finish·fail)을 보낼 수 있습니다.",
         "security": [{"bearerAuth": []}, {"sessionCookie": []}],
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/jobs/job-1/claim"}}],
         "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["node_id"], "properties": {"node_id": {"type": "string"}}}}}},
@@ -306,7 +307,7 @@ return <<<'JSON'
       "post": {
         "tags": ["ClusterAgent"],
         "summary": "조각 시도 시작",
-        "description": "조각이 `pending` 이 아니거나 작업이 `open` 이 아니거나 서버가 결과 파일을 저장할 수 없으면 `ok: false`, `attempt_no: null` 이고 시도를 만들지 않습니다.",
+        "description": "조각이 `pending` 이 아니거나 작업이 `open` 이 아니거나 `node_id` 가 요청한 토큰 주인의 살아 있는 노드가 아니거나 서버가 결과 파일을 저장할 수 없으면 `ok: false`, `attempt_no: null` 이고 시도를 만들지 않습니다.",
         "security": [{"bearerAuth": []}, {"sessionCookie": []}],
         "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/jobs/job-1/pieces/p1/start"}}],
         "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["node_id", "account"], "properties": {"node_id": {"type": "string"}, "account": {"type": "string"}}}}}},
@@ -449,7 +450,7 @@ return <<<'JSON'
       "BclOk": {"type": "object", "properties": {"ok": {"type": "boolean", "description": "false 는 오류가 아니라 거절(상태 200)"}}},
       "BclAttempt": {"type": "object", "properties": {"attempt_no": {"type": "integer"}, "node_id": {"type": "string"}, "account": {"type": "string"}, "status": {"type": "string", "enum": ["running", "done", "stopped_by_owner", "lost"]}, "started": {}, "ended": {"nullable": true}, "result_path": {"type": "string", "nullable": true}, "patch_path": {"type": "string", "nullable": true}, "log_path": {"type": "string", "nullable": true}, "redactions": {"type": "object", "nullable": true, "additionalProperties": {"type": "integer"}}, "closed_by": {"type": "string", "nullable": true}, "model_used": {"type": "string", "nullable": true, "enum": ["haiku", "sonnet", "opus", "fable", null], "description": "노드가 실제로 쓴 모델(작업 목표와 PC 주인 상한 중 낮은 쪽). 기록하지 않았으면 null"}, "effort_used": {"type": "string", "nullable": true, "enum": ["low", "medium", "high", "xhigh", "max", null], "description": "노드가 실제로 쓴 추론 깊이. 기록하지 않았으면 null"}}},
       "BclPiece": {"type": "object", "properties": {"piece_id": {"type": "string"}, "repo": {"type": "string"}, "desc": {"type": "string"}, "state": {"type": "string", "enum": ["pending", "running", "done"]}, "attempts": {"type": "array", "items": {"$ref": "#/components/schemas/BclAttempt"}}}},
-      "BclJob": {"type": "object", "properties": {"job_id": {"type": "string"}, "title": {"type": "string"}, "submitter": {"type": "string"}, "repos": {"type": "array", "items": {"type": "string"}}, "instructions": {"type": "string"}, "model": {"type": "string", "enum": ["haiku", "sonnet", "opus", "fable"], "description": "목표 모델"}, "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "목표 추론 깊이"}, "state": {"type": "string", "enum": ["open", "done", "failed"]}, "leader": {"type": "string", "nullable": true}, "epoch": {"type": "integer"}, "lease_until": {}, "summary": {"type": "string", "nullable": true, "description": "리더가 끝낼 때 남긴 요약"}, "fail_reason": {"type": "string", "nullable": true, "maxLength": 200, "description": "실패·취소 이유(취소는 \"취소됨\")"}, "pieces": {"type": "array", "items": {"$ref": "#/components/schemas/BclPiece"}}}},
+      "BclJob": {"type": "object", "properties": {"job_id": {"type": "string"}, "title": {"type": "string"}, "submitter": {"type": "string"}, "repos": {"type": "array", "items": {"type": "string"}}, "instructions": {"type": "string"}, "model": {"type": "string", "enum": ["haiku", "sonnet", "opus", "fable"], "description": "목표 모델"}, "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "목표 추론 깊이"}, "state": {"type": "string", "enum": ["open", "done", "failed"]}, "leader": {"type": "string", "nullable": true}, "epoch": {"type": "integer"}, "lease_until": {}, "summary": {"type": "string", "nullable": true, "description": "리더가 끝낼 때 남긴 요약"}, "fail_reason": {"type": "string", "nullable": true, "maxLength": 200, "description": "실패·취소 이유(취소는 \"취소됨\")"}, "pieces": {"type": "array", "items": {"$ref": "#/components/schemas/BclPiece"}}, "peer_key": {"type": "string", "nullable": true, "pattern": "^[0-9a-f]{64}$", "example": null, "description": "PC 끼리 요청을 서명하는 작업 키. Bearer 토큰 요청이고 요청한 토큰 주인의 살아 있는 노드(마지막 하트비트 30초 안)가 하나라도 있을 때만 값이고, 그 밖과 로그인 세션 요청은 null 입니다. 노드를 돌리는 직원이면 누구나 받으므로 동료를 막는 값은 아닙니다"}, "bot_token": {"type": "string", "nullable": true, "pattern": "^iwk_[0-9a-f]{64}$", "example": null, "description": "작업 봇 임시 토큰. `/jobs/{id}` 에만 있고 `/jobs/open` 에는 키가 없습니다. Bearer 토큰 요청이고 토큰이 만료되지 않았으며, 요청한 토큰 주인이 리더를 차지한 사용자이면서 그 주인의 살아 있는 노드가 리더이거나, 그 주인이 시작한 이 작업의 running 시도가 그 주인의 살아 있는 노드에 있을 때만 값이고 그 밖은 null 입니다. 리더 claim 이 처음 성공할 때 작업마다 한 번만 발급하고(재선출은 같은 토큰, 만료된 토큰은 다시 발급하지 않음) 12시간 뒤 만료되며 작업 finish·fail·취소 때 지웁니다. 봇 계정이 없으면 발급하지 않아 null 입니다"}}},
       "Me": {
         "type": "object",
         "properties": {

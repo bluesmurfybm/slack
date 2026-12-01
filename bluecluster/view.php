@@ -112,6 +112,33 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
       </div>
     <?php endforeach; ?>
   </section>
+
+  <?php if (bcl_page_api_log_visible($job, $me['email'], board_is_admin($me['email']))): ?>
+    <?php $api_log = bcl_page_api_log(bcl_db(), $job['job_id']); ?>
+    <section class="card" style="margin-top:12px">
+      <h2 class="sec-h">봇 API 기록 <span class="muted"><?= count($api_log) ?>줄</span></h2>
+      <?php if (!$api_log): ?><p class="muted">봇 임시 토큰으로 온 요청이 없습니다.</p><?php else: ?>
+      <div class="tbl-wrap">
+      <table class="tbl">
+        <thead>
+          <tr><th>시각</th><th>메서드</th><th>경로</th><th>묶음</th><th>결과</th></tr>
+        </thead>
+        <tbody>
+        <?php foreach ($api_log as $row): ?>
+          <tr>
+            <td><?= h($row['created_at']) ?></td>
+            <td><?= h($row['method']) ?></td>
+            <td><?= h($row['path']) ?></td>
+            <td><?= h($row['scope'] === '' ? '-' : $row['scope']) ?></td>
+            <td><?= h(bcl_page_api_result_label($row['result'])) ?></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+      </div>
+      <?php endif; ?>
+    </section>
+  <?php endif; ?>
 </div>
 <?php
 bcl_page_foot();

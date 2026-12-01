@@ -41,6 +41,7 @@ try {
             'now' => time(),
             'files_dir' => bcl_files_dir(),
             'content_type' => (string)($_SERVER['CONTENT_TYPE'] ?? ''),
+            'via_token' => portal_auth_via_token(),
         ],
         $_SERVER['REQUEST_METHOD'],
         (string)($_GET['p'] ?? ''),

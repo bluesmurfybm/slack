@@ -156,7 +156,7 @@ final class IdeaNotice
     private static function everyoneBut(array $emails): array
     {
         $emails = array_map('strtolower', array_filter($emails));
-        $rows = portal_db()->query('SELECT email FROM portal_users')->fetchAll(PDO::FETCH_COLUMN);
+        $rows = portal_db()->query('SELECT email FROM portal_users WHERE ' . portal_bot_hide_sql('email'))->fetchAll(PDO::FETCH_COLUMN);
         return array_values(array_filter($rows, static fn($e) => !in_array(strtolower((string)$e), $emails, true)));
     }
 

@@ -6,7 +6,7 @@
 
 function dti_members_all(PDO $pdo, array $config): array {
     $out = [];
-    foreach ($pdo->query("SELECT name, email FROM portal_users ORDER BY id")->fetchAll() as $row) {
+    foreach ($pdo->query("SELECT name, email FROM portal_users WHERE " . portal_bot_hide_sql('email') . " ORDER BY id")->fetchAll() as $row) {
         $out[] = [
             'name' => $row['name'],
             'email' => $row['email'],

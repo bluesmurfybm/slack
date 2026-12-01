@@ -29,6 +29,13 @@ const BCL_FAIL_REASON_MAX = 200;
 /** 작업 취소의 fail_reason */
 const BCL_CANCEL_REASON = '취소됨';
 
+/** 작업 봇 임시 토큰 유지 시간(초). 12시간 */
+const BCL_BOT_TOKEN_TTL_S = 43200;
+/** 작업 봇 임시 토큰 ref 앞부분 */
+const BCL_BOT_TOKEN_REF_PREFIX = 'bluecluster:';
+/** 작업마다 보여 주는 봇 API 기록 최대 줄 수 */
+const BCL_API_LOG_LIMIT = 200;
+
 /** 작업 목표 모델. 뒤로 갈수록 높다 */
 const BCL_MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
 /** 작업 목표 추론 깊이. 뒤로 갈수록 높다 */

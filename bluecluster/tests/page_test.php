@@ -304,6 +304,78 @@ final class page_test extends TestCase
         $this->assertSame('other', bcl_page_status_label('other'));
     }
 
+    /** bcl_page_api_log: ref bluecluster:<job_id> 인 기록만 최신 먼저, created_at·method·path·scope·result */
+    public function test_page_api_log_이_작업만()
+    {
+        portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-1', 'user_id' => 900, 'scope' => 'me', 'result' => 'ok'], 'GET', '/api/me.php', '10.0.0.1', 1700000000);
+        portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-10', 'user_id' => 900, 'scope' => 'me', 'result' => 'ok'], 'GET', '/api/me.php', '10.0.0.1', 1700000001);
+        portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-1', 'user_id' => 900, 'scope' => '', 'result' => 'scope'], 'POST', '/bluecluster/api.php?p=/jobs', '10.0.0.1', 1700000002);
+        portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-2', 'user_id' => 900, 'scope' => 'me', 'result' => 'expired'], 'GET', '/api/me.php', '10.0.0.1', 1700000003);
+
+        $rows = bcl_page_api_log($this->pdo, 'job-1');
+
+        $this->assertSame([
+            ['created_at' => portal_bot_datetime(1700000002), 'method' => 'POST', 'path' => '/bluecluster/api.php?p=/jobs', 'scope' => '', 'result' => 'scope'],
+            ['created_at' => portal_bot_datetime(1700000000), 'method' => 'GET', 'path' => '/api/me.php', 'scope' => 'me', 'result' => 'ok'],
+        ], $rows);
+    }
+
+    /** bcl_page_api_log: 최근 200줄까지만 */
+    public function test_page_api_log_200줄()
+    {
+        for ($i = 1; $i <= 201; $i++) {
+            portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-1', 'user_id' => 900, 'scope' => 'me', 'result' => 'ok'], 'GET', '/api/me.php?n=' . $i, '10.0.0.1', 1700000000 + $i);
+        }
+
+        $rows = bcl_page_api_log($this->pdo, 'job-1');
+
+        $this->assertCount(200, $rows);
+        $this->assertSame('/api/me.php?n=201', $rows[0]['path']);
+        $this->assertSame('/api/me.php?n=2', $rows[199]['path']);
+    }
+
+    /** bcl_page_api_log: path 에 든 iwk_ 토큰은 iwk_*** 로 가림 */
+    public function test_page_api_log_토큰_가림()
+    {
+        $token = 'iwk_' . str_repeat('ab', 32);
+        portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-1', 'user_id' => 900, 'scope' => 'me', 'result' => 'ok'], 'GET', '/api/me.php?t=' . $token . '&x=1', '10.0.0.1', 1700000000);
+
+        $rows = bcl_page_api_log($this->pdo, 'job-1');
+
+        $this->assertSame('/api/me.php?t=iwk_***&x=1', $rows[0]['path']);
+    }
+
+    /** bcl_page_api_result_label: 봇 API 기록 결과 한글 */
+    public function test_page_api_result_label()
+    {
+        $this->assertSame('허용', bcl_page_api_result_label('ok'));
+        $this->assertSame('묶음 없음', bcl_page_api_result_label('scope'));
+        $this->assertSame('만료', bcl_page_api_result_label('expired'));
+        $this->assertSame('other', bcl_page_api_result_label('other'));
+    }
+
+    /**
+     * 봇 API 기록을 보는 사람과 볼 수 있는지.
+     * @return array[]
+     */
+    public static function api_log_viewers()
+    {
+        return [
+            '등록한 사람' => ['a@bluesoft.co.kr', false, true],
+            '대소문자만 다른 등록한 사람' => ['A@Bluesoft.co.kr', false, true],
+            '관리자' => ['admin@bluesoft.co.kr', true, true],
+            '다른 사람' => ['b@bluesoft.co.kr', false, false],
+        ];
+    }
+
+    /** bcl_page_api_log_visible: 등록한 사람(이메일 대소문자 무시)과 관리자만, 끝난 작업도 같음 */
+    #[DataProvider('api_log_viewers')]
+    public function test_page_api_log_visible($email, $is_admin, $expected)
+    {
+        $this->assertSame($expected, bcl_page_api_log_visible(['state' => 'open', 'submitter' => 'a@bluesoft.co.kr'], $email, $is_admin));
+        $this->assertSame($expected, bcl_page_api_log_visible(['state' => 'done', 'submitter' => 'a@bluesoft.co.kr'], $email, $is_admin));
+    }
+
     /** bcl_page_time: unix 를 Asia/Seoul Y-m-d H:i:s 로, null 은 - */
     public function test_time()
     {
