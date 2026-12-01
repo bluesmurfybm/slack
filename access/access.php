@@ -455,16 +455,16 @@ function buildSsoFilter() {
   $("fsso").innerHTML = opts.map(([v, l]) =>
     `<option value="${escA(v)}"${v === fsso ? " selected" : ""}>${esc(l)}</option>`).join("");
   // 입력칸 자동 완성 후보 — 이미 있는 제품은 골라 넣게 해서 표기를 하나로 모은다.
-  // 업체명만이 아니라 괄호까지 적힌 값('자체 연동 (암/복호화)')도 후보로 낸다: 업체명 바로 아래에
-  // 그 업체의 괄호 붙은 표기들이 이어진다. 필터는 그대로 업체명만 쓴다.
-  const full = {};   // 업체명(소문자) => { 공백 뺀 소문자 키 => 적힌 그대로 }
+  // 후보는 실제로 적힌 값 그대로다 — 괄호까지 적혔으면 괄호째('자체 연동 (암/복호화)').
+  // 괄호 없는 업체명은 그렇게 적은 곳이 있을 때만 낸다(괄호 붙은 것과 나란히 두 줄로 뜨지 않게).
+  // 필터는 그대로 업체명만 쓴다.
+  const full = {};   // 공백 뺀 소문자 키 => 적힌 그대로
   for (const r of DATA) for (const t of ssoParts(r)) {
-    if (ssoBase(t) === t) continue;                       // 괄호 없는 값은 업체명 후보와 같다
-    const b = ssoBase(t).toLowerCase(), k = t.toLowerCase().replace(/\s+/g, "");
-    (full[b] = full[b] || {})[k] = full[b][k] || t;
+    const k = t.toLowerCase().replace(/\s+/g, "");
+    if (!full[k]) full[k] = t;
   }
-  $("dl-ops_sso").innerHTML = Object.keys(n).sort().flatMap(p =>
-    [label[p], ...Object.values(full[p] || {}).sort()]).map(v => `<option value="${escA(v)}">`).join("");
+  $("dl-ops_sso").innerHTML = Object.values(full).sort((a, b) => a.localeCompare(b, "ko"))
+    .map(v => `<option value="${escA(v)}">`).join("");
 }
 function ssoMatch(r) {
   if (fsso === "all")  return true;
