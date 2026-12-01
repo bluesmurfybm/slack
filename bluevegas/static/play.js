@@ -1560,7 +1560,7 @@ function renderLiveOpts() {
   const solo = f.players.length === 1;
   const soloTip = solo ? `<p class="note">혼자 하는 판 — ${soloNote(f.kind)}.</p>` : '';
   if (f.kind === 'bak') {
-    const tip = { easy: '바람이 없고 콩주머니가 날아갈 길을 끝까지 보여 줍니다 — 누구나 금방 맞힙니다', normal: '바람이 불고 길은 반쯤만 보입니다. 박 높이도 더 자주 바뀝니다', hard: '바람이 세고 길은 처음만 보입니다. 박이 단단합니다' };
+    const tip = { easy: '바람이 없고, 세기를 모으는 동안 날아갈 길을 끝까지 보여 줍니다. 세기가 천천히 차서 떼는 때를 맞추기 쉽습니다', normal: '바람이 불고 길은 반쯤만 보입니다. 세기가 더 빨리 차고 손도 더 많이 틀어집니다', hard: '바람이 세고 길은 처음만 보입니다. 세기가 빨리 오르내리고 박이 단단합니다' };
     if (!DASH_LEVEL[o.level]) o.level = 'easy';
     if (![2, 3, 4].includes(o.teams)) o.teams = 2;
     box.innerHTML = `<h4>놀이 방식</h4>
@@ -1569,7 +1569,7 @@ function renderLiveOpts() {
       ${solo ? '' : `<div class="field"><label>몇 팀으로 나눌까요</label><div class="seg">${[2, 3, 4].map(v => `<button type="button" data-opt="teams" data-v="${v}" class="${o.teams === v ? 'on' : ''}">${v}팀</button>`).join('')}</div></div>`}
       <div class="field"><label for="fBanner">박이 터지면 펼쳐질 현수막 글귀</label><input type="text" id="fBanner" maxlength="16" placeholder="비우면 아무 글귀나 (예: 오늘 회식은 팀장님이)" value="${esc(o.banner || '')}"></div>
       ${soloTip}
-      <p class="muted">팀은 시작할 때 무작위로 나뉩니다. 각자 화면에서 각도와 세기를 맞춰 콩주머니를 던지고(화면을 누른 곳으로 날아갑니다), 박 한가운데를 세게 맞힐수록 많이 깎입니다. 박은 한 번에 터지지 않고 맞을 때마다 이음매가 약해지다가 벌어지며, 그때 현수막과 색종이가 쏟아집니다. 이긴 팀에서 많이 깎은 사람부터 좋은 상품이 돌아갑니다.</p>`;
+      <p class="muted">팀은 시작할 때 무작위로 나뉩니다. 각자 화면에서 콩주머니를 던집니다 — 누르고 있는 동안 세기가 차오르고 떼는 순간 날아가며, 던질 때마다 손이 조금 틀어져 다시 겨눠야 합니다. 오래 모아 세게, 박 한가운데를 맞힐수록 많이 깎이지만 그만큼 덜 던지게 됩니다. 상대 팀 박이 얼마나 금 갔는지도 화면 구석에 같이 보입니다. 박은 한 번에 터지지 않고 맞을 때마다 이음매가 약해지다가 벌어지며, 그때 현수막과 색종이가 쏟아집니다. 이긴 팀에서 많이 깎은 사람부터 좋은 상품이 돌아갑니다.</p>`;
     return;
   }
   if (f.kind === 'dash') {
@@ -1785,7 +1785,7 @@ function bakReset() {
   clearTimeout(B.finTimer);
   clearInterval(B.hold);
   B.id = null; B.course = null; B.engs = {}; B.play = false; B.team = null; B.seen = {}; B.first = true;
-  B.queue = []; B.finale = 0; B.sec = null; B.started = false; B.scrolled = false;
+  B.queue = []; B.finale = 0; B.sec = null; B.started = false; B.scrolled = false; B.charging = false; B.gauge = null;
 }
 
 function bakOver(cls, html) {
@@ -1803,16 +1803,18 @@ function drawBak(g, d) {
     Object.keys(B.engs).forEach(k => B.engs[k].destroy());
     B.engs = {}; B.play = playing; B.team = L.my_team; B.started = false; B.sec = null;
     const cv = i => `<div class="bak-cv" data-team="${i}"><canvas id="bakCv${i}" aria-label="${esc(L.teams[i].name)} 박"></canvas></div>`;
+    // 던지는 사람 화면 구석에 상대 팀 박을 작게 띄운다 — 얼마나 금이 갔는지 던지면서 같이 본다
+    const pip = playing && L.teams.length > 1 ? `<div class="bak-pip">${L.teams.map((t, i) => (i === L.my_team ? '' :
+      `<div class="bak-mini" data-team="${i}" style="--c:${t.color}"><canvas aria-label="${esc(t.name)} 박"></canvas><b>${esc(t.name)} <i id="bakPip${i}">100%</i></b></div>`)).join('')}</div>` : '';
     $('stage').innerHTML = `<div class="bakg${playing ? '' : ' watch'}" data-id="${esc(g.id)}" data-play="${playing}">
       <div class="bak-play">
         ${playing ? '<p class="rot-hint">휴대폰을 세로로 세우면 박과 단추가 한 화면에 들어옵니다</p>' : ''}
-        <div class="bak-view" style="--n:${playing ? 1 : L.teams.length}">${playing ? cv(L.my_team) : L.teams.map((_, i) => cv(i)).join('')}<div class="dash-over" id="bakOver"></div></div>
+        <div class="bak-view" style="--n:${playing ? 1 : L.teams.length}">${playing ? cv(L.my_team) + pip : L.teams.map((_, i) => cv(i)).join('')}<div class="dash-over" id="bakOver"></div></div>
         ${playing ? `<div class="bak-ctl">
-            <div class="bak-adj"><span>각도</span><button type="button" data-bak="a-" aria-label="각도 낮추기">−</button><b id="bakA"></b><button type="button" data-bak="a+" aria-label="각도 높이기">＋</button></div>
-            <div class="bak-adj"><span>세기</span><button type="button" data-bak="p-" aria-label="세기 줄이기">−</button><b id="bakP"></b><button type="button" data-bak="p+" aria-label="세기 키우기">＋</button></div>
-            <button type="button" class="bak-throw" data-bak="throw">던지기</button>
+            <div class="bak-adj"><span>각도</span><button type="button" data-bak="a-" aria-label="각도 낮추기">▼</button><b id="bakA"></b><button type="button" data-bak="a+" aria-label="각도 높이기">▲</button></div>
+            <button type="button" class="bak-throw" data-bak="throw"><i id="bakGauge"></i><span>꾹 눌러 세기 모으기 → 떼면 던지기</span></button>
           </div>
-          <p class="dash-cap" id="bakNote">화면을 누른 채 움직여 겨누고 떼면 던집니다 · 방향키로 조금씩 고치고 스페이스로 던집니다</p>`
+          <p class="dash-cap" id="bakNote">누르고 있는 동안 세기가 차오릅니다(끝까지 차면 도로 내려갑니다). 화면을 누르면 누른 쪽을 겨눕니다 · 키보드는 ← → 로 각도, 스페이스를 꾹 눌렀다 떼기. 던질 때마다 손이 조금 틀어지니 다시 겨누세요.</p>`
         : '<p class="dash-cap">모든 팀의 박을 나란히 봅니다. 먼저 터트리는 팀이 이깁니다.</p>'}
       </div>
       <div class="bak-side">
@@ -1832,21 +1834,28 @@ function bakEnsure(g, d) {
   if (B.id !== g.id) return;
   if (L.course && !B.course) B.course = L.course;
   if (!B.course || !BAK_ENGINE) return;
-  $('stage').querySelectorAll('.bak-cv').forEach(box => {
+  $('stage').querySelectorAll('.bak-cv, .bak-mini').forEach(box => {
     const i = parseInt(box.dataset.team, 10);
     if (B.engs[i]) return;
-    const t = L.teams[i];
-    B.engs[i] = BAK_ENGINE.create(box.querySelector('canvas'), B.course, B.play
-      ? { color: t.color, name: t.name, on: bakEvent, onLand: bakLand, onAim: bakAim }
-      : { watch: true, color: t.color, name: t.name, on: bakEvent });
-    if (B.play) bakAim(B.engs[i].state.a10, B.engs[i].state.p);
+    const t = L.teams[i], mine = B.play && i === B.team;
+    B.engs[i] = BAK_ENGINE.create(box.querySelector('canvas'), B.course, mine
+      ? { color: t.color, name: t.name, on: bakEvent, onLand: bakLand, onAim: bakAim, onFrame: bakGauge }
+      : { watch: true, mini: box.classList.contains('bak-mini'), color: t.color, name: t.name, on: bakEvent });
+    if (mine) bakAim(B.engs[i].state.a10);
   });
 }
 
-function bakAim(a10, p) {
-  const a = $('bakA'), b = $('bakP');
+function bakAim(a10) {
+  const a = $('bakA');
   if (a) a.textContent = Math.round(a10 / 10) + '°';
-  if (b) b.textContent = p;
+}
+
+/** 던지기 단추 안의 세기 막대 — 모으는 동안 차오른다 */
+function bakGauge(st, p) {
+  if (p === B.gauge) return;
+  B.gauge = p;
+  const g = $('bakGauge');
+  if (g) { g.style.width = p + '%'; g.className = p >= 85 ? 'max' : p >= 55 ? 'mid' : ''; }
 }
 
 /** 받은 상태를 판에 옮긴다 — 박의 체력, 남들이 던진 콩주머니, 팀별 현황 */
@@ -1870,6 +1879,7 @@ function bakSync(g, d) {
   });
   B.first = false;
 
+  L.teams.forEach((t, i) => { const n = $('bakPip' + i); if (n) n.textContent = Math.max(0, Math.round((1 - t.dmg / t.max) * 100)) + '%'; });
   const lead = L.teams.map((t, i) => [t.dmg / t.max, i]).sort((a, b) => b[0] - a[0])[0];
   box.innerHTML = L.teams.map((t, i) => {
     const left = Math.max(0, Math.round((1 - t.dmg / t.max) * 100));
@@ -1884,7 +1894,7 @@ function bakSync(g, d) {
   const msg = L.intro
     ? `<b>곧 시작합니다</b><span>${esc(liveDesc(g))}</span>`
     : `<b>🎊 ${L.solo ? '제한 시간 안에 박을 터트리세요' : '먼저 터트리는 팀이 이깁니다'}</b><span>${mine
-        ? `내 기록 — 던짐 ${mine.n} · 명중 ${mine.hits} · 깎은 힘 ${mine.dmg}. 박 한가운데를 세게 맞힐수록 많이 깎입니다.`
+        ? `내 기록 — 던짐 ${mine.n} · 명중 ${mine.hits} · 깎은 힘 ${mine.dmg}. 오래 모아 세게, 한가운데를 맞힐수록 많이 깎입니다(대신 덜 던지게 됩니다).`
         : '구경 중 — 박을 많이 깎은 사람부터 좋은 것을 받습니다.'}</span>`;
   const mb = $('bakMsg');
   if (mb.dataset.k !== msg) { mb.dataset.k = msg; mb.innerHTML = msg; }
@@ -1900,7 +1910,7 @@ function bakClock() {
     if (sec === B.sec) return;
     B.sec = sec;
     if (sec <= 3) sfx('beep');
-    bakOver('count', `<b>${sec}</b>${B.play ? '<span>화면을 눌러 겨누고 떼면 던집니다<br>박 한가운데를 세게!</span>' : ''}`);
+    bakOver('count', `<b>${sec}</b>${B.play ? '<span>꾹 눌러 세기를 모으고 떼면 던집니다<br>던질 때마다 다시 겨누세요</span>' : ''}`);
     bakScroll();
     return;
   }
@@ -1941,6 +1951,7 @@ async function bakPump() {
 
 function bakEvent(name, v) {
   if (name === 'throw') sfx('toss');
+  else if (name === 'charge') sfx('tick');
   else if (name === 'hit') { sfx('thud'); buzz(20); }
   else if (name === 'smash') { sfx('crack'); buzz(50); }
   else if (name === 'seg') {
@@ -1950,15 +1961,18 @@ function bakEvent(name, v) {
   }
 }
 
-/** 단추 — 각도·세기 조금씩, 던지기 */
+/** 단추 — 각도 조금씩. 던지기 단추는 누르면 세기를 모으기 시작하고 떼면 던진다(bakHold) */
 function bakAct(k) {
   const e = B.play ? B.engs[B.team] : null;
   if (!e) return;
-  if (k === 'throw') e.throwNow();
-  else if (k === 'a+') e.nudge(10, 0);
-  else if (k === 'a-') e.nudge(-10, 0);
-  else if (k === 'p+') e.nudge(0, 2);
-  else if (k === 'p-') e.nudge(0, -2);
+  if (k === 'a+') e.nudge(10);
+  else if (k === 'a-') e.nudge(-10);
+}
+/** 모으던 것을 던진다 — 단추·키에서 손을 뗐을 때 */
+function bakRelease() {
+  clearInterval(B.hold);
+  const e = B.play ? B.engs[B.team] : null;
+  if (e && B.charging) { B.charging = false; e.release(); }
 }
 
 /**
@@ -1973,16 +1987,14 @@ function bakFinale(id, d) {
   B.finale = 1;
   const win = r.rank[0], eng = B.engs[win];
   const L = S.liveData && S.liveData.live, name = L && L.teams[win] ? L.teams[win].name : '';
+  const lost = B.play && win !== B.team;   // 내 팀이 아닌 박이 터졌다 — 구석의 작은 박이 벌어지고, 큰 화면에는 글로 알린다
+  B.charging = false;
   Object.keys(B.engs).forEach(k => B.engs[k].stop());
   sfx('crack');
-  if (eng) {
-    eng.burst(r.banner);
-    bakOver('', '');
-    setTimeout(() => sfx('fireworks'), 250);
-  } else {
-    bakOver('done', `<b>${esc(name)} 박이<br>먼저 터졌습니다</b>`);
-  }
-  B.finTimer = setTimeout(() => { if (S.cur !== id) return; B.finale = 2; applyLive(id, d); }, eng ? 4300 : 2400);
+  if (eng) eng.burst(r.banner);
+  if (lost || !eng) bakOver('done lost', `<b>${esc(name)} 박이<br>먼저 터졌습니다</b>`);
+  else { bakOver('', ''); setTimeout(() => sfx('fireworks'), 250); }
+  B.finTimer = setTimeout(() => { if (S.cur !== id) return; B.finale = 2; applyLive(id, d); }, lost || !eng ? 3000 : 4300);
   return true;
 }
 
@@ -2095,14 +2107,14 @@ function bind() {
       if (k === 'ArrowRight' || k === 'd') { e.preventDefault(); D.eng.right(); return; }
       if (k === 'ArrowUp' || k === 'ArrowDown' || k === ' ') { e.preventDefault(); return; }   // 달리는 중에 화면이 밀리지 않게
     }
-    // 박 터트리기 — ← → 각도, ↑ ↓ 세기, 스페이스·엔터 던지기
+    // 박 터트리기 — ← → (↑ ↓) 각도, 스페이스·엔터는 누르고 있는 동안 세기를 모으고 떼면 던진다(keyup)
     const be = B.play ? B.engs[B.team] : null;
     if (be && be.running && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && !$('askOverlay').classList.contains('open')) {
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      const act = { ArrowLeft: 'a+', a: 'a+', ArrowRight: 'a-', d: 'a-', ArrowUp: 'p+', w: 'p+', ArrowDown: 'p-', s: 'p-', ' ': 'throw', Enter: 'throw' }[k];
+      const act = { ArrowLeft: 'a+', a: 'a+', ArrowRight: 'a-', d: 'a-', ArrowUp: 'a+', w: 'a+', ArrowDown: 'a-', s: 'a-', ' ': 'throw', Enter: 'throw' }[k];
       if (act && !(act === 'throw' && e.target.tagName === 'BUTTON' && !e.target.closest('[data-bak]'))) {
         e.preventDefault();
-        if (act === 'throw') { if (!e.repeat) be.throwNow(); } else be.nudge(act === 'a+' ? 5 : act === 'a-' ? -5 : 0, act === 'p+' ? 1 : act === 'p-' ? -1 : 0);
+        if (act === 'throw') { if (!e.repeat && be.charge()) B.charging = true; } else be.nudge(act === 'a+' ? 5 : -5);
         return;
       }
     }
@@ -2151,12 +2163,14 @@ function bind() {
     const b = e.target.closest('[data-bak]');
     if (!b) return;
     e.preventDefault();
-    const k = b.dataset.bak;
-    bakAct(k);
+    const k = b.dataset.bak, be = B.play ? B.engs[B.team] : null;
     clearInterval(B.hold);
-    B.hold = setInterval(() => bakAct(k), k === 'throw' ? 160 : 80);
+    if (k === 'throw') { if (be && be.charge()) B.charging = true; return; }
+    bakAct(k);
+    B.hold = setInterval(() => bakAct(k), 80);
   });
-  ['pointerup', 'pointercancel', 'blur'].forEach(ev => window.addEventListener(ev, () => clearInterval(B.hold)));
+  ['pointerup', 'pointercancel', 'blur'].forEach(ev => window.addEventListener(ev, bakRelease));
+  document.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') bakRelease(); });
   $('viewGame').addEventListener('pointerdown', e => {
     if (!D.eng || !D.play) return;
     const b = e.target.closest('[data-dash]'), cv = e.target.closest('#dashCv');

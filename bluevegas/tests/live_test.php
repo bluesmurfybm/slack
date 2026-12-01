@@ -511,6 +511,11 @@ ok($shot['hit'] && $shot['dmg'] === $want['dmg'] && $L['toss'][0]['dmg'] === $wa
 ok($shot === null && $L2 === $L, '너무 자주 던진 것은 받지 않는다');
 [$L, $shot] = bv_bak_report($L, 0, 1600, 300, 0, 7.8);
 ok($shot !== null && !$shot['hit'] && $L['toss'][0]['n'] === 2 && $L['toss'][0]['hits'] === 1, '빗나간 것도 던진 횟수에는 든다');
+ok(bv_bak_gap($C, 0) === (float)BV_BAK_COOL_MS && bv_bak_gap($C, 100) > 900 && $C['charge'] === 1300 && $C['recoil'] === [15, 40], '세게 던질수록 다음 던지기까지 오래 걸린다');
+[$Lq, $shot] = bv_bak_report($L, 0, 2200, $aim, 100, 8.4);
+ok($shot === null, '세게 던지기 — 모을 틈도 없이 온 것은 받지 않는다');
+[$Lq, $shot] = bv_bak_report($L, 0, 2200, $aim, 10, 8.4);
+ok($shot !== null && $Lq['toss'][0]['n'] === 3, '약하게 던지기 — 같은 간격이어도 받는다');
 [$Lx, $shot] = bv_bak_report($L, 2, 999999, 5, 500, 9.0);
 ok($Lx['toss'][2]['last'][1] === 3000 && $Lx['toss'][2]['last'][2] === $C['amin'] && $Lx['toss'][2]['last'][3] === 100, '말이 안 되는 때·각도·세기는 범위 안으로');
 [$Lx, $shot] = bv_bak_report($L, 4, 2000, $aim, 90, 8.0);

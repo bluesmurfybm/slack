@@ -4,7 +4,10 @@
  *                                         한쪽을 고치면 다른 쪽도 고친다(tests/bak_test.js 가 둘을 견준다).
  *   BV_BAK.create(canvas, course, opt)    박 하나를 그리는 판. opt.watch 면 구경용(던지지 못한다).
  *
- * 던지기는 각도(a10 — 0.1도)와 세기(p — 0~100) 둘뿐이다. 화면을 누르면 누른 곳을 향해(멀수록 세게) 겨누고, 떼면 던진다.
+ * 던지기는 각도(a10 — 0.1도)와 세기(p — 0~100) 둘뿐이다. 둘 다 던질 때마다 새로 맞춰야 한다:
+ *   세기 — 누르고 있는 동안 차오른다(끝까지 차면 도로 내려간다). 떼는 순간의 값으로 던진다. 세게 던지려면 그만큼 오래 모아야 한다.
+ *   각도 — 화면을 누르면 누른 쪽을 향한다. 던지고 나면 손이 반동으로 조금 틀어져서, 같은 각도로 잇달아 던질 수 없다.
+ * opt.mini 면 박만 크게 잘라 보여 주는 작은 판이다(던지는 사람 화면 구석에 상대 팀 박을 띄우는 데 쓴다).
  * 맞았는지·얼마나 깎이는지는 여기서도 계산하지만(바로 보여 주려고) 박의 체력은 서버가 준 값만 그린다.
  */
 (function (root) {
@@ -68,18 +71,22 @@ function create(canvas, C, opt) {
   opt = opt || {};
   const ctx = canvas.getContext('2d');
   const W = C.w, H = C.h;
-  const watch = !!opt.watch;
+  const mini = !!opt.mini;
+  const watch = !!opt.watch || mini;
   const color = opt.color || '#2f6fed';
+  const VW = mini ? 140 : W, VH = mini ? 140 : H;   // 캔버스의 크기(작은 판은 박 둘레만 잘라 보여 준다)
+  const CHARGE = C.charge || 1100;                  // 세기가 0 에서 끝까지 차는 데 걸리는 ms
   let dpr = 1;
   function fit() {
     dpr = Math.min(2.5, (root.devicePixelRatio || 1));
-    canvas.width = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
+    canvas.width = Math.round(VW * dpr);
+    canvas.height = Math.round(VH * dpr);
   }
   fit();
 
   const S = {
-    a10: 640, p: 70,          // 겨눈 각도·세기
+    a10: 640, p: 0,           // 겨눈 각도 · 방금 던진(또는 모으는 중인) 세기
+    charge: 0,                // 세기를 모으기 시작한 때(이 화면의 시계). 0 이면 모으는 중이 아니다
     on: false,                // 던질 수 있는가(시작 뒤 ~ 끝 전)
     hp: 1, hpShow: 1,         // 남은 체력 비율(서버 값) · 화면에 그리는 값(부드럽게 따라간다)
     liftShow: 0,              // 박 높이(구간이 바뀌면 부드럽게 옮긴다)
@@ -107,19 +114,48 @@ function create(canvas, C, opt) {
     if (opt.onAim) opt.onAim(S.a10, S.p);
   }
 
+  /** 모으는 중인 세기 — 0 에서 100 까지 찼다가 도로 0 으로 내려가기를 되풀이한다. 너무 오래 쥐고 있으면 약해진다. */
+  function chargeP() {
+    if (!S.charge) return 0;
+    const u = ((now() - S.charge) / CHARGE) % 2;
+    return Math.round((u <= 1 ? u : 2 - u) * 100);
+  }
+  /** 서버가 받아 주는 던지기 간격(ms) — 세게 던질수록 길다. lib/bak.php 의 bv_bak_gap 과 같다. */
+  function gap(p) { return C.cool + p / 100 * CHARGE * 0.4; }
+
+  function charge() {
+    if (watch || !S.on || S.burstAt || S.charge) return false;
+    S.charge = now();
+    emit('charge');
+    return true;
+  }
+  function release() {
+    if (!S.charge) return false;
+    S.p = chargeP();
+    S.charge = 0;
+    const done = throwNow();
+    if (!done) { S.p = 0; clampAim(); }
+    return done;
+  }
+  function cancelCharge() { S.charge = 0; S.drag = false; }
+
   function coolLeft() { return Math.max(0, (C.cool + 150) - (now() - S.lastAt)); }
 
   function throwNow() {
     if (watch || !S.on || S.burstAt || coolLeft() > 0) return false;
     // 판 시계는 서버에 맞추다 보면 조금 뒤로 갈 수 있다 — 던진 때는 늘 앞의 것보다 뒤가 되게 한다(서버가 간격을 본다)
-    const t = Math.max(Math.round(gameT()), S.lastT + C.cool + 1);
+    const t = Math.max(Math.round(gameT()), Math.ceil(S.lastT + gap(S.p)) + 1);
     const path = [];
     const r = sim(C, t, S.a10, S.p, path);
     S.lastT = t;
     S.lastAt = now();
     S.stats.n++;
     S.bags.push({ path, r, t, a10: S.a10, p: S.p, born: now(), mine: true, color: '#fff' });
-    emit('throw');
+    emit('throw', S.p);
+    // 반동 — 손이 조금 틀어진다. 다음에는 다시 겨눠야 한다
+    const rc = C.recoil || [30, 60];
+    S.a10 += (Math.random() < 0.5 ? -1 : 1) * (rc[0] + Math.random() * (rc[1] - rc[0]));
+    clampAim();
     return true;
   }
 
@@ -302,16 +338,24 @@ function create(canvas, C, opt) {
     if (watch) return;
 
     const ready = S.on && !S.burstAt;
+    const pw = chargeP();
     const path = [];
-    const r = sim(C, gameT(), S.a10, S.p, path);
-    const shown = Math.floor(Math.min(path.length / 2, r.steps) * C.guide);
+    const r = sim(C, gameT(), S.a10, pw, path);
+    // 모으는 동안에만 날아갈 길을 보여 준다. 쉬고 있을 때는 어느 쪽을 겨눴는지만 짧게
+    const shown = S.charge ? Math.floor(Math.min(path.length / 2, r.steps) * C.guide) : 0;
+    if (!S.charge) {
+      const a = S.a10 * Math.PI / 1800;
+      ctx.strokeStyle = ready ? 'rgba(20,45,95,.6)' : 'rgba(20,45,95,.25)'; ctx.lineWidth = 2.5; ctx.setLineDash([5, 6]);
+      ctx.beginPath(); ctx.moveTo(C.x0 + Math.cos(a) * 24, C.y0 - Math.sin(a) * 24); ctx.lineTo(C.x0 + Math.cos(a) * 92, C.y0 - Math.sin(a) * 92); ctx.stroke();
+      ctx.setLineDash([]);
+    }
     // 겨눈 길 — 하늘이 밝아 흰 점만으로는 안 보인다. 짙은 테두리를 두른다
     ctx.fillStyle = ready ? '#fff' : 'rgba(255,255,255,.45)';
     ctx.strokeStyle = ready ? 'rgba(20,45,95,.7)' : 'rgba(20,45,95,.25)'; ctx.lineWidth = 1.2;
     for (let i = 5; i < shown; i += 6) {
       ctx.beginPath(); ctx.arc(path[i * 2], path[i * 2 + 1], i % 12 === 5 ? 3.2 : 2.4, 0, 7); ctx.fill(); ctx.stroke();
     }
-    if (C.guide >= 1 && r.hit && ready) {   // 쉬움 — 맞을 자리를 미리 짚어 준다
+    if (C.guide >= 1 && r.hit && ready && S.charge) {   // 쉬움 — 지금 떼면 맞을 자리를 짚어 준다
       ctx.strokeStyle = 'rgba(20,45,95,.85)'; ctx.lineWidth = 2;
       const x = path[(r.steps - 1) * 2], y = path[(r.steps - 1) * 2 + 1];
       ctx.beginPath(); ctx.arc(x, y, 7 + Math.sin(t / 130) * 1.5, 0, 7); ctx.stroke();
@@ -321,7 +365,19 @@ function create(canvas, C, opt) {
     const ang = S.a10 * Math.PI / 1800, hx = C.x0 + Math.cos(ang) * 16, hy = C.y0 - Math.sin(ang) * 16;
     ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(C.x0, C.y0 + 6); ctx.lineTo(hx, hy); ctx.stroke();
-    drawBag(hx, hy, 1 - cool * 0.55, '#fff', ready && cool === 0 ? 1 : 0.5);
+    drawBag(hx, hy, (1 - cool * 0.55) * (1 + pw / 260), '#fff', ready && cool === 0 ? 1 : 0.5);
+    // 세기 막대 — 누르고 있는 동안 차오르고, 끝까지 차면 도로 내려간다
+    const gx = 12, gy = H - 196, gh = 150;
+    ctx.fillStyle = 'rgba(15,25,50,.55)';
+    roundRect(gx, gy, 16, gh, 8); ctx.fill();
+    if (pw > 0) {
+      const fh = Math.max(8, (gh - 4) * pw / 100);
+      ctx.fillStyle = pw >= 85 ? '#ff6b5e' : pw >= 55 ? '#ffd166' : '#3ddc97';
+      roundRect(gx + 2, gy + gh - 2 - fh, 12, fh, 6); ctx.fill();
+    }
+    ctx.font = '700 10px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = 'rgba(15,25,50,.75)';
+    ctx.fillText('세기', gx + 8, gy - 9);
   }
 
   function drawBag(x, y, k, col, alpha) {
@@ -364,7 +420,7 @@ function create(canvas, C, opt) {
       ctx.fillStyle = 'rgba(15,25,50,.6)';
       roundRect(10, H - 30, 136, 22, 11); ctx.fill();
       ctx.fillStyle = '#fff';
-      ctx.fillText(`각도 ${(S.a10 / 10).toFixed(0)}° · 세기 ${S.p}`, 20, H - 18.5);
+      ctx.fillText(`각도 ${(S.a10 / 10).toFixed(0)}° · 세기 ${S.charge ? chargeP() : S.p}`, 20, H - 18.5);
     }
   }
 
@@ -400,11 +456,14 @@ function create(canvas, C, opt) {
     S.hpShow += (S.hp - S.hpShow) * Math.min(1, dt * 7);
     S.shake = Math.max(0, S.shake - dt * 1.6);
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (mini) {   // 박을 가운데에 놓고 키워서 그 둘레만 보여 준다
+      const z = 1.2;
+      ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * (VW / 2 - C.cx * z), dpr * (VH / 2 - (gourdY() + 4) * z));
+    } else ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawScene(t);
     drawPole();
     drawGourd(t);
-    drawThrower(t);
+    if (!mini) drawThrower(t);
 
     // 날아가는 콩주머니
     for (let i = S.bags.length - 1; i >= 0; i--) {
@@ -452,8 +511,8 @@ function create(canvas, C, opt) {
       ctx.fillStyle = q.c; ctx.fillRect(-q.s / 2, -q.s / 3, q.s, q.s * 0.66);
       ctx.restore();
     }
-    drawHud(t);
-    if (opt.onFrame) opt.onFrame(S);
+    if (!mini) drawHud(t);
+    if (opt.onFrame) opt.onFrame(S, chargeP());
   }
 
   /* ---------- 누르기 ---------- */
@@ -464,8 +523,7 @@ function create(canvas, C, opt) {
     const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
     const dx = x - C.x0, dy = C.y0 - y, d = Math.sqrt(dx * dx + dy * dy);
     if (d < 24) return;                      // 손 바로 옆을 누른 것은 겨눈 것이 아니다
-    S.a10 = Math.atan2(Math.max(1, dy), dx) * 1800 / Math.PI;
-    S.p = (d - 90) / (C.y0 - C.cy + 40 - 90) * 100;   // 박 높이쯤을 누르면 거의 가장 세게
+    S.a10 = Math.atan2(Math.max(1, dy), dx) * 1800 / Math.PI;   // 누른 쪽을 향한다. 세기는 누르고 있는 시간으로 정해진다
     clampAim();
   }
   function down(e) {
@@ -474,15 +532,16 @@ function create(canvas, C, opt) {
     S.drag = true;
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 없어도 된다 */ }
     aimAt(e);
+    charge();
   }
   function move(e) { if (S.drag) { e.preventDefault(); aimAt(e); } }
   function up(e) {
     if (!S.drag) return;
     S.drag = false;
     e.preventDefault();
-    throwNow();
+    release();
   }
-  function cancel() { S.drag = false; }
+  function cancel() { cancelCharge(); }
   if (!watch && canvas.addEventListener) {
     canvas.addEventListener('pointerdown', down);
     canvas.addEventListener('pointermove', move);
@@ -502,15 +561,18 @@ function create(canvas, C, opt) {
       else clock0 += (want - clock0) * 0.1;
     },
     start() { if (clock0 == null) clock0 = now(); S.on = true; },
-    stop() { S.on = false; S.drag = false; },
+    stop() { S.on = false; cancelCharge(); },
     setHp(ratio) { S.hp = Math.max(0, Math.min(1, ratio)); },
-    aim(a10, p) { S.a10 = a10; S.p = p; clampAim(); },
-    nudge(da, dp) { S.a10 += da; S.p += dp; clampAim(); },
-    throwNow,
+    aim(a10) { S.a10 = a10; clampAim(); },
+    nudge(da) { S.a10 += da; clampAim(); },
+    charge, release, cancelCharge,
+    get charging() { return !!S.charge; },
+    /** 시험용 — 그 세기로 바로 던진다 */
+    throwAt(p) { S.p = p; return throwNow(); },
     ghost,
     burst(text) {
       if (S.burstAt) return;
-      S.burstAt = now(); S.burstText = text; S.hp = 0; S.on = false; S.drag = false;
+      S.burstAt = now(); S.burstText = text; S.hp = 0; S.on = false; cancelCharge();
       for (let k = 0; k < 70; k++) spawnBit(C.cx, gourdY(), 1.5);
       emit('burst');
     },

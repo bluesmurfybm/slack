@@ -8,7 +8,9 @@
  *
  *      lobby(판 status=ready) → [시작] → reveal+intro(초읽기) → pick(던지는 중) → done
  *
- *  던지기는 각도와 세기 둘뿐이다. 화면(static/bak.js)이 날아가는 모습을 그리고, 떨어지면 서버에 알린다(live/throw).
+ *  던지기는 각도와 세기 둘뿐이고, 둘 다 던질 때마다 새로 맞춰야 한다 — 세기는 누르고 있는 동안 차오르는 값을 떼는 순간에 잡고
+ *  (세게 던지려면 오래 모아야 해서 그만큼 덜 던진다), 각도는 던질 때마다 반동으로 조금 틀어진다. 한 번 맞춰 놓고 잇달아 쏘는 놀이가 아니다.
+ *  화면(static/bak.js)이 날아가는 모습을 그리고, 떨어지면 서버에 알린다(live/throw).
  *  서버는 화면이 '맞았다'고 하는 말을 믿지 않는다 — 받은 각도·세기·던진 때로 같은 계산(bv_bak_sim)을 다시 해서
  *  맞았는지, 얼마나 깎이는지를 정한다. 그래서 화면과 서버의 계산식은 글자 그대로 같아야 한다(tests/bak_test.js 가 견준다).
  *
@@ -24,7 +26,7 @@
  */
 
 const BV_BAK_INTRO_SEC = 6;       // 시작을 누른 뒤 던지기 시작까지
-const BV_BAK_COOL_MS   = 450;     // 한 사람이 이보다 자주 던질 수 없다(화면은 600ms 로 막는다)
+const BV_BAK_COOL_MS   = 450;     // 한 사람이 이보다 자주 던질 수 없다(화면은 600ms 로 막는다). 세게 던지면 더 길다 — bv_bak_gap
 const BV_BAK_BOT_SEC   = 1.5;     // 화면 없는 참가자가 던지는 간격
 const BV_BAK_STALE_SEC = 8;       // 이만큼 던진 소식이 없으면 '자리에 없음'으로 표시만 한다
 const BV_BAK_MAX_DMG   = 22;      // 한 번에 깎을 수 있는 가장 큰 값
@@ -35,12 +37,13 @@ const BV_BAK_TEAMS = [['청팀', '#2f6fed'], ['홍팀', '#e8553e'], ['황팀', '
 /**
  * 난이도. hp 는 팀원 한 사람 몫의 박 체력(팀 체력 = hp × 팀원 수 — 사람 수가 달라도 걸리는 시간이 비슷하다),
  * wind 는 바람의 가장 센 값(가로 가속), lift 는 박이 오르내리는 폭, seg 는 바람·높이가 바뀌는 간격(초),
- * guide 는 미리 보여 주는 길의 길이(1 이면 끝까지), limit 은 제한 시간(초).
+ * guide 는 미리 보여 주는 길의 길이(1 이면 끝까지), limit 은 제한 시간(초),
+ * charge 는 세기가 끝까지 차는 데 걸리는 ms(짧을수록 떼는 때를 맞추기 어렵다), recoil 은 던진 뒤 손이 틀어지는 폭(0.1도, 최소·최대).
  */
 const BV_BAK_LEVELS = [
-    'easy'   => ['name' => '쉬움',   'hp' => 110, 'wind' => 0,   'lift' => 14, 'seg' => 10, 'guide' => 1.0,  'limit' => 150],
-    'normal' => ['name' => '보통',   'hp' => 150, 'wind' => 110, 'lift' => 30, 'seg' => 8,  'guide' => 0.55, 'limit' => 180],
-    'hard'   => ['name' => '어려움', 'hp' => 190, 'wind' => 200, 'lift' => 46, 'seg' => 6,  'guide' => 0.28, 'limit' => 210],
+    'easy'   => ['name' => '쉬움',   'hp' => 110, 'wind' => 0,   'lift' => 14, 'seg' => 10, 'guide' => 1.0,  'limit' => 150, 'charge' => 1300, 'recoil' => [15, 40]],
+    'normal' => ['name' => '보통',   'hp' => 150, 'wind' => 110, 'lift' => 30, 'seg' => 8,  'guide' => 0.55, 'limit' => 180, 'charge' => 1100, 'recoil' => [30, 65]],
+    'hard'   => ['name' => '어려움', 'hp' => 190, 'wind' => 200, 'lift' => 46, 'seg' => 6,  'guide' => 0.28, 'limit' => 210, 'charge' => 900,  'recoil' => [45, 90]],
 ];
 
 /** 현수막 글귀를 비워 두면 이 가운데 하나가 나온다 */
@@ -74,8 +77,16 @@ function bv_bak_course($level) {
         'vmin' => 600, 'vmax' => 1050,    // 세기 0~100 이 이 속도 사이가 된다
         'amin' => 300, 'amax' => 880,     // 각도(0.1도) — 30도~88도
         'seg' => $c['seg'], 'segs' => $segs, 'guide' => $c['guide'], 'limit' => $c['limit'],
-        'max_dmg' => BV_BAK_MAX_DMG, 'cool' => BV_BAK_COOL_MS,
+        'max_dmg' => BV_BAK_MAX_DMG, 'cool' => BV_BAK_COOL_MS, 'charge' => $c['charge'], 'recoil' => $c['recoil'],
     ];
+}
+
+/**
+ * 그 세기로 던지려면 앞의 던지기에서 적어도 얼마나 지나야 하는가(ms). 세기는 누르고 있어야 차므로 세게 던질수록 길다.
+ * 화면이 실제로 모으는 시간의 4할만 본다 — 통신이 밀려도 제대로 던진 것이 버려지지 않게.
+ */
+function bv_bak_gap(array $C, $p) {
+    return BV_BAK_COOL_MS + $p / 100 * $C['charge'] * 0.4;
 }
 
 /** 던진 때(ms) → 그때의 [바람, 높이] */
@@ -223,9 +234,9 @@ function bv_bak_report(array $L, $seq, $t, $a10, $p, $now) {
     $t = (int)$t;
     if ($t > $elapsed + 300 || $t < $elapsed - 5000) $t = $elapsed;   // 날아가는 데 길어야 4초다
     $r = bv_bak_man($L, $seq);
-    if ($r['last'] !== null && $t - $r['last'][1] < BV_BAK_COOL_MS) return [$L, null];   // 너무 자주 던졌다
     $a10 = max($C['amin'], min($C['amax'], (int)$a10));
     $p   = max(0, min(100, (int)$p));
+    if ($r['last'] !== null && $t - $r['last'][1] < bv_bak_gap($C, $p)) return [$L, null];   // 너무 자주 던졌다(세게 던질수록 오래 모아야 한다)
     $shot = bv_bak_sim($C, $t, $a10, $p);
     $r['n']++;
     if ($shot['hit']) {
