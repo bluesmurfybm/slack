@@ -557,7 +557,9 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
 .dart-view{position:relative;border-radius:var(--r16);overflow:hidden;box-shadow:0 0 0 4px #fff,0 12px 26px rgba(0,0,0,.38);background:#b9793f}
 .dart-view canvas{width:100%;display:block;touch-action:none;cursor:crosshair;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 .dartg.watch .dart-view canvas{cursor:default}
-.dart-throw i{background:rgba(91,61,0,.28)!important;opacity:1}
+.dart-throw i{background:rgba(91,61,0,.3)!important;opacity:1}
+.dart-hud{font-size:13.5px}
+.dart-hud span:first-child{font-weight:800}
 .dart-pops{grid-template-columns:minmax(0,1fr)}
 .dart-pops:empty{display:none}
 .dart-pops li i{font-family:var(--disp)}

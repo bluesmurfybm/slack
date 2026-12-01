@@ -1095,7 +1095,7 @@ function openForm(src, asCopy) {
     purpose: g ? g.purpose : 'gift',
     players: g ? g.players.map(p => ({ name: p.name, email: p.email || '' })) : [],
     prizes: g ? g.prizes.map(p => ({ label: p.label, amount: p.amount, qty: p.qty })) : [{ label: '', amount: 0, qty: 1 }],
-    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy', teams: 2, banner: '', robot: 0, robot_lv: 'normal', dist: 'mid', balloons: 0 }, g && g.opts ? g.opts : {}),
+    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy', teams: 2, banner: '', robot: 0, robot_lv: 'normal', dist: 'mid', balloons: 0, darts: 5, time: 60 }, g && g.opts ? g.opts : {}),
   };
   $('formTitle').textContent = S.form.id ? '판 고치기' : '새 판 만들기';
   $('formKind').textContent = S.form.id ? '고치는 중' : (asCopy ? '복사' : '새 판');
@@ -1184,7 +1184,7 @@ function updateCheck() {
 
 /** 혼자 하는 판에서 무엇을 받게 되는지 — 놀이마다 다르다 */
 function soloNote(kind) {
-  return { dart: '여러 풍선 가운데 다트로 맞힌 풍선에 든 것을 받습니다',
+  return { dart: '다트로 터트린 풍선에 걸린 것을 모두 받습니다',
     rps: '컴퓨터를 이기면 가장 좋은 것, 지면 가장 나쁜 것을 받습니다',
     ox: '5문제 가운데 3문제 이상 맞히면 가장 좋은 것, 아니면 가장 나쁜 것을 받습니다',
     dash: '목표 기록 안에 들어오면 가장 좋은 것, 아니면 가장 나쁜 것을 받습니다',
@@ -1296,7 +1296,7 @@ function liveOf(g) { return S.liveId === g.id ? S.liveData : null; }
 
 function liveDesc(g) {
   const solo = g.players.length === 1;
-  if (g.kind === 'dart') return `다트를 던져 풍선을 터트립니다. 거리 ${DART_DIST[g.opts.dist] || '보통'} · 조준점이 풍선 위에 왔을 때 던지세요. ${solo && g.opts.robot ? `🤖 로봇(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})이 좋은 풍선부터 하나씩 가져갑니다 — 먼저 맞히세요.` : solo ? '혼자 하는 판 — 맞힌 풍선에 걸린 것을 받습니다.' : '먼저 터트린 사람이 그 풍선에 든 것을 받고, 못 터트린 사람은 하나 터트릴 때까지 계속 던집니다.'}`;
+  if (g.kind === 'dart') return `겨누고 힘을 모아 다트를 던져 풍선을 터트립니다. 거리 ${DART_DIST[g.opts.dist] || '보통'} · ${g.opts.darts ? '한 사람 다트 ' + g.opts.darts + '개' : '다트 무제한'} · ${g.opts.time}초. 터트린 풍선에 걸린 것은 모두 받고, 같은 풍선은 먼저 터트린 사람 것입니다.${solo && g.opts.robot ? ` 🤖 로봇(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})이 좋은 풍선부터 하나씩 가져갑니다.` : ''}`;
   if (g.kind === 'bak') return `콩주머니를 던져 박을 터트립니다. 난이도 ${DASH_LEVEL[g.opts.level] || '쉬움'} · 박 한가운데를 세게 맞힐수록 이음매가 빨리 약해집니다. ${g.opts.robot ? `🤖 로봇 팀(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})과 붙습니다 — ${solo ? '로봇보다 먼저 터트리면 성공입니다.' : '모두 한 팀이 되어 로봇보다 먼저 터트리면 이깁니다. 상품은 많이 깎은 사람부터 돌아갑니다.'}` : solo ? '혼자 하는 판 — 제한 시간 안에 터트리면 성공입니다.' : `${Math.min(g.opts.teams, g.players.length)}팀으로 나뉘어(시작할 때 무작위) 먼저 터트린 팀이 이깁니다.`}`;
   if (g.kind === 'dash' && solo) return `← → 방향키로 장애물을 피해 결승선까지 달립니다. 난이도 ${DASH_LEVEL[g.opts.level] || '쉬움'} · ${g.opts.robot ? `🤖 로봇 차(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})와 겨룹니다 — 먼저 들어오면 성공입니다.` : '혼자 하는 판 — 목표 기록 안에 들어오면 성공입니다.'}`;
   if (g.kind === 'ox' && solo) return `상식 OX 문제 5개를 풉니다. 문제마다 ${g.opts.pick_sec}초 · ${g.opts.robot ? `🤖 로봇(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})도 같이 풉니다 — 더 많이 맞히면 성공, 같으면 한 문제씩 더 풉니다.` : '혼자 하는 판 — 3문제 이상 맞히면 성공입니다.'}`;
@@ -1595,7 +1595,9 @@ function renderLiveOpts() {
   const soloTip = solo ? `<p class="note">혼자 하는 판 — ${soloNote(f.kind)}.</p>` : '';
   if (f.kind === 'balloon' || f.kind === 'dart') {
     const dart = f.kind === 'dart';
-    const tip = { near: '2m — 풍선이 크고 조준점이 조금만 흔들립니다. 누구나 금방 맞힙니다', mid: '4m — 풍선이 조금 작아지고 조준점이 꽤 흔들립니다', far: '7m — 풍선이 작고 조준점이 크게 떠돕니다. 때를 잘 맞춰야 합니다' };
+    const tip = { near: '2m — 풍선이 크고, 힘이 조금 어긋나도 맞습니다. 떼면 꽂힐 자리도 미리 짚어 줍니다', mid: '4m — 풍선이 조금 작고, 힘이 어긋나면 꽤 빗나갑니다. 손도 조금 떨립니다', far: '7m — 풍선이 작고 힘 막대가 빨리 오르내립니다. 조금만 어긋나도 위아래로 크게 벗어납니다' };
+    if (![3, 5, 10, 0].includes(o.darts)) o.darts = 5;
+    if (![30, 60, 90, 120].includes(o.time)) o.time = 60;
     if (!DART_DIST[o.dist]) o.dist = 'mid';
     box.innerHTML = `<h4>터뜨리는 방식</h4>
       <div class="modes">
@@ -1605,8 +1607,10 @@ function renderLiveOpts() {
       ${dart ? `<div class="field"><label for="fBalloons">풍선 갯수 <span class="muted">— 참가자보다 많게 걸 수 있습니다(${S.limits.max_balloons || 36}개까지). 비우면 참가자 수만큼</span></label><input type="text" id="fBalloons" class="num" inputmode="numeric" placeholder="참가자 수만큼" value="${o.balloons || ''}" style="max-width:140px"></div>
         <div class="field"><label>던지는 거리</label><div class="seg">${Object.keys(DART_DIST).map(k => `<button type="button" data-opt="dist" data-v="${k}" class="${o.dist === k ? 'on' : ''}">${DART_DIST[k]}</button>`).join('')}</div></div>
         <p class="note">${tip[o.dist]}</p>
+        <div class="field"><label>한 사람이 던질 다트 수</label><div class="seg">${[3, 5, 10, 0].map(v => `<button type="button" data-opt="darts" data-v="${v}" class="${o.darts === v ? 'on' : ''}">${v ? v + '개' : '무제한'}</button>`).join('')}</div></div>
+        <div class="field"><label>제한 시간</label><div class="seg">${[30, 60, 90, 120].map(v => `<button type="button" data-opt="time" data-v="${v}" class="${o.time === v ? 'on' : ''}">${v}초</button>`).join('')}</div></div>
         ${robotOpt(o, solo, o.robot ? '로봇이 좋은 풍선부터 하나씩 가져갑니다. 먼저 맞혀야 좋은 것을 받습니다' : soloNote('dart'))}
-        <p class="muted">풍선은 벽 여기저기에 걸리고, 풍선마다 상품(또는 꽝)이 하나씩 걸려 있습니다 — 무엇이 걸렸는지는 풍선에 적혀 있어서 좋은 것을 서로 먼저 맞히려 들게 됩니다(아래 옵션에서 '상품을 가린다'를 켜면 터질 때까지 안 보입니다). 걸 것은 아래 <b>금액 · 꽝</b>과 <b>상품</b>에서 정합니다: 전체금액을 적고 무작위로·똑같이 나누거나, 직접 한 줄씩 적으면 됩니다. 풍선 갯수 = 상품 + 꽝. 하나 터트린 사람은 끝이고, 못 터트린 사람은 하나 터트릴 때까지 계속 던집니다.</p>` : ''}`;
+        <p class="muted">풍선은 벽 여기저기에 걸리고 풍선마다 상품(또는 꽝)이 하나씩 걸립니다. 무엇이 걸렸는지는 풍선에 적혀 있습니다(아래 옵션에서 '상품을 가린다'를 켜면 터질 때까지 안 보입니다). 제한 시간 안에 정해진 수의 다트를 던지고, 터트린 풍선에 걸린 것은 모두 그 사람이 받습니다 — 같은 풍선은 먼저 터트린 사람 것이고, 하나도 못 맞히면 꽝입니다.<br><b>걸 것 정하기</b> — ① 위에 풍선 갯수를 적고 ② 아래 <b>금액 · 꽝</b>에 전체금액과 꽝 갯수를 적은 뒤 ③ <b>무작위로 나누기</b>나 <b>똑같이 나누기</b>를 누르면, 풍선 갯수에서 꽝을 뺀 만큼으로 금액이 나뉘어 <b>상품</b> 목록에 채워집니다. ④ 채워진 줄은 이름·금액·갯수를 그대로 고칠 수 있습니다(직접 한 줄씩 적어도 됩니다).</p>` : ''}`;
     return;
   }
   if (f.kind === 'bak') {
@@ -2110,17 +2114,18 @@ function drawBakRank(g, m) {
 
 /* ================= 풍선 다트 =================
  * '풍선 터뜨리기'의 다른 방식(kind 는 dart). 그리기·던지기는 static/darts.js 가 한다. 여기는 서버와 잇는 쪽이다 —
- * 다트가 꽂힐 때마다 그 자리를 알리고(live/dart), 누가 어느 풍선을 터트렸는지 받아 그린다.
- * 먼저 터트린 사람이 그 풍선의 것을 받고, 못 터트린 사람은 하나 터트릴 때까지 계속 던진다.
+ * 다트가 꽂힐 때마다 그 자리를 알리고(live/dart), 누가 어느 풍선을 터트렸는지·다트가 몇 개 남았는지를 받아 그린다.
+ * 제한 시간 안에 정해진 수의 다트를 던지고, 터트린 풍선에 걸린 것을 모두 받는다. 같은 풍선은 먼저 터트린 사람 것이다.
  */
 
 const DARTS = (typeof window !== 'undefined' && window.BV_DARTS) || null;
 const DART_DIST = { near: '가까이', mid: '보통', far: '멀리' };
-const T = { id: null, eng: null, play: false, started: false, sec: null, first: true, queue: [], sending: false, scrolled: false, cool: null };
+const T = { id: null, eng: null, play: false, started: false, sec: null, first: true, queue: [], sending: false, scrolled: false, gauge: null, charging: false, outShown: false };
 
 function dartReset() {
   if (T.eng) T.eng.destroy();
-  T.id = null; T.eng = null; T.play = false; T.started = false; T.sec = null; T.first = true; T.queue = []; T.scrolled = false; T.cool = null;
+  T.id = null; T.eng = null; T.play = false; T.started = false; T.sec = null; T.first = true; T.queue = []; T.scrolled = false;
+  T.gauge = null; T.charging = false; T.outShown = false;
 }
 
 function dartOver(cls, html) {
@@ -2136,12 +2141,13 @@ function drawDart(g, d) {
   const old = $('stage').querySelector('.dartg');
   if (!old || old.dataset.id !== g.id || old.dataset.play !== String(playing)) {
     if (T.eng) { T.eng.destroy(); T.eng = null; }
-    T.play = playing; T.started = false; T.sec = null; T.first = true;
+    T.play = playing; T.started = false; T.sec = null; T.first = true; T.outShown = false;
     $('stage').innerHTML = `<div class="dartg${playing ? '' : ' watch'}" data-id="${esc(g.id)}" data-play="${playing}">
       <div class="dart-play">
-        <div class="dart-view"><canvas id="dartCv" aria-label="풍선이 걸린 벽 — 조준점을 맞춰 다트를 던집니다"></canvas><div class="dash-over" id="dartOver"></div></div>
-        ${playing ? `<button type="button" class="bak-throw dart-throw" data-dart="throw"><i id="dartCool"></i><span>🎯 다트 던지기</span></button>
-          <p class="dash-cap">조준점이 겨눈 자리 둘레를 떠돕니다 — 풍선 위에 왔을 때 던지세요. 마우스는 움직여 겨누고 누르면 던집니다 · 손가락은 누른 채 움직여 겨누고 떼면 던집니다 · 키보드는 방향키와 스페이스.</p>`
+        ${playing ? '<div class="dash-hud cast dart-hud"><span id="dartLeft"></span><span id="dartMine"></span></div>' : ''}
+        <div class="dart-view"><canvas id="dartCv" aria-label="풍선이 걸린 벽 — 겨누고 힘을 모아 다트를 던집니다"></canvas><div class="dash-over" id="dartOver"></div></div>
+        ${playing ? `<button type="button" class="bak-throw dart-throw" data-dart="throw"><i id="dartGauge"></i><span>🎯 꾹 눌러 힘 모으기 → 떼면 던지기</span></button>
+          <p class="dash-cap">겨눈 뒤 누르고 있으면 힘이 차오릅니다 — 오른쪽 막대의 초록 띠에서 떼면 겨눈 자리에 꽂히고, 모자라면 아래로 떨어지고 넘치면 위로 뜹니다. 마우스·손가락은 벽을 누른 채로, 키보드는 방향키로 겨누고 스페이스를 꾹 눌렀다 떼기.</p>`
         : '<p class="dash-cap">구경 중 — 누가 어느 풍선을 터트리는지 그대로 보입니다.</p>'}
       </div>
       <div class="bak-side">
@@ -2159,29 +2165,44 @@ function dartEnsure(g, d) {
   if (T.id !== g.id || T.eng || !DARTS || !$('dartCv')) return;
   // 풍선에 적을 글 — 무엇이 걸렸는지(가린 판이면 서버가 안 준다. 그때는 풍선에 번호를 적는다)
   const tags = d.live.board.tags ? d.live.board.tags.map(s => ({ text: slotText(g, s), blank: s.blank })) : null;
-  T.eng = DARTS.create($('dartCv'), d.live.board, T.play ? { tags, on: dartEvent, onLand: dartLand, onFrame: dartCool } : { tags, watch: true, on: dartEvent });
+  T.eng = DARTS.create($('dartCv'), d.live.board, T.play ? { tags, on: dartEvent, onLand: dartLand, onFrame: dartGauge } : { tags, watch: true, on: dartEvent });
+  if (T.play) T.eng.setLeft(d.live.my_left);
 }
 
-/** 받은 상태를 판에 옮긴다 — 터진 풍선, 누가 무엇을 받았는지 */
+/** 그 사람(순번, 로봇은 -1)이 터트린 것 — [풍선 수, 받는 금액 합, 상품 이름들] */
+function dartWins(g, L, seq) {
+  const mine = L.pops.filter(p => p.seq === seq), prizes = mine.filter(p => !p.blank);
+  return [mine.length, prizes.reduce((a, p) => a + p.amount, 0), prizes.map(p => slotText(g, p))];
+}
+
+/** 받은 상태를 판에 옮긴다 — 터진 풍선, 남은 다트, 누가 얼마나 받았는지 */
 function dartSync(g, d) {
   const L = d.live, box = $('dartPops');
   if (!box || !L || !T.eng) return;
   const me = d.my_seq;
   const who = p => (p.seq < 0 ? '🤖 로봇' : g.players[p.seq].name);   // 순번 -1 은 로봇이 가져간 풍선
   T.eng.setPops(L.pops.map(p => ({ b: p.b, name: who(p), label: slotText(g, p), blank: p.blank, mine: p.seq === me, robot: p.seq < 0, good: g.purpose === 'pay' ? p.blank : !p.blank })), T.first);
-  if (L.my_b != null && !T.eng.state.done) {
-    T.eng.finish();
-    const mine = L.pops.find(p => p.seq === me);
-    if (!T.first && mine) {
-      dartOver('done mine', `<b>🎈 ${L.my_b + 1}번 풍선</b><em>${esc(slotText(g, mine))}</em><span>다른 사람이 터트리기를 기다립니다</span>`);
+  T.first = false;
+  if (T.play) {
+    // 남은 다트는 서버가 센 값이 맞다 — 다만 내 다트가 아직 날아가거나 알리는 중이면 화면이 센 값을 그대로 둔다
+    if (!T.queue.length && !T.sending && !T.eng.flying) T.eng.setLeft(L.my_left);
+    const left = T.eng.state.left, w = dartWins(g, L, me);
+    $('dartLeft').textContent = left == null ? '🎯 다트 무제한' : `🎯 남은 다트 ${left}/${L.darts}개`;
+    $('dartMine').textContent = w[0] ? `터트린 풍선 ${w[0]}개${w[1] ? ' · ' + won(w[1]) : ''}` : '아직 못 터트림';
+    if (left === 0 && !T.eng.flying && !T.outShown && L.phase === 'pick') {
+      T.outShown = true;
+      dartOver('done mine', `<b>다트를 다 던졌습니다</b><em>${w[0] ? '풍선 ' + w[0] + '개' + (w[1] ? ' · ' + won(w[1]) : '') : '하나도 못 맞혔습니다'}</em><span>끝나기를 기다립니다</span>`);
       setTimeout(() => { const o = $('dartOver'); if (o && o.classList.contains('mine')) dartOver('', ''); }, 2600);
     }
   }
-  T.first = false;
-  box.innerHTML = L.pops.map((p, k) => `<li class="${p.blank ? 'blank' : 'hit'}${p.seq === me ? ' me' : ''}"><i>${k + 1}</i><b>${esc(who(p))} <small>🎈${p.b + 1}번${p.forced ? ' · 시간 종료' : ''}</small></b><span>${esc(slotText(g, p))}</span></li>`).join('');
+  // 사람별 현황 — 많이 받은 순. 로봇이 있으면 로봇도 한 줄
+  const rows = g.players.map((pl, q) => ({ q, name: pl.name, w: dartWins(g, L, q), m: L.men[q] }));
+  if (L.robot) rows.push({ q: -1, name: '🤖 로봇', w: dartWins(g, L, -1), m: null });
+  rows.sort((a, b) => b.w[1] - a.w[1] || b.w[0] - a.w[0] || a.q - b.q);
+  box.innerHTML = rows.map((r, k) => `<li class="${r.w[1] ? 'hit' : 'blank'}${r.q === me ? ' me' : ''}"><i>${k + 1}</i><b>${esc(r.name)} <small>🎈${r.w[0]}개${r.m ? ' · 다트 ' + r.m.thrown + (L.darts ? '/' + L.darts : '') + '개' : ''}</small></b><span>${r.w[1] ? won(r.w[1]) : r.w[2].length ? esc(cut(r.w[2].join(', '), 14)) : '–'}</span></li>`).join('');
   const msg = L.intro
     ? `<b>곧 시작합니다</b><span>${esc(liveDesc(g))}</span>`
-    : `<b>🎯 남은 풍선 ${L.board.n - L.pops.length}개 · 못 터트린 사람 ${L.left}명</b><span>${me == null ? '구경 중입니다.' : L.my_b != null ? '하나 터트렸습니다 — 다른 사람이 끝내기를 기다립니다.' : L.robot ? `🤖 로봇이 ${L.robot.gap}초마다 남은 것 가운데 가장 좋은 풍선을 가져갑니다 — 먼저 맞히세요.` : '먼저 터트린 사람이 그 풍선에 걸린 것을 받습니다. 하나 터트릴 때까지 계속 던지세요.'}</span>`;
+    : `<b>🎯 남은 풍선 ${L.board.n - L.pops.length}/${L.board.n}개</b><span>${me == null ? '구경 중입니다.' : L.robot ? `🤖 로봇이 ${L.robot.gap}초마다 남은 것 가운데 가장 좋은 풍선을 가져갑니다 — 먼저 맞히세요.` : '터트린 풍선에 걸린 것은 모두 내 것입니다. 같은 풍선은 먼저 터트린 사람이 가져갑니다.'} 시간이 다 되거나 풍선이 다 터지면 끝납니다.</span>`;
   const mb = $('dartMsg');
   if (mb.dataset.k !== msg) { mb.dataset.k = msg; mb.innerHTML = msg; }
 }
@@ -2196,7 +2217,7 @@ function dartClock() {
     if (sec === T.sec) return;
     T.sec = sec;
     if (sec <= 3) sfx('beep');
-    dartOver('count', `<b>${sec}</b>${T.play ? '<span>조준점이 풍선 위에 왔을 때 던지세요<br>먼저 터트린 사람이 가져갑니다</span>' : ''}`);
+    dartOver('count', `<b>${sec}</b>${T.play ? `<span>겨누고, 꾹 눌러 힘을 모아 던지세요<br>${L.darts ? '다트는 ' + L.darts + '개' : '다트는 무제한'} · ${L.time}초</span>` : ''}`);
     dartScroll();
     return;
   }
@@ -2217,7 +2238,7 @@ function dartScroll() {
   if (v && v.scrollIntoView) v.scrollIntoView({ block: v.offsetHeight > window.innerHeight ? 'start' : 'center' });
 }
 
-/** 내 다트가 꽂혔다 — 차례대로 서버에 알린다. 풍선을 가져갔는지는 서버가 정한다. */
+/** 내 다트가 꽂혔다 — 차례대로 서버에 알린다. 풍선을 가져갔는지, 다트로 쳐 주는지는 서버가 정한다. */
 function dartLand(shot) {
   T.queue.push(shot);
   dartPump();
@@ -2231,6 +2252,7 @@ async function dartPump() {
   try {
     const d = await api('POST', 'live/dart', { id: g.id, x: s.x, y: s.y });
     if (d.shot && d.shot.taken) toast('한발 늦었습니다 — 이미 터진 풍선입니다');
+    T.sending = false;
     applyLive(g.id, d);
   } catch (e) { /* 하나 못 알려도 놀이는 계속된다 */ }
   T.sending = false;
@@ -2239,44 +2261,50 @@ async function dartPump() {
 
 function dartEvent(name, v) {
   if (name === 'throw') sfx('toss');
+  else if (name === 'charge') sfx('tick');
   else if (name === 'miss') sfx('thud');
   else if (name === 'pop') {
     sfx('pop');
     buzz(v.mine ? 60 : 15);
-    if (v.mine) { setTimeout(() => sfx(v.good ? 'win' : 'lose'), 180); if (v.good) confetti(60); }
+    if (v.mine) { setTimeout(() => sfx(v.good ? 'win' : 'lose'), 180); toast(`🎈 ${v.label}${v.good ? ' 🎉' : ''}`); if (v.good) confetti(50); }
     else if (v.robot) toast(`🤖 로봇이 ${v.label} 풍선을 가져갔습니다`);
   }
 }
 
-/** 던지기 단추 안의 막대 — 다시 던질 수 있을 때까지 줄어든다 */
-function dartCool(st, left) {
-  const k = Math.ceil(left / 50);
-  if (k === T.cool) return;
-  T.cool = k;
-  const el = $('dartCool');
-  if (el && T.eng) el.style.width = Math.min(100, left / 10) + '%';
+/** 던지기 단추 안의 힘 막대 — 모으는 동안 차오른다 */
+function dartGauge(st, p) {
+  if (p === T.gauge) return;
+  T.gauge = p;
+  const el = $('dartGauge');
+  if (el) el.style.width = p + '%';
 }
 
-/** 끝난 뒤 — 벽에 걸렸던 풍선 자리마다 누가 무엇을 받았는지 */
+/** 모으던 것을 던진다 — 단추·키에서 손을 뗐을 때 */
+function dartRelease() {
+  if (T.charging && T.eng) { T.charging = false; T.eng.release(); }
+}
+
+/** 끝난 뒤 — 풍선마다 누가 터트렸는지, 사람마다 무엇을 받았는지 */
 function drawDartDone(g, m) {
   const r = (g.result && g.result.live) || {}, order = (g.result && g.result.order) || g.players.map((_, q) => q);
-  const cols = Math.min(r.cols || 6, 6), first = order[0], firstSlot = m.slots[m.assign[first]];
-  const forced = {}, robot = {};
-  (r.pops || []).forEach(p => { if (p[3]) forced[p[1]] = true; if (p[1] < 0) robot[p[0]] = true; });
+  const balloons = r.balloons || m.slots, cols = Math.min(r.cols || 6, 6);
+  const by = {};   // 풍선 번호 => 터트린 사람 순번(로봇은 -1)
+  (r.pops || []).forEach(p => { by[p[0]] = p[1]; });
+  if (!r.balloons) m.assign.forEach((c, q) => { by[c] = q; });   // 예전 방식의 판(한 사람에 풍선 하나)
   const cell = c => {
-    const p = m.assign.indexOf(c), slot = m.slots[c];
-    return p >= 0
-      ? `<div class="bal popped${g.my_seq === p ? ' mine' : ''}"><span class="cres${slot.blank ? ' blank' : ' hit'}">${esc(slotText(g, slot))}</span><span class="cwho">${esc(g.players[p].name)}</span></div>`
-      : robot[c] ? `<div class="bal popped left" title="로봇이 가져간 풍선"><span class="cres${slot.blank ? ' blank' : ' hit'}">${esc(slotText(g, slot))}</span><span class="cwho">🤖 로봇</span></div>`
-      : `<div class="bal popped left" title="아무도 안 터트린 풍선"><span class="cres blank">${esc(slotText(g, slot))}</span><span class="cwho">🎈 안 터짐</span></div>`;
+    const slot = balloons[c], q = by[c];
+    return q == null ? `<div class="bal popped left" title="아무도 안 터트린 풍선"><span class="cres blank">${esc(slotText(g, slot))}</span><span class="cwho">🎈 안 터짐</span></div>`
+      : q < 0 ? `<div class="bal popped left" title="로봇이 가져간 풍선"><span class="cres${slot.blank ? ' blank' : ' hit'}">${esc(slotText(g, slot))}</span><span class="cwho">🤖 로봇</span></div>`
+      : `<div class="bal popped${g.my_seq === q ? ' mine' : ''}"><span class="cres${slot.blank ? ' blank' : ' hit'}">${esc(slotText(g, slot))}</span><span class="cwho">${esc(g.players[q].name)}</span></div>`;
   };
   const row = (q, k) => {
-    const slot = m.slots[m.assign[q]];
-    return `<li class="${slot.blank ? 'blank' : 'hit'}${g.my_seq === q ? ' me' : ''}"><i>${k + 1}</i><b>${esc(g.players[q].name)} <small>🎈${m.assign[q] + 1}번${forced[q] ? ' · 시간 종료로 받음' : ''}</small></b><span>${esc(slotText(g, slot))}</span></li>`;
+    const slot = m.slots[m.assign[q]], n = r.wins ? r.wins[q].length : 1, th = r.thrown ? r.thrown[q] : null;
+    return `<li class="${slot.blank ? 'blank' : 'hit'}${g.my_seq === q ? ' me' : ''}"><i>${medal(k)}</i><b>${esc(g.players[q].name)} <small>🎈${n}개${th != null ? ' · 다트 ' + th + (r.darts ? '/' + r.darts : '') + '개' : ''}</small></b><span>${esc(slotText(g, slot))}${extraAmount(g, slot) ? ' · ' + extraAmount(g, slot) : ''}</span></li>`;
   };
+  const first = order[0], firstSlot = m.slots[m.assign[first]];
   $('stage').innerHTML = `<div class="lv rank">
-    <div class="rank-top"><span>🎯</span><b>${esc(g.players[first].name)}</b><i>${r.solo ? `🎈${m.assign[first] + 1}번 풍선` : '가장 먼저 터트림'} · ${esc(slotText(g, firstSlot))}</i></div>
-    <div class="cards bals" style="--cols:${cols}">${m.slots.map((_, c) => cell(c)).join('')}</div>
+    <div class="rank-top"><span>🎯</span><b>${esc(g.players[first].name)}</b><i>${firstSlot.blank ? '아무도 상품을 못 터트렸습니다' : (r.solo ? '터트린 것' : '가장 많이 받음') + ' · ' + esc(slotText(g, firstSlot)) + (extraAmount(g, firstSlot) ? ' (' + extraAmount(g, firstSlot) + ')' : '')}</i></div>
+    <div class="cards bals" style="--cols:${cols}">${balloons.map((_, c) => cell(c)).join('')}</div>
     <ol class="rank-list">${order.map(row).join('')}</ol></div>`;
 }
 
@@ -2304,7 +2332,7 @@ async function gameAction(act) {
     }
     else if (act === 'run' && g.is_live) {
       if (!await ask(`'${g.title}' 을(를) 시작할까요?`, g.kind === 'dart'
-        ? '시작하면 고칠 수 없습니다. 5초 뒤에 모두 같이 던지기 시작합니다. 제한 시간까지 못 터트린 사람은 남은 풍선을 아무거나 받습니다.'
+        ? `시작하면 고칠 수 없습니다. 5초 뒤에 모두 같이 던지기 시작합니다 — ${g.opts.darts ? '한 사람 다트 ' + g.opts.darts + '개' : '다트 무제한'}, ${g.opts.time}초. 하나도 못 맞힌 사람은 꽝입니다.`
         : g.kind === 'bak'
         ? (g.opts.robot ? '시작하면 고칠 수 없습니다. 6초 뒤에 로봇 팀과 같이 던지기 시작합니다.' : '시작하면 고칠 수 없습니다. 팀이 무작위로 나뉘고 6초 뒤에 모두 같이 던지기 시작합니다. 자리에 없는 사람 몫은 깎이지 않습니다.')
         : g.kind === 'dash'
@@ -2366,11 +2394,11 @@ function bind() {
       if (k === 'ArrowRight' || k === 'd') { e.preventDefault(); D.eng.right(); return; }
       if (k === 'ArrowUp' || k === 'ArrowDown' || k === ' ') { e.preventDefault(); return; }   // 달리는 중에 화면이 밀리지 않게
     }
-    // 풍선 다트 — 방향키로 겨눈 자리를 옮기고 스페이스·엔터로 던진다
+    // 풍선 다트 — 방향키로 겨눈 자리를 옮기고, 스페이스·엔터는 누르고 있는 동안 힘을 모으고 떼면 던진다(keyup)
     if (T.play && T.eng && T.eng.running && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && !$('askOverlay').classList.contains('open')) {
       const mv = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
       if (mv) { e.preventDefault(); T.eng.moveAim(mv[0] * 0.07, mv[1] * 0.07); return; }
-      if ((e.key === ' ' || e.key === 'Enter') && !(e.target.tagName === 'BUTTON' && !e.target.closest('[data-dart]'))) { e.preventDefault(); if (!e.repeat) T.eng.throwNow(); return; }
+      if ((e.key === ' ' || e.key === 'Enter') && !(e.target.tagName === 'BUTTON' && !e.target.closest('[data-dart]'))) { e.preventDefault(); if (!e.repeat && T.eng.charge()) T.charging = true; return; }
     }
     // 박 터트리기 — ← → (↑ ↓) 각도, 스페이스·엔터는 누르고 있는 동안 세기를 모으고 떼면 던진다(keyup)
     const be = B.play ? B.engs[B.team] : null;
@@ -2423,11 +2451,11 @@ function bind() {
     if (cd) step({ card: parseInt(cd.dataset.card, 10) });
   });
   // 장애물 레이스 — 화면의 ◀ ▶ 단추, 또는 달리는 화면의 왼쪽·오른쪽 절반을 누른다(휴대폰)
-  // 풍선 다트 — 던지기 단추
+  // 풍선 다트 — 던지기 단추(누르고 있는 동안 힘을 모은다)
   $('viewGame').addEventListener('pointerdown', e => {
     if (!e.target.closest('[data-dart]') || !T.eng) return;
     e.preventDefault();
-    T.eng.throwNow();
+    if (T.eng.charge()) T.charging = true;   // 떼면 던진다 — 아래 pointerup
   });
   // 박 터트리기 — 각도·세기 단추는 누르고 있으면 계속 바뀌고, 던지기 단추는 누르고 있으면 잇달아 던진다
   $('viewGame').addEventListener('pointerdown', e => {
@@ -2440,8 +2468,8 @@ function bind() {
     bakAct(k);
     B.hold = setInterval(() => bakAct(k), 80);
   });
-  ['pointerup', 'pointercancel', 'blur'].forEach(ev => window.addEventListener(ev, bakRelease));
-  document.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') bakRelease(); });
+  ['pointerup', 'pointercancel', 'blur'].forEach(ev => window.addEventListener(ev, () => { bakRelease(); dartRelease(); }));
+  document.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') { bakRelease(); dartRelease(); } });
   $('viewGame').addEventListener('pointerdown', e => {
     if (!D.eng || !D.play) return;
     const b = e.target.closest('[data-dash]'), cv = e.target.closest('#dashCv');

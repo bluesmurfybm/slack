@@ -647,16 +647,17 @@ ok($sd['status'] === 'done' && count($sd['results']) === 1 && $sd['results'][0][
 
 /* ---------- 풍선 다트 ---------- */
 $RB = ['robot' => 0, 'robot_lv' => 'normal'];
-ok(bv_clean_opts('dart', ['dist' => 'far', 'balloons' => 99]) === ['dist' => 'far', 'balloons' => 36] + $RB && bv_clean_opts('dart', ['dist' => 'x']) === ['dist' => 'mid', 'balloons' => 0] + $RB, '다트 — 거리·풍선 갯수 옵션');
+ok(bv_clean_opts('dart', ['dist' => 'far', 'balloons' => 99, 'darts' => 99, 'time' => 90]) === ['dist' => 'far', 'balloons' => 36, 'darts' => 30, 'time' => 90] + $RB
+   && bv_clean_opts('dart', ['dist' => 'x', 'time' => 7]) === ['dist' => 'mid', 'balloons' => 0, 'darts' => 5, 'time' => 60] + $RB && bv_clean_opts('dart', ['darts' => 0])['darts'] === 0, '다트 — 거리·풍선 갯수·다트 수·제한 시간 옵션');
 ok(bv_dart_cols(1) === 1 && bv_dart_cols(5) === 3 && bv_dart_cols(30) === 6, '벽은 한 줄에 여섯 칸까지');
 $dp = [['label' => '치킨', 'amount' => 20000, 'qty' => 1], ['label' => '커피', 'amount' => 5000, 'qty' => 2]];
-$P5 = people(5, 1);   // 4번은 화면이 없는 사람
+$DO = ['dist' => 'mid', 'darts' => 3, 'time' => 60];
 // 풍선은 흩어 건다 — 벽 안에, 서로 겹치지 않게
 foreach (['near', 'mid', 'far'] as $ds) {
     $bad = '';
     for ($k = 0; $k < 30 && $bad === ''; $k++) {
         $n = [2, 7, 20, 36][$k % 4];
-        $X = bv_dart_setup(bv_live_init('dart', ['dist' => $ds], 2, 0.0), [['label' => '상품', 'amount' => 1000, 'qty' => $n - 1]], 1);
+        $X = bv_dart_setup(bv_live_init('dart', ['dist' => $ds] + $DO, 2, 0.0), [['label' => '상품', 'amount' => 1000, 'qty' => $n - 1]], 1);
         $r = BV_DART_DIST[$ds]['r'];
         if (count($X['pos']) !== $n || count($X['slots']) !== $n || $X['cols'] > 6 || $X['cols'] * $X['rows'] < $n) $bad = "갯수·벽 크기 ($n)";
         foreach ($X['pos'] as $a => $pa) {
@@ -667,89 +668,96 @@ foreach (['near', 'mid', 'far'] as $ds) {
     }
     ok($bad === '', "풍선 걸기($ds) — $bad");
 }
-$L = bv_dart_setup(bv_live_init('dart', ['dist' => 'mid'], 5, 0.0), $dp, 2);
-ok(count($L['slots']) === 5 && $L['phase'] === 'reveal' && $L['show'] && $L['robot'] === null, '시작 — 풍선마다 상품을 건다');
+// 치킨 1 · 커피 2 · 꽝 5 = 풍선 8개, 세 사람(2번은 화면이 없다), 다트 3개씩
+$P3 = people(3, 1);
+$L = bv_dart_setup(bv_live_init('dart', $DO, 3, 0.0), $dp, 5);
+ok(count($L['slots']) === 8 && $L['darts'] === 3 && $L['time'] === 60 && $L['phase'] === 'reveal' && $L['show'] && $L['robot'] === null, '시작 — 풍선마다 상품을 건다');
 $at = fn($b) => $L['pos'][$b];
+$bk = []; $pz = [];   // 꽝 풍선들 · 상품 풍선들
+foreach ($L['slots'] as $b => $sl) { if ($sl['blank']) $bk[] = $b; else $pz[$sl['amount']][] = $b; }
+$chicken = $pz[20000][0]; [$cof1, $cof2] = $pz[5000];
 [$Lx, $shot] = bv_dart_throw($L, 0, $at(0)[0], $at(0)[1], 2.0);
 ok($shot === null, '시작 전에는 던질 수 없다');
-[$L] = bv_live_tick($L, $P5, [], 5.0);
-ok($L['phase'] === 'pick' && array_keys($L['bots']) === [4] && $L['bots'][4] >= 9.0 && $L['bots'][4] <= 27.0, '시작 — 화면 없는 참가자는 터트릴 때가 정해진다');
+[$L] = bv_live_tick($L, $P3, [], 5.0);
+ok($L['phase'] === 'pick' && array_keys($L['bots']) === [2] && $L['bots'][2]['n'] === 0 && $L['deadline'] === 65.0, '시작 — 제한 시간은 옵션대로');
 ok(bv_dart_at($L, $at(4)[0] + 0.32, $at(4)[1]) === 4 && bv_dart_at($L, -0.6, -0.6) === null && bv_dart_at($L, 99, 99) === null, '어느 풍선에 맞았는지 — 벽 밖은 빗나감');
 $near = ['dist' => 'near'] + $L; $far = ['dist' => 'far'] + $L;
 ok(bv_dart_at($near, $at(0)[0], $at(0)[1] + 0.39) === 0 && bv_dart_at($far, $at(0)[0], $at(0)[1] + 0.27) !== 0, '멀수록 풍선이 작다');
-[$L, $shot] = bv_dart_throw($L, 1, -0.6, -0.6, 6.0);
+ok(BV_DART_DIST['near']['drop'] < BV_DART_DIST['mid']['drop'] && BV_DART_DIST['mid']['drop'] < BV_DART_DIST['far']['drop']
+   && BV_DART_DIST['near']['charge'] > BV_DART_DIST['far']['charge'] && BV_DART_DIST['near']['sway'] < BV_DART_DIST['far']['sway'], '멀수록 힘 조절이 까다롭고 손이 더 떨린다');
+[$L, $shot] = bv_dart_throw($L, 0, -0.6, -0.6, 6.0);
 ok($shot === ['hit' => false, 'b' => null, 'taken' => false] && $L['pops'] === [], '빗나가면 아무 일도 없다');
-[$L, $shot] = bv_dart_throw($L, 1, $at(2)[0], $at(2)[1], 7.0);
-ok($shot === ['hit' => true, 'b' => 2, 'taken' => false] && $L['got'] === [1 => 2] && $L['pops'] === [[2, 1, 2000, 0]], '맞히면 그 풍선을 가져간다');
-[$L, $shot] = bv_dart_throw($L, 0, $at(2)[0], $at(2)[1], 8.0);
-ok($shot === ['hit' => false, 'b' => 2, 'taken' => true] && !isset($L['got'][0]), '이미 터진 풍선은 못 가져간다');
-[$L2, $shot] = bv_dart_throw($L, 1, $at(0)[0], $at(0)[1], 8.5);
-ok($shot === null && $L2 === $L, '하나 터트린 사람은 더 못 던진다');
-[$Lz, $shot] = bv_dart_throw($L, 4, $at(0)[0], $at(0)[1], 8.5);
+$L['thrown'][0] = 1;   // DB 가 세어 준 것처럼
+[$L, $shot] = bv_dart_throw($L, 0, $at($chicken)[0], $at($chicken)[1], 7.0);
+ok($shot === ['hit' => true, 'b' => $chicken, 'taken' => false] && $L['pops'] === [[$chicken, 0, 2000]], '맞히면 그 풍선을 가져간다');
+$L['thrown'][0] = 2;
+[$L, $shot] = bv_dart_throw($L, 1, $at($chicken)[0], $at($chicken)[1], 8.0);
+ok($shot === ['hit' => false, 'b' => $chicken, 'taken' => true], '이미 터진 풍선은 못 가져간다');
+$L['thrown'][1] = 1;
+[$L, $shot] = bv_dart_throw($L, 0, $at($cof1)[0], $at($cof1)[1], 9.0);
+ok($shot['hit'] && bv_dart_wins($L, 3)[0] === [$chicken, $cof1], '한 사람이 여러 풍선을 터트릴 수 있다');
+$L['thrown'][0] = 3;
+ok(bv_dart_left($L, 0) === 0 && bv_dart_left($L, 1) === 2, '남은 다트');
+[$L2, $shot] = bv_dart_throw($L, 0, $at($cof2)[0], $at($cof2)[1], 9.5);
+ok($shot === null && $L2 === $L, '다트를 다 쓰면 더 못 던진다');
+[$Lz, $shot] = bv_dart_throw($L, 2, $at($cof2)[0], $at($cof2)[1], 9.5);
 ok($shot === null, '화면 없는 참가자의 이름으로는 못 던진다');
-$v = bv_dart_view($L, $P5, 0, 9.0);
-ok($v['pops'][0]['b'] === 2 && $v['pops'][0]['seq'] === 1 && $v['pops'][0]['label'] === $L['slots'][2]['label'] && $v['can_pick'] && $v['my_b'] === null && $v['left'] === 4
-   && $v['board']['n'] === 5 && $v['board']['pos'] === $L['pos'] && $v['board']['r'] === 0.33 && count($v['board']['tags']) === 5 && $v['board']['tags'][0]['label'] === $L['slots'][0]['label']
-   && bv_dart_view($L, $P5, 1, 9.0)['my_b'] === 2 && !bv_dart_view($L, $P5, 1, 9.0)['can_pick'], '화면에 주는 것 — 풍선마다 무엇이 걸렸는지 보인다');
+$v = bv_dart_view($L, $P3, 1, 10.0);
+ok($v['pops'][0]['b'] === $chicken && $v['pops'][0]['seq'] === 0 && $v['pops'][0]['label'] === '치킨' && $v['can_pick'] && $v['my_left'] === 2 && $v['men'][0] === ['thrown' => 3, 'left' => 0]
+   && $v['darts'] === 3 && $v['board']['n'] === 8 && $v['board']['pos'] === $L['pos'] && $v['board']['drop'] === 2.1 && $v['board']['ideal'] === 70 && count($v['board']['tags']) === 8
+   && !bv_dart_view($L, $P3, 0, 10.0)['can_pick'] && bv_dart_view($L, $P3, null, 10.0)['my_left'] === null, '화면에 주는 것 — 걸린 것·남은 다트');
 $hid = ['show' => false] + $L;
-ok(bv_dart_view($hid, $P5, 0, 9.0)['board']['tags'] === null && bv_dart_view($hid, $P5, 0, 9.0)['pops'][0]['label'] === $L['slots'][2]['label'], '가린 판 — 터진 풍선 것만 알려 준다');
-// 화면 없는 참가자가 때가 되면 하나 터트린다
-ok(!bv_live_needs_tick($L, $P5, $L['bots'][4] - 0.1) && bv_live_needs_tick($L, $P5, $L['bots'][4] + 0.1), '화면 없는 참가자의 차례');
-[$L, $fin] = bv_live_tick($L, $P5, [], $L['bots'][4] + 0.1);
-ok(!$fin && isset($L['got'][4]) && $L['got'][4] !== 2 && count($L['pops']) === 2, '남은 풍선 가운데 하나를 터트린다');
-// 시간이 다 되면 못 터트린 사람에게 남은 것을 준다
-[$Lt, $fin] = bv_live_tick($L, $P5, [], 5.0 + bv_dart_limit($L));
-$gt = $Lt['got']; ksort($gt); $vals = array_values($gt); sort($vals);
-ok($fin && array_keys($gt) === [0, 1, 2, 3, 4] && $vals === [0, 1, 2, 3, 4] && $Lt['got'][1] === 2 && $Lt['pops'][2][3] === 1 && count($Lt['order']) === 5, '시간 종료 — 남은 풍선을 나눠 준다(터트린 것은 그대로)');
-$res = bv_live_result($Lt, $dp, 2, 'gift', 5);
-ok($res['slots'] === $Lt['slots'] && $res['assign'][1] === 2 && $res['live']['kind'] === 'dart' && count($res['live']['pops']) === 5, '결과 — 저마다 자기가 터트린 풍선의 것을 받는다');
-// 모두 터트리면 바로 끝
-$La = $L;
-foreach ([0, 2, 3] as $s) {
-    $free = bv_dart_free($La);
-    [$La, $shot] = bv_dart_throw($La, $s, $La['pos'][$free[0]][0], $La['pos'][$free[0]][1], 40.0 + $s);
-}
-ok(count($La['got']) === 5 && bv_live_needs_tick($La, $P5, 44.0), '모두 터트리면 기다리지 않는다');
-[$La, $fin] = bv_live_tick($La, $P5, [], 44.0);
-ok($fin && $La['order'][0] === 1 && $La['phase'] === 'done', '끝 — 터트린 순서가 남는다');
-// 풍선이 참가자보다 많은 판 — 안 터진 풍선이 남는다
-$Lm = bv_dart_setup(bv_live_init('dart', ['dist' => 'near'], 2, 0.0), [['label' => '상품', 'amount' => 3000, 'qty' => 8]], 4);
-[$Lm] = bv_live_tick($Lm, people(2), [], 5.0);
-[$Lm] = bv_dart_throw($Lm, 0, $Lm['pos'][7][0], $Lm['pos'][7][1], 6.0);
-[$Lm] = bv_dart_throw($Lm, 1, $Lm['pos'][3][0], $Lm['pos'][3][1], 7.0);
-[$Lm, $fin] = bv_live_tick($Lm, people(2), [], 7.1);
-$res = bv_live_result($Lm, [], 0, 'gift', 2);
-ok($fin && count($Lm['slots']) === 12 && $res['assign'] === [7, 3] && count($res['slots']) === 12 && count(bv_dart_free($Lm)) === 10, '풍선이 많은 판 — 둘이 하나씩 터트리면 끝, 나머지는 남는다');
-// 혼자 — 여러 풍선 가운데 맞힌 것
-$Ls = bv_dart_setup(bv_live_init('dart', ['dist' => 'near'], 1, 0.0), $dp, 3);
-[$Ls] = bv_live_tick($Ls, $one, [], 5.0);
-[$Ls, $shot] = bv_dart_throw($Ls, 0, $Ls['pos'][4][0], $Ls['pos'][4][1], 9.0);
-[$Ls, $fin] = bv_live_tick($Ls, $one, [], 9.1);
-$res = bv_live_result($Ls, $dp, 3, 'gift', 1);
-ok(count($Ls['slots']) === 6 && $shot['b'] === 4 && $fin && $res['assign'] === [4] && $res['live']['solo'] && $res['live']['robot'] === null, '혼자 다트 — 여러 풍선 가운데 맞힌 것을 받는다');
+ok(bv_dart_view($hid, $P3, 0, 10.0)['board']['tags'] === null && bv_dart_view($hid, $P3, 0, 10.0)['pops'][0]['label'] === '치킨', '가린 판 — 터진 풍선 것만 알려 준다');
+// 화면 없는 참가자 — 몇 초마다 던진다. 다트 수를 넘기지 않는다
+[$Lb, $fin] = bv_live_tick($L, $P3, [], 40.0);
+ok(!$fin && $Lb['bots'][2]['n'] === 3 && bv_dart_left($Lb, 2) === 0 && count(bv_dart_wins($Lb, 3)[2]) <= 3 && !bv_live_needs_tick($Lb, $P3, 41.0), '화면 없는 참가자도 다트 수만큼만 던진다');
+// 모두 다 던지면 바로 끝
+$Lb['thrown'][1] = 3;
+ok(bv_dart_all_out($Lb, $P3) && bv_live_needs_tick($Lb, $P3, 41.0), '모두 다 던지면 기다리지 않는다');
+[$Lb, $fin] = bv_live_tick($Lb, $P3, [], 41.0);
+ok($fin && $Lb['phase'] === 'done' && $Lb['took'] === 36000, '끝');
+$res = bv_live_result($Lb, $dp, 5, 'gift', 3);
+ok(count($res['slots']) === 3 && $res['assign'] === [0, 1, 2] && $res['slots'][0] === ['label' => '치킨 외 1개', 'amount' => 25000, 'blank' => 0] && $res['order'][0] === 0
+   && $res['live']['balloons'] === $Lb['slots'] && $res['live']['wins'][0] === [$chicken, $cof1] && $res['live']['thrown'][0] === 3 && $res['live']['thrown'][2] === 3 && $res['live']['darts'] === 3, '결과 — 터트린 것을 모두 합쳐 받는다');
+ok($res['slots'][1] === ['label' => '꽝', 'amount' => 0, 'blank' => 1], '하나도 못 맞히면 꽝');
+// 꽝 풍선만 터트려도 꽝
+$Lk = $L; $Lk['pops'][] = [$bk[0], 1, 9000];
+ok(bv_live_result(['took' => 1] + $Lk, $dp, 5, 'gift', 3)['slots'][1]['blank'] === 1, '꽝 풍선만 터트리면 꽝');
+// 시간이 다 되면 끝 — 못 터트린 사람에게 나눠 주지 않는다
+[$Lt, $fin] = bv_live_tick($L, $P3, [], 65.0);
+ok($fin && $Lt['took'] === 60000 && bv_dart_wins($Lt, 3)[1] === [], '시간 종료 — 못 맞힌 사람은 받는 것이 없다');
+[$Lz, $shot] = bv_dart_throw($L, 1, $at($cof2)[0], $at($cof2)[1], 65.5);
+ok($shot === null, '시간이 지난 뒤에는 던질 수 없다');
+// 풍선이 다 터지면 끝 · 다트 무제한
+$Lu = bv_dart_setup(bv_live_init('dart', ['darts' => 0] + $DO, 2, 0.0), [['label' => '상품', 'amount' => 3000, 'qty' => 3]], 1);
+[$Lu] = bv_live_tick($Lu, people(2), [], 5.0);
+$Lu['thrown'] = [0 => 50, 1 => 2];
+ok(bv_dart_left($Lu, 0) === null && !bv_dart_all_out($Lu, people(2)) && bv_dart_view($Lu, people(2), 0, 6.0)['my_left'] === null && bv_dart_view($Lu, people(2), 0, 6.0)['can_pick'], '다트 무제한 — 몇 번이든 던진다');
+foreach ([0, 1, 2, 3] as $b) [$Lu] = bv_dart_throw($Lu, $b % 2, $Lu['pos'][$b][0], $Lu['pos'][$b][1], 6.0 + $b);
+ok(!bv_dart_free($Lu) && bv_live_needs_tick($Lu, people(2), 10.0), '풍선이 다 터지면 기다리지 않는다');
+[$Lu, $fin] = bv_live_tick($Lu, people(2), [], 10.0);
+$res = bv_live_result($Lu, [], 0, 'gift', 2);
+ok($fin && array_sum(array_column($res['slots'], 'amount')) === 9000 && count($res['live']['pops']) === 4, '풍선이 다 터지면 끝 — 걸린 것이 모두 나간다');
 // 혼자 로봇과 — 로봇이 좋은 풍선부터 가져간다
-$Lr = bv_dart_setup(bv_live_init('dart', ['dist' => 'near', 'robot' => 1, 'robot_lv' => 'hard'], 1, 0.0), $dp, 3);
-ok($Lr['robot']['lv'] === 'hard' && bv_live_init('dart', ['dist' => 'near', 'robot' => 1, 'robot_lv' => 'hard'], 2, 0.0)['robot'] === null, '로봇은 혼자 하는 판에만 나온다');
+$Lr = bv_dart_setup(bv_live_init('dart', ['dist' => 'near', 'robot' => 1, 'robot_lv' => 'hard'] + $DO, 1, 0.0), $dp, 3);
+ok($Lr['robot']['lv'] === 'hard' && bv_live_init('dart', ['robot' => 1, 'robot_lv' => 'hard'] + $DO, 2, 0.0)['robot'] === null, '로봇은 혼자 하는 판에만 나온다');
 [$Lr] = bv_live_tick($Lr, $one, [], 5.0);
 $top = null; foreach ($Lr['slots'] as $b => $sl) if ($sl['amount'] === 20000) $top = $b;
 ok(!bv_live_needs_tick($Lr, $one, 10.9) && bv_live_needs_tick($Lr, $one, 11.1), '로봇은 간격을 두고 던진다');
 [$Lr, $fin] = bv_live_tick($Lr, $one, [], 11.1);
-ok(!$fin && $Lr['gone'] === [$top] && $Lr['pops'] === [[$top, -1, 6000, 0]] && $Lr['got'] === [], '로봇이 가장 좋은 풍선을 가져간다');
+ok(!$fin && $Lr['pops'] === [[$top, -1, 6000]], '로봇이 가장 좋은 풍선을 가져간다');
 [$Lq, $shot] = bv_dart_throw($Lr, 0, $Lr['pos'][$top][0], $Lr['pos'][$top][1], 11.5);
 ok($shot['taken'] === true, '로봇이 가져간 풍선은 못 가져간다');
 $v = bv_dart_view($Lr, $one, 0, 12.0);
-ok($v['pops'][0]['seq'] === -1 && $v['robot']['lv'] === 'hard' && $v['robot']['gap'] === 6 && $v['robot']['next_ms'] > 4000, '화면에 로봇이 가져간 것이 보인다');
-[$Lr, $fin] = bv_live_tick($Lr, $one, [], 5.0 + 6 * 9);   // 오래 내버려 둔다
-ok(!$fin && count($Lr['gone']) === 5 && count(bv_dart_free($Lr)) === 1, '로봇은 마지막 하나는 남겨 둔다');
-$last = bv_dart_free($Lr)[0];
-ok($Lr['slots'][$last]['blank'] === 1, '좋은 것부터 가져가니 꽝이 남는다');
-[$Lr, $shot] = bv_dart_throw($Lr, 0, $Lr['pos'][$last][0], $Lr['pos'][$last][1], 60.0);
-[$Lr, $fin] = bv_live_tick($Lr, $one, [], 60.1);
+ok($v['pops'][0]['seq'] === -1 && $v['robot']['lv'] === 'hard' && $v['robot']['gap'] === 6, '화면에 로봇이 가져간 것이 보인다');
+$free = bv_dart_free($Lr);
+[$Lr] = bv_dart_throw($Lr, 0, $Lr['pos'][$free[0]][0], $Lr['pos'][$free[0]][1], 12.0);
+[$Lr, $fin] = bv_live_tick($Lr, $one, [], 65.0);
 $res = bv_live_result($Lr, $dp, 3, 'gift', 1);
-ok($fin && $Lr['order'] === [0] && $res['assign'] === [$last] && $res['live']['robot'] === 'hard' && count($res['live']['pops']) === 6, '로봇은 참가자가 아니다 — 결과에는 기록만 남는다');
+ok($fin && !bv_dart_free($Lr) && $res['assign'] === [0] && $res['live']['robot'] === 'hard' && $res['live']['wins'][0] === [$free[0]] && bv_dart_wins($Lr, 1) === [[$free[0]]], '로봇은 참가자가 아니다 — 결과에는 기록만 남는다');
 
 // 판 검증 — 풍선 갯수
-$tf = ['title' => '풍선 다트', 'kind' => 'dart', 'purpose' => 'gift', 'blank_count' => 1, 'opts' => ['dist' => 'near'],
+$tf = ['title' => '풍선 다트', 'kind' => 'dart', 'purpose' => 'gift', 'blank_count' => 1, 'opts' => ['dist' => 'near', 'darts' => 2],
        'players' => [['email' => 'a@x.kr'], ['email' => 'b@x.kr']], 'prizes' => [['label' => '치킨', 'amount' => 20000, 'qty' => 1]]];
 throws(fn() => bv_clean_game(['blank_count' => 5] + $tf, $members), '풍선은 2개', '풍선 갯수를 안 정했으면 참가자 수만큼');
 throws(fn() => bv_clean_game(['opts' => ['balloons' => 1]] + $tf, $members), '참가자 2명보다 적습니다', '풍선이 참가자보다 적으면 안 된다');
@@ -758,34 +766,39 @@ $many = bv_clean_game(['opts' => ['balloons' => 10], 'blank_count' => 4, 'prizes
 ok($many['opts']['balloons'] === 10 && $many['blank_count'] === 4 && count($many['players']) === 2, '풍선이 참가자보다 많은 판');
 ok(bv_clean_game(['opts' => ['balloons' => 36], 'blank_count' => 0, 'prizes' => [['label' => '', 'amount' => 1000, 'qty' => 36]]] + $tf, $members)['prizes'][0]['qty'] === 36, '풍선은 36개까지');
 
-// DB 흐름
+// DB 흐름 — 풍선 2개(치킨·꽝), 다트 2개씩
 $dt = bv_save_game($pdo, $alice, $tf, $members);
-ok(bv_one_game($pdo, $bob, $dt)['is_live'] && bv_one_game($pdo, $bob, $dt)['opts'] === ['dist' => 'near', 'balloons' => 0] + $RB && bv_one_game($pdo, $bob, $dt)['kind_label'] === '풍선 다트', '다트 판 저장');
+ok(bv_one_game($pdo, $bob, $dt)['is_live'] && bv_one_game($pdo, $bob, $dt)['opts'] === ['dist' => 'near', 'balloons' => 0, 'darts' => 2, 'time' => 60] + $RB && bv_one_game($pdo, $bob, $dt)['kind_label'] === '풍선 다트', '다트 판 저장');
 throws(fn() => bv_run_game($pdo, $alice, $dt), '게임 시작', '다트는 추첨으로 시작하지 않는다');
 bv_live_start($pdo, $alice, $dt);
 $v = bv_live_poll($pdo, $bob, $dt);
 $dpos = $v['live']['board']['pos'];
-ok($v['live']['kind'] === 'dart' && $v['live']['intro'] && $v['live']['board']['n'] === 2 && $v['live']['pops'] === [] && count($dpos) === 2, '시작 — 초읽기');
+$ck = $v['live']['board']['tags'][0]['label'] === '치킨' ? 0 : 1;   // 치킨이 걸린 풍선
+ok($v['live']['kind'] === 'dart' && $v['live']['intro'] && $v['live']['board']['n'] === 2 && $v['live']['pops'] === [] && $v['live']['my_left'] === 2, '시작 — 초읽기');
 ok(bv_live_dart($pdo, $bob, $dt, $dpos[0][0], $dpos[0][1]) === null, '초읽기 중에는 던질 수 없다');
 throws(fn() => bv_live_pick($pdo, $bob, $dt, 0, 'r', false), '낼 것이 없는', '다트에는 손을 낼 수 없다');
 throws(fn() => bv_live_dart($pdo, $outsider, $dt, 0.5, 0.5), '참가자가 아닙니다', '참가자가 아니면 던질 수 없다');
 expire($pdo, $dt);
-ok(bv_live_dart($pdo, $bob, $dt, -0.6, -0.6) === ['hit' => false, 'b' => null, 'taken' => false], '빗나감');
-ok(bv_live_dart($pdo, $bob, $dt, $dpos[0][0], $dpos[0][1]) === ['hit' => true, 'b' => 0, 'taken' => false], '맞힘 — 풍선을 가져간다');
-ok(bv_live_dart($pdo, $alice, $dt, $dpos[0][0], $dpos[0][1]) === ['hit' => false, 'b' => 0, 'taken' => true], '남이 먼저 터트린 풍선');
+ok(bv_live_dart($pdo, $bob, $dt, -0.6, -0.6) === ['hit' => false, 'b' => null, 'taken' => false] && bv_live_poll($pdo, $bob, $dt)['live']['my_left'] === 1, '빗나간 것도 다트 하나를 쓴다');
+ok(json_decode($pdo->query("SELECT live FROM bv_game WHERE id = " . $pdo->quote($dt))->fetchColumn(), true)['thrown'] === []
+   && (int)$pdo->query("SELECT n FROM bv_toss WHERE game_id = " . $pdo->quote($dt) . " AND seq = 1")->fetchColumn() === 1, '던진 수는 판이 아니라 bv_toss 에 적는다');
+ok(bv_live_dart($pdo, $bob, $dt, $dpos[$ck][0], $dpos[$ck][1]) === ['hit' => true, 'b' => $ck, 'taken' => false], '맞힘 — 풍선을 가져간다');
+ok(bv_live_dart($pdo, $bob, $dt, $dpos[1 - $ck][0], $dpos[1 - $ck][1]) === null, '다트를 다 쓴 뒤에는 못 던진다');
+ok(bv_live_dart($pdo, $alice, $dt, $dpos[$ck][0], $dpos[$ck][1]) === ['hit' => false, 'b' => $ck, 'taken' => true], '남이 먼저 터트린 풍선');
 $v = bv_live_poll($pdo, $alice, $dt);
-ok($v['status'] === 'live' && $v['live']['pops'][0]['seq'] === 1 && $v['live']['left'] === 1 && $v['live']['can_pick'], '한 명이 터트려도 나머지는 계속 던진다');
-ok(bv_live_dart($pdo, $alice, $dt, $dpos[1][0], $dpos[1][1])['hit'], '나머지 풍선');
+ok($v['status'] === 'live' && $v['live']['pops'][0]['seq'] === 1 && $v['live']['my_left'] === 1 && $v['live']['men'][1] === ['thrown' => 2, 'left' => 0], '다트가 남은 사람은 계속 던진다');
+ok(bv_live_dart($pdo, $alice, $dt, $dpos[1 - $ck][0], $dpos[1 - $ck][1])['hit'], '마지막 풍선');
 $v = bv_live_poll($pdo, $alice, $dt);
 $dd = bv_one_game($pdo, $alice, $dt);
-ok($v['status'] === 'done' && $dd['status'] === 'done' && $dd['result']['assign'] === [1, 0] && $dd['result']['order'] === [1, 0]
-   && $dd['results'][0]['label'] === $dd['result']['slots'][1]['label'] && $dd['results'][1]['label'] === $dd['result']['slots'][0]['label'] && $dd['total_amount'] === 20000, '모두 터트리면 끝 — 터트린 풍선대로 결과');
+ok($v['status'] === 'done' && $dd['status'] === 'done' && $dd['result']['assign'] === [0, 1] && $dd['result']['order'] === [1, 0]
+   && $dd['results'][1]['label'] === '치킨' && $dd['results'][1]['amount'] === 20000 && $dd['results'][0]['blank'] && $dd['total_amount'] === 20000
+   && $dd['result']['live']['thrown'] === [2, 2] && count($dd['result']['live']['balloons']) === 2, '다 터지면 끝 — 터트린 풍선대로 결과');
 ok(bv_live_dart($pdo, $alice, $dt, $dpos[0][0], $dpos[0][1]) === null, '끝난 뒤의 다트는 조용히 무시한다');
 // 풍선이 많은 판 — 가린 판은 걸린 것을 안 알려 준다
-$dm = bv_save_game($pdo, $alice, ['hide_prize' => 1, 'opts' => ['dist' => 'mid', 'balloons' => 12], 'blank_count' => 4, 'prizes' => [['label' => '', 'amount' => 2000, 'qty' => 8]]] + $tf, $members);
+$dm = bv_save_game($pdo, $alice, ['hide_prize' => 1, 'opts' => ['dist' => 'mid', 'balloons' => 12, 'darts' => 0, 'time' => 30], 'blank_count' => 4, 'prizes' => [['label' => '', 'amount' => 2000, 'qty' => 8]]] + $tf, $members);
 bv_live_start($pdo, $alice, $dm);
 $v = bv_live_poll($pdo, $bob, $dm);
-ok($v['live']['board']['n'] === 12 && $v['live']['board']['tags'] === null && count($v['live']['board']['pos']) === 12, '풍선 12개 · 가린 판');
+ok($v['live']['board']['n'] === 12 && $v['live']['board']['tags'] === null && count($v['live']['board']['pos']) === 12 && $v['live']['my_left'] === null && $v['live']['time'] === 30, '풍선 12개 · 가린 판 · 다트 무제한 · 30초');
 bv_delete_game($pdo, $alice, $dm);
 
 /* ---------- 로봇과 대결(혼자 하는 판) ---------- */
