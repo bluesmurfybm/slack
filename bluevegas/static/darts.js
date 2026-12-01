@@ -2,8 +2,9 @@
  *
  *   BV_DARTS.create(canvas, board, opt) → { start(), stop(), setPops(), moveAim(), throwNow(), destroy(), state }
  *
- * 풍선은 벽에 격자로 걸려 있다. 자리는 '칸' 단위다 — b 번 풍선의 한가운데는 (b % cols + 0.5, floor(b / cols) + 0.5).
- * board 는 서버가 준다(lib/dart.php 의 bv_dart_view): n 풍선 수, cols 한 줄의 풍선 수, r 풍선 반지름,
+ * 풍선은 벽 여기저기에 걸려 있다. 자리는 '칸' 단위다 — 벽은 cols × rows 칸이고 b 번 풍선의 한가운데는 pos[b].
+ * board 는 서버가 준다(lib/dart.php 의 bv_dart_view): n 풍선 수, cols·rows 벽의 크기, pos 풍선 자리, r 풍선 반지름,
+ * opt.tags 는 풍선마다 적을 글([{ text, blank }] — 무엇이 걸렸는지. 가린 판이면 없고, 그때는 번호를 적는다),
  * sway 조준점이 흔들리는 폭, scatter 던질 때 더 흩어지는 폭, fly 날아가는 ms, cool 다시 던질 때까지 ms.
  *
  * 조준점은 가만히 있지 않는다 — 내가 겨눈 자리 둘레를 계속 떠돈다(멀수록 크게). 풍선 위를 지날 때를 맞춰 던져야 한다.
@@ -20,7 +21,8 @@ function hueOf(i) { return Math.round((i * 137.5) % 360); }
 function create(canvas, B, opt) {
   opt = opt || {};
   const ctx = canvas.getContext('2d');
-  const cols = B.cols, rows = Math.ceil(B.n / B.cols);
+  const cols = B.cols, rows = B.rows || Math.ceil(B.n / B.cols);
+  const POS = B.pos, TAGS = opt.tags || null;
   const W = cols * U, H = rows * U;
   const watch = !!opt.watch;
   let dpr = 1;
@@ -82,10 +84,10 @@ function create(canvas, B, opt) {
   function land(d) {
     d.landed = true;
     d.at = now();
-    const col = Math.floor(d.x), row = Math.floor(d.y), b = row * cols + col;
-    const inside = col >= 0 && col < cols && row >= 0 && b < B.n && Math.hypot(d.x - (col + 0.5), d.y - (row + 0.5)) <= B.r;
-    d.b = inside ? b : null;
-    emit(inside && !S.pops[b] ? 'stick' : 'miss');
+    let b = null;
+    for (let i = 0; i < B.n && b == null; i++) if (Math.hypot(d.x - POS[i][0], d.y - POS[i][1]) <= B.r) b = i;
+    d.b = b;
+    emit(b != null && !S.pops[b] ? 'stick' : 'miss');
     if (opt.onLand) opt.onLand({ x: Math.round(d.x * 1000) / 1000, y: Math.round(d.y * 1000) / 1000, b: d.b });
   }
 
@@ -103,7 +105,7 @@ function create(canvas, B, opt) {
   }
 
   function drawBalloon(b, t) {
-    const cx = (b % cols + 0.5) * U, cy = (Math.floor(b / cols) + 0.5) * U, R = B.r * U;
+    const cx = POS[b][0] * U, cy = POS[b][1] * U, R = B.r * U;
     const pop = S.pops[b];
     if (pop) {
       const age = t - pop.at;
@@ -118,7 +120,7 @@ function create(canvas, B, opt) {
       // 풍선 속에 있던 것 — 이름표
       const w = U * 0.88, h = U * 0.56;
       ctx.fillStyle = pop.blank ? 'rgba(255,255,255,.82)' : '#fff';
-      ctx.strokeStyle = pop.mine ? '#ffd166' : pop.blank ? '#b9a48a' : '#12a071';
+      ctx.strokeStyle = pop.mine ? '#ffd166' : pop.robot ? '#6b7280' : pop.blank ? '#b9a48a' : '#12a071';
       ctx.lineWidth = pop.mine ? 5 : 3;
       roundRect(cx - w / 2, cy - h / 2, w, h, 10); ctx.fill(); ctx.stroke();
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -140,10 +142,20 @@ function create(canvas, B, opt) {
     ctx.beginPath(); ctx.ellipse(cx, cy + bob, R * 0.92, R, 0, 0, 7); ctx.fill();
     ctx.fillStyle = `hsl(${h} 75% 44%)`;
     ctx.beginPath(); ctx.moveTo(cx - 5, cy + R + bob + 5); ctx.lineTo(cx + 5, cy + R + bob + 5); ctx.lineTo(cx, cy + R + bob - 2); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#fff';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `700 ${Math.round(R * 0.62)}px "Space Grotesk", Pretendard, sans-serif`;
-    ctx.fillText(String(b + 1), cx, cy + bob + 1);
+    const tag = TAGS && TAGS[b];
+    if (tag) {   // 무엇이 걸렸는지 — 풍선 안에 들어가게 글자 크기를 맞춘다
+      const txt = clip(tag.text, 6), fs = Math.max(10, Math.min(R * 0.52, R * 1.65 / txt.length));
+      ctx.font = `800 ${Math.round(fs)}px Pretendard, "Malgun Gothic", sans-serif`;
+      ctx.lineWidth = 3; ctx.strokeStyle = `hsl(${h} 70% 30%)`;
+      ctx.strokeText(txt, cx, cy + bob + 1);
+      ctx.fillStyle = tag.blank ? 'rgba(255,255,255,.75)' : '#fff';
+      ctx.fillText(txt, cx, cy + bob + 1);
+    } else {
+      ctx.fillStyle = '#fff';
+      ctx.font = `700 ${Math.round(R * 0.62)}px "Space Grotesk", Pretendard, sans-serif`;
+      ctx.fillText(String(b + 1), cx, cy + bob + 1);
+    }
   }
 
   /** 다트 — 침과 날개. k 는 크기(날아오는 동안 커 보이다가 꽂히면 작아진다) */
@@ -264,7 +276,7 @@ function create(canvas, B, opt) {
     setPops(list, quiet) {
       list.forEach(p => {
         if (S.pops[p.b]) return;
-        S.pops[p.b] = { name: p.name, label: p.label, blank: p.blank, mine: p.mine, at: quiet ? -1e9 : now() };
+        S.pops[p.b] = { name: p.name, label: p.label, blank: p.blank, mine: p.mine, robot: p.robot, at: quiet ? -1e9 : now() };
         if (!quiet) emit('pop', p);
       });
     },

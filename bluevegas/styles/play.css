@@ -494,6 +494,7 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
 .race.mini .lane .rres{font-size:12px;padding:0 8px;font-family:var(--disp);font-weight:700;color:var(--tx-tertiary,#555)}
 .race.mini .lane.me .rn{background:#ffd166;color:#5b3d00}
 .race.mini .lane.off{opacity:.5}
+.race.mini .lane.robot .rn{background:#5b6477;color:#fff}
 
 /* --- 박 터트리기: 운동장. 왼쪽에 박(캔버스)과 던지기 단추, 오른쪽에 팀별 현황 --- */
 .stage[data-kind="bak"]{background:radial-gradient(ellipse at 50% 0%,#f0a23a 0%,#c8641f 55%,#7a3414 100%);align-items:flex-start}

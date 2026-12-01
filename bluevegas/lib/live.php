@@ -38,6 +38,17 @@ const BV_LIVE_EXT   = ['dash' => 'bv_run', 'bak' => 'bv_toss'];   // 진행을 �
  */
 const BV_OX_SOLO   = [5, 3];
 const BV_DASH_SOLO = 1.15;
+
+/**
+ * 로봇과 대결(옵션 robot, 솜씨 robot_lv) — 혼자 하는 판에서 기록 도전 대신 로봇과 겨룬다. 로봇은 참가자가 아니다(상품을 받지 않는다).
+ *   가위바위보: 혼자면 늘 컴퓨터와 붙는다(옵션 없이)        OX: 로봇도 같은 문제를 푼다 — 더 많이 맞히면 성공, 같으면 한 문제씩 더(연장)
+ *   장애물 레이스: 로봇 차가 같이 달린다 — 먼저 들어오면 성공     풍선 다트: 로봇이 좋은 풍선부터 가져간다(lib/dart.php)
+ *   박 터트리기: 로봇 팀과 붙는다. 여럿이 한 팀이 되어 붙을 수도 있다(lib/bak.php)
+ * 솜씨 이름은 BV_BAK_ROBOT_LV 의 것(약함·보통·강함)을 같이 쓴다.
+ */
+const BV_OX_ROBOT   = ['easy' => 45, 'normal' => 60, 'hard' => 75];                          // 로봇이 한 문제를 맞힐 확률(%)
+const BV_OX_ROBOT_EXTRA = 5;                                                               // 비기면 이만큼까지 더 푼다. 그래도 비기면 성공으로 친다
+const BV_DASH_ROBOT = ['easy' => [125, 140], 'normal' => [108, 120], 'hard' => [96, 106]];   // 로봇의 기록 — 무사고 기록의 몇 %(최소·최대)
 const BV_RPS_MODES  = [
     'duel'  => '1:1 토너먼트',
     'group' => '그룹 예선 → 결승',
@@ -61,6 +72,8 @@ function bv_clean_opts($kind, $in) {
     $pick = function ($v, array $allowed, $default) {
         return in_array((int)$v, $allowed, true) ? (int)$v : $default;
     };
+    $robot = ['robot' => empty($in['robot']) ? 0 : 1,
+              'robot_lv' => isset(BV_BAK_ROBOT_LV[(string)($in['robot_lv'] ?? '')]) ? (string)$in['robot_lv'] : 'normal'];
     if ($kind === 'rps') {
         $mode = (string)($in['mode'] ?? 'all');
         return [
@@ -71,15 +84,16 @@ function bv_clean_opts($kind, $in) {
         ];
     }
     if ($kind === 'ox') {
-        return ['pick_sec' => $pick($in['pick_sec'] ?? 12, [8, 12, 20], 12)];
+        return ['pick_sec' => $pick($in['pick_sec'] ?? 12, [8, 12, 20], 12)] + $robot;
     }
     if ($kind === 'dash') {
         $level = (string)($in['level'] ?? 'easy');
-        return ['level' => isset(BV_DASH_LEVELS[$level]) ? $level : 'easy'];   // 기본은 쉬움 — 처음 하는 사람도 들어올 수 있게
+        return ['level' => isset(BV_DASH_LEVELS[$level]) ? $level : 'easy'] + $robot;   // 기본은 쉬움 — 처음 하는 사람도 들어올 수 있게
     }
     if ($kind === 'dart') {
         $dist = (string)($in['dist'] ?? 'mid');
-        return ['dist' => isset(BV_DART_DIST[$dist]) ? $dist : 'mid'];   // 던지는 거리 = 난이도
+        return ['dist' => isset(BV_DART_DIST[$dist]) ? $dist : 'mid',   // 던지는 거리 = 난이도
+                'balloons' => max(0, min(BV_DART_MAX, (int)($in['balloons'] ?? 0)))] + $robot;   // 풍선 갯수. 0 이면 참가자 수만큼
     }
     if ($kind === 'bak') {
         $level = (string)($in['level'] ?? 'easy');
@@ -129,9 +143,9 @@ function bv_duel_stage_label($count) {
 
 /** 시작 상태. 자리는 섞어서 짠다(누가 누구와 붙을지·어느 조인지). */
 function bv_live_init($kind, array $opts, $playerCount, $now) {
-    if ($kind === 'dash') return bv_dash_init($opts, $now);
+    if ($kind === 'dash') return bv_dash_init($opts, $now, $playerCount);
     if ($kind === 'bak')  return bv_bak_init($opts, $playerCount, $now);
-    if ($kind === 'dart') return bv_dart_init($opts, $now);
+    if ($kind === 'dart') return bv_dart_init($opts, $now, $playerCount);
     $seqs = bv_shuffle(range(0, $playerCount - 1));
     $mode = $kind === 'ox' ? 'ox' : $opts['mode'];
     // 혼자 하는 가위바위보는 컴퓨터와 붙는다('주최자와 한판'은 주최자가 상대라 그대로 둔다)
@@ -155,6 +169,7 @@ function bv_live_init($kind, array $opts, $playerCount, $now) {
         $b['done'] = false;   // 혼자라도 문제를 다 풀 때까지는 끝나지 않는다
         $L['bouts'] = [$b];
         $L['solo']  = ['n' => BV_OX_SOLO[0], 'need' => BV_OX_SOLO[1], 'right' => 0];
+        if (!empty($opts['robot'])) $L['solo']['robot'] = ['lv' => $opts['robot_lv'], 'right' => 0];   // 로봇도 같이 푼다
         $L['stage'] = 'OX 퀴즈 도전';
         return $L;
     }
@@ -287,7 +302,15 @@ function bv_live_resolve(array $L, array $players, $now) {
             $right = $hands[$b['alive'][0]] === $answer;
             if ($right) $L['solo']['right']++;
             $note['right'] = $right;
-            if ($L['round'] >= $L['solo']['n']) { $b['done'] = true; $L['pass'] = $L['solo']['right'] >= $L['solo']['need']; }
+            if (isset($L['solo']['robot'])) {
+                // 로봇과 대결 — 로봇도 답한다. 정한 문제 수를 다 풀었을 때 더 많이 맞힌 쪽이 이기고, 같으면 한 문제씩 더 푼다
+                $bot = random_int(1, 100) <= BV_OX_ROBOT[$L['solo']['robot']['lv']];
+                if ($bot) $L['solo']['robot']['right']++;
+                $note['robot'] = $bot;
+                $me = $L['solo']['right'];
+                $it = $L['solo']['robot']['right'];
+                if ($L['round'] >= $L['solo']['n'] && ($me !== $it || $L['round'] >= $L['solo']['n'] + BV_OX_ROBOT_EXTRA)) { $b['done'] = true; $L['pass'] = $me >= $it; }
+            } elseif ($L['round'] >= $L['solo']['n']) { $b['done'] = true; $L['pass'] = $L['solo']['right'] >= $L['solo']['need']; }
         } elseif ($b['type'] === 'host') {
             $keep = array_values(array_filter($b['alive'], fn($s) => bv_rps_beats($hands[$s], $host)));
             if ($keep) $out = array_values(array_diff($b['alive'], $keep));
@@ -413,6 +436,7 @@ function bv_live_result(array $L, array $prizes, $blankCount, $purpose, $playerC
         $assign = [$pass ? $idx[0] : $idx[count($idx) - 1]];
         $meta += ['solo' => true, 'pass' => $pass];
         if (isset($L['solo'])) $meta['right'] = $L['solo']['right'];
+        if (isset($L['solo']['robot'])) $meta['robot_right'] = $L['solo']['robot']['right'];
         if ($L['mode'] === 'cpu') $meta['score'] = $L['bouts'][0]['wins'];
     }
     if ($L['kind'] === 'dash') $meta += bv_dash_meta($L);
@@ -492,7 +516,7 @@ function bv_live_start(PDO $pdo, array $me, $id) {
         $players = json_decode((string)$row['players'], true) ?: [];
         $opts    = bv_clean_opts($row['kind'], json_decode((string)$row['opts'], true));
         $L       = bv_live_init($row['kind'], $opts, count($players), microtime(true));
-        if ($row['kind'] === 'dart') $L = bv_dart_setup($L, json_decode((string)$row['prizes'], true) ?: [], (int)$row['blank_count']);
+        if ($row['kind'] === 'dart') $L = bv_dart_setup($L, json_decode((string)$row['prizes'], true) ?: [], (int)$row['blank_count'], !(int)$row['hide_prize'], $row['purpose'] === 'pay');
         $up = $pdo->prepare("UPDATE bv_game SET status='live', live=?, run_by_name=?, updated_at=? WHERE id=? AND status='ready'");
         $up->execute([json_encode($L), $me['name'], bv_now(), $row['id']]);
         if ($up->rowCount() !== 1) throw new BvError('이미 시작한 판입니다');

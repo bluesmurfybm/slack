@@ -106,13 +106,20 @@ function bv_clean_game(array $in, array $members) {
         $prizes[] = ['label' => $label, 'amount' => $amount, 'qty' => $qty];
         $qtySum += $qty;
         $amountSum += $amount * $qty;
-        if ($qtySum > BV_MAX_PLAYERS) break;
+        if ($qtySum > max(BV_MAX_PLAYERS, BV_DART_MAX)) break;
     }
     if ($qtySum < 1) throw new BvError('상품(또는 걸릴 것)을 하나 이상 넣어 주세요');
     if ($g['budget'] > 0 && $amountSum > $g['budget']) {
         throw new BvError('상품 금액 합 ' . number_format($amountSum) . '원이 전체금액 ' . number_format($g['budget']) . '원을 넘습니다');
     }
-    if ($n === 1) {
+    if ($g['kind'] === 'dart') {
+        // 풍선 다트 — 풍선(상품+꽝)은 참가자보다 많아도 된다. 갯수는 옵션(balloons)으로 정하고, 안 정했으면 참가자 수만큼
+        $want = $g['opts']['balloons'] ?: $n;
+        if ($want < $n) throw new BvError("풍선이 {$want}개라 참가자 {$n}명보다 적습니다. 풍선 갯수를 늘려 주세요");
+        if ($qtySum + $g['blank_count'] !== $want) {
+            throw new BvError("풍선은 {$want}개인데 상품 {$qtySum}개 + 꽝 {$g['blank_count']}개 = " . ($qtySum + $g['blank_count']) . '개입니다. 갯수를 풍선 수에 맞춰 주세요');
+        }
+    } elseif ($n === 1) {
         if ($qtySum + $g['blank_count'] > BV_MAX_PLAYERS) throw new BvError('상품과 꽝은 합쳐서 ' . BV_MAX_PLAYERS . '개까지 넣을 수 있습니다');
     } elseif ($qtySum + $g['blank_count'] !== $n) {
         throw new BvError("참가자는 {$n}명인데 상품 {$qtySum}개 + 꽝 {$g['blank_count']}개 = " . ($qtySum + $g['blank_count'])
