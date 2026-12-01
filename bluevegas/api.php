@@ -9,7 +9,7 @@
  *   GET  live&id=&c=      실시간 놀이 상태 — 화면이 1초마다 묻는다. 시간이 됐으면 이 요청이 다음 단계로 넘긴다
  *   POST live/start       실시간 놀이 시작 (만든 사람·포털 관리자)
  *   POST live/pick        손(r/s/p)·O/X 내기 — {id, round, pick, host?}
- *   POST live/run         장애물 레이스 진행 알림 — {id, dist, ms, done, course?}. 달리는 화면이 1초마다 + 결승선에서
+ *   POST live/run         장애물 레이스 진행 알림 — {id, dist, lane, ms, done, course?}. 달리는 화면이 0.5초마다 + 결승선에서
  *   POST games/delete     지우기 (대기: 만든 사람 / 끝난 판: 포털 관리자)
  *   POST results/paid     지급·납부 끝 표시 (만든 사람·포털 관리자)
  *
@@ -86,7 +86,7 @@ try {
         case 'POST live/run':
             $body = bv_body();
             $id   = (string)($body['id'] ?? '');
-            bv_live_run($pdo, $me, $id, $body['dist'] ?? 0, $body['ms'] ?? 0, !empty($body['done']));
+            bv_live_run($pdo, $me, $id, $body['dist'] ?? 0, $body['ms'] ?? 0, !empty($body['done']), $body['lane'] ?? 1);
             $out = bv_live_poll($pdo, $me, $id, !empty($body['course']));   // 모두 들어왔으면 여기서 바로 끝난다
             if ($out['status'] === 'done') $out['game'] = bv_one_game($pdo, $me, $id);
             bv_send($out);

@@ -436,6 +436,8 @@ function bv_live_step(PDO $pdo, $id) {
     if ($row['status'] !== 'live') return $row;
     $players = json_decode((string)$row['players'], true) ?: [];
     $L = json_decode((string)$row['live'], true);
+    $dash = $row['kind'] === 'dash';   // 레이스의 진행은 bv_run 에 있다 — 계산할 때만 얹고, 판에 저장할 때는 뺀다
+    if (is_array($L) && $dash) $L = bv_dash_load($pdo, $row['id'], $L);
     if (!is_array($L) || !bv_live_needs_tick($L, $players, microtime(true))) return $row;
 
     $pdo->beginTransaction();
@@ -443,15 +445,17 @@ function bv_live_step(PDO $pdo, $id) {
         $row = bv_find_game($pdo, $id, true);
         if ($row['status'] === 'live') {
             $L    = json_decode((string)$row['live'], true);
+            if ($dash) $L = bv_dash_load($pdo, $row['id'], $L);
+            $pack = fn($x) => $dash ? bv_dash_pack($x) : json_encode($x);
             $opts = bv_clean_opts($row['kind'], json_decode((string)$row['opts'], true));
             [$L2, $finished] = bv_live_tick($L, $players, $opts, microtime(true));
             if ($finished) {
                 $prizes = json_decode((string)$row['prizes'], true) ?: [];
                 $result = bv_live_result($L2, $prizes, (int)$row['blank_count'], $row['purpose'], count($players));
-                $pdo->prepare("UPDATE bv_game SET live=? WHERE id=?")->execute([json_encode($L2), $row['id']]);
+                $pdo->prepare("UPDATE bv_game SET live=? WHERE id=?")->execute([$pack($L2), $row['id']]);
                 bv_store_result($pdo, $row, $players, $result, $row['run_by_name'], 'live');
             } elseif ($L2 !== $L) {
-                $pdo->prepare("UPDATE bv_game SET live=?, updated_at=? WHERE id=?")->execute([json_encode($L2), bv_now(), $row['id']]);
+                $pdo->prepare("UPDATE bv_game SET live=?, updated_at=? WHERE id=?")->execute([$pack($L2), bv_now(), $row['id']]);
             }
         }
         $pdo->commit();
@@ -478,6 +482,7 @@ function bv_live_poll(PDO $pdo, array $me, $id, $withCourse = false) {
     if ($row['status'] === 'live') {
         $opts = bv_clean_opts($row['kind'], json_decode((string)$row['opts'], true));
         $L = json_decode((string)$row['live'], true);
+        if ($row['kind'] === 'dash') $L = bv_dash_load($pdo, $row['id'], $L);
         $out['live'] = $row['kind'] === 'dash' ? bv_dash_view($L, $players, $mySeq, microtime(true), $withCourse)
                                                : bv_live_view($L, $opts, $mySeq, $isHost, microtime(true));
     }

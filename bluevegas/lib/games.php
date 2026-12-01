@@ -387,6 +387,7 @@ function bv_delete_game(PDO $pdo, array $me, $id) {
     }
     $pdo->prepare("DELETE FROM bv_result WHERE game_id = ?")->execute([$row['id']]);
     $pdo->prepare("DELETE FROM bv_presence WHERE game_id = ?")->execute([$row['id']]);
+    $pdo->prepare("DELETE FROM bv_run WHERE game_id = ?")->execute([$row['id']]);
     $pdo->prepare("DELETE FROM bv_game WHERE id = ?")->execute([$row['id']]);
 }
 
