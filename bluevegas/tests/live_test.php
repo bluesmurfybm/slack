@@ -360,13 +360,18 @@ $shift = function ($sec) use ($pdo, $dash) {
     $L = json_decode($pdo->query("SELECT live FROM bv_game WHERE id = " . $pdo->quote($dash))->fetchColumn(), true);
     $L['deadline'] -= $sec;
     if ($L['start'] !== null) $L['start'] -= $sec;
-    foreach ($L['run'] as $s => $r) { $L['run'][$s]['at'] -= $sec; $L['run'][$s]['s0'] -= $sec; }
     $pdo->prepare("UPDATE bv_game SET live = ? WHERE id = ?")->execute([json_encode($L), $dash]);
+    $pdo->prepare("UPDATE bv_run SET at_ms = at_ms - ?, s0_ms = s0_ms - ? WHERE game_id = ?")->execute([(int)($sec * 1000), (int)($sec * 1000), $dash]);
 };
 $shift(BV_DASH_INTRO_SEC + 0.1);
-bv_live_run($pdo, $bob, $dash, 3, 0, false);
+bv_live_run($pdo, $bob, $dash, 3, 0, false, 2);
 $v = bv_live_poll($pdo, $alice, $dash);
 ok($v['live']['phase'] === 'pick' && $v['live']['runners'][1]['d'] > 0 && $v['live']['runners'][1]['on'] && !$v['live']['runners'][0]['on'], '진행 알림이 출발시키고, 남의 화면에 보인다');
+ok($v['live']['runners'][1]['lane'] === 2 && $v['live']['runners'][0]['lane'] === 1 && in_array($v['live']['runners'][2]['lane'], [0, 1, 2], true), '어느 칸인지도 같이 보인다(상대 차를 같은 길에 그린다)');
+ok(json_decode($pdo->query("SELECT live FROM bv_game WHERE id = " . $pdo->quote($dash))->fetchColumn(), true)['run'] === []
+   && (int)$pdo->query("SELECT COUNT(*) FROM bv_run WHERE game_id = " . $pdo->quote($dash))->fetchColumn() === 1, '진행은 판이 아니라 bv_run 에 적는다');
+bv_live_run($pdo, $bob, $dash, 3, 0, false, 99);
+ok(bv_live_poll($pdo, $alice, $dash)['live']['runners'][1]['lane'] === 2, '없는 칸은 길 안으로');
 bv_live_run($pdo, $alice, $dash, 5, 0, false);
 $shift(45);
 bv_live_run($pdo, $bob, $dash, 200, 0, false);   // 아직 달리는 중이라고 알린다 — 소식이 끊기면 기다려 주지 않는다
@@ -382,6 +387,8 @@ ok($lt[0] === 44000 && $lt[1] >= 46000 && $lt[2] > 0 && array_search(0, $dd['res
 ok(!$dd['results'][$dd['result']['order'][0]]['blank'] && $dd['results'][$dd['result']['order'][2]]['blank'], '1등이 상품, 꼴찌는 꽝');
 bv_live_run($pdo, $bob, $dash, 260, 1, true);
 ok(bv_one_game($pdo, $bob, $dash)['result']['live']['times'] === $lt, '끝난 뒤의 알림은 조용히 무시한다');
+bv_delete_game($pdo, ['admin' => true] + $alice, $dash);
+ok((int)$pdo->query("SELECT COUNT(*) FROM bv_run WHERE game_id = " . $pdo->quote($dash))->fetchColumn() === 0, '판을 지우면 진행 기록도 지운다');
 
 /* ---------- 문제 은행 ---------- */
 $bad = 0; $o = 0; $seen = [];

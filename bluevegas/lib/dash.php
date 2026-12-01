@@ -7,7 +7,9 @@
  *      lobby(판 status=ready) → [시작] → reveal+intro(카운트다운) → pick(달리는 중) → done
  *
  *  코스는 시작할 때 서버가 한 번 만든다(bv_dash_course) — 장애물·부스터 자리와 난이도 구간이 판마다 다르다.
- *  달리는 것 자체는 화면(static/dash.js)이 한다. 화면은 1초마다 어디까지 갔는지(live/run) 알리고,
+ *  달리는 것 자체는 화면(static/dash.js)이 한다. 화면은 0.5초마다 어디까지 갔는지·어느 칸인지(live/run) 알리고,
+ *  남의 화면은 그것으로 상대 차를 같은 길 위에 그린다. 진행은 판(bv_game.live)이 아니라 bv_run 에 한 사람 한 줄로
+ *  적는다 — 여럿이 자주 적어도 판 한 줄을 두고 줄을 서지 않는다. 계산할 때만 읽어서 $L['run'] 에 얹는다(bv_dash_load).
  *  결승선을 넘으면 걸린 시간을 보낸다. 서버는 그 값이 말이 되는지만 본다:
  *    - 거리는 뒤로 가지 않고, 흐른 시간에 최고 속도로 갈 수 있는 만큼을 넘지 못한다
  *    - 기록은 코스에서 낼 수 있는 가장 빠른 시간보다 짧을 수 없고, 처음 알린 뒤로 실제 흐른 시간보다 (거의) 짧을 수 없다
@@ -117,7 +119,7 @@ function bv_dash_init(array $opts, $now) {
         'round' => 0, 'stageNo' => 0, 'stage' => '장애물 레이스', 'bouts' => [], 'elim' => [],
         'course' => bv_dash_course($opts['level']),
         'start' => null,
-        'run'  => [],     // 참가자 순번 => ['d' 간 거리, 't' 기록(ms)|null, 'at' 마지막 소식, 's0' 처음 알린 때]
+        'run'  => [],     // 참가자 순번 => ['d' 간 거리, 'lane' 칸, 't' 기록(ms)|null, 'at' 마지막 소식, 's0' 처음 알린 때] — 저장은 bv_run
         'bots' => [],     // 화면이 없는 참가자 순번 => 기록(ms)
     ];
 }
@@ -158,10 +160,11 @@ function bv_dash_tick(array $L, array $players, $now) {
 }
 
 /** 화면이 알려 온 진행을 적는다. 말이 안 되는 값은 되는 데까지만 받는다. */
-function bv_dash_report(array $L, $seq, $dist, $ms, $done, $now) {
+function bv_dash_report(array $L, $seq, $dist, $ms, $done, $now, $lane = 1) {
     if ($L['phase'] !== 'pick') return $L;
     $C = $L['course'];
     $r = $L['run'][$seq] ?? ['d' => 0, 't' => null, 'at' => $now, 's0' => $now];
+    $r['lane'] = max(0, min($C['lanes'] - 1, (int)$lane));
     if ($r['t'] !== null) return $L;   // 이미 들어왔다
     $elapsed = ($now - $L['start']) * 1000;
     $top  = $C['speed'] * 1.3 * $C['boost'][0];                       // 가장 빠른 구간에서 부스터까지 썼을 때
@@ -217,10 +220,13 @@ function bv_dash_view(array $L, array $players, $mySeq, $now, $withCourse) {
         if (($p['email'] ?? '') === '') {
             $t = $L['bots'][$s] ?? null;
             $in = $t !== null && $el >= $t;
-            $runners[] = ['d' => $in ? $C['len'] : ($t ? round($C['len'] * $el / $t, 1) : 0), 't' => $in ? $t : null, 'on' => true];
+            $d = $in ? $C['len'] : ($t ? round($C['len'] * $el / $t, 1) : 0);
+            // 칸은 몇 칸마다 바꿔 탄다 — 거리로 정해 두어 어느 화면에서 봐도 같다
+            $runners[] = ['d' => $d, 'lane' => (intdiv((int)$d, 9) * 7 + $s) % $C['lanes'], 't' => $in ? $t : null, 'on' => $run];
         } else {
             $r = $L['run'][$s] ?? null;
-            $runners[] = ['d' => $r ? $r['d'] : 0, 't' => $r ? $r['t'] : null, 'on' => $r !== null && ($r['t'] !== null || $now - $r['at'] <= BV_DASH_STALE_SEC)];
+            $runners[] = ['d' => $r ? $r['d'] : 0, 'lane' => $r ? ($r['lane'] ?? 1) : 1, 't' => $r ? $r['t'] : null,
+                          'on' => $r !== null && ($r['t'] !== null || $now - $r['at'] <= BV_DASH_STALE_SEC)];
         }
     }
     $mine = $mySeq !== null ? ($L['run'][$mySeq] ?? null) : null;
@@ -240,24 +246,45 @@ function bv_dash_view(array $L, array $players, $mySeq, $now, $withCourse) {
     ];
 }
 
-/** 진행 알림(live/run) — 달리는 중인 참가자의 화면이 1초마다, 그리고 결승선을 넘을 때 부른다 */
-function bv_live_run(PDO $pdo, array $me, $id, $dist, $ms, $done) {
-    bv_live_step($pdo, $id);   // 출발 시각이 지났으면 먼저 출발시킨다
-    $pdo->beginTransaction();
-    try {
-        $row = bv_find_game($pdo, $id, true);
-        if ($row['kind'] !== 'dash') throw new BvError('장애물 레이스가 아닙니다');
-        if ($row['status'] === 'live') {   // 그 사이 끝났으면 조용히 넘어간다 — 화면은 곧 결과를 받는다
-            $players = json_decode((string)$row['players'], true) ?: [];
-            $seq = bv_live_my_seq($players, $me);
-            if ($seq === null) throw new BvError('이 판의 참가자가 아닙니다', 403);
-            $L  = json_decode((string)$row['live'], true);
-            $L2 = bv_dash_report($L, $seq, $dist, $ms, $done, microtime(true));
-            if ($L2 !== $L) $pdo->prepare("UPDATE bv_game SET live=? WHERE id=?")->execute([json_encode($L2), $row['id']]);
-        }
-        $pdo->commit();
-    } catch (Throwable $e) {
-        $pdo->rollBack();
-        throw $e;
+/* ================= DB ================= */
+
+/** bv_run 에 적어 둔 진행을 읽어 $L['run'] 에 얹는다. $seq 를 주면 그 사람 것만. */
+function bv_dash_load(PDO $pdo, $gameId, array $L, $seq = null) {
+    $sql = "SELECT seq, d10, lane, t, at_ms, s0_ms FROM bv_run WHERE game_id = ?" . ($seq === null ? '' : ' AND seq = ?');
+    $st  = $pdo->prepare($sql);
+    $st->execute($seq === null ? [$gameId] : [$gameId, (int)$seq]);
+    $L['run'] = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $L['run'][(int)$r['seq']] = ['d' => $r['d10'] / 10, 'lane' => (int)$r['lane'], 't' => $r['t'] === null ? null : (int)$r['t'],
+                                     'at' => $r['at_ms'] / 1000, 's0' => $r['s0_ms'] / 1000];
     }
+    return $L;
+}
+
+/** 판에 저장할 모양 — 진행(run)은 bv_run 에 있으므로 뺀다 */
+function bv_dash_pack(array $L) {
+    $L['run'] = [];
+    return json_encode($L);
+}
+
+/**
+ * 진행 알림(live/run) — 달리는 중인 참가자의 화면이 0.5초마다, 그리고 결승선을 넘을 때 부른다.
+ * 판(bv_game)은 읽기만 하고 자기 줄(bv_run)만 쓴다. 한 사람의 줄은 그 사람만 쓰므로 잠그지 않는다.
+ */
+function bv_live_run(PDO $pdo, array $me, $id, $dist, $ms, $done, $lane = 1) {
+    $row = bv_live_step($pdo, $id);   // 출발 시각이 지났으면 먼저 출발시킨다
+    if ($row['kind'] !== 'dash') throw new BvError('장애물 레이스가 아닙니다');
+    if ($row['status'] !== 'live') return;   // 그 사이 끝났으면 조용히 넘어간다 — 화면은 곧 결과를 받는다
+    $players = json_decode((string)$row['players'], true) ?: [];
+    $seq = bv_live_my_seq($players, $me);
+    if ($seq === null) throw new BvError('이 판의 참가자가 아닙니다', 403);
+    $L = bv_dash_load($pdo, $row['id'], json_decode((string)$row['live'], true), $seq);
+    $before = $L['run'][$seq] ?? null;
+    $L = bv_dash_report($L, $seq, $dist, $ms, $done, microtime(true), $lane);
+    $r = $L['run'][$seq] ?? null;
+    if ($r === null || $r === $before) return;
+    bv_upsert($pdo, 'bv_run', [
+        'game_id' => $row['id'], 'seq' => $seq, 'd10' => (int)round($r['d'] * 10), 'lane' => $r['lane'], 't' => $r['t'],
+        'at_ms' => (int)round($r['at'] * 1000), 's0_ms' => (int)round($r['s0'] * 1000),
+    ], ['game_id', 'seq']);
 }

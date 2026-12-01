@@ -1264,9 +1264,9 @@ async function livePoll() {
     // 장애물 레이스를 달리는 중이면 묻는 김에 어디까지 갔는지(들어왔으면 기록을) 알린다. 코스를 아직 못 받았으면 같이 달라고 한다
     const dash = g.kind === 'dash', mine = dash && D.id === g.id;
     const course = dash && !(mine && D.course);
-    const running = mine && D.eng && !D.sent && (D.eng.running || D.finishMs != null);
+    const running = mine && D.play && D.eng && !D.sent && (D.eng.running || D.finishMs != null);
     const d = running
-      ? await api('POST', 'live/run', { id: g.id, dist: D.eng.state.pos, ms: D.finishMs || 0, done: D.finishMs != null, course })
+      ? await api('POST', 'live/run', { id: g.id, dist: D.eng.state.pos, lane: D.eng.state.lane, ms: D.finishMs || 0, done: D.finishMs != null, course })
       : await api('GET', 'live&id=' + encodeURIComponent(g.id) + (course ? '&c=1' : ''));
     applyLive(g.id, d);
   } catch (e) { /* 다음 차례에 다시 묻는다 */ }
@@ -1307,7 +1307,7 @@ function liveSound(prev, d) {
   if (!b) return;
   if (!a) { if (prev && prev.status === 'ready') sfx('whistle'); return; }
   if (a.phase === b.phase && a.round === b.round && a.intro === b.intro) return;
-  if (b.kind === 'dash') { if (b.phase === 'pick' && !D.eng) sfx('go'); return; }   // 달리는 사람의 출발 소리는 dashClock 이 낸다
+  if (b.kind === 'dash') { if (b.phase === 'pick' && !D.play) sfx('go'); return; }   // 달리는 사람의 출발 소리는 dashClock 이 낸다
   if (b.phase === 'pick') { sfx('ding'); return; }
   if (b.phase === 'reveal' && b.last) {
     const me = d.my_seq, played = me != null && b.last.hands && b.last.hands[me] !== undefined;
@@ -1508,37 +1508,43 @@ function renderLiveOpts() {
 
 /* ================= 장애물 레이스 =================
  * 달리기 자체는 static/dash.js 가 한다(계산·그리기). 여기는 서버와 잇는 쪽이다 —
- * 코스를 받아 판을 차리고, 초읽기가 끝나면 출발시키고, 1초마다 어디까지 갔는지 알리고(livePoll), 다른 사람의 진행을 순위판에 그린다.
+ * 코스를 받아 판을 차리고, 초읽기가 끝나면 출발시키고, 0.5초마다 어디까지 갔는지 알리고(livePoll), 다른 사람의 진행을 그린다.
+ * 화면은 둘로 나뉜다 — 왼쪽은 길(참가자는 자기가 달리는 화면에 가까운 상대 차가 같이 보이고, 구경하는 사람은 모두가 한 길을
+ * 달리는 중계), 오른쪽은 코스 전체를 한눈에 보는 순위판(구간이 어디인지, 누가 어디쯤인지).
  * 놀이판을 매초 통째로 다시 그리면 달리던 화면이 끊기므로, 한 번 차린 판(.drace)은 두고 안쪽만 고친다.
  */
 
 const DASH_LEVEL = { easy: '쉬움', normal: '보통', hard: '어려움' };
 const DASH_ZONE = { fast: '💨 고속 구간', mud: '🟤 진흙 구간', dense: '⚠️ 장애물 밭' };
 const ENGINE = (typeof window !== 'undefined' && window.BV_DASH) || null;
-const D = { id: null, course: null, eng: null, finishMs: null, sent: false, sec: null };
+const D = { id: null, course: null, eng: null, play: false, finishMs: null, sent: false, sec: null };
 
 function secText(ms) { return (ms / 1000).toFixed(2) + '초'; }
 
 function dashReset() {
   if (D.eng) D.eng.destroy();
-  D.id = null; D.course = null; D.eng = null; D.finishMs = null; D.sent = false; D.sec = null; D.scrolled = false;
+  D.id = null; D.course = null; D.eng = null; D.play = false; D.finishMs = null; D.sent = false; D.sec = null; D.scrolled = false;
 }
 
 function drawDash(g, d) {
   const me = d.my_seq, playing = me != null;
   if (D.id !== g.id) { dashReset(); D.id = g.id; }
   const old = $('stage').querySelector('.drace');
-  if (!old || old.dataset.id !== g.id || playing !== !!old.querySelector('canvas')) {
+  if (!old || old.dataset.id !== g.id || old.dataset.play !== String(playing)) {
     if (D.eng) { D.eng.destroy(); D.eng = null; }
-    $('stage').innerHTML = `<div class="drace${playing ? '' : ' watch'}" data-id="${esc(g.id)}">
-      ${playing ? `<div class="dash-play">
-        <div class="dash-hud"><span id="dashTime">0.00초</span><span id="dashZone"></span><span id="dashPct">0%</span></div>
-        <div class="dash-cv"><canvas id="dashCv" aria-label="장애물 레이스 — 방향키 좌우로 칸을 옮깁니다"></canvas><div class="dash-over" id="dashOver"></div></div>
-        <div class="dash-keys"><button type="button" data-dash="l" aria-label="왼쪽으로">◀</button><span>← → 방향키 · 화면 좌우를 눌러도 됩니다</span><button type="button" data-dash="r" aria-label="오른쪽으로">▶</button></div>
-      </div>` : ''}
+    D.play = playing;
+    $('stage').innerHTML = `<div class="drace${playing ? '' : ' watch'}" data-id="${esc(g.id)}" data-play="${playing}">
+      <div class="dash-play">
+        ${playing ? '<div class="dash-hud"><span id="dashTime">0.00초</span><span id="dashZone"></span><span id="dashPct">0%</span></div>'
+                  : '<div class="dash-hud cast"><span>📡 선두 중계</span><span id="dashLead"></span></div>'}
+        <div class="dash-cv"><canvas id="dashCv" aria-label="${playing ? '장애물 레이스 — 방향키 좌우로 칸을 옮깁니다' : '장애물 레이스 중계'}"></canvas><div class="dash-over" id="dashOver"></div></div>
+        ${playing ? '<div class="dash-keys"><button type="button" data-dash="l" aria-label="왼쪽으로">◀</button><span>← → 방향키 · 화면 좌우를 눌러도 됩니다</span><button type="button" data-dash="r" aria-label="오른쪽으로">▶</button></div>'
+                  : '<p class="dash-cap">모든 차가 한 길을 달립니다. 선두를 따라가며, 차이가 벌어지면 멀리서 봅니다.</p>'}
+      </div>
       <div class="dash-side">
         <div class="lv-clock"><i id="lvBar"></i></div>
         <div class="dash-msg" id="dashMsg"></div>
+        <div class="dash-map" id="dashMap"></div>
         <div class="race mini" id="dashBoard">${g.players.map((p, q) => `<div class="lane${q === me ? ' me' : ''}" data-p="${q}">
           <span class="rn" title="${esc(p.name)}"><i>${q + 1}</i>${esc(p.name)}</span>
           <div class="track"><span class="runner" style="left:0">${p.email ? RUNNERS[q % RUNNERS.length] : '🤖'}</span></div>
@@ -1550,15 +1556,20 @@ function drawDash(g, d) {
   liveClock();
 }
 
-/** 코스를 받았으면 달릴 판을 차린다(참가자만). 이미 들어온 뒤에 화면을 다시 연 것이면 기록만 보여 준다. */
+/** 코스를 받았으면 길을 차린다 — 참가자는 달릴 화면, 구경하는 사람은 중계. 이미 들어온 뒤에 다시 연 것이면 기록만 보여 준다. */
 function dashEnsure(g, d) {
   const L = d.live;
   if (D.id !== g.id) return;
   if (L.course && !D.course) D.course = L.course;
   if (L.my_time != null) { D.sent = true; if (D.finishMs == null) D.finishMs = L.my_time; }
-  if (d.my_seq == null || !D.course || D.eng || !ENGINE || !$('dashCv')) return;
-  D.eng = ENGINE.create($('dashCv'), D.course, { color: `hsl(${hue(d.my_seq)} 75% 50%)`, on: dashEvent, onFrame: dashHud });
-  if (D.finishMs != null) dashOver('done', `<b>완주!</b><em>${secText(D.finishMs)}</em><span>다른 사람이 들어오기를 기다립니다</span>`);
+  if (!D.course || D.eng || !ENGINE || !$('dashCv')) return;
+  // 코스 전체 지도 — 순위판의 트랙과 같은 너비로, 구간이 어디에 있는지
+  $('dashMap').innerHTML = `<span>코스</span><div class="dash-zones">${D.course.zones.map(z =>
+    `<i class="z-${z[2]}" style="left:${(z[0] / D.course.len * 100).toFixed(1)}%;width:${((z[1] - z[0]) / D.course.len * 100).toFixed(1)}%" title="${DASH_ZONE[z[2]]}">${DASH_ZONE[z[2]].split(' ')[0]}</i>`).join('')}</div><span>🏁</span>`;
+  D.eng = D.play
+    ? ENGINE.create($('dashCv'), D.course, { color: `hsl(${hue(d.my_seq)} 75% 50%)`, on: dashEvent, onFrame: dashHud })
+    : ENGINE.create($('dashCv'), D.course, { watch: true });
+  if (D.play && D.finishMs != null) dashOver('done', `<b>완주!</b><em>${secText(D.finishMs)}</em><span>다른 사람이 들어오기를 기다립니다</span>`);
 }
 
 function dashOver(cls, html) {
@@ -1590,7 +1601,13 @@ function dashSync(g, d) {
     if (res.textContent !== txt) res.textContent = txt;
     res.className = 'rres' + (t != null ? ' hit' : '');
   });
-  if (D.eng) D.eng.setRivals(L.runners.map((r, q) => (q === me ? null : { f: r.d / len, c: `hsl(${hue(q)} 85% 68%)` })).filter(Boolean));
+  if (D.eng) D.eng.setRivals(L.runners.map((r, q) => (q === me ? null
+    : { id: q, name: g.players[q].name, color: `hsl(${hue(q)} 75% 52%)`, d: r.d, lane: r.lane, done: r.t != null, on: r.on })).filter(Boolean));
+  const lead = $('dashLead');
+  if (lead) {
+    const run = idx.filter(q => time(q) == null && (L.runners[q].on));
+    lead.textContent = L.phase !== 'pick' ? '' : run.length ? `선두 ${g.players[run[0]].name} · ${Math.round(dist(run[0]) / len * 100)}%` : '모두 들어왔습니다';
+  }
   const fin = L.runners.filter(r => r.t != null).length;
   const msg = L.intro
     ? `<b>곧 출발합니다</b><span id="dashCount" class="lv-num"></span><span>${esc(liveDesc(g))}</span>`
@@ -1611,12 +1628,14 @@ function dashClock() {
     if (sec <= 3) sfx('beep');
     const n = $('dashCount');
     if (n) n.textContent = sec;
-    if (D.eng && D.finishMs == null) {
+    if (!D.play) dashOver('count', `<b>${sec}</b>`);
+    if (D.play && D.eng && D.finishMs == null) {
       dashOver('count', `<b>${sec}</b><span>← → 로 장애물을 피하세요<br>⚡ 를 먹으면 빨라집니다</span>`);
       if (!D.scrolled && !S.focus) { D.scrolled = true; const cv = $('dashCv'); if (cv && cv.scrollIntoView) cv.scrollIntoView({ block: 'center' }); }
     }
     return;
   }
+  if (!D.play) { const o = $('dashOver'); if (o && o.classList.contains('count')) dashOver('', ''); return; }
   if (D.eng && !D.eng.running && !D.eng.state.done && D.finishMs == null) {   // 출발 — 늦게 들어왔어도 그때부터 달린다
     D.eng.start();
     sfx('go');
@@ -1727,7 +1746,7 @@ function bind() {
   document.addEventListener('keydown', e => {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target.tagName || ''));
     // 장애물 레이스 — 달리는 중에는 ← → (A · D) 가 칸 옮기기다
-    if (D.eng && D.eng.running && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (D.play && D.eng && D.eng.running && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (k === 'ArrowLeft' || k === 'a') { e.preventDefault(); D.eng.left(); return; }
       if (k === 'ArrowRight' || k === 'd') { e.preventDefault(); D.eng.right(); return; }
@@ -1774,7 +1793,7 @@ function bind() {
   });
   // 장애물 레이스 — 화면의 ◀ ▶ 단추, 또는 달리는 화면의 왼쪽·오른쪽 절반을 누른다(휴대폰)
   $('viewGame').addEventListener('pointerdown', e => {
-    if (!D.eng) return;
+    if (!D.eng || !D.play) return;
     const b = e.target.closest('[data-dash]'), cv = e.target.closest('#dashCv');
     if (b) { e.preventDefault(); if (b.dataset.dash === 'l') D.eng.left(); else D.eng.right(); }
     else if (cv) { e.preventDefault(); const r = cv.getBoundingClientRect(); if (e.clientX < r.left + r.width / 2) D.eng.left(); else D.eng.right(); }
@@ -1880,7 +1899,13 @@ function bind() {
   window.addEventListener('focus', () => { if (idle() && Date.now() - S.lastLoad > 3000) loadState().catch(() => {}); });
   setInterval(() => { const g = game(); if (g && g.status === 'ready' && !g.is_live && idle()) loadState().catch(() => {}); }, 5000);
   // 실시간 놀이 — 1초마다 묻고, 남은 시간은 그 사이를 0.1초마다 채워 그린다
-  setInterval(() => { if (document.visibilityState === 'visible') livePoll(); }, 1000);
+  // 장애물 레이스를 달리는 동안은 0.5초마다 — 상대 차를 같은 길에 그리려면 위치를 더 자주 주고받아야 한다
+  let pollTick = 0;
+  setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    const g = game(), d = g && liveOf(g), fast = g && g.kind === 'dash' && d && d.live && d.live.phase === 'pick';
+    if (fast || ++pollTick % 2 === 0) livePoll();
+  }, 500);
   setInterval(() => { liveClock(); dashClock(); }, 100);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') livePoll(); });
 }
