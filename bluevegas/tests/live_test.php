@@ -456,7 +456,7 @@ $Lb = bv_dash_report($Lb, 0, $C['len'], $t, true, 6.0 + $t / 1000);
 ok($fin && $Lb['pass'] === false, '혼자 레이스 — 늦으면 실패');
 
 /* ---------- 박 터트리기 ---------- */
-ok(bv_clean_opts('bak', ['level' => 'x', 'teams' => 9, 'banner' => "  오늘  회식은   팀장님이 쏩니다 정말로요 진짜 "]) === ['level' => 'easy', 'teams' => 2, 'banner' => '오늘 회식은 팀장님이 쏩니다'], '박 — 옵션 다듬기(현수막 글귀는 16자)');
+ok(bv_clean_opts('bak', ['level' => 'x', 'teams' => 9, 'banner' => "  오늘  회식은   팀장님이 쏩니다 정말로요 진짜 "]) === ['level' => 'easy', 'teams' => 2, 'banner' => '오늘 회식은 팀장님이 쏩니다', 'robot' => 0, 'robot_lv' => 'normal'], '박 — 옵션 다듬기(현수막 글귀는 16자)');
 foreach (array_keys(BV_BAK_LEVELS) as $lv) {
     $C = bv_bak_course($lv);
     $c = BV_BAK_LEVELS[$lv];
@@ -552,11 +552,45 @@ $Ls['toss'][0] = ['dmg' => 111, 'n' => 9, 'hits' => 8, 'best' => 20, 'last' => [
 [$Lf, $fin] = bv_live_tick($Ls, $one, [], 26.1);
 ok($fin && $Lf['pass'] === true && $Lf['order'] === [0], '혼자 — 터트리면 성공');
 
+// 로봇과 대결 — 사람은 한 팀, 맞은편은 로봇 팀
+$ro = bv_clean_opts('bak', ['level' => 'easy', 'robot' => 1, 'robot_lv' => 'zzz']);
+ok($ro['robot'] === 1 && $ro['robot_lv'] === 'normal' && bv_clean_opts('bak', [])['robot'] === 0, '로봇 옵션 다듬기');
+$Lr = bv_live_init('bak', ['robot_lv' => 'hard', 'teams' => 4] + $ro, 3, 0.0);
+ok($Lr['teams'] === [[0, 1, 2], []] && $Lr['max'] === [330, 330] && $Lr['robot']['n'] === 3 && $Lr['robot']['team'] === 1, '로봇 대결 — 사람은 모두 한 팀, 로봇 팀의 체력은 같다');
+$P3 = people(3);
+[$Lr] = bv_live_tick($Lr, $P3, [], 6.0);
+ok(!bv_live_needs_tick($Lr, $P3, 6.5) && bv_live_needs_tick($Lr, $P3, 7.7), '로봇은 시작하고 조금 있다가 던진다');
+[$Lr2, $fin] = bv_live_tick($Lr, $P3, [], 10.0);
+$R = $Lr2['robot'];
+ok(!$fin && $R['throws'] >= 4 && $R['throws'] <= 6 && $R['dmg'] <= 14 * $R['throws'] && $R['hits'] <= $R['throws'] && $R['last'][0] === $R['throws'] && bv_bak_team_dmg($Lr2) === [0, $R['dmg']], "로봇이 밀린 만큼 던진다 ({$R['throws']}번, {$R['dmg']} 깎음)");
+$v = bv_bak_view($Lr2, $P3, 0, 10.0, false);
+ok($v['vs_robot'] && $v['teams'][1]['name'] === '로봇팀' && $v['teams'][1]['members'] === [] && $v['teams'][1]['robot']['n'] === 3 && $v['teams'][1]['robot']['lv'] === '강함'
+   && $v['teams'][1]['dmg'] === $R['dmg'] && $v['teams'][0]['robot'] === null && $v['my_team'] === 0, '화면에 로봇 팀이 보인다');
+// 가만히 두면 로봇이 터트린다 — 그래도 상품은 사람끼리 나눈다
+$now = 10.0; $Lx = $Lr2; $fin = false;
+for ($i = 0; $i < 400 && !$fin; $i++) { $now += 0.5; [$Lx, $fin] = bv_live_tick($Lx, $P3, [], $now); }
+ok($fin && $Lx['burst'] && $Lx['rank'] === [1, 0] && count($Lx['order']) === 3 && !isset($Lx['pass']) && $now < 6.0 + 150, '로봇이 먼저 터트리면 로봇 팀 승리 (' . round($now - 6) . '초)');
+$res = bv_live_result($Lx, [['label' => '치킨', 'amount' => 20000, 'qty' => 1]], 2, 'gift', 3);
+ok(count($res['assign']) === 3 && $res['live']['robot']['team'] === 1 && $res['live']['robot']['rec'][3] === 3 && $res['live']['robot']['rec'][0] >= 330, '로봇은 참가자가 아니다 — 결과에는 기록만 남는다');
+// 사람이 먼저 터트리면 사람 팀 승리
+$Lh = $Lr2; $Lh['toss'][1] = ['dmg' => 331, 'n' => 30, 'hits' => 25, 'best' => 20, 'last' => [30, 20000, 640, 80, 12], 'at' => 26.0];
+[$Lh, $fin] = bv_live_tick($Lh, $P3, [], 10.1);
+ok($fin && $Lh['rank'] === [0, 1] && $Lh['order'][0] === 1, '사람이 먼저 터트리면 사람 팀 승리');
+// 혼자서 로봇과 — 로봇보다 먼저여야 성공
+$L1 = bv_live_init('bak', $ro, 1, 0.0);
+[$L1] = bv_live_tick($L1, $one, [], 6.0);
+$La = $L1; $La['robot']['dmg'] = 110;
+[$La, $fin] = bv_live_tick($La, $one, [], 6.2);
+ok($fin && $La['burst'] && $La['pass'] === false, '혼자 로봇과 — 로봇이 먼저 터트리면 실패');
+$Lb = $L1; $Lb['toss'][0] = ['dmg' => 110, 'n' => 9, 'hits' => 8, 'best' => 20, 'last' => [9, 100, 640, 80, 12], 'at' => 6.1];
+[$Lb, $fin] = bv_live_tick($Lb, $one, [], 6.2);
+ok($fin && $Lb['pass'] === true, '혼자 로봇과 — 먼저 터트리면 성공');
+
 // DB 흐름
 $bf = ['title' => '박 터트리기', 'kind' => 'bak', 'purpose' => 'gift', 'blank_count' => 1, 'opts' => ['level' => 'easy', 'teams' => 2, 'banner' => '경축 우승'],
        'players' => [['email' => 'a@x.kr'], ['email' => 'b@x.kr']], 'prizes' => [['label' => '치킨', 'amount' => 20000, 'qty' => 1]]];
 $bak = bv_save_game($pdo, $alice, $bf, $members);
-ok(bv_one_game($pdo, $bob, $bak)['is_live'] && bv_one_game($pdo, $bob, $bak)['opts'] === ['level' => 'easy', 'teams' => 2, 'banner' => '경축 우승'], '박 판 저장');
+ok(bv_one_game($pdo, $bob, $bak)['is_live'] && bv_one_game($pdo, $bob, $bak)['opts'] === ['level' => 'easy', 'teams' => 2, 'banner' => '경축 우승', 'robot' => 0, 'robot_lv' => 'normal'], '박 판 저장');
 bv_live_start($pdo, $alice, $bak);
 $v = bv_live_poll($pdo, $bob, $bak, true);
 ok($v['live']['kind'] === 'bak' && $v['live']['intro'] && count($v['live']['teams']) === 2 && $v['live']['banner'] === '경축 우승' && $v['live']['course']['r'] === 44, '시작 — 초읽기, 팀이 나뉜다');

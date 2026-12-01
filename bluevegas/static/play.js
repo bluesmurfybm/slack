@@ -1093,7 +1093,7 @@ function openForm(src, asCopy) {
     purpose: g ? g.purpose : 'gift',
     players: g ? g.players.map(p => ({ name: p.name, email: p.email || '' })) : [],
     prizes: g ? g.prizes.map(p => ({ label: p.label, amount: p.amount, qty: p.qty })) : [{ label: '', amount: 0, qty: 1 }],
-    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy', teams: 2, banner: '' }, g && g.opts ? g.opts : {}),
+    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy', teams: 2, banner: '', robot: 0, robot_lv: 'normal' }, g && g.opts ? g.opts : {}),
   };
   $('formTitle').textContent = S.form.id ? '판 고치기' : '새 판 만들기';
   $('formKind').textContent = S.form.id ? '고치는 중' : (asCopy ? '복사' : '새 판');
@@ -1176,7 +1176,7 @@ function soloNote(kind) {
   return { rps: '컴퓨터를 이기면 가장 좋은 것, 지면 가장 나쁜 것을 받습니다',
     ox: '5문제 가운데 3문제 이상 맞히면 가장 좋은 것, 아니면 가장 나쁜 것을 받습니다',
     dash: '목표 기록 안에 들어오면 가장 좋은 것, 아니면 가장 나쁜 것을 받습니다',
-    bak: '제한 시간 안에 박을 터트리면 가장 좋은 것, 아니면 가장 나쁜 것을 받습니다' }[kind] || '자리 가운데 하나를 뽑습니다';
+    bak: S.form && S.form.opts.robot ? '로봇 팀보다 먼저 박을 터트리면 가장 좋은 것, 아니면 가장 나쁜 것을 받습니다' : '제한 시간 안에 박을 터트리면 가장 좋은 것, 아니면 가장 나쁜 것을 받습니다' }[kind] || '자리 가운데 하나를 뽑습니다';
 }
 
 /**
@@ -1284,7 +1284,7 @@ function liveOf(g) { return S.liveId === g.id ? S.liveData : null; }
 
 function liveDesc(g) {
   const solo = g.players.length === 1;
-  if (g.kind === 'bak') return `콩주머니를 던져 박을 터트립니다. 난이도 ${DASH_LEVEL[g.opts.level] || '쉬움'} · 박 한가운데를 세게 맞힐수록 이음매가 빨리 약해집니다. ${solo ? '혼자 하는 판 — 제한 시간 안에 터트리면 성공입니다.' : `${Math.min(g.opts.teams, g.players.length)}팀으로 나뉘어(시작할 때 무작위) 먼저 터트린 팀이 이깁니다.`}`;
+  if (g.kind === 'bak') return `콩주머니를 던져 박을 터트립니다. 난이도 ${DASH_LEVEL[g.opts.level] || '쉬움'} · 박 한가운데를 세게 맞힐수록 이음매가 빨리 약해집니다. ${g.opts.robot ? `🤖 로봇 팀(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})과 붙습니다 — ${solo ? '로봇보다 먼저 터트리면 성공입니다.' : '모두 한 팀이 되어 로봇보다 먼저 터트리면 이깁니다. 상품은 많이 깎은 사람부터 돌아갑니다.'}` : solo ? '혼자 하는 판 — 제한 시간 안에 터트리면 성공입니다.' : `${Math.min(g.opts.teams, g.players.length)}팀으로 나뉘어(시작할 때 무작위) 먼저 터트린 팀이 이깁니다.`}`;
   if (g.kind === 'dash' && solo) return `← → 방향키로 장애물을 피해 결승선까지 달립니다. 난이도 ${DASH_LEVEL[g.opts.level] || '쉬움'} · 혼자 하는 판 — 목표 기록 안에 들어오면 성공입니다.`;
   if (g.kind === 'ox' && solo) return `상식 OX 문제 5개를 풉니다. 문제마다 ${g.opts.pick_sec}초 · 혼자 하는 판 — 3문제 이상 맞히면 성공입니다.`;
   if (g.kind === 'rps' && solo && g.opts.mode !== 'host') return `컴퓨터와 가위바위보를 합니다 — ${g.opts.best_of === 1 ? '단판 승부' : g.opts.best_of + '판 ' + (Math.floor(g.opts.best_of / 2) + 1) + '선승'}. 한 판에 ${g.opts.pick_sec}초 · 이기면 성공입니다.`;
@@ -1405,7 +1405,7 @@ function liveBar(g) {
   }
   if (g.kind === 'bak' && g.status === 'done') {
     const r = (g.result && g.result.live) || {};
-    const who = r.solo ? (r.pass ? '도전 성공' : '도전 실패') : (['청팀', '홍팀', '황팀', '녹팀'][(r.rank || [0])[0]] + ' 승리');
+    const who = r.solo ? (r.pass ? '도전 성공' : '도전 실패') : (bakTeam(r, (r.rank || [0])[0])[0] + ' 승리');
     return `<span class="turn">박 터트리기가 끝났습니다. <span class="hint">${who}${r.burst && r.took != null ? ' · ' + secText(r.took) + ' 만에 터트림' : ' · 시간 종료'}</span></span>`;
   }
   if (g.status === 'done') {
@@ -1426,7 +1426,7 @@ function liveBar(g) {
     return `<span class="turn"><span class="badge st-live">LIVE</span> 장애물 레이스 <span class="hint">난이도 ${DASH_LEVEL[L.level]} · ${L.intro ? '곧 출발' : '완주 ' + L.runners.filter(r => r.t != null).length + '/' + L.runners.length + '명'}</span></span>`;
   }
   if (L.kind === 'bak') {
-    return `<span class="turn"><span class="badge st-live">LIVE</span> 박 터트리기 <span class="hint">난이도 ${DASH_LEVEL[L.level]} · ${L.intro ? '곧 시작' : L.solo ? '혼자 도전' : L.teams.length + '팀 대결'}</span></span>`;
+    return `<span class="turn"><span class="badge st-live">LIVE</span> 박 터트리기 <span class="hint">난이도 ${DASH_LEVEL[L.level]} · ${L.intro ? '곧 시작' : L.vs_robot ? '로봇과 대결' : L.solo ? '혼자 도전' : L.teams.length + '팀 대결'}</span></span>`;
   }
   if (L.mode === 'cpu') return `<span class="turn"><span class="badge st-live">LIVE</span> 컴퓨터와 한판${L.round ? ' · ' + L.round + '번째 판' : ''} <span class="hint">${L.bouts[0].wins[0]} : ${L.bouts[0].wins[1]} · ${L.bouts[0].need}승이면 끝</span></span>`;
   if (L.solo) return `<span class="turn"><span class="badge st-live">LIVE</span> OX 퀴즈 도전${L.round ? ' · ' + L.round + '/' + L.solo.n + '번째 문제' : ''} <span class="hint">맞힌 문제 ${L.solo.right}개 · ${L.solo.need}개 이상이면 성공</span></span>`;
@@ -1566,7 +1566,10 @@ function renderLiveOpts() {
     box.innerHTML = `<h4>놀이 방식</h4>
       <div class="field"><label>난이도</label><div class="seg">${Object.keys(DASH_LEVEL).map(k => `<button type="button" data-opt="level" data-v="${k}" class="${o.level === k ? 'on' : ''}">${DASH_LEVEL[k]}</button>`).join('')}</div></div>
       <p class="note">${tip[o.level]}</p>
-      ${solo ? '' : `<div class="field"><label>몇 팀으로 나눌까요</label><div class="seg">${[2, 3, 4].map(v => `<button type="button" data-opt="teams" data-v="${v}" class="${o.teams === v ? 'on' : ''}">${v}팀</button>`).join('')}</div></div>`}
+      <div class="field"><label>누구와 겨룰까요</label><div class="seg"><button type="button" data-opt="robot" data-v="0" class="${o.robot ? '' : 'on'}">${solo ? '혼자 기록 도전' : '팀끼리'}</button><button type="button" data-opt="robot" data-v="1" class="${o.robot ? 'on' : ''}">🤖 로봇과 대결</button></div></div>
+      ${o.robot ? `<div class="field"><label>로봇의 솜씨</label><div class="seg">${Object.keys(ROBOT_LV).map(k => `<button type="button" data-opt="robot_lv" data-v="${k}" class="${o.robot_lv === k ? 'on' : ''}">${ROBOT_LV[k]}</button>`).join('')}</div></div>
+        <p class="note">참가자는 모두 한 팀이 되고, 같은 수의 로봇이 맞은편 박을 던집니다. 로봇은 상품을 받지 않습니다 — 사람이 모자라 팀을 못 나누거나 시험 삼아 해 볼 때 쓰세요.</p>` : ''}
+      ${solo || o.robot ? '' : `<div class="field"><label>몇 팀으로 나눌까요</label><div class="seg">${[2, 3, 4].map(v => `<button type="button" data-opt="teams" data-v="${v}" class="${o.teams === v ? 'on' : ''}">${v}팀</button>`).join('')}</div></div>`}
       <div class="field"><label for="fBanner">박이 터지면 펼쳐질 현수막 글귀</label><input type="text" id="fBanner" maxlength="16" placeholder="비우면 아무 글귀나 (예: 오늘 회식은 팀장님이)" value="${esc(o.banner || '')}"></div>
       ${soloTip}
       <p class="muted">팀은 시작할 때 무작위로 나뉩니다. 각자 화면에서 콩주머니를 던집니다 — 누르고 있는 동안 세기가 차오르고 떼는 순간 날아가며, 던질 때마다 손이 조금 틀어져 다시 겨눠야 합니다. 오래 모아 세게, 박 한가운데를 맞힐수록 많이 깎이지만 그만큼 덜 던지게 됩니다. 상대 팀 박이 얼마나 금 갔는지도 화면 구석에 같이 보입니다. 박은 한 번에 터지지 않고 맞을 때마다 이음매가 약해지다가 벌어지며, 그때 현수막과 색종이가 쏟아집니다. 이긴 팀에서 많이 깎은 사람부터 좋은 상품이 돌아갑니다.</p>`;
@@ -1869,15 +1872,24 @@ function bakSync(g, d) {
     if (run) e.setClock(L.elapsed_ms + (performance.now() - S.liveAt));
   });
   // 남이 던진 것 — 처음 받은 상태에 든 것은 지나간 일이라 그리지 않는다
+  const first = B.first;
+  B.first = false;
   L.men.forEach((m, q) => {
     if (!m.last) return;
     const n = m.last[0], prev = B.seen[q];
     B.seen[q] = n;
-    if (B.first || prev === n || q === me || B.finale) return;
+    if (first || prev === n || q === me || B.finale) return;
     const e = B.engs[m.team];
     if (e) e.ghost(m.last[1], m.last[2], m.last[3], m.last[4], `hsl(${hue(q)} 85% 72%)`);
   });
-  B.first = false;
+  // 로봇 팀이 던진 것
+  L.teams.forEach((t, i) => {
+    if (!t.robot || !t.robot.last) return;
+    const n = t.robot.last[0], prev = B.seen['r' + i];
+    B.seen['r' + i] = n;
+    if (first || prev === n || B.finale || !B.engs[i]) return;
+    B.engs[i].ghost(t.robot.last[1], 0, 0, t.robot.last[4], '#cfd6e4');
+  });
 
   L.teams.forEach((t, i) => { const n = $('bakPip' + i); if (n) n.textContent = Math.max(0, Math.round((1 - t.dmg / t.max) * 100)) + '%'; });
   const lead = L.teams.map((t, i) => [t.dmg / t.max, i]).sort((a, b) => b[0] - a[0])[0];
@@ -1886,14 +1898,14 @@ function bakSync(g, d) {
     return `<div class="bak-team${i === L.my_team ? ' mine' : ''}${run && lead[0] > 0 && lead[1] === i && L.teams.length > 1 ? ' lead' : ''}" style="--c:${t.color}">
       <h5><i></i>${esc(t.name)}${i === L.my_team ? ' <em>내 팀</em>' : ''}<span>${left ? '남은 힘 ' + left + '%' : '터졌습니다!'}</span></h5>
       <div class="bak-hp"><i style="width:${left}%"></i></div>
-      <div class="bak-men">${t.members.map(q => `<span class="${q === me ? 'me' : ''}${g.players[q].email && run && !L.men[q].on && q !== me ? ' off' : ''}">${g.players[q].email ? '' : '🤖 '}${esc(g.players[q].name)} <b>${L.men[q].dmg}</b></span>`).join('')}</div>
+      <div class="bak-men">${t.robot ? `<span>🤖 로봇 ${t.robot.n}대 · 솜씨 ${esc(t.robot.lv)}</span><span>명중 <b>${t.robot.hits}/${t.robot.throws}</b></span>` : ''}${t.members.map(q => `<span class="${q === me ? 'me' : ''}${g.players[q].email && run && !L.men[q].on && q !== me ? ' off' : ''}">${g.players[q].email ? '' : '🤖 '}${esc(g.players[q].name)} <b>${L.men[q].dmg}</b></span>`).join('')}</div>
     </div>`;
   }).join('');
 
   const mine = me != null ? L.men[me] : null;
   const msg = L.intro
     ? `<b>곧 시작합니다</b><span>${esc(liveDesc(g))}</span>`
-    : `<b>🎊 ${L.solo ? '제한 시간 안에 박을 터트리세요' : '먼저 터트리는 팀이 이깁니다'}</b><span>${mine
+    : `<b>🎊 ${L.vs_robot ? '로봇 팀보다 먼저 터트리세요' : L.solo ? '제한 시간 안에 박을 터트리세요' : '먼저 터트리는 팀이 이깁니다'}</b><span>${mine
         ? `내 기록 — 던짐 ${mine.n} · 명중 ${mine.hits} · 깎은 힘 ${mine.dmg}. 오래 모아 세게, 한가운데를 맞힐수록 많이 깎입니다(대신 덜 던지게 됩니다).`
         : '구경 중 — 박을 많이 깎은 사람부터 좋은 것을 받습니다.'}</span>`;
   const mb = $('bakMsg');
@@ -1998,10 +2010,18 @@ function bakFinale(id, d) {
   return true;
 }
 
+const ROBOT_LV = { easy: '약함', normal: '보통', hard: '강함' };
+/** 결과에 남은 팀 번호 → [이름, 색]. 로봇과 붙은 판이면 그 팀은 로봇팀이다. */
+function bakTeam(r, i) {
+  if (r && r.robot && r.robot.team === i) return ['로봇팀', '#6b7280'];
+  return [['청팀', '#2f6fed'], ['홍팀', '#e8553e'], ['황팀', '#e0a100'], ['녹팀', '#12a071']][i] || ['청팀', '#2f6fed'];
+}
+
 /** 끝난 뒤 — 팀 순위와 사람별 기록 */
 function drawBakRank(g, m) {
   const r = (g.result && g.result.live) || {}, order = (g.result && g.result.order) || g.players.map((_, q) => q);
-  const TEAM = [['청팀', '#2f6fed'], ['홍팀', '#e8553e'], ['황팀', '#e0a100'], ['녹팀', '#12a071']];
+  const TEAM = [0, 1, 2, 3].map(i => bakTeam(r, i));
+  const bot = r.robot || null, botWon = !!bot && (r.rank || [0])[0] === bot.team;
   const teamOf = {};
   (r.teams || []).forEach((ms, i) => ms.forEach(q => { teamOf[q] = i; }));
   const rank = r.rank || [0], win = rank[0], solo = !!r.solo;
@@ -2011,14 +2031,14 @@ function drawBakRank(g, m) {
     return `<li class="${slot.blank ? 'blank' : 'hit'}${g.my_seq === q ? ' me' : ''}"><i>${medal(k)}</i><b><em class="bak-dot" style="background:${t[1]}"></em>${esc(g.players[q].name)} <small>${solo ? '' : t[0] + ' · '}깎은 힘 ${mn[0]} · 명중 ${mn[2]}/${mn[1]}</small></b><span>${esc(slotText(g, slot))}</span></li>`;
   };
   const head = solo
-    ? `<div class="rank-top"><span>${r.pass ? '🎉' : '😭'}</span><b>${r.pass ? '도전 성공' : '도전 실패'}</b><i>${r.pass ? took + ' 만에 터트림' : '제한 시간 안에 못 터트렸습니다'} · ${esc(slotText(g, m.slots[m.assign[0]]))}</i></div>`
-    : `<div class="rank-top"><span>👑</span><b>${TEAM[win][0]} 승리</b><i>${r.burst ? took + ' 만에 터트림' : '시간 종료 — 가장 많이 깎은 팀'} · 으뜸 ${esc(g.players[order[0]].name)}</i></div>`;
+    ? `<div class="rank-top"><span>${r.pass ? '🎉' : '😭'}</span><b>${r.pass ? '도전 성공' : '도전 실패'}</b><i>${r.pass ? took + ' 만에 터트림' : botWon ? '로봇이 먼저 터트렸습니다' : '제한 시간 안에 못 터트렸습니다'} · ${esc(slotText(g, m.slots[m.assign[0]]))}</i></div>`
+    : `<div class="rank-top"><span>${botWon ? '🤖' : '👑'}</span><b>${TEAM[win][0]} 승리</b><i>${r.burst ? took + ' 만에 터트림' : '시간 종료 — 가장 많이 깎은 팀'} · 으뜸 ${esc(g.players[order[0]].name)}</i></div>`;
   $('stage').innerHTML = `<div class="lv rank">
-    ${r.burst ? `<div class="bak-banner"><i>🎊</i><b>${esc(r.banner || '')}</b><i>🎊</i></div>` : ''}
+    ${r.burst && !botWon ? `<div class="bak-banner"><i>🎊</i><b>${esc(r.banner || '')}</b><i>🎊</i></div>` : ''}
     ${head}
-    ${solo ? '' : `<div class="bak-teams done">${rank.map((ti, k) => {
+    ${solo && !bot ? '' : `<div class="bak-teams done">${rank.map((ti, k) => {
       const pct = Math.min(100, Math.round(r.team_dmg[ti] / r.max[ti] * 100));
-      return `<div class="bak-team${k === 0 ? ' lead' : ''}" style="--c:${TEAM[ti][1]}"><h5><i></i>${k + 1}위 ${TEAM[ti][0]}<span>${pct >= 100 ? '터트림' : pct + '% 깎음'}</span></h5><div class="bak-hp inv"><i style="width:${pct}%"></i></div></div>`;
+      return `<div class="bak-team${k === 0 ? ' lead' : ''}" style="--c:${TEAM[ti][1]}"><h5><i></i>${k + 1}위 ${TEAM[ti][0]}<span>${bot && bot.team === ti ? `로봇 ${bot.rec[3]}대 · 명중 ${bot.rec[2]}/${bot.rec[1]} · ` : ''}${pct >= 100 ? '터트림' : pct + '% 깎음'}</span></h5><div class="bak-hp inv"><i style="width:${pct}%"></i></div></div>`;
     }).join('')}</div>`}
     <ol class="rank-list">${order.map(row).join('')}</ol></div>`;
 }
@@ -2047,7 +2067,7 @@ async function gameAction(act) {
     }
     else if (act === 'run' && g.is_live) {
       if (!await ask(`'${g.title}' 을(를) 시작할까요?`, g.kind === 'bak'
-        ? '시작하면 고칠 수 없습니다. 팀이 무작위로 나뉘고 6초 뒤에 모두 같이 던지기 시작합니다. 자리에 없는 사람 몫은 깎이지 않습니다.'
+        ? (g.opts.robot ? '시작하면 고칠 수 없습니다. 6초 뒤에 로봇 팀과 같이 던지기 시작합니다.' : '시작하면 고칠 수 없습니다. 팀이 무작위로 나뉘고 6초 뒤에 모두 같이 던지기 시작합니다. 자리에 없는 사람 몫은 깎이지 않습니다.')
         : g.kind === 'dash'
         ? '시작하면 고칠 수 없습니다. 6초 뒤에 모두 같이 출발합니다. 자리에 없는 사람은 못 들어온 것으로 보고 뒤쪽 순위가 됩니다.'
         : '시작하면 고칠 수 없습니다. 자리에 없는 사람은 서버가 대신 냅니다(OX 는 틀린 것으로 봅니다).', '게임 시작')) return;

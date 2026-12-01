@@ -23,6 +23,10 @@
  *
  *  화면이 없는 참가자(이메일 없음)는 서버가 대신 던진다(무난한 솜씨로). 혼자 하면 팀이 하나고,
  *  제한 시간 안에 터트리면 성공이다.
+ *
+ *  로봇과 대결(옵션 robot) — 사람은 모두 한 팀이 되고, 맞은편에 로봇 팀이 선다. 로봇은 참가자가 아니다(상품을 받지 않는다):
+ *  사람 수만큼의 로봇이 서버에서 던지고($L['robot']), 그 팀의 박 체력도 사람 팀과 같다. 사람이 모자라 팀을 못 나눌 때나
+ *  혼자 시험 삼아 해 볼 때 쓴다. 혼자서 로봇과 붙으면 로봇보다 먼저 터트려야 성공이다.
  */
 
 const BV_BAK_INTRO_SEC = 6;       // 시작을 누른 뒤 던지기 시작까지
@@ -44,6 +48,15 @@ const BV_BAK_LEVELS = [
     'easy'   => ['name' => '쉬움',   'hp' => 110, 'wind' => 0,   'lift' => 14, 'seg' => 10, 'guide' => 1.0,  'limit' => 150, 'charge' => 1300, 'recoil' => [15, 40]],
     'normal' => ['name' => '보통',   'hp' => 150, 'wind' => 110, 'lift' => 30, 'seg' => 8,  'guide' => 0.55, 'limit' => 180, 'charge' => 1100, 'recoil' => [30, 65]],
     'hard'   => ['name' => '어려움', 'hp' => 190, 'wind' => 200, 'lift' => 46, 'seg' => 6,  'guide' => 0.28, 'limit' => 210, 'charge' => 900,  'recoil' => [45, 90]],
+];
+
+/** 로봇 팀 — 이름·색, 그리고 솜씨별 [맞힐 확률(%), 깎는 값 최소, 최대]. 로봇 하나는 BV_BAK_ROBOT_SEC 마다 던진다. */
+const BV_BAK_ROBOT     = ['로봇팀', '#6b7280'];
+const BV_BAK_ROBOT_SEC = 1.8;
+const BV_BAK_ROBOT_LV  = [
+    'easy'   => ['name' => '약함', 'hit' => 55, 'dmg' => [3, 8]],
+    'normal' => ['name' => '보통', 'hit' => 65, 'dmg' => [5, 11]],
+    'hard'   => ['name' => '강함', 'hit' => 75, 'dmg' => [7, 14]],
 ];
 
 /** 현수막 글귀를 비워 두면 이 가운데 하나가 나온다 */
@@ -136,11 +149,14 @@ function bv_bak_sim(array $C, $t, $a10, $p) {
 function bv_bak_init(array $opts, $playerCount, $now) {
     $c = BV_BAK_LEVELS[$opts['level']];
     // 팀 나누기 — 섞어서 한 명씩 돌아가며. 5명 두 팀이면 3·2
-    $count = max(1, min((int)$opts['teams'], $playerCount, count(BV_BAK_TEAMS)));
+    $robot = !empty($opts['robot']);
+    $count = $robot ? 1 : max(1, min((int)$opts['teams'], $playerCount, count(BV_BAK_TEAMS)));
     $teams = array_fill(0, $count, []);
     foreach (bv_shuffle(range(0, $playerCount - 1)) as $i => $s) $teams[$i % $count][] = $s;
     foreach ($teams as &$m) sort($m);
     unset($m);
+    $max = array_map(fn($m) => count($m) * $c['hp'], $teams);   // 팀마다 박 체력
+    if ($robot) { $teams[] = []; $max[] = $max[0]; }             // 로봇 팀 — 사람은 없고 체력은 사람 팀과 같다
     $banner = $opts['banner'] !== '' ? $opts['banner'] : BV_BAK_BANNERS[random_int(0, count(BV_BAK_BANNERS) - 1)];
     return [
         'v' => 1, 'kind' => 'bak', 'mode' => 'bak',
@@ -148,7 +164,9 @@ function bv_bak_init(array $opts, $playerCount, $now) {
         'round' => 0, 'stageNo' => 0, 'stage' => '박 터트리기', 'bouts' => [], 'elim' => [],
         'course' => bv_bak_course($opts['level']),
         'teams' => $teams,
-        'max'   => array_map(fn($m) => count($m) * $c['hp'], $teams),   // 팀마다 박 체력
+        'max'   => $max,
+        // 로봇 팀 — team 은 팀 번호, n 은 로봇 수(사람 수와 같다), at 은 마지막으로 던진 때
+        'robot' => $robot ? ['team' => 1, 'lv' => $opts['robot_lv'], 'n' => $playerCount, 'dmg' => 0, 'throws' => 0, 'hits' => 0, 'at' => 0, 'last' => null] : null,
         'banner' => $banner,
         'start' => null,
         'toss' => [],     // 참가자 순번 => 던진 기록 — 저장은 bv_toss
@@ -168,6 +186,7 @@ function bv_bak_team_dmg(array $L) {
     foreach ($L['teams'] as $i => $members) {
         $sum = 0;
         foreach ($members as $s) $sum += bv_bak_man($L, $s)['dmg'];
+        if (!empty($L['robot']) && $L['robot']['team'] === $i) $sum += $L['robot']['dmg'];
         $out[$i] = $sum;
     }
     return $out;
@@ -180,7 +199,12 @@ function bv_bak_burst(array $L) {
 
 function bv_bak_bot_due(array $L, $now) {
     foreach ($L['bots'] as $b) if ($now - $b['at'] >= BV_BAK_BOT_SEC) return true;
-    return false;
+    return !empty($L['robot']) && $now - $L['robot']['at'] >= bv_bak_robot_gap($L['robot']);
+}
+
+/** 로봇 팀이 던지는 간격(초) — 로봇이 많으면 그만큼 자주. 판을 너무 자주 고쳐 쓰지 않게 0.5초 아래로는 안 내려간다(밀린 것은 한꺼번에 던진다). */
+function bv_bak_robot_gap(array $R) {
+    return BV_BAK_ROBOT_SEC / max(1, $R['n']);
 }
 
 function bv_bak_needs_tick(array $L, $now) {
@@ -203,6 +227,7 @@ function bv_bak_tick(array $L, array $players, $now) {
             // 첫 던지기는 저마다 조금씩 어긋나게
             $L['bots'][$s] = ['dmg' => 0, 'n' => 0, 'hits' => 0, 'best' => 0, 'last' => null, 'at' => $now + random_int(0, 12) / 10];
         }
+        if (!empty($L['robot'])) $L['robot']['at'] = $now + 1.0;   // 사람이 첫 콩주머니를 집을 틈
         return [$L, false];
     }
     if ($L['phase'] !== 'pick') return [$L, false];
@@ -218,6 +243,21 @@ function bv_bak_tick(array $L, array $players, $now) {
             $L['bots'][$s] = $b;
         }
         if ($now - $b['at'] >= BV_BAK_BOT_SEC) { $b['at'] = $now; $L['bots'][$s] = $b; }
+    }
+    // 로봇 팀 몫 — 밀린 만큼 던진다(한 번에 로봇 하나가 여섯 번 던질 만큼까지만)
+    if (!empty($L['robot'])) {
+        $R   = $L['robot'];
+        $lv  = BV_BAK_ROBOT_LV[$R['lv']];
+        $gap = bv_bak_robot_gap($R);
+        for ($k = 0; $k < 6 * $R['n'] && $now - $R['at'] >= $gap && !bv_bak_burst($L); $k++) {
+            $R['at'] += $gap;
+            $R['throws']++;
+            $d = random_int(1, 100) <= $lv['hit'] ? random_int($lv['dmg'][0], $lv['dmg'][1]) : 0;
+            if ($d) { $R['hits']++; $R['dmg'] += $d; }
+            $R['last'] = [$R['throws'], (int)round(($R['at'] - $L['start']) * 1000), 0, 0, $d];
+            $L['robot'] = $R;
+        }
+        if ($now - $R['at'] >= $gap) { $R['at'] = $now; $L['robot'] = $R; }
     }
     if ($now >= $L['deadline'] || bv_bak_burst($L)) return [bv_bak_finish($L, $players, $now), true];
     return [$L, false];
@@ -278,7 +318,8 @@ function bv_bak_finish(array $L, array $players, $now) {
     $L['burst'] = $dmg[$rank[0]] >= $L['max'][$rank[0]];
     $L['took']  = (int)round(($now - $L['start']) * 1000);
     $L['men']   = array_map(fn($r) => [$r['dmg'], $r['n'], $r['hits'], $r['best']], $men);
-    if (count($players) === 1) $L['pass'] = $L['burst'];   // 혼자 하기 — 제한 시간 안에 터트렸는가
+    // 혼자 하기 — 제한 시간 안에 터트렸는가. 로봇과 붙었으면 로봇보다 먼저여야 한다
+    if (count($players) === 1) $L['pass'] = $L['burst'] && $rank[0] === 0;
     $L['phase'] = 'done';
     return $L;
 }
@@ -288,6 +329,9 @@ function bv_bak_meta(array $L) {
     return [
         'level' => $L['course']['level'], 'teams' => $L['teams'], 'rank' => $L['rank'], 'max' => $L['max'],
         'team_dmg' => $L['team_dmg'], 'burst' => $L['burst'], 'took' => $L['took'], 'men' => $L['men'], 'banner' => $L['banner'],
+        // 로봇 팀이 있었으면 그 팀 번호와 솜씨·던진 기록 [깎은 값, 던진 횟수, 맞힌 횟수, 로봇 수]
+        'robot' => empty($L['robot']) ? null : ['team' => $L['robot']['team'], 'lv' => $L['robot']['lv'],
+                                                'rec' => [$L['robot']['dmg'], $L['robot']['throws'], $L['robot']['hits'], $L['robot']['n']]],
     ];
 }
 
@@ -299,7 +343,11 @@ function bv_bak_view(array $L, array $players, $mySeq, $now, $withCourse) {
     $teams = [];
     $teamOf = [];
     foreach ($L['teams'] as $i => $m) {
-        $teams[] = ['name' => BV_BAK_TEAMS[$i][0], 'color' => BV_BAK_TEAMS[$i][1], 'members' => $m, 'max' => $L['max'][$i], 'dmg' => min($dmg[$i], $L['max'][$i])];
+        $bot  = !empty($L['robot']) && $L['robot']['team'] === $i ? $L['robot'] : null;
+        $name = $bot ? BV_BAK_ROBOT : BV_BAK_TEAMS[$i];
+        $teams[] = ['name' => $name[0], 'color' => $name[1], 'members' => $m, 'max' => $L['max'][$i], 'dmg' => min($dmg[$i], $L['max'][$i]),
+                    // 로봇 팀 — 로봇 수·솜씨와, 화면이 콩주머니를 그리는 데 쓸 마지막 던지기
+                    'robot' => $bot ? ['n' => $bot['n'], 'lv' => BV_BAK_ROBOT_LV[$bot['lv']]['name'], 'hits' => $bot['hits'], 'throws' => $bot['throws'], 'last' => $bot['last']] : null];
         foreach ($m as $s) $teamOf[$s] = $i;
     }
     $men = [];
@@ -322,6 +370,7 @@ function bv_bak_view(array $L, array $players, $mySeq, $now, $withCourse) {
         'my_team' => $mySeq !== null ? $teamOf[$mySeq] : null,
         'men' => $men,
         'solo' => count($players) === 1,
+        'vs_robot' => !empty($L['robot']),
         'banner' => $L['banner'],
         'course' => $withCourse ? $C : null,
     ];

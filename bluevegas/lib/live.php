@@ -82,6 +82,8 @@ function bv_clean_opts($kind, $in) {
             'level'  => isset(BV_BAK_LEVELS[$level]) ? $level : 'easy',
             'teams'  => $pick($in['teams'] ?? 2, [2, 3, 4], 2),
             'banner' => trim(bv_clip($in['banner'] ?? '', 16)),   // 박이 터지면 펼쳐지는 현수막 글귀. 비우면 아무거나
+            'robot'    => empty($in['robot']) ? 0 : 1,            // 로봇과 대결 — 사람은 한 팀, 맞은편은 로봇 팀
+            'robot_lv' => isset(BV_BAK_ROBOT_LV[(string)($in['robot_lv'] ?? '')]) ? (string)$in['robot_lv'] : 'normal',
         ];
     }
     return [];
