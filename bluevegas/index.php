@@ -52,7 +52,7 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
     <div class="brand">
       <span class="eyebrow">BlueFun</span>
       <h1>BlueVegas</h1>
-      <p class="lede">사다리 · 돌림판 · 뽑기 놀이와 실시간 가위바위보 · OX 퀴즈 · 장애물 레이스로 간식과 선물을 나누고 내기를 합니다</p>
+      <p class="lede">사다리 · 돌림판 · 뽑기 놀이와 실시간 가위바위보 · OX 퀴즈 · 장애물 레이스 · 박 터트리기로 간식과 선물을 나누고 내기를 합니다. 혼자서도 할 수 있습니다</p>
     </div>
     <div class="site-act">
       <button class="btn-ghost snd-top" type="button" id="btnSound" data-sound title="효과음 켜기·끄기" aria-label="효과음 켜기·끄기">🔊</button>
@@ -132,10 +132,11 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
         <button type="button" data-v="rps"><b>가위바위보 <em>실시간</em></b><i>각자 화면에서 직접 냅니다</i></button>
         <button type="button" data-v="ox"><b>OX 퀴즈 <em>실시간</em></b><i>상식 문제로 한 명이 남을 때까지</i></button>
         <button type="button" data-v="dash"><b>장애물 레이스 <em>실시간</em></b><i>방향키로 피하며 직접 달립니다</i></button>
+        <button type="button" data-v="bak"><b>박 터트리기 <em>실시간</em></b><i>팀끼리 콩주머니를 던져 먼저 터트립니다</i></button>
       </div>
     </div>
 
-    <!-- 실시간 놀이(가위바위보·OX·장애물 레이스)에서만 보인다 — static/play.js 의 renderLiveOpts 가 채운다 -->
+    <!-- 실시간 놀이(가위바위보·OX·장애물 레이스·박 터트리기)에서만 보인다 — static/play.js 의 renderLiveOpts 가 채운다 -->
     <div class="d-sec" id="fLive" hidden></div>
 
     <div class="d-sec">
@@ -154,6 +155,7 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
       <div class="minirow">
         <button type="button" class="btn-mini" id="fAll">전체 선택</button>
         <button type="button" class="btn-mini" id="fNone">모두 해제</button>
+        <button type="button" class="btn-mini" id="fSolo" title="나 혼자 하는 판 — 자리는 몇 개든 되고 그 가운데 하나를 받습니다">나 혼자</button>
         <span class="muted">이름을 눌러 넣고 뺍니다</span>
       </div>
       <div class="chips wrap" id="fMembers"></div>
@@ -228,6 +230,7 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
 <script src="static/art.js?v=<?= $v('static/art.js') ?>"></script>
 <script src="static/sfx.js?v=<?= $v('static/sfx.js') ?>"></script>
 <script src="static/dash.js?v=<?= $v('static/dash.js') ?>"></script>
+<script src="static/bak.js?v=<?= $v('static/bak.js') ?>"></script>
 <script src="static/play.js?v=<?= $v('static/play.js') ?>"></script>
 </body>
 </html>

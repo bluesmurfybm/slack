@@ -10,6 +10,7 @@
  *   POST live/start       실시간 놀이 시작 (만든 사람·포털 관리자)
  *   POST live/pick        손(r/s/p)·O/X 내기 — {id, round, pick, host?}
  *   POST live/run         장애물 레이스 진행 알림 — {id, dist, lane, ms, done, course?}. 달리는 화면이 0.5초마다 + 결승선에서
+ *   POST live/throw       박 터트리기 던지기 — {id, t, a, p, course?}. 콩주머니가 떨어질 때마다. 맞았는지는 서버가 다시 계산한다
  *   POST games/delete     지우기 (대기: 만든 사람 / 끝난 판: 포털 관리자)
  *   POST results/paid     지급·납부 끝 표시 (만든 사람·포털 관리자)
  *
@@ -39,7 +40,7 @@ try {
                 'members' => bv_members($pdo),
                 'games'   => bv_list_games($pdo, $me),
                 'stats'   => bv_stats($pdo, $me, $_GET['year'] ?? ''),
-                'limits'  => ['min_players' => BV_MIN_PLAYERS, 'max_players' => BV_MAX_PLAYERS],
+                'limits'  => ['min_players' => BV_MIN_PLAYERS, 'max_players' => BV_MAX_PLAYERS, 'min_by_kind' => BV_MIN_PLAYERS_KIND],
             ]);
 
         case 'POST games':
@@ -88,6 +89,15 @@ try {
             $id   = (string)($body['id'] ?? '');
             bv_live_run($pdo, $me, $id, $body['dist'] ?? 0, $body['ms'] ?? 0, !empty($body['done']), $body['lane'] ?? 1);
             $out = bv_live_poll($pdo, $me, $id, !empty($body['course']));   // 모두 들어왔으면 여기서 바로 끝난다
+            if ($out['status'] === 'done') $out['game'] = bv_one_game($pdo, $me, $id);
+            bv_send($out);
+
+        case 'POST live/throw':
+            $body = bv_body();
+            $id   = (string)($body['id'] ?? '');
+            $shot = bv_live_throw($pdo, $me, $id, $body['t'] ?? 0, $body['a'] ?? 0, $body['p'] ?? 0);
+            $out  = bv_live_poll($pdo, $me, $id, !empty($body['course']));   // 이 던지기로 터졌으면 여기서 바로 끝난다
+            $out['shot'] = $shot;
             if ($out['status'] === 'done') $out['game'] = bv_one_game($pdo, $me, $id);
             bv_send($out);
 

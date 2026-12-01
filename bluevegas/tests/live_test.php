@@ -390,6 +390,222 @@ ok(bv_one_game($pdo, $bob, $dash)['result']['live']['times'] === $lt, '끝난 �
 bv_delete_game($pdo, ['admin' => true] + $alice, $dash);
 ok((int)$pdo->query("SELECT COUNT(*) FROM bv_run WHERE game_id = " . $pdo->quote($dash))->fetchColumn() === 0, '판을 지우면 진행 기록도 지운다');
 
+/* ---------- 혼자 하기 ---------- */
+$one = people(1);
+// 가위바위보 — 컴퓨터와. 3판 2선승
+$L = bv_live_init('rps', ['mode' => 'all', 'best_of' => 3, 'group_size' => 4, 'pick_sec' => 5], 1, 0.0);
+ok($L['mode'] === 'cpu' && $L['bouts'][0]['type'] === 'cpu' && $L['bouts'][0]['need'] === 2 && !$L['bouts'][0]['done'], '혼자 가위바위보 — 컴퓨터와 붙는다');
+ok(bv_live_init('rps', ['mode' => 'host', 'best_of' => 3, 'group_size' => 4, 'pick_sec' => 5], 1, 0.0)['mode'] === 'host', '주최자와 한판은 참가자가 한 명이어도 그대로');
+[$L] = bv_live_tick($L, $one, ['pick_sec' => 5, 'best_of' => 3], 5.0);
+$wins = [0, 0]; $guard = 0; $fin = false; $now = 5.0;
+while (!$fin && $guard++ < 200) {
+    if ($L['phase'] === 'pick') {
+        $L['picks'] = [0 => 'r'];
+        ok(bv_live_all_in($L, $one), '혼자 — 내면 바로 공개') ;
+        $L = bv_live_resolve($L, $one, $now);
+        $n0 = $L['last']['bouts'][0];
+        if (empty($n0['draw'])) $wins[$n0['won'] ? 0 : 1]++;
+        ok(in_array($L['last']['host'], BV_HANDS, true) && ($L['last']['host'] === 'r') === !empty($n0['draw']), '컴퓨터의 손으로 판정');
+    } else {
+        $now += 10;
+        [$L, $fin] = bv_live_tick($L, $one, ['pick_sec' => 5, 'best_of' => 3], $now);
+    }
+}
+ok($fin && max($wins) === 2 && $L['bouts'][0]['wins'] === $wins && $L['pass'] === ($wins[0] === 2), "혼자 가위바위보 — 먼저 2승한 쪽이 이긴다 ({$wins[0]}:{$wins[1]})");
+$prz = [['label' => '치킨', 'amount' => 20000, 'qty' => 1], ['label' => '사탕', 'amount' => 500, 'qty' => 1]];
+$res = bv_live_result($L, $prz, 2, 'gift', 1);
+ok(count($res['slots']) === 4 && $res['live']['solo'] && $res['live']['pass'] === $L['pass'] && $res['live']['score'] === $wins
+   && $res['slots'][$res['assign'][0]]['amount'] === ($L['pass'] ? 20000 : 0), '혼자 — 이기면 가장 좋은 것, 지면 가장 나쁜 것');
+$Lp = $L; $Lp['pass'] = true;  $rp = bv_live_result($Lp, $prz, 2, 'pay', 1);
+$Lf = $L; $Lf['pass'] = false; $rf = bv_live_result($Lf, $prz, 2, 'pay', 1);
+ok($rp['slots'][$rp['assign'][0]]['blank'] === 1 && $rf['slots'][$rf['assign'][0]]['amount'] === 20000, '혼자(내기) — 성공하면 통과, 실패하면 가장 많이 낸다');
+
+// OX — 5문제 가운데 3문제
+$L = bv_live_init('ox', ['pick_sec' => 8], 1, 0.0);
+ok(isset($L['solo']) && $L['solo']['n'] === 5 && !$L['bouts'][0]['done'], '혼자 OX — 문제 수가 정해져 있다');
+$now = 0.0; $fin = false; $right = 0; $asked = 0;
+while (!$fin && $asked < 20) {
+    $now += 10;
+    [$L, $fin] = bv_live_tick($L, $one, ['pick_sec' => 8], $now);
+    if ($fin || $L['phase'] !== 'pick') continue;
+    $asked++;
+    $ans = BV_OX_BANK[$L['q']]['a'];
+    $good = $asked <= 3;                                   // 앞의 셋만 맞힌다
+    $L['picks'] = [0 => $good ? $ans : ($ans === 'o' ? 'x' : 'o')];
+    $L = bv_live_resolve($L, $one, $now);
+    if ($good) $right++;
+    ok($L['bouts'][0]['alive'] === [0] && $L['elim'] === [] && $L['last']['bouts'][0]['right'] === $good, "혼자 OX — 틀려도 떨어지지 않는다 ($asked)");
+}
+ok($fin && $asked === 5 && $L['solo']['right'] === 3 && $L['pass'] === true, '혼자 OX — 5문제를 풀고 3문제 맞히면 성공');
+ok(bv_live_view($L, ['pick_sec' => 8], 0, false, $now)['solo']['right'] === 3, '맞힌 수가 화면에 간다');
+
+// 장애물 레이스 — 목표 기록
+$L = bv_live_init('dash', ['level' => 'easy'], 1, 0.0);
+[$L] = bv_live_tick($L, $one, [], 6.0);
+$C = $L['course'];
+ok(bv_dash_view($L, $one, 0, 7.0, false)['target_ms'] === (int)round($C['par_ms'] * BV_DASH_SOLO), '혼자 레이스 — 목표 기록을 알려 준다');
+$t = (int)($C['par_ms'] * 1.05);
+$La = bv_dash_report($L, 0, 5, 0, false, 7.0);
+$La = bv_dash_report($La, 0, $C['len'], $t, true, 6.0 + $t / 1000);
+[$La, $fin] = bv_live_tick($La, $one, [], 6.0 + $t / 1000 + 0.1);
+ok($fin && $La['pass'] === true, '혼자 레이스 — 목표 안에 들어오면 성공');
+$t = (int)($C['par_ms'] * 1.4);
+$Lb = bv_dash_report($L, 0, 5, 0, false, 7.0);
+$Lb = bv_dash_report($Lb, 0, $C['len'], $t, true, 6.0 + $t / 1000);
+[$Lb, $fin] = bv_live_tick($Lb, $one, [], 6.0 + $t / 1000 + 0.1);
+ok($fin && $Lb['pass'] === false, '혼자 레이스 — 늦으면 실패');
+
+/* ---------- 박 터트리기 ---------- */
+ok(bv_clean_opts('bak', ['level' => 'x', 'teams' => 9, 'banner' => "  오늘  회식은   팀장님이 쏩니다 정말로요 진짜 "]) === ['level' => 'easy', 'teams' => 2, 'banner' => '오늘 회식은 팀장님이 쏩니다'], '박 — 옵션 다듬기(현수막 글귀는 16자)');
+foreach (array_keys(BV_BAK_LEVELS) as $lv) {
+    $C = bv_bak_course($lv);
+    $c = BV_BAK_LEVELS[$lv];
+    $bad = '';
+    if ($C['segs'][0] !== [0, 0]) $bad = '첫 구간은 바람·높이가 없어야 한다';
+    if (count($C['segs']) * $C['seg'] < $C['limit']) $bad = '구간이 제한 시간을 못 덮는다';
+    foreach ($C['segs'] as $s) if (abs($s[0]) > $c['wind'] || abs($s[1]) > $c['lift']) $bad = '범위를 벗어난 바람·높이';
+    // 어느 구간에서든 맞힐 수 있어야 한다 — 그리고 제대로 겨누면 꽤 깎인다
+    foreach ($C['segs'] as $i => $s) {
+        $best = 0;
+        for ($p = 40; $p <= 100; $p += 10) for ($a = $C['amin']; $a <= $C['amax']; $a += 10) $best = max($best, bv_bak_sim($C, $i * $C['seg'] * 1000 + 1, $a, $p)['dmg']);
+        if ($best < 15) $bad = "구간 $i 에서 가장 잘 던져도 {$best} 밖에 못 깎는다";
+    }
+    ok($bad === '', "박 코스($lv) — $bad");
+}
+$C = bv_bak_course('easy');
+$miss = bv_bak_sim($C, 0, 300, 0);
+ok(!$miss['hit'] && $miss['dmg'] === 0, '약하게 낮게 던지면 닿지 않는다');
+// 가운데를 향할수록, 셀수록 많이 깎는다
+$hits = [];
+for ($a = $C['amin']; $a <= $C['amax']; $a += 5) { $r = bv_bak_sim($C, 0, $a, 100); if ($r['hit']) $hits[] = $r; }
+usort($hits, fn($x, $y) => $x['acc'] <=> $y['acc']);
+ok(count($hits) >= 6 && $hits[0]['dmg'] < end($hits)['dmg'] && end($hits)['acc'] > 0.85 && end($hits)['dmg'] <= BV_BAK_MAX_DMG, '정확할수록 많이 깎는다 (' . $hits[0]['dmg'] . ' → ' . end($hits)['dmg'] . ')');
+$soft = 0; $hard = 0;
+for ($a = $C['amin']; $a <= $C['amax']; $a += 5) {
+    $r1 = bv_bak_sim($C, 0, $a, 55); if ($r1['hit'] && $r1['acc'] > 0.8) $soft = max($soft, $r1['dmg']);
+    $r2 = bv_bak_sim($C, 0, $a, 100); if ($r2['hit'] && $r2['acc'] > 0.8) $hard = max($hard, $r2['dmg']);
+}
+ok($soft > 0 && $hard > $soft, "똑같이 정확해도 세게 던지면 더 깎는다 ($soft → $hard)");
+
+// 팀 나누기 · 체력
+$L = bv_live_init('bak', ['level' => 'easy', 'teams' => 2, 'banner' => ''], 5, 0.0);
+$all = array_merge(...$L['teams']); sort($all);
+ok(count($L['teams']) === 2 && $all === [0, 1, 2, 3, 4] && abs(count($L['teams'][0]) - count($L['teams'][1])) === 1, '팀 나누기 — 고르게, 빠짐없이');
+ok($L['max'] === [count($L['teams'][0]) * 110, count($L['teams'][1]) * 110] && in_array($L['banner'], BV_BAK_BANNERS, true), '박 체력은 팀원 수만큼 · 글귀를 비우면 아무거나');
+ok(count(bv_live_init('bak', ['level' => 'easy', 'teams' => 4, 'banner' => '축'], 3, 0.0)['teams']) === 3 && bv_live_init('bak', ['level' => 'easy', 'teams' => 4, 'banner' => '축'], 3, 0.0)['banner'] === '축', '팀 수는 참가자 수를 넘지 않는다');
+
+// 던지기 — 서버가 다시 계산한다
+$P5 = people(5, 1);   // 4번은 화면이 없는 사람
+$L['teams'] = [[0, 1, 4], [2, 3]]; $L['max'] = [330, 220];
+[$L, $shot] = bv_bak_report($L, 0, 100, 640, 80, 3.0);
+ok($shot === null, '시작 전에는 던질 수 없다');
+[$L] = bv_live_tick($L, $P5, [], 6.0);
+ok($L['phase'] === 'pick' && array_keys($L['bots']) === [4] && $L['start'] === 6.0, '시작 — 화면 없는 참가자는 서버가 대신 던진다');
+$C = $L['course'];
+$aim = null;
+for ($a = $C['amin']; $a <= $C['amax'] && $aim === null; $a += 5) if (bv_bak_sim($C, 1000, $a, 90)['acc'] > 0.9) $aim = $a;
+$want = bv_bak_sim($C, 1000, $aim, 90);
+[$L, $shot] = bv_bak_report($L, 0, 1000, $aim, 90, 7.2);
+ok($shot['hit'] && $shot['dmg'] === $want['dmg'] && $L['toss'][0]['dmg'] === $want['dmg'] && $L['toss'][0]['n'] === 1 && $L['toss'][0]['last'] === [1, 1000, $aim, 90, $want['dmg']], '맞으면 깎인다 — 값은 서버 계산');
+[$L2, $shot] = bv_bak_report($L, 0, 1200, $aim, 90, 7.3);
+ok($shot === null && $L2 === $L, '너무 자주 던진 것은 받지 않는다');
+[$L, $shot] = bv_bak_report($L, 0, 1600, 300, 0, 7.8);
+ok($shot !== null && !$shot['hit'] && $L['toss'][0]['n'] === 2 && $L['toss'][0]['hits'] === 1, '빗나간 것도 던진 횟수에는 든다');
+[$Lx, $shot] = bv_bak_report($L, 2, 999999, 5, 500, 9.0);
+ok($Lx['toss'][2]['last'][1] === 3000 && $Lx['toss'][2]['last'][2] === $C['amin'] && $Lx['toss'][2]['last'][3] === 100, '말이 안 되는 때·각도·세기는 범위 안으로');
+[$Lx, $shot] = bv_bak_report($L, 4, 2000, $aim, 90, 8.0);
+ok($shot === null, '화면 없는 참가자의 이름으로는 던질 수 없다');
+
+// 화면 없는 참가자 — 묻는 요청이 올 때 밀린 만큼 던진다
+ok(bv_live_needs_tick($L, $P5, 6.0 + 1.3 + BV_BAK_BOT_SEC), '화면 없는 참가자가 던질 때가 되면 넘긴다');
+[$Lb, $fin] = bv_live_tick($L, $P5, [], 20.0);
+ok(!$fin && $Lb['bots'][4]['n'] >= 5 && $Lb['bots'][4]['n'] <= 6 && $Lb['bots'][4]['dmg'] <= 13 * 6 && $Lb['bots'][4]['last'][2] === 0, '밀린 만큼 던지되 한 번에 여섯 번까지');
+$v = bv_bak_view($Lb, $P5, 0, 20.0, true);
+ok($v['teams'][0]['dmg'] === $Lb['toss'][0]['dmg'] + $Lb['bots'][4]['dmg'] && $v['teams'][0]['max'] === 330 && $v['my_team'] === 0 && $v['men'][2]['team'] === 1
+   && $v['men'][0]['last'][0] === 2 && $v['course']['segs'] === $C['segs'] && bv_bak_view($Lb, $P5, null, 20.0, false)['course'] === null, '화면에 주는 것 — 팀 체력·내 팀·마지막 던지기·코스');
+
+// 먼저 터트린 팀이 이긴다
+$Lw = $L;
+$Lw['toss'][2] = ['dmg' => 150, 'n' => 12, 'hits' => 10, 'best' => 20, 'last' => [12, 9000, 640, 80, 12], 'at' => 15.0];
+$Lw['toss'][3] = ['dmg' => 70, 'n' => 9, 'hits' => 6, 'best' => 15, 'last' => [9, 9100, 640, 80, 8], 'at' => 15.0];
+ok(bv_bak_burst($Lw) && bv_live_needs_tick($Lw, $P5, 15.1), '체력을 다 깎으면 바로 끝낸다');
+[$Lw, $fin] = bv_live_tick($Lw, $P5, [], 15.1);
+ok($fin && $Lw['rank'] === [1, 0] && $Lw['burst'] && $Lw['took'] === 9100 && array_slice($Lw['order'], 0, 2) === [2, 3] && $Lw['order'][2] === 0, '터트린 팀이 앞, 팀 안에서는 많이 깎은 사람이 앞');
+$res = bv_live_result($Lw, [['label' => '치킨', 'amount' => 20000, 'qty' => 1], ['label' => '커피', 'amount' => 5000, 'qty' => 1]], 3, 'gift', 5);
+ok($res['slots'][$res['assign'][2]]['amount'] === 20000 && $res['slots'][$res['assign'][3]]['amount'] === 5000 && $res['slots'][$res['assign'][0]]['blank'] === 1
+   && $res['live']['rank'] === [1, 0] && $res['live']['men'][2] === [150, 12, 10, 20] && $res['live']['banner'] === $L['banner'], '이긴 팀에서 많이 깎은 사람부터 좋은 것 · 기록이 결과에 남는다');
+// 아무도 못 터트리면 제한 시간에 — 많이 깎은 비율 순
+[$Lt, $fin] = bv_bak_tick(['bots' => []] + $L, $P5, 6.0 + $C['limit']);
+ok($fin && !$Lt['burst'] && $Lt['rank'][0] === 0 && !isset($Lt['pass']), '시간 종료 — 더 많이 깎은 팀이 앞');
+// 혼자 — 터트려야 성공
+$Ls = bv_live_init('bak', ['level' => 'easy', 'teams' => 2, 'banner' => ''], 1, 0.0);
+[$Ls] = bv_live_tick($Ls, $one, [], 6.0);
+ok(count($Ls['teams']) === 1 && $Ls['max'] === [110], '혼자 박 터트리기 — 팀이 하나');
+[$Lf, $fin] = bv_live_tick($Ls, $one, [], 6.0 + $Ls['course']['limit']);
+ok($fin && $Lf['pass'] === false, '혼자 — 시간 안에 못 터트리면 실패');
+$Ls['toss'][0] = ['dmg' => 111, 'n' => 9, 'hits' => 8, 'best' => 20, 'last' => [9, 20000, 640, 80, 12], 'at' => 26.0];
+[$Lf, $fin] = bv_live_tick($Ls, $one, [], 26.1);
+ok($fin && $Lf['pass'] === true && $Lf['order'] === [0], '혼자 — 터트리면 성공');
+
+// DB 흐름
+$bf = ['title' => '박 터트리기', 'kind' => 'bak', 'purpose' => 'gift', 'blank_count' => 1, 'opts' => ['level' => 'easy', 'teams' => 2, 'banner' => '경축 우승'],
+       'players' => [['email' => 'a@x.kr'], ['email' => 'b@x.kr']], 'prizes' => [['label' => '치킨', 'amount' => 20000, 'qty' => 1]]];
+$bak = bv_save_game($pdo, $alice, $bf, $members);
+ok(bv_one_game($pdo, $bob, $bak)['is_live'] && bv_one_game($pdo, $bob, $bak)['opts'] === ['level' => 'easy', 'teams' => 2, 'banner' => '경축 우승'], '박 판 저장');
+bv_live_start($pdo, $alice, $bak);
+$v = bv_live_poll($pdo, $bob, $bak, true);
+ok($v['live']['kind'] === 'bak' && $v['live']['intro'] && count($v['live']['teams']) === 2 && $v['live']['banner'] === '경축 우승' && $v['live']['course']['r'] === 44, '시작 — 초읽기, 팀이 나뉜다');
+throws(fn() => bv_live_pick($pdo, $bob, $bak, 0, 'r', false), '낼 것이 없는', '박 터트리기에는 손을 낼 수 없다');
+throws(fn() => bv_live_throw($pdo, $outsider, $bak, 0, 640, 80), '참가자가 아닙니다', '참가자가 아니면 던질 수 없다');
+$bshift = function ($sec) use ($pdo, $bak) {
+    $L = json_decode($pdo->query("SELECT live FROM bv_game WHERE id = " . $pdo->quote($bak))->fetchColumn(), true);
+    $L['deadline'] -= $sec;
+    if ($L['start'] !== null) $L['start'] -= $sec;
+    $pdo->prepare("UPDATE bv_game SET live = ? WHERE id = ?")->execute([json_encode($L, JSON_UNESCAPED_UNICODE), $bak]);
+};
+$bshift(BV_BAK_INTRO_SEC + 0.1);
+$BC = $v['live']['course'];
+$aim = null;
+for ($a = $BC['amin']; $a <= $BC['amax'] && $aim === null; $a += 5) if (bv_bak_sim($BC, 100, $a, 100)['acc'] > 0.9) $aim = $a;
+$shot = bv_live_throw($pdo, $bob, $bak, 100, $aim, 100);
+$v = bv_live_poll($pdo, $alice, $bak);
+$bt = $v['live']['men'][1]['team'];
+ok($shot['hit'] && $shot['dmg'] >= 15 && $v['live']['phase'] === 'pick' && $v['live']['men'][1]['dmg'] === $shot['dmg'] && $v['live']['teams'][$bt]['dmg'] === $shot['dmg'], '던지기가 시작시키고, 깎인 것이 남의 화면에 보인다');
+ok(json_decode($pdo->query("SELECT live FROM bv_game WHERE id = " . $pdo->quote($bak))->fetchColumn(), true)['toss'] === []
+   && (int)$pdo->query("SELECT COUNT(*) FROM bv_toss WHERE game_id = " . $pdo->quote($bak))->fetchColumn() === 1, '던진 기록은 판이 아니라 bv_toss 에 적는다');
+ok(bv_live_throw($pdo, $bob, $bak, 200, $aim, 100) === null, '바로 또 던진 것은 받지 않는다');
+$n = 1;
+for ($i = 1; $i <= 30 && bv_live_poll($pdo, $alice, $bak)['status'] === 'live'; $i++) {
+    $bshift(1);
+    $tt = $i * 1000 + 100;
+    $a2 = null;
+    for ($a = $BC['amin']; $a <= $BC['amax'] && $a2 === null; $a += 5) if (bv_bak_sim($BC, $tt, $a, 100)['acc'] > 0.9) $a2 = $a;
+    if (bv_live_throw($pdo, $bob, $bak, $tt, $a2, 100)) $n++;
+}
+$bd = bv_one_game($pdo, $bob, $bak);
+ok($bd['status'] === 'done' && $n >= 5 && $n <= 10, "잘 맞히면 혼자서도 금방 터트린다 ({$n}번)");
+$bl = $bd['result']['live'];
+ok($bl['burst'] && $bl['rank'][0] === $bt && $bd['result']['order'] === [1, 0] && !$bd['results'][1]['blank'] && $bd['results'][0]['blank'] && $bl['men'][1][0] >= 110 && $bl['banner'] === '경축 우승', '터트린 팀의 사람이 상품을 받는다');
+ok(bv_live_throw($pdo, $bob, $bak, 99000, $aim, 100) === null, '끝난 뒤의 던지기는 조용히 무시한다');
+bv_delete_game($pdo, ['admin' => true] + $alice, $bak);
+ok((int)$pdo->query("SELECT COUNT(*) FROM bv_toss WHERE game_id = " . $pdo->quote($bak))->fetchColumn() === 0, '판을 지우면 던진 기록도 지운다');
+
+// 혼자 하는 실시간 판 — 상품 여러 개
+$sf = ['title' => '혼자 OX', 'kind' => 'ox', 'purpose' => 'gift', 'blank_count' => 2, 'opts' => ['pick_sec' => 8],
+       'players' => [['email' => 'a@x.kr']], 'prizes' => [['label' => '치킨', 'amount' => 20000, 'qty' => 1]]];
+$sx = bv_save_game($pdo, $alice, $sf, $members);
+bv_live_start($pdo, $alice, $sx);
+for ($i = 0; $i < 30 && bv_live_poll($pdo, $alice, $sx)['status'] === 'live'; $i++) {
+    expire($pdo, $sx);
+    $v = bv_live_poll($pdo, $alice, $sx);
+    if ($v['status'] === 'live' && $v['live']['phase'] === 'pick') {
+        $q = json_decode($pdo->query("SELECT live FROM bv_game WHERE id = " . $pdo->quote($sx))->fetchColumn(), true)['q'];
+        bv_live_pick($pdo, $alice, $sx, $v['live']['round'], BV_OX_BANK[$q]['a'], false);
+    }
+}
+$sd = bv_one_game($pdo, $alice, $sx);
+ok($sd['status'] === 'done' && count($sd['results']) === 1 && $sd['results'][0]['amount'] === 20000 && $sd['result']['live']['solo'] && $sd['result']['live']['right'] === 5 && count($sd['result']['slots']) === 3, '혼자 OX 판 — 다 맞히면 가장 좋은 것을 받는다');
+
 /* ---------- 문제 은행 ---------- */
 $bad = 0; $o = 0; $seen = [];
 foreach (BV_OX_BANK as $q) {

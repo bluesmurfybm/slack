@@ -27,10 +27,15 @@ const BV_KINDS    = [
     'rps'     => '가위바위보',      // 여기부터 실시간 놀이 — 참가자가 직접 낸다(lib/live.php)
     'ox'      => 'OX 퀴즈',
     'dash'    => '장애물 레이스',   // 각자 화면에서 직접 달린다(lib/dash.php)
+    'bak'     => '박 터트리기',     // 팀끼리 콩주머니를 던져 먼저 터트린다(lib/bak.php)
 ];
 const BV_PURPOSES = ['gift' => '받기', 'pay' => '내기'];
 
-const BV_MIN_PLAYERS = 2;
+// 혼자서도 한다(참가자 1명). 그때는 자리(상품+꽝)가 몇 개든 되고 — 추첨 놀이는 그 가운데 하나를 뽑고,
+// 실시간 놀이는 도전에 성공하면 가장 좋은 것·실패하면 가장 나쁜 것을 받는다(lib/live.php).
+// 달리기 경주만은 겨룰 상대가 있어야 해서 둘부터다.
+const BV_MIN_PLAYERS = 1;
+const BV_MIN_PLAYERS_KIND = ['race' => 2];
 const BV_MAX_PLAYERS = 30;   // 사다리 한 화면에 그릴 수 있는 만큼
 const BV_BLANK_LABEL = '꽝';
 
@@ -76,7 +81,8 @@ function bv_clean_game(array $in, array $members) {
         }
     }
     $n = count($players);
-    if ($n < BV_MIN_PLAYERS) throw new BvError('참가자는 ' . BV_MIN_PLAYERS . '명 이상이어야 합니다');
+    $min = BV_MIN_PLAYERS_KIND[$g['kind']] ?? BV_MIN_PLAYERS;
+    if ($n < $min) throw new BvError($min > 1 ? BV_KINDS[$g['kind']] . "은(는) 참가자가 {$min}명 이상이어야 합니다" : '참가자를 한 명 이상 넣어 주세요');
     if ($n > BV_MAX_PLAYERS) throw new BvError('참가자는 ' . BV_MAX_PLAYERS . '명까지 넣을 수 있습니다');
 
     // 상품 — 이름이 비어 있고 금액만 있으면 금액을 이름으로 쓴다
@@ -105,7 +111,9 @@ function bv_clean_game(array $in, array $members) {
     if ($g['budget'] > 0 && $amountSum > $g['budget']) {
         throw new BvError('상품 금액 합 ' . number_format($amountSum) . '원이 전체금액 ' . number_format($g['budget']) . '원을 넘습니다');
     }
-    if ($qtySum + $g['blank_count'] !== $n) {
+    if ($n === 1) {
+        if ($qtySum + $g['blank_count'] > BV_MAX_PLAYERS) throw new BvError('상품과 꽝은 합쳐서 ' . BV_MAX_PLAYERS . '개까지 넣을 수 있습니다');
+    } elseif ($qtySum + $g['blank_count'] !== $n) {
         throw new BvError("참가자는 {$n}명인데 상품 {$qtySum}개 + 꽝 {$g['blank_count']}개 = " . ($qtySum + $g['blank_count'])
             . '개입니다. 갯수를 참가자 수에 맞춰 주세요');
     }
@@ -189,7 +197,16 @@ function bv_ladder_trace(array $rungs, $rows, $start) {
  */
 function bv_build_result($kind, $playerCount, array $prizes, $blankCount, $cols = null) {
     $slots = bv_shuffle(bv_slots($prizes, $blankCount));
-    if (count($slots) !== $playerCount) throw new BvError('상품·꽝 갯수가 참가자 수와 맞지 않습니다');
+    $n = count($slots);
+    if ($playerCount === 1 && $n >= 1) {
+        // 혼자 하기 — 자리 가운데 하나를 뽑는다. 사다리는 자리 수만큼 세로줄을 놓고 그 가운데 한 줄에 선다
+        if ($kind !== 'ladder') return ['slots' => $slots, 'assign' => [random_int(0, $n - 1)]];
+        $rows  = max(10, min(26, $n + 8));
+        $rungs = bv_ladder_rungs($n, $rows);
+        $col   = $cols === null ? random_int(0, $n - 1) : (int)$cols[0];
+        return ['slots' => $slots, 'assign' => [bv_ladder_trace($rungs, $rows, $col)], 'rungs' => $rungs, 'rows' => $rows, 'cols' => [$col]];
+    }
+    if ($n !== $playerCount) throw new BvError('상품·꽝 갯수가 참가자 수와 맞지 않습니다');
 
     if ($kind === 'ladder') {
         $rows  = max(10, min(26, $playerCount + 8));
@@ -206,14 +223,23 @@ function bv_build_result($kind, $playerCount, array $prizes, $blankCount, $cols 
 
 /* ================= 번호 고르기 (사다리) ================= */
 
+/** 사다리의 세로줄 수 — 참가자 수와 같다. 혼자 하기에서만 자리(상품+꽝) 수다. */
+function bv_ladder_cols(array $row, $playerCount) {
+    if ($playerCount !== 1) return $playerCount;
+    $n = (int)$row['blank_count'];
+    foreach (json_decode((string)$row['prizes'], true) ?: [] as $p) $n += (int)$p['qty'];
+    return max(1, $n);
+}
+
 /** DB 의 picks(JSON) → [참가자 순번 => 세로줄]. 범위를 벗어났거나 겹친 것은 버린다. */
 function bv_picks(array $row, $playerCount) {
+    $colCount = bv_ladder_cols($row, $playerCount);
     $raw = json_decode((string)($row['picks'] ?? ''), true);
     $out = [];
     $used = [];
     foreach (is_array($raw) ? $raw : [] as $seq => $col) {
         $seq = (int)$seq; $col = (int)$col;
-        if ($seq < 0 || $seq >= $playerCount || $col < 0 || $col >= $playerCount || isset($used[$col])) continue;
+        if ($seq < 0 || $seq >= $playerCount || $col < 0 || $col >= $colCount || isset($used[$col])) continue;
         $out[$seq] = $col;
         $used[$col] = true;
     }
@@ -253,7 +279,7 @@ function bv_pick_number(PDO $pdo, array $me, $id, $seq, $col) {
         if ($col < 0) {
             unset($picks[$seq]);
         } else {
-            if ($col >= $n) throw new BvError('없는 번호입니다');
+            if ($col >= bv_ladder_cols($row, $n)) throw new BvError('없는 번호입니다');
             $owner = array_search($col, $picks, true);
             if ($owner !== false && $owner !== $seq) {
                 throw new BvError(($col + 1) . '번은 ' . $players[$owner]['name'] . ' 님이 먼저 골랐습니다');
@@ -346,8 +372,12 @@ function bv_run_game(PDO $pdo, array $me, $id) {
 
         $players = json_decode((string)$row['players'], true) ?: [];
         $prizes  = json_decode((string)$row['prizes'], true) ?: [];
-        $cols    = $row['kind'] === 'ladder' && (int)$row['pick_number']
-                 ? bv_fill_cols(bv_picks($row, count($players)), count($players)) : null;
+        $cols    = null;
+        if ($row['kind'] === 'ladder' && (int)$row['pick_number']) {
+            $picks = bv_picks($row, count($players));
+            // 혼자 하기 — 고른 번호가 있으면 그 줄, 없으면 추첨이 아무 줄이나 준다
+            $cols  = count($players) === 1 ? (isset($picks[0]) ? [$picks[0]] : null) : bv_fill_cols($picks, count($players));
+        }
         $result  = bv_build_result($row['kind'], count($players), $prizes, (int)$row['blank_count'], $cols);
         bv_store_result($pdo, $row, $players, $result, $me['name'], 'ready');
         $pdo->commit();
@@ -388,6 +418,7 @@ function bv_delete_game(PDO $pdo, array $me, $id) {
     $pdo->prepare("DELETE FROM bv_result WHERE game_id = ?")->execute([$row['id']]);
     $pdo->prepare("DELETE FROM bv_presence WHERE game_id = ?")->execute([$row['id']]);
     $pdo->prepare("DELETE FROM bv_run WHERE game_id = ?")->execute([$row['id']]);
+    $pdo->prepare("DELETE FROM bv_toss WHERE game_id = ?")->execute([$row['id']]);
     $pdo->prepare("DELETE FROM bv_game WHERE id = ?")->execute([$row['id']]);
 }
 

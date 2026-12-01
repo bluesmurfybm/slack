@@ -201,6 +201,8 @@ function bv_dash_finish(array $L, array $players) {
     $L['order'] = $order;
     $L['times'] = $times;
     $L['dists'] = $dists;
+    // 혼자 하기 — 목표 기록 안에 들어왔는가
+    if (count($players) === 1) $L['pass'] = $times[0] !== null && $times[0] <= $L['course']['par_ms'] * BV_DASH_SOLO;
     $L['phase'] = 'done';
     return $L;
 }
@@ -242,6 +244,7 @@ function bv_dash_view(array $L, array $players, $mySeq, $now, $withCourse) {
         'elapsed_ms' => (int)round($el),
         'runners' => $runners,
         'my_time' => $mine ? $mine['t'] : null,
+        'target_ms' => count($players) === 1 ? (int)round($C['par_ms'] * BV_DASH_SOLO) : null,   // 혼자 하기의 목표 기록
         'course'  => $withCourse ? $C : null,
     ];
 }
