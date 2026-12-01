@@ -110,7 +110,7 @@ foreach ($files as $f) {
 $touch = [
     'slack'   => fn() => (require_once $root . '/slack/db.php') && db(),
     'access'  => fn() => (require_once $root . '/access/db.php') && access_db(),
-    // learn·dti·slackai·blueledger 는 상수·설정을 guard 에서 받아 화면을 처음 열 때 만든다
+    // learn·dti·blueledger 는 상수·설정을 guard 에서 받아 화면을 처음 열 때 만든다
 ];
 foreach ($touch as $name => $fn) {
     try {

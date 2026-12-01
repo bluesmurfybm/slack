@@ -151,7 +151,7 @@ function csmspwdlog_dm_text(array $school, array $accounts, bool $mask = false):
 
 function csmspwdlog_curl_ca(): array {
     if (is_file((string)ini_get('curl.cainfo'))) return [];
-    foreach ([(string)ini_get('openssl.cafile'), dirname(__DIR__) . '/slackai/vendor/cacert.pem'] as $ca) {
+    foreach ([(string)ini_get('openssl.cafile'), dirname(__DIR__) . '/core/cacert.pem'] as $ca) {
         if ($ca !== '' && is_file($ca)) return [CURLOPT_CAINFO => $ca];
     }
     return [];

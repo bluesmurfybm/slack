@@ -90,13 +90,6 @@ Bluesoft 사내 포털. 로그인 하나로 **BlueBooks(book, 도서구매신청
 │   ├── static/, styles/         도메인별 js · css
 │   └── var/uploads/             이수증 원본 (gitignore, .htaccess 로 직접 접근 차단)
 │
-├── slackai/                     WorkHub AI(테스트베드) — slack/ 복제 + AI 레이어. DB 는 slackai_db 로 분리. slackai/README.md
-│   ├── ai/                      ai_lib.php(큐·이벤트·설정 헬퍼) · ai_state.php/ai_action.php(패널 API) · panel.php/js · jobs/lessons/settings 관리
-│   ├── tags/, repos/            태그 CRUD · 고객사→작업사본 매핑
-│   ├── tools/                   clone_db.php · comments_cli.php · post_cli.php (워커 전용 PHP CLI)
-│   ├── similar/                 similar_lib.php(TF-IDF, 웹 API 와 CLI 공유) · similar_cli.php
-│   └── worker/                  Python 워커: ai_jobs 폴링, Slack Socket Mode 수신, claude/codex/svn/git 실행. .env 는 gitignore
-│
 ├── dti/                         BlueMagazine(DTI 발표) — PHP, 포털 세션·DB 공유
 │   ├── index.php                구성원 화면(아티클 목록)
 │   ├── admin/                   관리자 탭마다 한 장 — index(아티클 관리)·archive·rounds·fields·stats·score
@@ -138,7 +131,7 @@ Bluesoft 사내 포털. 로그인 하나로 **BlueBooks(book, 도서구매신청
 
 **모듈 전부가 포털과 같은 PHP 앱**이다 — slack/·book/ 등은 물리적으로 하위 폴더일 뿐, 세션도
 같은 걸 공유한다. (book 은 2026-10 까지 FastAPI 별도 프로세스(포트 8000)였고, 지금은 PHP 로 들어왔다.
-파이썬 배치(moodle/watch, onwatch/worker, envlog/daemon, slackai/worker)는 화면이 아니라 뒤에서 도는 일꾼이다.)
+파이썬 배치(moodle/watch, onwatch/worker, envlog/daemon)는 화면이 아니라 뒤에서 도는 일꾼이다.)
 
 ---
 
@@ -171,7 +164,7 @@ php.ini 에 `date.timezone` 이 없으면 PHP 는 UTC 로 돌고 MySQL 은 서�
 | `db.php` | access, book, dti, learn, moodle, sitehub (`add_column_if_missing()` 재사용) |
 | `worksystems.php` / `.json` | index, dti, learn, moodle, slack/header, bluecart, book, sitehub |
 | `board.php` | api/notices·notice_file·events·admins |
-| `push.php` / `push_kinds.json` | index, api/me·push·notifications, dti, onwatch, dev/push_*, slackai·onwatch 워커(dev/push_cli.php 경유) |
+| `push.php` / `push_kinds.json` | index, api/me·push·notifications, dti, onwatch, dev/push_*, onwatch 워커(dev/push_cli.php 경유) |
 | `pwa.php` | 모든 모듈의 `<head>` |
 
 모듈에서는 한 단계 위의 `core/` 를 부른다.
@@ -221,7 +214,7 @@ push_send([
   돌려주고 `portal_push_log` 에 남긴다. 본 작업(발표자 등록 등)이 알림 때문에 실패하지 않게 하려는 약속이다.
 - 시험에서는 dti 처럼 `$ctx['push']` 로 기록용 함수를 끼워 넣는다(`dti/tests/Support/TestCase.php`).
   dti 의 실제 예는 `dti/lib/notify.php` 의 `dti_push_new_presenter()`.
-- Python(slackai 워커)은 `tools/php_cli.push()` 또는 `notify.push(ctx, ...)` 를 쓴다. 안에서
+- Python(onwatch 워커)은 `onwatch/worker/notify.py` 를 쓴다. 안에서
   `php dev/push_cli.php --json-file …` 를 부른다(한글 인자가 Windows 코드페이지에서 깨지지 않게 파일로 넘긴다).
 
 ### 받는 쪽
@@ -1055,7 +1048,6 @@ DELETE api/event_words.php?kind=…       한 종류를 기본값으로         
 | bluecluster (ClusterAgent · 작성 중) | [bluecluster/README.md](bluecluster/README.md) |
 | csmspwdlog (Coursemos PwdLog · 슬랙 관리자 계정 요청 이력) | [csmspwdlog/README.md](csmspwdlog/README.md) |
 | csmspwcycle (Coursemos PwdCycle · 관리자 비밀번호 정기 변경) | [csmspwcycle/README.md](csmspwcycle/README.md) |
-| slackai (WorkHub AI · 테스트베드) | [slackai/README.md](slackai/README.md) |
 | bluecart (BlueCart · 물품 요청) | [bluecart/README.md](bluecart/README.md) |
 | blueledger (BlueExpense · 출장여비) | [blueledger/README.md](blueledger/README.md) |
 | studio (BlueStudio · 개발 과업 편성) | [studio/README.md](studio/README.md) |
@@ -1066,7 +1058,6 @@ DELETE api/event_words.php?kind=…       한 종류를 기본값으로         
 
 | 파일 | 용도 | 비고 |
 |---|---|---|
-| `slackai/worker/.env` | slackai 워커 설정(PHP 경로, Slack 앱 토큰 xapp/xoxb, 개인 xoxp 토큰, API 키, 예산) | `slackai/worker/.env.example` 복사. `config.php` 에 `'slackai'` 절도 추가 |
 | `csmspwdlog/bot/.env` | csmspwdlog 봇 설정(Slack 앱 토큰 xapp/xoxb, 채널 ID, PHP 경로) | `csmspwdlog/bot/.env.example` 복사 |
 | `csmspwcycle/worker/.env` | 비밀번호 정기 변경 작업기 설정(포털 주소, 개인 API 토큰) — 사무실 중계 PC 에만 둔다 | `csmspwcycle/worker/.env.example` 복사. 있으면 envlog 엔진이 작업기를 같이 돌린다 |
 | `config.local.php` (루트) | 포털 SSO 토큰 암호화 키 | **자동 생성됨**(최초 실행 시) |
@@ -1198,7 +1189,6 @@ MySQL 하나(`slackapi`)를 portal/slack/gmail이 공유한다. 전부 최초 �
 - `school_access` — 대학별 접속·배포 정보(access 모듈). `schools` 가 마스터이고 여기는 상세라
   `school_id` 로 붙는다. 한 대학이 버전군별로 여러 행을 가질 수 있어(강원대 3.5 + 4.5)
   키는 `(school_id, grp)` 다.
-- **`slackai_db`(별도 데이터베이스)** — slackai 모듈 전용. slack 8개 테이블의 복제본 + `ai_*` 테이블. `slackai/README.md` 참고.
 
 컬럼 추가 마이그레이션은 전부 `add_column_if_missing()`(`core/db.php`)을 거쳐 동시 요청에도
 안전하게(이미 있으면 조용히 무시) 처리하도록 통일돼 있다. **새로 컬럼 추가 마이그레이션을 짤 때
@@ -1288,7 +1278,7 @@ EnvLog 의 SSH 로그 엔진은 systemd 유닛이 없다 — `envlog/api.php` �
 ## 로컬에서 포털 전체 띄우기 (MySQL 없이)
 
 MySQL 이 없는 PC 에서 포털과 모든 PHP 모듈을 SQLite 로 띄운다. **운영 코드는 그대로다** —
-DB 를 여는 일곱 곳(`core/db.php`, access·learn·slack·slackai·dti·bluecart 의 db.php)이 `new PDO` 대신
+DB 를 여는 여섯 곳(`core/db.php`, access·learn·slack·dti·bluecart 의 db.php)이 `new PDO` 대신
 `db_connect()`(`core/sqlite_compat.php`)를 부르고, 이 함수는 운영에서 `new PDO` 와 똑같다.
 
 - 켜지는 조건: 루트 `config.php` 의 `db.driver` 가 `'sqlite'` **이고** PHP 내장 서버(`php -S`)·명령줄일 때.
