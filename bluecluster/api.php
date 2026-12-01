@@ -13,6 +13,7 @@
  * - POST /jobs/{id}/pieces/{pid}/finish: 조각 시도 끝
  * - POST /jobs/{id}/pieces/{pid}/close: 리더가 조각 시도 닫기
  * - POST /jobs/{id}/finish: 작업 끝
+ * - POST /jobs/{id}/fail: 작업 실패
  * - POST /nodes/heartbeat: 노드 하트비트
  * - GET /nodes/live: 살아 있는 노드
  *
@@ -40,6 +41,7 @@ try {
             'now' => time(),
             'files_dir' => bcl_files_dir(),
             'content_type' => (string)($_SERVER['CONTENT_TYPE'] ?? ''),
+            'via_token' => portal_auth_via_token(),
         ],
         $_SERVER['REQUEST_METHOD'],
         (string)($_GET['p'] ?? ''),

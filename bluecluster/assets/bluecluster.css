@@ -53,7 +53,7 @@ a{color:var(--blue)}
 .pill.st-open,.pill.st-running{color:var(--blue);background:#EAF1FF;border-color:#CFDDF9}
 .pill.st-done{color:var(--lo);background:var(--lo-bg);border-color:var(--lo-line)}
 .pill.st-stopped_by_owner{color:var(--mid);background:var(--mid-bg);border-color:var(--mid-line)}
-.pill.st-lost{color:var(--hi);background:var(--hi-bg);border-color:var(--hi-line)}
+.pill.st-lost,.pill.st-failed{color:var(--hi);background:var(--hi-bg);border-color:var(--hi-line)}
 
 .tbl{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:13.5px}
 .tbl th{text-align:left;font-size:12px;color:var(--muted);font-weight:700;background:#FBFCFF;padding:9px 12px;border-bottom:1px solid var(--line)}
@@ -81,12 +81,14 @@ a{color:var(--blue)}
 .field{margin-bottom:14px;min-width:0}
 .field:last-child{margin-bottom:0}
 .field > label{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--ink)}
-.field input[type=text],.field textarea{width:100%;font:inherit;font-size:14px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+.field input[type=text],.field textarea,.field select{width:100%;font:inherit;font-size:14px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
 .field textarea{resize:vertical;line-height:1.55}
-.field input:focus,.field textarea:focus{outline:2px solid #CFDDF9;border-color:var(--blue-soft)}
+.field input:focus,.field textarea:focus,.field select:focus{outline:2px solid #CFDDF9;border-color:var(--blue-soft)}
+.field-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.field-row .field{margin-bottom:0}
 .help{font-size:12.5px;color:var(--muted);margin:5px 0 0}
 .banner{display:flex;flex-direction:column;gap:2px;font-size:14px;border-radius:12px;padding:10px 14px;margin-bottom:10px}
 .banner.bad{background:var(--hi-bg);border:1px solid var(--hi-line);color:var(--hi)}
 .form-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:4px 2px}
 
-@media (max-width:700px){.kv{grid-template-columns:1fr}}
+@media (max-width:700px){.kv,.field-row{grid-template-columns:1fr}}

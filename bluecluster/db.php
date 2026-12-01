@@ -1,6 +1,6 @@
 <?php
 
-if (is_file(__DIR__ . '/../core/sqlite_compat.php')) require_once __DIR__ . '/../core/sqlite_compat.php';
+require_once __DIR__ . '/../core/db.php';   // add_column_if_missing()
 
 /**
  * @param array $db host, port, charset, user, pass, name
@@ -46,6 +46,27 @@ function bcl_migrate($pdo)
     foreach (bcl_schema() as $sql) {
         $pdo->exec($sql);
     }
+    foreach (bcl_schema_alters() as $sql) {
+        add_column_if_missing($pdo, $sql);
+    }
+    portal_bot_migrate($pdo);
+}
+
+/**
+ * 테이블을 만든 뒤에 붙인 열.
+ * @return string[]
+ */
+function bcl_schema_alters()
+{
+    return [
+        "ALTER TABLE `bcl_jobs` ADD COLUMN `model` VARCHAR(20) NOT NULL DEFAULT '" . BCL_MODEL_DEFAULT . "' COMMENT '목표 모델' AFTER `instructions`",
+        "ALTER TABLE `bcl_jobs` ADD COLUMN `effort` VARCHAR(20) NOT NULL DEFAULT '" . BCL_EFFORT_DEFAULT . "' COMMENT '목표 추론 깊이' AFTER `model`",
+        "ALTER TABLE `bcl_jobs` ADD COLUMN `fail_reason` VARCHAR(200) NULL COMMENT '실패·취소 이유' AFTER `summary`",
+        "ALTER TABLE `bcl_jobs` ADD COLUMN `leader_user` VARCHAR(190) NULL COMMENT '리더 자리를 차지한 토큰 주인(포털 이메일)' AFTER `leader`",
+        "ALTER TABLE `bcl_jobs` ADD COLUMN `peer_key` CHAR(64) NULL COMMENT 'PC 끼리 요청을 서명하는 작업 키(16진수). 옛 작업은 처음 줄 때 채운다' AFTER `fail_reason`",
+        "ALTER TABLE `bcl_attempts` ADD COLUMN `model_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 모델' AFTER `closed_by`",
+        "ALTER TABLE `bcl_attempts` ADD COLUMN `effort_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 추론 깊이' AFTER `model_used`",
+    ];
 }
 
 /**
@@ -61,7 +82,8 @@ function bcl_schema()
             `submitter` VARCHAR(190) NOT NULL COMMENT '등록한 사람(포털 이메일)',
             `repos` TEXT NOT NULL COMMENT '대상 저장소 목록(JSON)',
             `instructions` MEDIUMTEXT NOT NULL COMMENT '작업 지시문',
-            `state` VARCHAR(10) NOT NULL DEFAULT 'open' COMMENT 'open|done',
+            -- 이미 있는 테이블은 이 열을 고치지 않으므로 열 설명은 처음 만들 때 값으로 남는다
+            `state` VARCHAR(10) NOT NULL DEFAULT 'open' COMMENT 'open|done|failed',
             `leader` VARCHAR(80) COLLATE utf8mb4_bin NULL COMMENT '리더 노드 node_id',
             `epoch` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '리더가 바뀔 때마다 1 증가',
             `lease_until` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '리더 리스 끝 시각(unix)',

@@ -270,6 +270,7 @@ $__notice = need_login_notice(isset($_GET['need_login']) ? (string)$_GET['need_l
       <button role="tab" data-mtab="tiles"    aria-selected="false" onclick="showManage('tiles')">카드 묶음</button>
       <button role="tab" data-mtab="admins"   aria-selected="false" onclick="showManage('admins')">관리자</button>
       <button role="tab" data-mtab="deploy"   aria-selected="false" onclick="showManage('deploy')">일괄 배포</button>
+      <button role="tab" data-mtab="bot" aria-selected="false" onclick="showManage('bot')">봇 권한</button>
     </div>
     <div id="mg-body"></div>
   </div>
@@ -2162,6 +2163,7 @@ function showManage(tab){
   if(tab==="notices") return renderManageNotices(box);
   if(tab==="tiles")   return renderManageTiles(box);
   if(tab==="deploy")  return renderManageDeploy(box);
+  if(tab==="bot") return renderManageBot(box);
   return renderManageAdmins(box);
 }
 
@@ -2457,6 +2459,60 @@ async function removeDeployUser(email){
     await bapi(`api/deploy_users.php?email=${encodeURIComponent(email)}`,{method:"DELETE"});
     toast("배포 가능 사용자에서 뺐습니다");
     showManage("deploy");
+  }catch(e){ toast(e.message); }
+}
+
+/* ---- 봇 권한 ---- */
+const BOT_ENVHUB_WARN="envhub.read 를 켜면 실행 중인 모든 ClusterAgent 작업이 모든 사이트 서버의 접속 비밀번호를 복호화된 값으로 받아 갈 수 있습니다.";
+let botSavedScopes=[];
+async function renderManageBot(box){
+  try{
+    const d=await bapi("api/bot.php");
+    const hint=`<div class="hintline" style="margin-top:12px">봇 권한은 작업을 올릴 수 있는 모든 사람의 권한이 됩니다. 작업에 참여 중인 PC의 주인은 그 작업의 봇 토큰을 직접 꺼낼 수 있습니다. envhub.read 는 서버 접속 정보(비밀번호 포함)를 엽니다.</div>`;
+    if(!d.bot){
+      const defaults=d.scopes.filter(s=>s.default).map(s=>s.name).join(", ");
+      box.innerHTML=
+        `<div class="mrow" style="background:var(--card);border:1px solid var(--line);border-radius:16px">
+           <span class="tt"><div class="nm">봇 계정이 없습니다</div><div class="sub">만들면 ${esc(defaults)} 만 켜진 채로 만들어집니다.</div></span>
+           <span class="btns"><button class="btn-sm" onclick="createBot()">봇 계정 만들기</button></span>
+         </div>`+hint;
+      return;
+    }
+    botSavedScopes=d.bot.scopes;
+    box.innerHTML=
+      `<div class="list-card" style="margin-bottom:16px">
+        <div class="mrow"><span class="tt"><div class="nm">${esc(d.bot.name)}</div><div class="sub">${esc(d.bot.email)}</div></span></div>`+
+      d.scopes.map(s=>`
+        <div class="mrow">
+          <span class="tt">
+            <label class="check"><input type="checkbox" data-bot-scope="${esc(s.name)}"${d.bot.scopes.includes(s.name)?" checked":""}> ${esc(s.name)}</label>
+            <div class="sub">${esc(s.label)}</div>
+            ${s.name==="envhub.read"?`<div class="err" style="margin:8px 0 0">${esc(BOT_ENVHUB_WARN)} 켤 때 한 번 더 확인합니다.</div>`:""}
+          </span>
+        </div>`).join("")+`</div>
+      <div style="display:flex;justify-content:flex-end"><button class="btn-sm" onclick="saveBotScopes()">저장</button></div>`+hint;
+  }catch(e){ box.innerHTML=`<div class="panel-empty">${esc(e.message)}</div>`; }
+}
+
+async function createBot(){
+  try{
+    await bapi("api/bot.php",{method:"POST",body:JSON.stringify({action:"create"})});
+    toast("봇 계정을 만들었습니다");
+    showManage("bot");
+  }catch(e){ toast(e.message); }
+}
+
+async function saveBotScopes(){
+  const scopes=[...document.querySelectorAll("[data-bot-scope]")].filter(i=>i.checked).map(i=>i.dataset.botScope);
+  const body={action:"scopes",scopes};
+  if(scopes.includes("envhub.read") && !botSavedScopes.includes("envhub.read")){
+    if(!confirm(BOT_ENVHUB_WARN+"\n\n정말 켤까요?")) return;
+    body.confirm=true;
+  }
+  try{
+    await bapi("api/bot.php",{method:"POST",body:JSON.stringify(body)});
+    toast("봇 권한을 저장했습니다");
+    showManage("bot");
   }catch(e){ toast(e.message); }
 }
 

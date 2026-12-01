@@ -401,7 +401,7 @@ final class MemberRepo
                  SELECT u.email, u.name
                    FROM portal_users u
                    LEFT JOIN bs_member m ON m.user_id = u.email
-                  WHERE m.id IS NULL'
+                  WHERE m.id IS NULL AND ' . portal_bot_hide_sql('u.email')
             );
 
             // 2. 포털에서 이름이 바뀐 사람. 이름의 원본은 포털이다.

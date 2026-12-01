@@ -76,12 +76,7 @@ function portal_bearer_token() {
  * @return bool
  */
 function portal_request_is_https() {
-    // X-Forwarded-Proto 는 리버스 프록시 뒤에서 온다
-    if ((!empty($_SERVER['HTTPS']) && strtolower($_SERVER['HTTPS']) !== 'off')
-        || strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') return true;
-    // localhost 는 개발용으로 인정한다
-    $host = trim(strtolower((string)parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST)), '[]');
-    return in_array($host, ['localhost', '127.0.0.1', '::1'], true) || str_ends_with($host, '.localhost');
+    return portal_server_is_https($_SERVER);
 }
 
 /**
@@ -93,18 +88,28 @@ function portal_auth_via_token() {
 }
 
 /**
- * 개인 API 토큰의 주인.
+ * API 토큰의 주인.
  * @return array|null
  */
 function portal_token_user() {
     static $user = false;
     if ($user === false) {
-        $token = portal_bearer_token();
-        $user = ($token !== '' && portal_request_is_https())
-            ? portal_api_token_user(portal_db(), $token, $_SERVER['REMOTE_ADDR'] ?? '')
-            : null;
+        $decided = portal_token_decide('portal_db', portal_bearer_token(), $_SERVER, defined('PORTAL_API_SCOPES') ? PORTAL_API_SCOPES : [], time());
+        if ($decided['deny'] !== '') portal_api_deny($decided['deny']);
+        $user = $decided['user'];
     }
     return $user;
+}
+
+/**
+ * 임시 토큰으로 쓸 수 없는 요청을 403 으로 끝낸다.
+ * @param string $deny
+ */
+function portal_api_deny($deny) {
+    http_response_code(403);
+    header('Content-Type: application/json; charset=utf-8');
+    echo portal_api_deny_body($deny);
+    exit;
 }
 
 function current_portal_user() {

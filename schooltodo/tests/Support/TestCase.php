@@ -31,6 +31,12 @@ abstract class TestCase extends BaseTestCase
             `active` TINYINT(1) NOT NULL DEFAULT 1,
             PRIMARY KEY (`id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $this->pdo->exec("CREATE TABLE IF NOT EXISTS `portal_users` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `name` VARCHAR(60) NOT NULL DEFAULT '',
+            `email` VARCHAR(190) NOT NULL DEFAULT '',
+            PRIMARY KEY (`id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         // 실제 테이블 중 쓰는 열만 만든다
         $this->pdo->exec("CREATE TABLE IF NOT EXISTS `school_access` (
             `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -56,6 +62,9 @@ abstract class TestCase extends BaseTestCase
         $this->pdo->exec("DELETE FROM schooltodo_sheets");
         $this->pdo->exec("DELETE FROM schools");
         $this->pdo->exec("DELETE FROM school_access");
+        $this->pdo->exec("DELETE FROM portal_users");
+        $this->pdo->exec("DELETE FROM schooltodo_sheet_viewers");
+        $this->pdo->exec("DELETE FROM schooltodo_favorites");
         $this->pdo->commit();
     }
 }

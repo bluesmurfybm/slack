@@ -43,5 +43,8 @@
     "desc": "대학 사이트 관리자 비밀번호를 주기적으로 바꾸고 회차별 결과를 확인합니다.", "color": "#3B4FB0",
     "group": "Coursemos" },
   { "key": "bluecluster", "emoji": "🧩", "label": "ClusterAgent (test)", "path": "bluecluster/index.php",
-    "desc": "사무실 PC들이 Claude 작업을 나눠 처리합니다.", "color": "#0E7490" }
+    "desc": "사무실 PC들이 Claude 작업을 나눠 처리합니다.", "color": "#0E7490" },
+  { "key": "bluevegas", "emoji": "🎲", "label": "BlueVegas", "path": "bluevegas/index.php",
+    "desc": "사다리·돌림판·카드 뽑기로 간식과 선물을 나누고 내기를 합니다.", "color": "#E8590C",
+    "badge": "inbox" }
 ]

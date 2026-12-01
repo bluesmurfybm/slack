@@ -5,14 +5,17 @@
  */
 function schooltodo_session_identity() {
     require_once __DIR__ . '/../core/auth.php';
+    require_once __DIR__ . '/../core/board.php';
 
     $user = current_portal_user();
     if (!$user) return null;
 
     return [
-        'email' => $user['email'],
+        'id' => (int)$user['id'],
+        'email' => strtolower(trim($user['email'])),
         'name' => $user['name'] ?? '',
         'color' => user_color($user),
+        'admin' => (bool)board_is_admin($user['email']),
     ];
 }
 

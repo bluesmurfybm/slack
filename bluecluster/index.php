@@ -14,7 +14,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 $pdo = bcl_db();
 $tab = bcl_page_tab($_GET['tab'] ?? null);
 $jobs = bcl_page_jobs($pdo, $tab);
-$tabs = ['open' => '진행 중', 'done' => '완료'];
+$tabs = ['open' => '진행 중', 'closed' => '완료'];
 
 bcl_page_head($me, 'ClusterAgent');
 ?>
@@ -56,7 +56,7 @@ bcl_page_head($me, 'ClusterAgent');
         <td><a href="view.php?id=<?= h(urlencode($job['job_id'])) ?>"><?= h($job['job_id']) ?></a></td>
         <td><a href="view.php?id=<?= h(urlencode($job['job_id'])) ?>"><?= h($job['title']) ?></a></td>
         <td><?= h($job['submitter']) ?></td>
-        <td><span class="pill st-<?= h($job['state']) ?>"><?= h($tabs[$job['state']] ?? $job['state']) ?></span></td>
+        <td><span class="pill st-<?= h($job['state']) ?>"><?= h(bcl_page_job_state_label($job['state'])) ?></span></td>
         <td><?= h($job['leader'] ?? '-') ?></td>
         <td><?= h(bcl_page_time($job['created_at'])) ?></td>
         <td><?= h(bcl_page_time($job['finished_at'])) ?></td>

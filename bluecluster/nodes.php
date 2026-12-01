@@ -32,7 +32,7 @@ bcl_page_head($me, 'PC 목록 · ClusterAgent');
       <tr>
         <td><?= h($node['node_id']) ?></td>
         <td><?= h($node['account']) ?></td>
-        <td><?= h($node['addr']) ?></td>
+        <td><?= $node['addr'] === '' ? '<span class="muted">대기</span>' : h($node['addr']) ?></td>
         <td><?= h(bcl_page_percent($node['free_cpu'])) ?></td>
         <td><?= h(bcl_page_percent($node['free_mem'])) ?></td>
         <td><?= h($node['running']) ?></td>

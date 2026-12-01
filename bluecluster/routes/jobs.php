@@ -21,12 +21,13 @@ function bcl_route_jobs($ctx, $req)
 
     return match ($req['method'] . ' /' . implode('/', $shape)) {
         'POST /jobs' => bcl_route_job_create($ctx, $body),
-        'GET /jobs/open' => ['jobs' => bcl_jobs_open($ctx['pdo'], $ctx['now'])],
-        'GET /jobs/{id}' => bcl_job_get($ctx['pdo'], $id) ?? throw new BclApiError(404, '등록되지 않은 작업'),
+        'GET /jobs/open' => bcl_route_jobs_open($ctx),
+        'GET /jobs/{id}' => bcl_route_job_get($ctx, $id),
         'POST /jobs/{id}/claim' => bcl_route_job_claim($ctx, $id, $body),
         'POST /jobs/{id}/lease' => bcl_route_job_lease($ctx, $id, $body),
         'POST /jobs/{id}/pieces' => bcl_route_job_pieces($ctx, $id, $body),
         'POST /jobs/{id}/finish' => bcl_route_job_finish($ctx, $id, $body),
+        'POST /jobs/{id}/fail' => bcl_route_job_fail($ctx, $id, $body),
         'POST /jobs/{id}/pieces/{pid}/start' => bcl_route_piece_start($ctx, $id, $pid, $body),
         'POST /jobs/{id}/pieces/{pid}/finish' => bcl_route_piece_finish($ctx, $id, $pid, $req),
         'POST /jobs/{id}/pieces/{pid}/close' => bcl_route_piece_close($ctx, $id, $pid, $body),
@@ -41,13 +42,55 @@ function bcl_route_jobs($ctx, $req)
  */
 function bcl_route_job_create($ctx, $body)
 {
-    bcl_api_require($body, ['title', 'repos', 'instructions']);
+    bcl_api_require($body, ['title', 'instructions']);
     try {
-        // 등록자는 본문이 아니라 토큰 주인으로 남긴다
-        return ['job_id' => bcl_job_create($ctx['pdo'], $body['title'], $ctx['user']['email'], $body['repos'], $body['instructions'])];
+        // 등록자는 본문이 아니라 토큰 주인으로 남긴다. repos 는 생략하면 지시만 있는 작업이다
+        return ['job_id' => bcl_job_create($ctx['pdo'], $body['title'], $ctx['user']['email'], array_key_exists('repos', $body) ? $body['repos'] : [], $body['instructions'],
+            array_key_exists('model', $body) ? $body['model'] : BCL_MODEL_DEFAULT, array_key_exists('effort', $body) ? $body['effort'] : BCL_EFFORT_DEFAULT)];
     } catch (InvalidArgumentException $e) {
         throw new BclApiError(400, $e->getMessage());
     }
+}
+
+/**
+ * @param array $ctx
+ * @return array
+ */
+function bcl_route_jobs_open($ctx)
+{
+    $live = bcl_route_via_token($ctx) ? bcl_node_ids_live_of($ctx['pdo'], $ctx['user']['email'], $ctx['now']) : [];
+    $jobs = array_map(
+        fn($job) => $job + ['peer_key' => $live ? bcl_job_ensure_peer_key($ctx['pdo'], $job['job_id']) : null],
+        bcl_jobs_open($ctx['pdo'], $ctx['now'])
+    );
+
+    return ['jobs' => $jobs];
+}
+
+/**
+ * @param array $ctx
+ * @param string $id
+ * @return array
+ * @throws BclApiError 등록되지 않은 작업
+ */
+function bcl_route_job_get($ctx, $id)
+{
+    $job = bcl_job_get($ctx['pdo'], $id) ?? throw new BclApiError(404, '등록되지 않은 작업');
+    $secrets = bcl_route_via_token($ctx)
+        ? bcl_job_secrets($ctx['pdo'], $job, $ctx['user']['email'], $ctx['now'])
+        : ['peer_key' => null, 'bot_token' => null];
+
+    return $job + $secrets;
+}
+
+/**
+ * 요청이 Bearer 토큰으로 들어왔는가.
+ * @param array $ctx
+ * @return bool
+ */
+function bcl_route_via_token($ctx)
+{
+    return !empty($ctx['via_token']);
 }
 
 /**
@@ -60,7 +103,7 @@ function bcl_route_job_claim($ctx, $id, $body)
 {
     bcl_api_require($body, ['node_id']);
     bcl_api_check_node_id($body['node_id']);
-    return bcl_job_claim($ctx['pdo'], $id, $body['node_id'], $ctx['now']);
+    return bcl_job_claim($ctx['pdo'], $id, $body['node_id'], $ctx['user']['email'], $ctx['now']);
 }
 
 /**
@@ -73,7 +116,7 @@ function bcl_route_job_lease($ctx, $id, $body)
 {
     bcl_api_require($body, ['node_id', 'epoch']);
     bcl_api_check_node_id($body['node_id']);
-    return bcl_job_lease($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $ctx['now']);
+    return bcl_job_lease($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $ctx['user']['email'], $ctx['now']);
 }
 
 /**
@@ -87,7 +130,7 @@ function bcl_route_job_pieces($ctx, $id, $body)
     bcl_api_require($body, ['node_id', 'epoch', 'pieces']);
     bcl_api_check_node_id($body['node_id']);
     bcl_route_pieces_check($body['pieces']);
-    return bcl_job_pieces($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $body['pieces']);
+    return bcl_job_pieces($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $ctx['user']['email'], $body['pieces']);
 }
 
 /**
@@ -122,7 +165,22 @@ function bcl_route_job_finish($ctx, $id, $body)
 {
     bcl_api_require($body, ['node_id', 'epoch', 'summary']);
     bcl_api_check_node_id($body['node_id']);
-    return bcl_job_finish($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $body['summary'], $ctx['now']);
+    return bcl_job_finish($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $body['summary'], $ctx['user']['email'], $ctx['now']);
+}
+
+/**
+ * @param array $ctx
+ * @param string $id
+ * @param array|null $body
+ * @return array
+ */
+function bcl_route_job_fail($ctx, $id, $body)
+{
+    bcl_api_require($body, ['node_id', 'epoch', 'reason']);
+    bcl_api_check_node_id($body['node_id']);
+    $reason = $body['reason'];
+    if (!is_string($reason) || trim($reason) === '' || mb_strlen($reason) > BCL_FAIL_REASON_MAX) throw bcl_api_bad_value('reason', $reason);
+    return bcl_job_fail($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $reason, $ctx['user']['email'], $ctx['now']);
 }
 
 /**
@@ -155,6 +213,9 @@ function bcl_route_piece_finish($ctx, $id, $pid, $req)
     foreach (['result', 'patch'] as $field) {
         if (!is_string($body[$field])) throw bcl_api_bad_value($field, $body[$field]);
     }
+    foreach (['model_used' => BCL_MODELS, 'effort_used' => BCL_EFFORTS] as $field => $allowed) {
+        if (array_key_exists($field, $body) && !in_array($body[$field], $allowed, true)) throw bcl_api_bad_value($field, $body[$field]);
+    }
 
     $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION;
     // 연관 배열로 읽은 본문은 빈 객체 {} 가 [] 로 바뀌므로 log 는 객체로 다시 읽는다
@@ -169,6 +230,8 @@ function bcl_route_piece_finish($ctx, $id, $pid, $req)
         'patch' => $body['patch'],
         'log_json' => json_encode($log, $flags),
         'redactions_json' => empty($body['redactions']) ? '{}' : json_encode($body['redactions'], $flags),
+        'model_used' => $body['model_used'] ?? null,
+        'effort_used' => $body['effort_used'] ?? null,
     ], $ctx['now']);
 }
 
@@ -184,5 +247,5 @@ function bcl_route_piece_close($ctx, $id, $pid, $body)
     bcl_api_require($body, ['node_id', 'epoch', 'attempt_no', 'status']);
     bcl_api_check_node_id($body['node_id']);
     if (!in_array($body['status'], BCL_CLOSE_STATUSES, true)) throw bcl_api_bad_value('status', $body['status']);
-    return bcl_piece_close($ctx['pdo'], $id, $pid, $body['node_id'], $body['epoch'], $body['attempt_no'], $body['status'], $ctx['now']);
+    return bcl_piece_close($ctx['pdo'], $id, $pid, $body['node_id'], $body['epoch'], $body['attempt_no'], $body['status'], $ctx['user']['email'], $ctx['now']);
 }

@@ -83,6 +83,19 @@ final class IdentityTest extends TestCase
         $this->assertSame(['SQUARE'], $res['data'][0]['teams']);
     }
 
+    public function test_구성원_명단에_봇_계정은_없다(): void
+    {
+        $this->seedPortalUsers([
+            ['김지안', 'jian@bluesoft.co.kr'],
+            ['ClusterAgent 봇', 'bluecluster-bot@bot.invalid'],
+        ]);
+
+        $res = $this->call('GET', ['members'], ['email' => 'siyu@bluesoft.co.kr', 'name' => '']);
+
+        $this->assertSame(200, $res['status']);
+        $this->assertSame(['jian@bluesoft.co.kr'], array_column($res['data'], 'email'));
+    }
+
     public function test_구성원_명단은_로그인이_필요하다(): void
     {
         $res = $this->call('GET', ['members'], null);

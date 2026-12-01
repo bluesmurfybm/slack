@@ -1,0 +1,215 @@
+<?php
+/**
+ * BlueVegas 시험 — 검증·추첨·권한·통계. 명령줄 전용.
+ *
+ *     php bluevegas/tests/games_test.php
+ *
+ * 포털 DB 를 건드리지 않는다. 메모리 SQLite 에 같은 스키마(BV_SCHEMA)를 만들어 돌린다.
+ */
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+require_once __DIR__ . '/../lib/http.php';
+// db.php 는 core/db.php(포털 접속)를 싣는다. 시험은 접속하지 않으므로 그 줄 없이 스키마 부분만 쓴다.
+if (!function_exists('portal_db')) { function portal_db() { throw new RuntimeException('시험에서는 포털 DB 를 쓰지 않습니다'); } }
+$src = file_get_contents(__DIR__ . '/../db.php');
+eval('?>' . str_replace("require_once __DIR__ . '/../core/db.php';", '', $src));
+require_once __DIR__ . '/../lib/games.php';
+
+$pass = 0; $fail = 0;
+function ok($cond, $name) {
+    global $pass, $fail;
+    if ($cond) { $pass++; } else { $fail++; echo "  실패: $name\n"; }
+}
+function throws(callable $fn, $needle, $name) {
+    try { $fn(); ok(false, "$name (예외가 나지 않음)"); }
+    catch (BvError $e) { ok($needle === '' || mb_strpos($e->getMessage(), $needle) !== false, "$name — " . $e->getMessage()); }
+}
+
+$pdo = new PDO('sqlite::memory:');
+$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+bv_install($pdo);
+bv_install($pdo);   // 두 번 돌려도 된다
+
+$members = ['a@x.kr' => '가영', 'b@x.kr' => '나래', 'c@x.kr' => '다솜', 'd@x.kr' => '라온'];
+$alice = ['id' => 1, 'email' => 'a@x.kr', 'name' => '가영', 'admin' => false];
+$bob   = ['id' => 2, 'email' => 'b@x.kr', 'name' => '나래', 'admin' => false];
+$admin = ['id' => 9, 'email' => 'z@x.kr', 'name' => '관리자', 'admin' => true];
+
+$base = [
+    'title' => '금요일 간식', 'kind' => 'ladder', 'purpose' => 'gift', 'budget' => 30000, 'cap' => 15000, 'blank_count' => 2,
+    'players' => [['email' => 'a@x.kr'], ['email' => 'B@X.KR'], ['email' => 'c@x.kr'], ['email' => 'd@x.kr'], ['name' => '손님']],
+    'prizes'  => [['label' => '', 'amount' => '15,000', 'qty' => 1], ['label' => '커피', 'amount' => 5000, 'qty' => 2]],
+];
+
+/* ---------- 검증 ---------- */
+$g = bv_clean_game($base, $members);
+ok(count($g['players']) === 5 && $g['players'][1]['email'] === 'b@x.kr' && $g['players'][1]['name'] === '나래', '구성원은 이메일로 찾고 이름은 명단 것을 쓴다');
+ok($g['players'][4] === ['name' => '손님', 'email' => ''], '외부 사람은 이름만');
+ok($g['prizes'][0]['label'] === '15,000원' && $g['prizes'][0]['amount'] === 15000, '이름이 비면 금액이 이름');
+throws(fn() => bv_clean_game(['title' => ''] + $base, $members), '판 이름', '이름 없음');
+throws(fn() => bv_clean_game(['kind' => 'dice'] + $base, $members), '놀이 종류', '모르는 종류');
+throws(fn() => bv_clean_game(['players' => [['email' => 'a@x.kr']]] + $base, $members), '2명 이상', '참가자 부족');
+throws(fn() => bv_clean_game(['cap' => 10000] + $base, $members), '상한액', '상한액 초과');
+throws(fn() => bv_clean_game(['budget' => 20000] + $base, $members), '전체금액', '전체금액 초과');
+throws(fn() => bv_clean_game(['blank_count' => 1] + $base, $members), '참가자 수에 맞춰', '자리 수 불일치');
+throws(fn() => bv_clean_game(['prizes' => []] + $base, $members), '하나 이상', '상품 없음');
+$dup = bv_clean_game(['players' => [['email' => 'a@x.kr'], ['email' => 'a@x.kr'], ['email' => 'b@x.kr'], ['email' => 'c@x.kr'], ['email' => 'd@x.kr'], ['name' => '손님']]] + $base, $members);
+ok(count($dup['players']) === 5, '같은 구성원을 두 번 넣지 못한다');
+$fake = bv_clean_game(['players' => [['email' => 'nobody@x.kr', 'name' => '유령'], ['email' => 'b@x.kr'], ['email' => 'c@x.kr'], ['email' => 'd@x.kr'], ['name' => '손님']]] + $base, $members);
+ok($fake['players'][0] === ['name' => '유령', 'email' => ''], '명단에 없는 이메일은 외부 사람으로');
+
+/* ---------- 사다리 ---------- */
+for ($n = 2; $n <= 30; $n++) {
+    $rows = max(10, min(26, $n + 8));
+    $rungs = bv_ladder_rungs($n, $rows);
+    $has = [];
+    foreach ($rungs as [$r, $c]) $has["$r:$c"] = true;
+    $adjacent = false; $cols = [];
+    foreach ($rungs as [$r, $c]) { $cols[$c] = true; if (isset($has["$r:" . ($c + 1)])) $adjacent = true; }
+    $ends = [];
+    for ($i = 0; $i < $n; $i++) $ends[] = bv_ladder_trace($rungs, $rows, $i);
+    sort($ends);
+    if ($adjacent || count($cols) !== $n - 1 || $ends !== range(0, $n - 1)) { ok(false, "사다리 {$n}명 — 나란한 가로줄/빈 칸/겹친 도착"); continue; }
+    ok(true, '');
+}
+
+/* ---------- 추첨 결과 ---------- */
+foreach (array_keys(BV_KINDS) as $kind) {
+    $r = bv_build_result($kind, 5, $g['prizes'], 2);
+    $a = $r['assign']; sort($a);
+    ok($a === [0, 1, 2, 3, 4], "$kind — 모두 서로 다른 자리를 뽑는다");
+    ok(count($r['slots']) === 5 && array_sum(array_column($r['slots'], 'amount')) === 25000
+        && array_sum(array_column($r['slots'], 'blank')) === 2, "$kind — 자리는 상품 3 + 꽝 2");
+}
+throws(fn() => bv_build_result('wheel', 4, $g['prizes'], 2), '맞지 않습니다', '자리 수가 다르면 뽑지 않는다');
+
+// 쏠림 — 5명·1등 하나를 6천 번 뽑으면 각자 1,200번 언저리여야 한다(세 놀이 모두)
+foreach (array_keys(BV_KINDS) as $kind) {
+    $hit = array_fill(0, 5, 0);
+    for ($i = 0; $i < 6000; $i++) {
+        $r = bv_build_result($kind, 5, [['label' => '1등', 'amount' => 1, 'qty' => 1]], 4);
+        foreach ($r['assign'] as $p => $s) if (!$r['slots'][$s]['blank']) $hit[$p]++;
+    }
+    ok(min($hit) > 1050 && max($hit) < 1350, "$kind — 고르게 뽑힌다 (" . implode(',', $hit) . ')');
+}
+
+/* ---------- 저장·권한·추첨 ---------- */
+$id = bv_save_game($pdo, $alice, $base, $members);
+$view = bv_one_game($pdo, $alice, $id);
+ok($view['status'] === 'ready' && $view['can_run'] && $view['can_edit'] && $view['result'] === null, '만든 사람은 고치고 추첨할 수 있다');
+$viewB = bv_one_game($pdo, $bob, $id);
+ok(!$viewB['can_run'] && !$viewB['can_edit'] && !$viewB['can_delete'], '남은 보기만 한다');
+throws(fn() => bv_save_game($pdo, $bob, ['id' => $id] + $base, $members), '만든 사람만', '남이 고치기');
+throws(fn() => bv_run_game($pdo, $bob, $id), '만든 사람만', '남이 추첨');
+throws(fn() => bv_set_paid($pdo, $alice, $id, 0, true), '아직 추첨', '추첨 전 지급 표시');
+bv_save_game($pdo, $alice, ['id' => $id, 'title' => '금요일 간식 2'] + $base, $members);
+ok(bv_one_game($pdo, $alice, $id)['title'] === '금요일 간식 2', '대기 중에는 고칠 수 있다');
+
+bv_run_game($pdo, $alice, $id);
+$done = bv_one_game($pdo, $bob, $id);
+ok($done['status'] === 'done' && count($done['results']) === 5 && $done['total_amount'] === 25000, '추첨하면 결과 5줄, 합 25,000');
+ok(count(array_filter($done['results'], fn($r) => $r['blank'])) === 2, '꽝은 2명');
+ok(count(array_filter($done['results'], fn($r) => $r['mine'])) === 1 && $done['results'][1]['mine'], '내 줄 표시');
+$same = true;
+foreach ($done['results'] as $r) {
+    $slot = $done['result']['slots'][$done['result']['assign'][$r['seq']]];
+    if ($slot['amount'] !== $r['amount'] || (bool)$slot['blank'] !== $r['blank']) $same = false;
+    if (bv_ladder_trace($done['result']['rungs'], $done['result']['rows'], $r['seq']) !== $done['result']['assign'][$r['seq']]) $same = false;
+}
+ok($same, '결과 표와 사다리(화면이 그릴 것)가 같은 답을 낸다');
+throws(fn() => bv_run_game($pdo, $alice, $id), '이미 추첨', '두 번 추첨');
+throws(fn() => bv_save_game($pdo, $alice, ['id' => $id] + $base, $members), '고칠 수 없습니다', '끝난 판 고치기');
+throws(fn() => bv_delete_game($pdo, $alice, $id), '관리자만', '끝난 판은 만든 사람도 못 지운다');
+throws(fn() => bv_set_paid($pdo, $bob, $id, 0, true), '만든 사람만', '남이 지급 표시');
+
+$hitSeq = null; $blankSeq = null;
+foreach ($done['results'] as $r) { if ($r['blank']) $blankSeq = $r['seq']; else $hitSeq = $r['seq']; }
+bv_set_paid($pdo, $alice, $id, $hitSeq, true);
+bv_set_paid($pdo, $alice, $id, $blankSeq, true);
+$paid = array_column(bv_one_game($pdo, $alice, $id)['results'], 'paid', 'seq');
+ok($paid[$hitSeq] === true && $paid[$blankSeq] === false, '지급 표시는 당첨자에게만');
+
+/* ---------- 통계 ---------- */
+$payId = bv_save_game($pdo, $bob, ['title' => '커피 내기', 'kind' => 'wheel', 'purpose' => 'pay', 'blank_count' => 1,
+    'players' => [['email' => 'a@x.kr'], ['email' => 'b@x.kr']], 'prizes' => [['label' => '커피 사기', 'amount' => 9000, 'qty' => 1]]], $members);
+bv_run_game($pdo, $bob, $payId);
+$st = bv_stats($pdo, $alice, date('Y'));
+ok($st['games'] === 2 && $st['gift_total'] === 25000 && $st['pay_total'] === 9000, '통계 합계 — 받은 것과 낸 것을 따로');
+ok(count($st['people']) === 5 && array_sum(array_column($st['people'], 'plays')) === 7, '사람별 참여 횟수');
+ok(array_sum(array_column($st['people'], 'picked')) === 1 && array_sum(array_column($st['people'], 'paid')) === 9000, '내기에 걸린 사람');
+ok(bv_stats($pdo, $alice, '1999')['people'] === [], '다른 해는 비어 있다');
+ok(count(bv_list_games($pdo, $alice)) === 2, '목록');
+
+/* ---------- 사다리 번호 고르기 ---------- */
+$carol = ['id' => 3, 'email' => 'c@x.kr', 'name' => '다솜', 'admin' => false];
+$outsider = ['id' => 7, 'email' => 'q@x.kr', 'name' => '구경꾼', 'admin' => false];
+$pk = bv_save_game($pdo, $alice, ['pick_number' => 1] + $base, $members);
+$v = bv_one_game($pdo, $bob, $pk);
+ok($v['pick_number'] && $v['picks'] === [null, null, null, null, null] && $v['my_seq'] === 1 && $v['can_pick'] && !$v['can_pick_all'], '번호 판 — 참가자는 자기 번호만 고를 수 있다');
+ok(bv_one_game($pdo, $alice, $pk)['can_pick_all'] && !bv_one_game($pdo, $outsider, $pk)['can_pick'], '만든 사람은 모두의 번호를, 구경꾼은 못 고른다');
+bv_pick_number($pdo, $bob, $pk, null, 3);
+ok(bv_one_game($pdo, $bob, $pk)['picks'] === [null, 3, null, null, null], '내 번호 고르기');
+throws(fn() => bv_pick_number($pdo, $carol, $pk, null, 3), '먼저 골랐습니다', '남이 고른 번호');
+throws(fn() => bv_pick_number($pdo, $carol, $pk, 0, 1), '자기 번호만', '남의 번호를 대신 고르기');
+throws(fn() => bv_pick_number($pdo, $outsider, $pk, null, 1), '참가자가 아닙니다', '참가자가 아닌 사람');
+throws(fn() => bv_pick_number($pdo, $bob, $pk, null, 5), '없는 번호', '범위 밖 번호');
+bv_pick_number($pdo, $bob, $pk, null, 0);
+ok(bv_one_game($pdo, $bob, $pk)['picks'] === [null, 0, null, null, null], '번호 바꾸기 — 앞서 고른 번호는 풀린다');
+bv_pick_number($pdo, $alice, $pk, 4, 2);   // 만든 사람이 손님 몫을 고른다
+bv_pick_number($pdo, $carol, $pk, null, 4);
+bv_pick_number($pdo, $carol, $pk, null, -1);
+ok(bv_one_game($pdo, $bob, $pk)['picks'] === [null, 0, null, null, 2], '대신 고르기 · 내려놓기');
+bv_save_game($pdo, $alice, ['id' => $pk, 'pick_number' => 1, 'memo' => '메모만 고침'] + $base, $members);
+ok(bv_one_game($pdo, $bob, $pk)['picks'] === [null, 0, null, null, 2], '참가자가 그대로면 고른 번호도 남는다');
+throws(fn() => bv_pick_number($pdo, $bob, $id, null, 1), '', '번호 판이 아니거나 끝난 판');
+
+bv_run_game($pdo, $alice, $pk);
+$pd = bv_one_game($pdo, $bob, $pk);
+$cols = $pd['result']['cols'];
+$sorted = $cols; sort($sorted);
+ok($cols[1] === 0 && $cols[4] === 2 && $sorted === [0, 1, 2, 3, 4], '추첨 — 고른 번호는 그대로, 안 고른 사람은 남은 번호');
+$same = true;
+foreach ($pd['results'] as $r) {
+    $col = bv_ladder_trace($pd['result']['rungs'], $pd['result']['rows'], $cols[$r['seq']]);
+    $slot = $pd['result']['slots'][$col];
+    if ($col !== $pd['result']['assign'][$r['seq']] || $slot['amount'] !== $r['amount'] || (bool)$slot['blank'] !== $r['blank']) $same = false;
+}
+ok($same && $pd['picks'] === [] && !$pd['can_pick'], '고른 번호에서 사다리를 탄 결과가 표와 같다');
+throws(fn() => bv_pick_number($pdo, $bob, $pk, null, 1), '이미 추첨', '추첨 뒤 번호 고르기');
+$chg = bv_save_game($pdo, $alice, ['pick_number' => 1] + $base, $members);
+bv_pick_number($pdo, $bob, $chg, null, 2);
+bv_save_game($pdo, $alice, ['id' => $chg, 'pick_number' => 1, 'blank_count' => 1, 'players' => array_slice($base['players'], 1)] + $base, $members);
+ok(bv_one_game($pdo, $bob, $chg)['picks'] === [null, null, null, null], '참가자가 바뀌면 고른 번호를 비운다');
+ok(bv_clean_game(['kind' => 'wheel', 'pick_number' => 1] + $base, $members)['pick_number'] === 0, '번호 고르기는 사다리에만');
+
+// 컬럼이 늘기 전에 만든 표 — 다시 설치하면 컬럼이 붙고 옛 행은 그대로 읽힌다
+$old = new PDO('sqlite::memory:');
+$old->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$oldDef = BV_SCHEMA['bv_game'];
+unset($oldDef['cols']['pick_number'], $oldDef['cols']['picks'], $oldDef['cols']['price_only']);
+foreach (bv_ddl($old, 'bv_game', $oldDef) as $sql) $old->exec($sql);
+$old->exec("INSERT INTO bv_game (id, title, players, prizes) VALUES ('gold', '옛 판', '[]', '[]')");
+bv_install($old);
+$oldRow = bv_find_game($old, 'gold');
+ok(array_key_exists('picks', $oldRow) && (int)$oldRow['pick_number'] === 0, '옛 표에 새 컬럼을 더한다');
+
+/* ---------- 가격만 표시 ---------- */
+$po = bv_clean_game(['price_only' => 1] + $base, $members);
+ok($po['price_only'] === 1 && $po['prizes'][1]['label'] === '커피', '가격만 표시 — 이름은 지우지 않고 남긴다');
+throws(fn() => bv_clean_game(['price_only' => 1, 'prizes' => [['label' => '피자', 'amount' => 0, 'qty' => 3]]] + $base, $members), '금액을 적어', '가격만 표시인데 금액이 없음');
+$poId = bv_save_game($pdo, $alice, ['price_only' => 1] + $base, $members);
+ok(bv_one_game($pdo, $alice, $poId)['price_only'] === true && bv_one_game($pdo, $alice, $pk)['price_only'] === false, '가격만 표시 저장·조회');
+bv_save_game($pdo, $alice, ['id' => $poId] + $base, $members);
+ok(bv_one_game($pdo, $alice, $poId)['price_only'] === false, '가격만 표시 끄기');
+bv_delete_game($pdo, $alice, $poId);
+
+/* ---------- 지우기 ---------- */
+$tmp = bv_save_game($pdo, $alice, $base, $members);
+throws(fn() => bv_delete_game($pdo, $bob, $tmp), '만든 사람만', '남이 지우기');
+bv_delete_game($pdo, $alice, $tmp);
+throws(fn() => bv_find_game($pdo, $tmp), '없는 판', '지운 판');
+bv_delete_game($pdo, $admin, $id);
+ok((int)$pdo->query("SELECT COUNT(*) FROM bv_result WHERE game_id = " . $pdo->quote($id))->fetchColumn() === 0, '관리자가 지우면 결과도 사라진다');
+
+echo "\nBlueVegas: 통과 $pass · 실패 $fail\n";
+exit($fail ? 1 : 0);

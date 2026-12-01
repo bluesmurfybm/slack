@@ -13,11 +13,24 @@ const BCL_DOWNLOAD_KINDS = [
 /**
  * 목록 탭 값.
  * @param string|null $raw
- * @return string open|done
+ * @return string 목록 탭
  */
 function bcl_page_tab($raw)
 {
-    return $raw === 'done' ? 'done' : 'open';
+    // done 은 closed 탭 이전의 주소다
+    return in_array($raw, ['closed', 'done'], true) ? 'closed' : 'open';
+}
+
+/**
+ * 작업 상태의 한글 이름.
+ * @param string $state
+ * @return string
+ */
+function bcl_page_job_state_label($state)
+{
+    $labels = ['open' => '진행 중', 'done' => '완료', 'failed' => '실패'];
+
+    return $labels[$state] ?? $state;
 }
 
 /**
@@ -30,6 +43,48 @@ function bcl_page_status_label($status)
     $labels = ['running' => '실행 중', 'done' => '완료', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
 
     return $labels[$status] ?? $status;
+}
+
+/**
+ * 봇 API 기록 결과의 한글 이름.
+ * @param string $result
+ * @return string
+ */
+function bcl_page_api_result_label($result)
+{
+    $labels = ['ok' => '허용', 'scope' => '묶음 없음', 'expired' => '만료'];
+
+    return $labels[$result] ?? $result;
+}
+
+/**
+ * 이 사용자가 작업의 봇 API 기록을 볼 수 있는지.
+ * @param array $job 작업
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @return bool
+ */
+function bcl_page_api_log_visible($job, $email, $is_admin)
+{
+    return $is_admin || strtolower($job['submitter']) === strtolower($email);
+}
+
+/**
+ * 작업 봇 임시 토큰으로 온 요청의 최근 기록. 최신 줄이 먼저.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @return array[] ['created_at' => 서울 시각 문자열, 'method', 'path', 'scope', 'result']
+ */
+function bcl_page_api_log($pdo, $job_key)
+{
+    return array_map(fn($row) => [
+        'created_at' => $row['created_at'],
+        'method' => $row['method'],
+        // 요청 주소에 토큰을 실어 보낸 요청도 화면에 토큰이 드러나지 않게 한다
+        'path' => preg_replace('/iwk_[0-9a-f]+/i', 'iwk_***', $row['path']),
+        'scope' => $row['scope'],
+        'result' => $row['result'],
+    ], portal_api_temp_token_log_list($pdo, bcl_bot_token_ref($job_key), BCL_API_LOG_LIMIT));
 }
 
 /**
@@ -71,7 +126,7 @@ function bcl_page_redactions($redactions)
  * 작업을 등록한다.
  * @param PDO $pdo
  * @param string $submitter 로그인 사용자 이메일
- * @param array $input title, repos(줄마다 하나), instructions
+ * @param array $input title, repos(줄마다 하나, 생략 가능), instructions, model·effort(생략 가능)
  * @return array ['job_key' => string|null, 'errors' => string[]]
  */
 function bcl_page_submit($pdo, $submitter, $input)
@@ -79,20 +134,37 @@ function bcl_page_submit($pdo, $submitter, $input)
     $title = trim((string)($input['title'] ?? ''));
     $instructions = trim((string)($input['instructions'] ?? ''));
     $repos = array_values(array_filter(array_map('trim', preg_split('/\R/', (string)($input['repos'] ?? '')))));
+    $model = $input['model'] ?? BCL_MODEL_DEFAULT;
+    $effort = $input['effort'] ?? BCL_EFFORT_DEFAULT;
 
     $errors = [];
     if ($title === '') $errors[] = '제목을 입력하세요.';
-    if (!$repos) $errors[] = '저장소를 한 줄에 하나씩 입력하세요.';
     if ($instructions === '') $errors[] = '지시를 입력하세요.';
+    if (!in_array($model, BCL_MODELS, true)) $errors[] = '모델을 목록에서 고르세요.';
+    if (!in_array($effort, BCL_EFFORTS, true)) $errors[] = '추론 깊이를 목록에서 고르세요.';
     if ($errors) return ['job_key' => null, 'errors' => $errors];
 
-    return ['job_key' => bcl_job_create($pdo, $title, $submitter, $repos, $instructions), 'errors' => []];
+    return ['job_key' => bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model, $effort), 'errors' => []];
+}
+
+/**
+ * 시도가 실제로 쓴 모델·추론 깊이가 작업 목표보다 낮은지.
+ * @param array $job model, effort
+ * @param array $attempt model_used, effort_used
+ * @return bool
+ */
+function bcl_page_lowered($job, $attempt)
+{
+    if ($attempt['model_used'] === null || $attempt['effort_used'] === null) return false;
+
+    return array_search($attempt['model_used'], BCL_MODELS, true) < array_search($job['model'], BCL_MODELS, true)
+        || array_search($attempt['effort_used'], BCL_EFFORTS, true) < array_search($job['effort'], BCL_EFFORTS, true);
 }
 
 /**
  * 탭에 맞는 작업 목록. 등록·완료 시각을 더한다.
  * @param PDO $pdo
- * @param string $state open|done
+ * @param string $state 목록 탭
  * @return array[]
  */
 function bcl_page_jobs($pdo, $state)

@@ -3,6 +3,7 @@
 namespace Bluecluster\Tests;
 
 use Bluecluster\Tests\Support\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 require_once __DIR__ . '/Support/TestCase.php';
 require_once __DIR__ . '/../lib/files.php';
@@ -39,13 +40,22 @@ final class page_test extends TestCase
         $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
     }
 
-    /** bcl_page_submit: repos 가 빈 줄뿐이면 오류 */
+    /** bcl_page_submit: repos 가 빈 줄뿐이면 repos [] 로 저장(지시만 있는 작업) */
     public function test_submit_repos_비어있음()
     {
         $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'repos' => " \r\n\n  ", 'instructions' => '지시']);
 
-        $this->assertNull($result['job_key']);
-        $this->assertSame(['저장소를 한 줄에 하나씩 입력하세요.'], $result['errors']);
+        $this->assertSame([], $result['errors']);
+        $this->assertSame([], bcl_job_get($this->pdo, $result['job_key'])['repos']);
+    }
+
+    /** bcl_page_submit: repos 입력 자체가 없어도 repos [] 로 저장 */
+    public function test_submit_repos_입력_없음()
+    {
+        $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시']);
+
+        $this->assertSame([], $result['errors']);
+        $this->assertSame([], bcl_job_get($this->pdo, $result['job_key'])['repos']);
     }
 
     /** bcl_page_submit: instructions 없으면 오류 */
@@ -63,7 +73,7 @@ final class page_test extends TestCase
         $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', []);
 
         $this->assertNull($result['job_key']);
-        $this->assertCount(3, $result['errors']);
+        $this->assertSame(['제목을 입력하세요.', '지시를 입력하세요.'], $result['errors']);
     }
 
     /** bcl_page_submit: 정상이면 repos 를 줄 단위로 나눠 공백·빈 줄 없이 submitter 와 함께 저장 */
@@ -83,6 +93,69 @@ final class page_test extends TestCase
         $this->assertSame('결석 표시를 고친다', $job['instructions']);
     }
 
+    /** bcl_page_submit: model·effort 저장 */
+    public function test_submit_model_effort()
+    {
+        $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시', 'model' => 'opus', 'effort' => 'xhigh']);
+
+        $this->assertSame([], $result['errors']);
+        $job = bcl_job_get($this->pdo, $result['job_key']);
+        $this->assertSame(['opus', 'xhigh'], [$job['model'], $job['effort']]);
+    }
+
+    /** bcl_page_submit: model·effort 입력이 없으면 sonnet/medium */
+    public function test_submit_model_effort_입력_없음()
+    {
+        $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시']);
+
+        $job = bcl_job_get($this->pdo, $result['job_key']);
+        $this->assertSame(['sonnet', 'medium'], [$job['model'], $job['effort']]);
+    }
+
+    /** bcl_page_submit: model 이 목록에 없으면 오류, 작업 만들지 않음 */
+    public function test_submit_model_값_오류()
+    {
+        $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시', 'model' => 'gpt', 'effort' => 'medium']);
+
+        $this->assertNull($result['job_key']);
+        $this->assertSame(['모델을 목록에서 고르세요.'], $result['errors']);
+        $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
+    }
+
+    /** bcl_page_submit: effort 가 목록에 없으면 오류, 작업 만들지 않음 */
+    public function test_submit_effort_값_오류()
+    {
+        $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시', 'model' => 'sonnet', 'effort' => 'huge']);
+
+        $this->assertNull($result['job_key']);
+        $this->assertSame(['추론 깊이를 목록에서 고르세요.'], $result['errors']);
+        $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bcl_jobs")->fetchColumn());
+    }
+
+    /** bcl_page_lowered: model_used·effort_used 가 목표와 같으면 false */
+    public function test_lowered_목표와_같음()
+    {
+        $this->assertFalse(bcl_page_lowered(['model' => 'opus', 'effort' => 'high'], ['model_used' => 'opus', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_lowered: model_used 가 목표보다 낮으면 true */
+    public function test_lowered_model_낮음()
+    {
+        $this->assertTrue(bcl_page_lowered(['model' => 'fable', 'effort' => 'high'], ['model_used' => 'opus', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_lowered: effort_used 가 목표보다 낮으면 true */
+    public function test_lowered_effort_낮음()
+    {
+        $this->assertTrue(bcl_page_lowered(['model' => 'sonnet', 'effort' => 'max'], ['model_used' => 'sonnet', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_lowered: model_used·effort_used 가 null(기록 없음)이면 false */
+    public function test_lowered_기록_없음()
+    {
+        $this->assertFalse(bcl_page_lowered(['model' => 'fable', 'effort' => 'max'], ['model_used' => null, 'effort_used' => null]));
+    }
+
     /** bcl_page_jobs: state open 은 open 작업만 */
     public function test_jobs_open_탭()
     {
@@ -95,27 +168,52 @@ final class page_test extends TestCase
         $this->assertSame([$open], array_column($jobs, 'job_id'));
     }
 
-    /** bcl_page_jobs: state done 은 done 작업만, created_at·finished_at 포함 */
-    public function test_jobs_done_탭()
+    /** bcl_page_jobs: closed 는 done·failed 작업, created_at·finished_at 포함 */
+    public function test_jobs_closed_탭()
     {
         bcl_job_create($this->pdo, '열림', 'a@bluesoft.co.kr', ['r'], '지시');
         $done = bcl_job_create($this->pdo, '끝남', 'a@bluesoft.co.kr', ['r'], '지시');
+        $failed = bcl_job_create($this->pdo, '실패', 'a@bluesoft.co.kr', ['r'], '지시');
         $this->pdo->prepare("UPDATE bcl_jobs SET state = 'done', finished_at = 1700000500 WHERE job_key = ?")->execute([$done]);
+        $this->pdo->prepare("UPDATE bcl_jobs SET state = 'failed', finished_at = 1700000600 WHERE job_key = ?")->execute([$failed]);
 
-        $jobs = bcl_page_jobs($this->pdo, 'done');
+        $jobs = bcl_page_jobs($this->pdo, 'closed');
 
-        $this->assertSame([$done], array_column($jobs, 'job_id'));
-        $this->assertSame(1700000500, $jobs[0]['finished_at']);
+        $this->assertSame([$failed, $done], array_column($jobs, 'job_id'));
+        $this->assertSame([1700000600, 1700000500], array_column($jobs, 'finished_at'));
         $this->assertGreaterThan(0, $jobs[0]['created_at']);
     }
 
-    /** bcl_page_tab: open|done 만 받고 나머지는 open */
-    public function test_tab_값()
+    /**
+     * 목록 탭 입력값과 그 탭.
+     * @return array[]
+     */
+    public static function tab_values()
     {
-        $this->assertSame('open', bcl_page_tab('open'));
-        $this->assertSame('done', bcl_page_tab('done'));
-        $this->assertSame('open', bcl_page_tab('all'));
-        $this->assertSame('open', bcl_page_tab(null));
+        return [
+            'closed' => ['closed', 'closed'],
+            '옛 값 done' => ['done', 'closed'],
+            'open' => ['open', 'open'],
+            '모르는 값' => ['all', 'open'],
+            '대문자' => ['Closed', 'open'],
+            'null' => [null, 'open'],
+        ];
+    }
+
+    /** bcl_page_tab: closed·done 은 closed, 나머지는 open */
+    #[DataProvider('tab_values')]
+    public function test_page_tab_closed($raw, $tab)
+    {
+        $this->assertSame($tab, bcl_page_tab($raw));
+    }
+
+    /** bcl_page_job_state_label: open 진행 중, done 완료, failed 실패, 모르는 값 그대로 */
+    public function test_job_state_label()
+    {
+        $this->assertSame('진행 중', bcl_page_job_state_label('open'));
+        $this->assertSame('완료', bcl_page_job_state_label('done'));
+        $this->assertSame('실패', bcl_page_job_state_label('failed'));
+        $this->assertSame('other', bcl_page_job_state_label('other'));
     }
 
     /** bcl_page_job: 시도에 attempt_id·token_user·내려받을 수 있는 files 포함 */
@@ -204,6 +302,78 @@ final class page_test extends TestCase
         $this->assertSame('주인 중지', bcl_page_status_label('stopped_by_owner'));
         $this->assertSame('유실', bcl_page_status_label('lost'));
         $this->assertSame('other', bcl_page_status_label('other'));
+    }
+
+    /** bcl_page_api_log: ref bluecluster:<job_id> 인 기록만 최신 먼저, created_at·method·path·scope·result */
+    public function test_page_api_log_이_작업만()
+    {
+        portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-1', 'user_id' => 900, 'scope' => 'me', 'result' => 'ok'], 'GET', '/api/me.php', '10.0.0.1', 1700000000);
+        portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-10', 'user_id' => 900, 'scope' => 'me', 'result' => 'ok'], 'GET', '/api/me.php', '10.0.0.1', 1700000001);
+        portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-1', 'user_id' => 900, 'scope' => '', 'result' => 'scope'], 'POST', '/bluecluster/api.php?p=/jobs', '10.0.0.1', 1700000002);
+        portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-2', 'user_id' => 900, 'scope' => 'me', 'result' => 'expired'], 'GET', '/api/me.php', '10.0.0.1', 1700000003);
+
+        $rows = bcl_page_api_log($this->pdo, 'job-1');
+
+        $this->assertSame([
+            ['created_at' => portal_bot_datetime(1700000002), 'method' => 'POST', 'path' => '/bluecluster/api.php?p=/jobs', 'scope' => '', 'result' => 'scope'],
+            ['created_at' => portal_bot_datetime(1700000000), 'method' => 'GET', 'path' => '/api/me.php', 'scope' => 'me', 'result' => 'ok'],
+        ], $rows);
+    }
+
+    /** bcl_page_api_log: 최근 200줄까지만 */
+    public function test_page_api_log_200줄()
+    {
+        for ($i = 1; $i <= 201; $i++) {
+            portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-1', 'user_id' => 900, 'scope' => 'me', 'result' => 'ok'], 'GET', '/api/me.php?n=' . $i, '10.0.0.1', 1700000000 + $i);
+        }
+
+        $rows = bcl_page_api_log($this->pdo, 'job-1');
+
+        $this->assertCount(200, $rows);
+        $this->assertSame('/api/me.php?n=201', $rows[0]['path']);
+        $this->assertSame('/api/me.php?n=2', $rows[199]['path']);
+    }
+
+    /** bcl_page_api_log: path 에 든 iwk_ 토큰은 iwk_*** 로 가림 */
+    public function test_page_api_log_토큰_가림()
+    {
+        $token = 'iwk_' . str_repeat('ab', 32);
+        portal_api_temp_token_log($this->pdo, ['ref' => 'bluecluster:job-1', 'user_id' => 900, 'scope' => 'me', 'result' => 'ok'], 'GET', '/api/me.php?t=' . $token . '&x=1', '10.0.0.1', 1700000000);
+
+        $rows = bcl_page_api_log($this->pdo, 'job-1');
+
+        $this->assertSame('/api/me.php?t=iwk_***&x=1', $rows[0]['path']);
+    }
+
+    /** bcl_page_api_result_label: 봇 API 기록 결과 한글 */
+    public function test_page_api_result_label()
+    {
+        $this->assertSame('허용', bcl_page_api_result_label('ok'));
+        $this->assertSame('묶음 없음', bcl_page_api_result_label('scope'));
+        $this->assertSame('만료', bcl_page_api_result_label('expired'));
+        $this->assertSame('other', bcl_page_api_result_label('other'));
+    }
+
+    /**
+     * 봇 API 기록을 보는 사람과 볼 수 있는지.
+     * @return array[]
+     */
+    public static function api_log_viewers()
+    {
+        return [
+            '등록한 사람' => ['a@bluesoft.co.kr', false, true],
+            '대소문자만 다른 등록한 사람' => ['A@Bluesoft.co.kr', false, true],
+            '관리자' => ['admin@bluesoft.co.kr', true, true],
+            '다른 사람' => ['b@bluesoft.co.kr', false, false],
+        ];
+    }
+
+    /** bcl_page_api_log_visible: 등록한 사람(이메일 대소문자 무시)과 관리자만, 끝난 작업도 같음 */
+    #[DataProvider('api_log_viewers')]
+    public function test_page_api_log_visible($email, $is_admin, $expected)
+    {
+        $this->assertSame($expected, bcl_page_api_log_visible(['state' => 'open', 'submitter' => 'a@bluesoft.co.kr'], $email, $is_admin));
+        $this->assertSame($expected, bcl_page_api_log_visible(['state' => 'done', 'submitter' => 'a@bluesoft.co.kr'], $email, $is_admin));
     }
 
     /** bcl_page_time: unix 를 Asia/Seoul Y-m-d H:i:s 로, null 은 - */
