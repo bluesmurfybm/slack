@@ -201,7 +201,9 @@ curl -H "Authorization: Bearer <토큰>" https://<포털>/access/api_schools.php
 
 - **토큰**: 루트 `config.php` 의 `'envhub_api_token' => '…'` (없으면 환경변수 `ENVHUB_API_TOKEN`).
   둘 다 비어 있으면 503 으로 꺼진다. 비교는 `hash_equals()`.
-- **응답**: `{ok, count, rows:[{name, ver, repo, test_server:{ip, port, username, password, project_root}}]}`.
+- **응답**: `{ok, count, rows:[{name, ver, repo, sso, vpn, test_server:{ip, port, username, password, project_root}}]}`.
+  `sso` 는 `ops_sso`(운영 서버의 SSO 제품명, 자유 입력·여러 제품이면 쉼표 구분, 미입력이면 `''`) 그대로다.
+  `vpn` 은 `school_access.vpn`(VPN 프로그램명, 쉼표로 여러 개, 불필요·미입력이면 `''`) 그대로다.
   `test_server` 는 `test_srv` 칸(아이피[:포트] ⏎ 아이디 / 비밀번호 ⏎ 폴더)을 `access_parse_test_srv()` 로
   나눈 것이다. `--` 주석 줄은 버리고, 비었거나 형식이 안 맞는 칸은 `''`, 포트를 안 적었으면 `null`
   (기본값 22 는 쓰는 쪽이 정한다). **비밀번호가 평문으로 실리므로** HTTPS 요청만 받는다
