@@ -166,7 +166,7 @@ function bcl_page_cluster($pdo, $now)
     $led = bcl_jobs_led_by_node($pdo, $now);
     $cards = [];
     foreach ($nodes as $node) {
-        $pieces = array_values(array_filter(array_map('bcl_page_attempt_key', (array)$node['attempts'])));
+        $pieces = $node['live'] ? array_values(array_filter(array_map('bcl_page_attempt_key', (array)$node['attempts']))) : [];
         $leading = $led[$node['node_id']] ?? [];
         $cards[] = [
             'node_id' => $node['node_id'],
@@ -527,7 +527,8 @@ function bcl_page_job_graph($job, $files_dir = null)
         $id = $piece['piece_id'];
         $state = $states[$id];
         $last = $piece['attempts'] ? end($piece['attempts']) : null;
-        $ended = $last && $last['ended'] !== null;
+        $current = in_array($state, ['running', 'succeeded', 'failed'], true) ? $last : null;
+        $ended = $current && $current['ended'] !== null;
         $done = array_values(array_filter($piece['attempts'], fn($attempt) => $attempt['status'] === 'done'));
         $shown = $done ? end($done) : $last;
         $result = ['text' => '', 'cut' => false];
@@ -541,11 +542,11 @@ function bcl_page_job_graph($job, $files_dir = null)
             'waits' => $state === 'blocked'
                 ? array_values(array_filter($piece['after'], fn($name) => isset($states[$name]) && $states[$name] !== 'succeeded'))
                 : [],
-            'pc' => $last['node_id'] ?? '',
+            'pc' => $current['node_id'] ?? '',
             'attempts' => count($piece['attempts']),
-            'started' => $last ? bcl_page_time($last['started']) : '',
-            'ended' => $ended ? bcl_page_time($last['ended']) : '',
-            'seconds' => $ended ? $last['ended'] - $last['started'] : null,
+            'started' => $current ? bcl_page_time($current['started']) : '',
+            'ended' => $ended ? bcl_page_time($current['ended']) : '',
+            'seconds' => $ended ? $current['ended'] - $current['started'] : null,
             'after' => $piece['after'],
             'result' => $result['text'],
             'result_more' => $result['cut'],

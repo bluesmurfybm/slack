@@ -253,6 +253,24 @@ final class repo_test extends TestCase
         $this->assertNull(bcl_job_get($this->pdo, 'job-999999'));
     }
 
+    /** bcl_job_get: 저장된 after_keys 가 문자열 목록이 아니면 after [] */
+    public function test_job_get_손상된_after_keys()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $jobid = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
+        $stored = ['s' => '"a"', 'o' => '{"x":"a"}', 'm' => '[1,"a"]', 'bad' => '{not json', 'n' => null];
+        $insert = $this->pdo->prepare("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, after_keys, state)
+            VALUES (?, ?, 'lms-a', '조각', ?, 'pending')");
+        foreach ($stored as $piece => $after) {
+            $insert->execute([$jobid, $piece, $after]);
+        }
+
+        $job = bcl_job_get($this->pdo, $key);
+
+        $after = array_column($job['pieces'], 'after', 'piece_id');
+        $this->assertSame(['s' => [], 'o' => [], 'm' => ['a'], 'bad' => [], 'n' => []], $after);
+    }
+
     /** bcl_job_get: pieces 와 attempts 모양, 끝나기 전 attempt 의 null 값 */
     public function test_job_get_조각과_시도()
     {

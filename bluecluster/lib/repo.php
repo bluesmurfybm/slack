@@ -316,6 +316,19 @@ function bcl_pieces_count_open($pdo)
 }
 
 /**
+ * 저장된 after_keys 값을 문자열 목록으로 푼다.
+ * @param string|null $json after_keys 열 값
+ * @return string[]
+ */
+function bcl_after_keys_decode($json)
+{
+    $keys = json_decode((string)$json, true);
+    if (!is_array($keys) || !array_is_list($keys)) return [];
+
+    return array_values(array_filter($keys, 'is_string'));
+}
+
+/**
  * 작업 행들을 규약의 job 모양으로 바꾼다.
  * @param PDO $pdo
  * @param array[] $jobs bcl_jobs 행
@@ -367,7 +380,7 @@ function bcl_jobs_shape($pdo, $jobs)
             'piece_id' => $row['piece_key'],
             'repo' => $row['repo'],
             'desc' => $row['piece_desc'],
-            'after' => json_decode($row['after_keys'] ?? '[]', true) ?: [],
+            'after' => bcl_after_keys_decode($row['after_keys']),
             'state' => $row['state'],
             'ok' => $done ? end($done)['ok'] : null,
             'attempts' => $attempts,

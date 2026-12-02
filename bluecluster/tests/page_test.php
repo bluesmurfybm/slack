@@ -793,6 +793,28 @@ final class page_test extends TestCase
         $this->assertSame('attempt.php?id=7', $graph['pieces'][0]['attempt_url']);
     }
 
+    /** bcl_page_job_graph: 지난 시도만 있는 pending 조각은 pc·started·ended 가 비고, running 조각은 값 유지 */
+    public function test_bcl_page_job_graph_지난_시도_숨김()
+    {
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'pending', 'ok' => null, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-A', 'status' => 'lost', 'started' => 1700000000, 'ended' => 1700000005, 'result_path' => null, 'attempt_id' => 1],
+            ]],
+            ['piece_id' => 'b', 'after' => [], 'state' => 'running', 'ok' => null, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-B', 'status' => 'running', 'started' => 1700000200, 'ended' => null, 'result_path' => null, 'attempt_id' => 2],
+            ]],
+        ]];
+
+        $graph = bcl_page_job_graph($job, $this->filesDir);
+
+        $this->assertSame('waiting', $graph['pieces'][0]['state']);
+        $this->assertSame('', $graph['pieces'][0]['pc']);
+        $this->assertSame('', $graph['pieces'][0]['started']);
+        $this->assertSame('', $graph['pieces'][0]['ended']);
+        $this->assertSame('PC-B', $graph['pieces'][1]['pc']);
+        $this->assertSame(bcl_page_time(1700000200), $graph['pieces'][1]['started']);
+    }
+
     /** bcl_page_piece_ok_label: done 일 때만 성공·실패 */
     #[DataProvider('okLabelCases')]
     public function test_bcl_page_piece_ok_label_값마다($piece, $expected)
@@ -887,6 +909,20 @@ final class page_test extends TestCase
         $card = bcl_page_cluster($this->pdo, 1000)['cards'][0];
 
         $this->assertFalse($card['idle']);
+    }
+
+    /** bcl_page_cluster: 꺼진 PC 는 마지막 하트비트의 attempts 가 있어도 pieces 가 비고, 켜진 PC 는 유지 */
+    public function test_bcl_page_cluster_꺼진_PC_pieces()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 1, '[\"job-1/recon/1\"]', 900),
+            ('PC-B', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 1, '[\"job-1/recon/2\"]', 1000)");
+
+        $cards = array_column(bcl_page_cluster($this->pdo, 1000)['cards'], null, 'node_id');
+
+        $this->assertFalse($cards['PC-A']['live']);
+        $this->assertSame([], $cards['PC-A']['pieces']);
+        $this->assertSame([['job_id' => 'job-1', 'piece_id' => 'recon']], $cards['PC-B']['pieces']);
     }
 
     /** bcl_page_cluster: TTL 밖의 PC 는 live false, idle false */
