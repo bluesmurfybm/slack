@@ -3,6 +3,21 @@
  * 화면이 쓰는 조회·등록·내려받기 로직.
  */
 
+require_once __DIR__ . '/graph.php';
+
+/** 조각 그래프 상태의 한글 이름 */
+const BCL_GRAPH_LABELS = [
+    'succeeded' => '성공',
+    'failed' => '실패',
+    'running' => '실행 중',
+    'waiting' => '대기',
+    'blocked' => '앞 조각 대기',
+    'skipped' => '실행 안 함',
+];
+
+/** 결과 앞부분의 최대 바이트 수 */
+const BCL_GRAPH_RESULT_BYTES = 4000;
+
 /** 내려받기 종류와 시도 열·파일 확장자 */
 const BCL_DOWNLOAD_KINDS = [
     'result' => ['column' => 'result_path', 'ext' => 'result.txt', 'label' => '결과'],
@@ -414,4 +429,67 @@ function bcl_page_attempt($pdo, $attempt_id, $files_dir = null)
     }
 
     return $attempt;
+}
+
+/**
+ * 조각의 성공·실패 글.
+ * @param array{state: string, ok: bool|null} $piece
+ * @return string
+ */
+function bcl_page_piece_ok_label($piece)
+{
+    if ($piece['state'] !== 'done' || $piece['ok'] === null) return '';
+
+    return $piece['ok'] ? '성공' : '실패';
+}
+
+/**
+ * 작업 상세의 조각 그래프 데이터.
+ * @param array{state: string, pieces: array[]} $job
+ * @param string|null $files_dir 시도 결과 폴더
+ * @return array{layout: array, pieces: array[]}|null
+ */
+function bcl_page_job_graph($job, $files_dir = null)
+{
+    $pieces = $job['pieces'];
+    if (count($pieces) <= 1) return null;
+
+    $base = realpath($files_dir ?? bcl_files_dir());
+    $states = [];
+    foreach ($pieces as $piece) {
+        $states[$piece['piece_id']] = bcl_graph_state($piece, $pieces, $job['state']);
+    }
+
+    $nodes = [];
+    foreach ($pieces as $piece) {
+        $id = $piece['piece_id'];
+        $state = $states[$id];
+        $last = $piece['attempts'] ? end($piece['attempts']) : null;
+        $ended = $last && $last['ended'] !== null;
+        $done = array_values(array_filter($piece['attempts'], fn($attempt) => $attempt['status'] === 'done'));
+
+        $result = ['text' => '', 'cut' => false];
+        $path = $done ? bcl_files_safe_path(end($done)['result_path'], $base) : null;
+        if ($path !== null) $result = bcl_page_read_text($path, BCL_GRAPH_RESULT_BYTES);
+
+        $nodes[] = [
+            'id' => $id,
+            'state' => $state,
+            'label' => BCL_GRAPH_LABELS[$state],
+            'waits' => $state === 'blocked'
+                ? array_values(array_filter($piece['after'], fn($name) => isset($states[$name]) && $states[$name] !== 'succeeded'))
+                : [],
+            'pc' => $last['node_id'] ?? '',
+            'attempts' => count($piece['attempts']),
+            'started' => $last ? bcl_page_time($last['started']) : '',
+            'ended' => $ended ? bcl_page_time($last['ended']) : '',
+            'seconds' => $ended ? $last['ended'] - $last['started'] : null,
+            'after' => $piece['after'],
+            'result' => $result['text'],
+            'result_more' => $result['cut'],
+            'attempt_url' => isset($last['attempt_id']) ? 'attempt.php?id=' . (int)$last['attempt_id'] : '',
+        ];
+    }
+
+    return ['layout' => bcl_graph_layout($pieces), 'pieces' => $nodes];
 }

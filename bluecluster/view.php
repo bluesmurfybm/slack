@@ -64,12 +64,35 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     <?php endif; ?>
   </section>
 
+  <?php $graph = bcl_page_job_graph($job); ?>
   <section class="card">
-    <h2 class="sec-h">조각 <span class="muted"><?= count($job['pieces']) ?>개</span></h2>
+    <div class="gtop">
+      <h2 class="sec-h">조각 <span class="muted"><?= count($job['pieces']) ?>개</span></h2>
+      <?php if ($graph): ?>
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab on" data-gtab="graph">그래프</button>
+          <button type="button" class="tab" data-gtab="table">표</button>
+        </div>
+      <?php endif; ?>
+    </div>
+    <?php if ($graph): ?>
+      <div id="bcl-pane-graph">
+        <script type="application/json" id="bcl-graph"><?= json_encode($graph, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) ?></script>
+        <div class="gwrap">
+          <div id="bcl-graph-view"></div>
+          <aside id="bcl-graph-panel" hidden></aside>
+        </div>
+      </div>
+    <?php endif; ?>
+    <div id="bcl-pane-table">
     <?php if (!$job['pieces']): ?><p class="muted">리더 PC 가 아직 조각을 나누지 않았습니다.</p><?php endif; ?>
     <?php foreach ($job['pieces'] as $piece): ?>
-      <div class="piece">
-        <h3><?= h($piece['piece_id']) ?> <span class="muted"><?= $piece['repo'] === '' ? '' : '· ' . h($piece['repo']) . ' ' ?></span> <span class="pill st-<?= h($piece['state']) ?>"><?= h(bcl_page_status_label($piece['state'])) ?></span></h3>
+      <?php $ok_label = bcl_page_piece_ok_label($piece); ?>
+      <div class="piece" id="piece-<?= h($piece['piece_id']) ?>">
+        <h3><?= h($piece['piece_id']) ?> <span class="muted"><?= $piece['repo'] === '' ? '' : '· ' . h($piece['repo']) . ' ' ?></span> <span class="pill st-<?= h($piece['state']) ?>"><?= h(bcl_page_status_label($piece['state'])) ?></span>
+          <?php if ($ok_label !== ''): ?><span class="pill <?= $piece['ok'] ? 'st-done' : 'st-failed' ?>"><?= h($ok_label) ?></span><?php endif; ?>
+          <?php if ($piece['after']): ?><span class="small muted">먼저 끝날 조각: <?= h(implode(', ', $piece['after'])) ?></span><?php endif; ?>
+        </h3>
         <p class="small muted" style="margin:0 0 6px"><?= h($piece['desc']) ?></p>
         <?php if (!$piece['attempts']): ?><p class="small muted">시도가 아직 없습니다.</p><?php else: ?>
         <div class="tbl-wrap">
@@ -104,6 +127,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
         <?php endif; ?>
       </div>
     <?php endforeach; ?>
+    </div>
   </section>
 
   <?php if (bcl_page_api_log_visible($job, $me['email'], board_is_admin($me['email']))): ?>

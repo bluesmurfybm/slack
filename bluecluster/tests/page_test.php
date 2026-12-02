@@ -686,4 +686,93 @@ final class page_test extends TestCase
     {
         $this->assertNull(bcl_page_attempt($this->pdo, 999999, $this->filesDir));
     }
+
+    /** bcl_page_job_graph: 조각이 하나면 null */
+    public function test_bcl_page_job_graph_조각_하나()
+    {
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'pending', 'ok' => null, 'attempts' => []],
+        ]];
+
+        $this->assertNull(bcl_page_job_graph($job, $this->filesDir));
+    }
+
+    /** bcl_page_job_graph: 조각마다 상태·PC·시도 수·걸린 시간·after */
+    public function test_bcl_page_job_graph_조각_정보()
+    {
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'done', 'ok' => true, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-X', 'status' => 'lost', 'started' => 1700000000, 'ended' => 1700000005, 'result_path' => null, 'attempt_id' => 1],
+                ['attempt_no' => 2, 'node_id' => 'PC-A', 'status' => 'done', 'started' => 1700000100, 'ended' => 1700000160, 'result_path' => null, 'attempt_id' => 2],
+            ]],
+            ['piece_id' => 'b', 'after' => ['a'], 'state' => 'running', 'ok' => null, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-B', 'status' => 'running', 'started' => 1700000200, 'ended' => null, 'result_path' => null, 'attempt_id' => 3],
+            ]],
+        ]];
+
+        $graph = bcl_page_job_graph($job, $this->filesDir);
+
+        $this->assertSame('succeeded', $graph['pieces'][0]['state']);
+        $this->assertSame('성공', $graph['pieces'][0]['label']);
+        $this->assertSame('PC-A', $graph['pieces'][0]['pc']);
+        $this->assertSame(2, $graph['pieces'][0]['attempts']);
+        $this->assertSame(60, $graph['pieces'][0]['seconds']);
+        $this->assertSame('running', $graph['pieces'][1]['state']);
+        $this->assertSame(['a'], $graph['pieces'][1]['after']);
+        $this->assertNull($graph['pieces'][1]['seconds']);
+        $this->assertCount(2, $graph['layout']['nodes']);
+    }
+
+    /** bcl_page_job_graph: 앞 조각이 끝나지 않았으면 waits 와 label */
+    public function test_bcl_page_job_graph_blocked_waits()
+    {
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'running', 'ok' => null, 'attempts' => []],
+            ['piece_id' => 'b', 'after' => ['a'], 'state' => 'pending', 'ok' => null, 'attempts' => []],
+        ]];
+
+        $graph = bcl_page_job_graph($job, $this->filesDir);
+
+        $this->assertSame(['a'], $graph['pieces'][1]['waits']);
+        $this->assertSame('앞 조각 대기', $graph['pieces'][1]['label']);
+        $this->assertSame([], $graph['pieces'][0]['waits']);
+    }
+
+    /** bcl_page_job_graph: 결과 파일 5,000바이트는 4,000바이트 이하로 자르고 result_more */
+    public function test_bcl_page_job_graph_result_앞부분()
+    {
+        $path = $this->filesDir . '/job-1/a-1.result.txt';
+        file_put_contents($path, str_repeat('가', 1667));
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'done', 'ok' => true, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-A', 'status' => 'done', 'started' => 1700000000, 'ended' => 1700000010, 'result_path' => $path, 'attempt_id' => 7],
+            ]],
+            ['piece_id' => 'b', 'after' => ['a'], 'state' => 'pending', 'ok' => null, 'attempts' => []],
+        ]];
+
+        $graph = bcl_page_job_graph($job, $this->filesDir);
+
+        $this->assertLessThanOrEqual(4000, strlen($graph['pieces'][0]['result']));
+        $this->assertTrue($graph['pieces'][0]['result_more']);
+        $this->assertSame('attempt.php?id=7', $graph['pieces'][0]['attempt_url']);
+        $this->assertSame('', $graph['pieces'][1]['result']);
+        $this->assertFalse($graph['pieces'][1]['result_more']);
+    }
+
+    /** bcl_page_piece_ok_label: done 일 때만 성공·실패 */
+    #[DataProvider('okLabelCases')]
+    public function test_bcl_page_piece_ok_label_값마다($piece, $expected)
+    {
+        $this->assertSame($expected, bcl_page_piece_ok_label($piece));
+    }
+
+    public static function okLabelCases()
+    {
+        return [
+            'done true' => [['state' => 'done', 'ok' => true], '성공'],
+            'done false' => [['state' => 'done', 'ok' => false], '실패'],
+            'done null' => [['state' => 'done', 'ok' => null], ''],
+            'pending' => [['state' => 'pending', 'ok' => null], ''],
+        ];
+    }
 }

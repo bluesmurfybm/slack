@@ -20,6 +20,209 @@
     });
   }
 
+  // 작업 상세의 조각 그래프. 서버가 준 JSON 으로 SVG 를 그린다
+  var graphData = document.getElementById("bcl-graph");
+  if (graphData) {
+    (function () {
+      var NS = "http://www.w3.org/2000/svg";
+      var data = JSON.parse(graphData.textContent);
+      var view = document.getElementById("bcl-graph-view");
+      var panel = document.getElementById("bcl-graph-panel");
+      var paneGraph = document.getElementById("bcl-pane-graph");
+      var paneTable = document.getElementById("bcl-pane-table");
+      var tabButtons = document.querySelectorAll("[data-gtab]");
+      var STATES = [["succeeded", "성공"], ["failed", "실패"], ["running", "실행 중"], ["waiting", "대기"], ["blocked", "앞 조각 대기"], ["skipped", "실행 안 함"]];
+      var pieces = {};
+      data.pieces.forEach(function (piece) { pieces[piece.id] = piece; });
+
+      var ui = { tab: "graph", piece: "", zoom: 1 };
+      var saved = new URLSearchParams(location.hash.slice(1));
+      if (saved.get("tab") === "table") ui.tab = "table";
+      if (pieces[saved.get("piece")]) ui.piece = saved.get("piece");
+      var zoom = parseFloat(saved.get("zoom"));
+      if (zoom >= 0.5 && zoom <= 2) ui.zoom = zoom;
+
+      function saveHash() {
+        var parts = ["tab=" + ui.tab];
+        if (ui.piece) parts.push("piece=" + encodeURIComponent(ui.piece));
+        parts.push("zoom=" + ui.zoom);
+        history.replaceState(null, "", "#" + parts.join("&"));
+      }
+
+      function svg(name, attrs, text) {
+        var node = document.createElementNS(NS, name);
+        Object.keys(attrs || {}).forEach(function (key) { node.setAttribute(key, attrs[key]); });
+        if (text !== undefined) node.textContent = text;
+        return node;
+      }
+
+      function html(name, className, text) {
+        var node = document.createElement(name);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+      }
+
+      function clip(text, max) {
+        return text.length > max ? text.slice(0, max - 1) + "…" : text;
+      }
+
+      function duration(seconds) {
+        if (seconds === null) return "-";
+        return seconds >= 60 ? Math.floor(seconds / 60) + "분 " + (seconds % 60) + "초" : seconds + "초";
+      }
+
+      function edgePath(edge) {
+        if (edge.x1 === edge.x2) return "M" + edge.x1 + " " + edge.y1 + " L" + edge.x2 + " " + edge.y2;
+        var mid = (edge.y1 + edge.y2) / 2;
+        return "M" + edge.x1 + " " + edge.y1 + " C" + edge.x1 + " " + mid + " " + edge.x2 + " " + mid + " " + edge.x2 + " " + edge.y2;
+      }
+
+      function mark(point, label) {
+        var group = svg("g", { "class": "gmark" });
+        group.appendChild(svg("rect", { x: point.x - 32, y: point.y, width: 64, height: 28, rx: 14 }));
+        group.appendChild(svg("text", { x: point.x, y: point.y + 18, "text-anchor": "middle" }, label));
+        return group;
+      }
+
+      function drawGraph() {
+        var layout = data.layout;
+        view.textContent = "";
+
+        var bar = html("div", "gbar");
+        [["−", "축소", -0.25], ["+", "확대", 0.25], ["맞춤", "맞춤", 0]].forEach(function (spec) {
+          var button = html("button", "btn small", spec[0]);
+          button.type = "button";
+          button.title = spec[1];
+          button.addEventListener("click", function () {
+            ui.zoom = spec[2] === 0 ? 1 : Math.min(2, Math.max(0.5, ui.zoom + spec[2]));
+            saveHash();
+            drawGraph();
+          });
+          bar.appendChild(button);
+        });
+        bar.appendChild(html("span", "small muted", Math.round(ui.zoom * 100) + "%"));
+        view.appendChild(bar);
+
+        var canvas = html("div", "gcanvas");
+        var root = svg("svg", {
+          viewBox: "0 0 " + layout.width + " " + layout.height,
+          width: layout.width * ui.zoom,
+          height: layout.height * ui.zoom,
+          role: "img",
+          "aria-label": "조각 순서 그래프"
+        });
+        var defs = svg("defs");
+        var arrow = svg("marker", { id: "bcl-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: "auto" });
+        arrow.appendChild(svg("path", { d: "M0 0 L10 5 L0 10 z", "class": "garrow" }));
+        defs.appendChild(arrow);
+        var stripe = svg("pattern", { id: "bcl-stripe", width: 8, height: 8, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+        stripe.appendChild(svg("rect", { width: 8, height: 8, "class": "gstripe-bg" }));
+        stripe.appendChild(svg("rect", { width: 4, height: 8, "class": "gstripe-fg" }));
+        defs.appendChild(stripe);
+        root.appendChild(defs);
+
+        layout.edges.forEach(function (edge) {
+          root.appendChild(svg("path", { d: edgePath(edge), "class": "gedge", "marker-end": "url(#bcl-arrow)" }));
+        });
+        root.appendChild(mark(layout.start, "시작"));
+        root.appendChild(mark(layout.end, "끝"));
+
+        layout.nodes.forEach(function (node) {
+          var piece = pieces[node.id];
+          var group = svg("g", { "class": "gnode g-" + piece.state + (ui.piece === node.id ? " sel" : ""), tabindex: 0, role: "button" });
+          group.appendChild(svg("title", {}, node.id + " · " + piece.label));
+          group.appendChild(svg("rect", { x: node.x, y: node.y, width: node.w, height: node.h, rx: 8 }));
+          group.appendChild(svg("text", { x: node.x + 12, y: node.y + 25, "class": "gname" }, clip(node.id, 26)));
+          var second = piece.state === "blocked" ? "대기: " + piece.waits.join(", ") : piece.label + (piece.pc ? " · " + piece.pc : "");
+          group.appendChild(svg("text", { x: node.x + 12, y: node.y + 45, "class": "gsub" }, clip(second, 30)));
+          function open() { ui.piece = node.id; saveHash(); drawGraph(); drawPanel(); }
+          group.addEventListener("click", open);
+          group.addEventListener("keydown", function (event) {
+            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
+          });
+          root.appendChild(group);
+        });
+        canvas.appendChild(root);
+        view.appendChild(canvas);
+
+        var legend = html("div", "glegend");
+        STATES.forEach(function (state) {
+          var item = html("span", "glegend-item");
+          item.appendChild(html("i", "gswatch g-" + state[0]));
+          item.appendChild(document.createTextNode(state[1]));
+          legend.appendChild(item);
+        });
+        view.appendChild(legend);
+      }
+
+      function drawPanel() {
+        var piece = pieces[ui.piece];
+        panel.textContent = "";
+        panel.hidden = !piece;
+        if (!piece) return;
+
+        var head = html("div", "gp-head");
+        head.appendChild(html("h3", "", piece.id));
+        var close = html("button", "btn small", "닫기");
+        close.type = "button";
+        close.addEventListener("click", function () { ui.piece = ""; saveHash(); drawGraph(); drawPanel(); });
+        head.appendChild(close);
+        panel.appendChild(head);
+
+        var list = html("dl", "kv");
+        [["상태", piece.label], ["실행 PC", piece.pc || "-"], ["시도 횟수", piece.attempts + "회"], ["시작", piece.started || "-"],
+          ["종료", piece.ended || "-"], ["걸린 시간", duration(piece.seconds)], ["먼저 끝날 조각", piece.after.length ? piece.after.join(", ") : "-"]
+        ].forEach(function (row) {
+          list.appendChild(html("dt", "", row[0]));
+          list.appendChild(html("dd", "", row[1]));
+        });
+        panel.appendChild(list);
+
+        panel.appendChild(html("h4", "", "결과"));
+        panel.appendChild(piece.result ? html("pre", "gp-result", piece.result) : html("p", "small muted", "결과가 아직 없습니다."));
+        var links = html("div", "links");
+        if (piece.result_more && piece.attempt_url) {
+          var more = html("a", "btn small", "전체 보기");
+          more.href = piece.attempt_url;
+          links.appendChild(more);
+        }
+        var inTable = html("a", "btn small", "표에서 보기");
+        inTable.href = "#piece-" + piece.id;
+        inTable.addEventListener("click", function (event) {
+          event.preventDefault();
+          ui.tab = "table";
+          showTab();
+          saveHash();
+          var row = document.getElementById("piece-" + piece.id);
+          if (row) row.scrollIntoView();
+        });
+        links.appendChild(inTable);
+        panel.appendChild(links);
+      }
+
+      function showTab() {
+        paneGraph.hidden = ui.tab !== "graph";
+        paneTable.hidden = ui.tab !== "table";
+        tabButtons.forEach(function (button) {
+          button.classList.toggle("on", button.getAttribute("data-gtab") === ui.tab);
+        });
+      }
+
+      tabButtons.forEach(function (button) {
+        button.addEventListener("click", function () {
+          ui.tab = button.getAttribute("data-gtab");
+          showTab();
+          saveHash();
+        });
+      });
+
+      drawGraph();
+      drawPanel();
+      showTab();
+    })();
+  }
+
   // data-refresh="초" 가 붙은 본문은 그 간격으로 새로 불러 진행 상황을 따라간다
   var main = document.querySelector("[data-refresh]");
   if (main) {
