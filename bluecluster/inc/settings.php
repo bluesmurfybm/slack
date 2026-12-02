@@ -9,6 +9,8 @@ const BCL_MODULE_KEY = 'bluecluster';
 const BCL_LEASE_S = 30;
 /** 노드 생존 판정 시간(초) */
 const BCL_NODE_TTL_S = 30;
+/** 꺼진 PC 를 목록에 남겨 두는 시간(초) */
+const BCL_NODE_RECENT_S = 600;
 
 /** 시도 결과 원본을 쌓는 기본 폴더 */
 const BCL_FILES_DIR_DEFAULT = '/var/www/iworks-data/bluecluster';

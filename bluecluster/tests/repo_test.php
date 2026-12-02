@@ -614,6 +614,88 @@ final class repo_test extends TestCase
         $this->assertSame([], bcl_nodes_live($this->pdo, 1000));
     }
 
+    /** bcl_nodes_recent: 살아 있는 PC 먼저(live true), 꺼진 PC 는 뒤(live false), 10분 넘은 PC 제외 */
+    public function test_nodes_recent_live_먼저()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('PC-B', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 999),
+            ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 700),
+            ('PC-C', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 300)");
+
+        $nodes = bcl_nodes_recent($this->pdo, 1000);
+
+        $this->assertSame(['PC-B', 'PC-A'], array_column($nodes, 'node_id'));
+        $this->assertSame([true, false], array_column($nodes, 'live'));
+    }
+
+    /** bcl_nodes_recent: 같은 live 안에서는 node_id 순 */
+    public function test_nodes_recent_node_id_순()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('PC-Z', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 999),
+            ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 999)");
+
+        $this->assertSame(['PC-A', 'PC-Z'], array_column(bcl_nodes_recent($this->pdo, 1000), 'node_id'));
+    }
+
+    /** bcl_nodes_recent: last_seen 이 now - 600 이면 포함, now - 601 이면 제외 */
+    public function test_nodes_recent_경계()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('n-600', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 400),
+            ('n-601', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 399)");
+
+        $this->assertSame(['n-600'], array_column(bcl_nodes_recent($this->pdo, 1000), 'node_id'));
+    }
+
+    /** bcl_jobs_led_by_node: 열려 있고 리스가 남은 작업만 leader 별로 */
+    public function test_jobs_led_by_node_열린_작업만()
+    {
+        $open = bcl_job_create($this->pdo, '열림', 'a@bluesoft.co.kr', [], '지시');
+        $done = bcl_job_create($this->pdo, '끝남', 'a@bluesoft.co.kr', [], '지시');
+        $expired = bcl_job_create($this->pdo, '리스 지남', 'a@bluesoft.co.kr', [], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-A', epoch = 1, lease_until = 1010 WHERE job_key = '{$open}'");
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-A', epoch = 1, lease_until = 1010, state = 'done' WHERE job_key = '{$done}'");
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-B', epoch = 1, lease_until = 999 WHERE job_key = '{$expired}'");
+
+        $this->assertSame(['PC-A' => [$open]], bcl_jobs_led_by_node($this->pdo, 1000));
+    }
+
+    /** bcl_jobs_led_by_node: lease_until 이 now 와 같으면 포함 */
+    public function test_jobs_led_by_node_리스_경계()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-A', epoch = 1, lease_until = 1000 WHERE job_key = '{$key}'");
+
+        $this->assertSame(['PC-A' => [$key]], bcl_jobs_led_by_node($this->pdo, 1000));
+    }
+
+    /** bcl_pieces_count_open: 열린 작업의 running·pending 조각 수와 열린 작업 수 */
+    public function test_pieces_count_open()
+    {
+        $open = bcl_job_create($this->pdo, '열림', 'a@bluesoft.co.kr', [], '지시');
+        $closed = bcl_job_create($this->pdo, '끝남', 'a@bluesoft.co.kr', [], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET state = 'done' WHERE job_key = '{$closed}'");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+            SELECT id, 'a', 'r', 'd', 'running' FROM bcl_jobs WHERE job_key = '{$open}'");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+            SELECT id, 'b', 'r', 'd', 'pending' FROM bcl_jobs WHERE job_key = '{$open}'");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+            SELECT id, 'c', 'r', 'd', 'pending' FROM bcl_jobs WHERE job_key = '{$open}'");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+            SELECT id, 'd', 'r', 'd', 'done' FROM bcl_jobs WHERE job_key = '{$open}'");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+            SELECT id, 'e', 'r', 'd', 'pending' FROM bcl_jobs WHERE job_key = '{$closed}'");
+
+        $this->assertSame(['running' => 1, 'pending' => 2, 'open_jobs' => 1], bcl_pieces_count_open($this->pdo));
+    }
+
+    /** bcl_pieces_count_open: 열린 작업이 없으면 0 */
+    public function test_pieces_count_open_없음()
+    {
+        $this->assertSame(['running' => 0, 'pending' => 0, 'open_jobs' => 0], bcl_pieces_count_open($this->pdo));
+    }
+
     /** bcl_job_cancel: 등록한 사람이 open 작업을 취소하면 failed, fail_reason 취소됨, finished_at now */
     public function test_job_cancel_등록자()
     {

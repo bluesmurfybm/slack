@@ -141,6 +141,58 @@ function bcl_page_percent($value)
 }
 
 /**
+ * 시도 키를 작업 번호와 조각 이름으로 나눈다.
+ * @param string $key
+ * @return array{job_id: string, piece_id: string}|null
+ */
+function bcl_page_attempt_key($key)
+{
+    if (!is_string($key) || !preg_match('#^([^/]+)/([^/]+)/\d+$#D', $key, $m)) return null;
+
+    return ['job_id' => $m[1], 'piece_id' => $m[2]];
+}
+
+/**
+ * 클러스터 요약 숫자와 PC별 카드 데이터.
+ * @param PDO $pdo
+ * @param int $now
+ * @return array{tiles: array{live_nodes: int, running_pieces: int, pending_pieces: int, open_jobs: int}, cards: array{node_id: string, account: string, live: bool, leading: string[], pieces: array{job_id: string, piece_id: string}[], used_cpu: int, used_mem: int, last_seen: string, idle: bool}[]}
+ */
+function bcl_page_cluster($pdo, $now)
+{
+    $nodes = bcl_nodes_recent($pdo, $now);
+    $count = bcl_pieces_count_open($pdo);
+
+    $led = bcl_jobs_led_by_node($pdo, $now);
+    $cards = [];
+    foreach ($nodes as $node) {
+        $pieces = array_values(array_filter(array_map('bcl_page_attempt_key', (array)$node['attempts'])));
+        $leading = $led[$node['node_id']] ?? [];
+        $cards[] = [
+            'node_id' => $node['node_id'],
+            'account' => $node['account'],
+            'live' => $node['live'],
+            'leading' => $leading,
+            'pieces' => $pieces,
+            'used_cpu' => (int)round(100 - $node['free_cpu']),
+            'used_mem' => (int)round(100 - $node['free_mem']),
+            'last_seen' => bcl_page_time($node['last_seen']),
+            'idle' => $node['live'] && !$pieces && !$leading,
+        ];
+    }
+
+    return [
+        'tiles' => [
+            'live_nodes' => count(array_filter(array_column($nodes, 'live'))),
+            'running_pieces' => $count['running'],
+            'pending_pieces' => $count['pending'],
+            'open_jobs' => $count['open_jobs'],
+        ],
+        'cards' => $cards,
+    ];
+}
+
+/**
  * 마스킹한 횟수를 화면 문구로 바꾼다.
  * @param array|stdClass|null $redactions 종류별 횟수
  * @return string

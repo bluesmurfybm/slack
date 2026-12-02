@@ -800,6 +800,118 @@ final class page_test extends TestCase
         $this->assertSame($expected, bcl_page_piece_ok_label($piece));
     }
 
+    /** bcl_page_attempt_key: "<job_id>/<piece_id>/<attempt_no>" 풀기 */
+    public function test_bcl_page_attempt_key_풀기()
+    {
+        $this->assertSame(['job_id' => 'job-7', 'piece_id' => 'recon'], bcl_page_attempt_key('job-7/recon/1'));
+    }
+
+    /** bcl_page_attempt_key: 점이 든 piece_id */
+    public function test_bcl_page_attempt_key_점_있는_이름()
+    {
+        $this->assertSame('a.b-c', bcl_page_attempt_key('job-7/a.b-c/12')['piece_id']);
+    }
+
+    /** bcl_page_attempt_key: 모양이 아니면 null */
+    #[DataProvider('attemptKeyBadCases')]
+    public function test_bcl_page_attempt_key_모양_아님($key)
+    {
+        $this->assertNull(bcl_page_attempt_key($key));
+    }
+
+    public static function attemptKeyBadCases()
+    {
+        return ['슬래시 없음' => ['x'], '번호 없음' => ['job-7/recon'], '번호가 숫자 아님' => ['job-7/recon/x']];
+    }
+
+    /** bcl_page_cluster: tiles 의 live_nodes, running_pieces, pending_pieces, open_jobs */
+    public function test_bcl_page_cluster_타일()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 50, 50, 0, '[]', 1000),
+            ('PC-B', 'acct1', 'a@bluesoft.co.kr', '', 50, 50, 0, '[]', 990),
+            ('PC-C', 'acct1', 'a@bluesoft.co.kr', '', 50, 50, 0, '[]', 900)");
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        foreach (['a' => 'running', 'b' => 'pending', 'c' => 'pending'] as $piece => $state) {
+            $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+                SELECT id, '{$piece}', 'r', 'd', '{$state}' FROM bcl_jobs WHERE job_key = '{$key}'");
+        }
+
+        $cluster = bcl_page_cluster($this->pdo, 1000);
+
+        $this->assertSame(['live_nodes' => 2, 'running_pieces' => 1, 'pending_pieces' => 2, 'open_jobs' => 1], $cluster['tiles']);
+    }
+
+    /** bcl_page_cluster: cards 의 leading, pieces, used_cpu, used_mem, idle, live, account, last_seen */
+    public function test_bcl_page_cluster_카드()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 1, '[\"job-1/recon/1\"]', 1000)");
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-A', epoch = 1, lease_until = 1030 WHERE job_key = '{$key}'");
+
+        $cards = bcl_page_cluster($this->pdo, 1000)['cards'];
+
+        $this->assertCount(1, $cards);
+        $card = $cards[0];
+        $this->assertSame('PC-A', $card['node_id']);
+        $this->assertSame('acct1', $card['account']);
+        $this->assertTrue($card['live']);
+        $this->assertSame([$key], $card['leading']);
+        $this->assertSame([['job_id' => 'job-1', 'piece_id' => 'recon']], $card['pieces']);
+        $this->assertSame(60, $card['used_cpu']);
+        $this->assertSame(40, $card['used_mem']);
+        $this->assertSame(bcl_page_time(1000), $card['last_seen']);
+        $this->assertFalse($card['idle']);
+    }
+
+    /** bcl_page_cluster: attempts 가 비고 리더도 아닌 살아 있는 PC 는 idle */
+    public function test_bcl_page_cluster_쉬는_PC()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 0, '[]', 1000)");
+
+        $card = bcl_page_cluster($this->pdo, 1000)['cards'][0];
+
+        $this->assertTrue($card['idle']);
+    }
+
+    /** bcl_page_cluster: 리더이면 attempts 가 비어도 idle 아님 */
+    public function test_bcl_page_cluster_리더면_쉬지_않음()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 0, '[]', 1000)");
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-A', epoch = 1, lease_until = 1030 WHERE job_key = '{$key}'");
+
+        $card = bcl_page_cluster($this->pdo, 1000)['cards'][0];
+
+        $this->assertFalse($card['idle']);
+    }
+
+    /** bcl_page_cluster: TTL 밖의 PC 는 live false, idle false */
+    public function test_bcl_page_cluster_꺼진_PC()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 0, '[]', 900)");
+
+        $card = bcl_page_cluster($this->pdo, 1000)['cards'][0];
+
+        $this->assertFalse($card['live']);
+        $this->assertFalse($card['idle']);
+    }
+
+    /** bcl_page_cluster: 모양이 아닌 attempts 원소는 pieces 에서 뺀다 */
+    public function test_bcl_page_cluster_모양_아닌_attempt()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 1, '[\"x\", \"job-1/recon/1\"]', 1000)");
+
+        $card = bcl_page_cluster($this->pdo, 1000)['cards'][0];
+
+        $this->assertSame([['job_id' => 'job-1', 'piece_id' => 'recon']], $card['pieces']);
+    }
+
     public static function okLabelCases()
     {
         return [

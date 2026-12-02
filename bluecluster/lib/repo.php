@@ -242,18 +242,77 @@ function bcl_nodes_live($pdo, $now)
     $st = $pdo->prepare("SELECT * FROM bcl_nodes WHERE last_seen >= ? ORDER BY node_id");
     $st->execute([$now - BCL_NODE_TTL_S]);
 
-    return array_map(function ($row) {
-        return [
-            'node_id' => $row['node_id'],
-            'account' => $row['account'],
-            'addr' => $row['addr'],
-            'free_cpu' => (float)$row['free_cpu'],
-            'free_mem' => (int)$row['free_mem'],
-            'running' => (int)$row['running'],
-            'attempts' => json_decode($row['attempts'], true),
-            'last_seen' => (int)$row['last_seen'],
-        ];
+    return array_map('bcl_node_shape', $st->fetchAll());
+}
+
+/**
+ * 노드 행을 규약의 node 모양으로 바꾼다.
+ * @param array $row bcl_nodes 행
+ * @return array{node_id: string, account: string, addr: string, free_cpu: float, free_mem: int, running: int, attempts: mixed, last_seen: int}
+ */
+function bcl_node_shape($row)
+{
+    return [
+        'node_id' => $row['node_id'],
+        'account' => $row['account'],
+        'addr' => $row['addr'],
+        'free_cpu' => (float)$row['free_cpu'],
+        'free_mem' => (int)$row['free_mem'],
+        'running' => (int)$row['running'],
+        'attempts' => json_decode($row['attempts'], true),
+        'last_seen' => (int)$row['last_seen'],
+    ];
+}
+
+/**
+ * 최근에 신호가 있던 노드 목록.
+ * @param PDO $pdo
+ * @param int $now
+ * @return array{node_id: string, account: string, addr: string, free_cpu: float, free_mem: int, running: int, attempts: mixed, last_seen: int, live: bool}[]
+ */
+function bcl_nodes_recent($pdo, $now)
+{
+    $st = $pdo->prepare("SELECT * FROM bcl_nodes WHERE last_seen >= ?
+                         ORDER BY (last_seen >= ?) DESC, node_id");
+    $st->execute([$now - BCL_NODE_RECENT_S, $now - BCL_NODE_TTL_S]);
+
+    return array_map(function ($row) use ($now) {
+        return bcl_node_shape($row) + ['live' => (int)$row['last_seen'] >= $now - BCL_NODE_TTL_S];
     }, $st->fetchAll());
+}
+
+/**
+ * 노드별로 리더를 맡고 있는 열린 작업 번호.
+ * @param PDO $pdo
+ * @param int $now
+ * @return array<string, string[]>
+ */
+function bcl_jobs_led_by_node($pdo, $now)
+{
+    $st = $pdo->prepare("SELECT leader, job_key FROM bcl_jobs
+                         WHERE state = 'open' AND leader IS NOT NULL AND lease_until >= ? ORDER BY id");
+    $st->execute([$now]);
+
+    $led = [];
+    foreach ($st->fetchAll() as $row) $led[$row['leader']][] = $row['job_key'];
+
+    return $led;
+}
+
+/**
+ * 열린 작업의 실행 중·대기 조각 수와 열린 작업 수.
+ * @param PDO $pdo
+ * @return array{running: int, pending: int, open_jobs: int}
+ */
+function bcl_pieces_count_open($pdo)
+{
+    $counts = ['running' => 0, 'pending' => 0, 'open_jobs' => (int)$pdo->query("SELECT COUNT(*) FROM bcl_jobs WHERE state = 'open'")->fetchColumn()];
+
+    $rows = $pdo->query("SELECT p.state, COUNT(*) AS n FROM bcl_pieces p JOIN bcl_jobs j ON j.id = p.job_id
+                         WHERE j.state = 'open' AND p.state IN ('running', 'pending') GROUP BY p.state")->fetchAll();
+    foreach ($rows as $row) $counts[$row['state']] = (int)$row['n'];
+
+    return $counts;
 }
 
 /**
