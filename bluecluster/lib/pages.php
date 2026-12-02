@@ -444,6 +444,16 @@ function bcl_page_piece_ok_label($piece)
 }
 
 /**
+ * 조각 그래프 데이터를 화면에 싣는 JSON 글로 바꾼다.
+ * @param array{layout: array, pieces: array[]} $graph
+ * @return string
+ */
+function bcl_page_graph_json($graph)
+{
+    return json_encode($graph, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+}
+
+/**
  * 작업 상세의 조각 그래프 데이터.
  * @param array{state: string, pieces: array[]} $job
  * @param string|null $files_dir 시도 결과 폴더
@@ -467,7 +477,7 @@ function bcl_page_job_graph($job, $files_dir = null)
         $last = $piece['attempts'] ? end($piece['attempts']) : null;
         $ended = $last && $last['ended'] !== null;
         $done = array_values(array_filter($piece['attempts'], fn($attempt) => $attempt['status'] === 'done'));
-
+        $shown = $done ? end($done) : $last;
         $result = ['text' => '', 'cut' => false];
         $path = $done ? bcl_files_safe_path(end($done)['result_path'], $base) : null;
         if ($path !== null) $result = bcl_page_read_text($path, BCL_GRAPH_RESULT_BYTES);
@@ -487,7 +497,7 @@ function bcl_page_job_graph($job, $files_dir = null)
             'after' => $piece['after'],
             'result' => $result['text'],
             'result_more' => $result['cut'],
-            'attempt_url' => isset($last['attempt_id']) ? 'attempt.php?id=' . (int)$last['attempt_id'] : '',
+            'attempt_url' => isset($shown['attempt_id']) ? 'attempt.php?id=' . (int)$shown['attempt_id'] : '',
         ];
     }
 

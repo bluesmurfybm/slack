@@ -25,14 +25,15 @@
   if (graphData) {
     (function () {
       var NS = "http://www.w3.org/2000/svg";
-      var data = JSON.parse(graphData.textContent);
+      var data;
+      try { data = JSON.parse(graphData.textContent); } catch (e) { return; }
       var view = document.getElementById("bcl-graph-view");
       var panel = document.getElementById("bcl-graph-panel");
       var paneGraph = document.getElementById("bcl-pane-graph");
       var paneTable = document.getElementById("bcl-pane-table");
       var tabButtons = document.querySelectorAll("[data-gtab]");
       var STATES = [["succeeded", "성공"], ["failed", "실패"], ["running", "실행 중"], ["waiting", "대기"], ["blocked", "앞 조각 대기"], ["skipped", "실행 안 함"]];
-      var pieces = {};
+      var pieces = Object.create(null);
       data.pieces.forEach(function (piece) { pieces[piece.id] = piece; });
 
       var ui = { tab: "graph", piece: "", zoom: 1 };

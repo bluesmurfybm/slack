@@ -77,7 +77,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     </div>
     <?php if ($graph): ?>
       <div id="bcl-pane-graph">
-        <script type="application/json" id="bcl-graph"><?= json_encode($graph, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) ?></script>
+        <script type="application/json" id="bcl-graph"><?= bcl_page_graph_json($graph) ?></script>
         <div class="gwrap">
           <div id="bcl-graph-view"></div>
           <aside id="bcl-graph-panel" hidden></aside>

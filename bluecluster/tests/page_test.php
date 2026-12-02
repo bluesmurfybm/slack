@@ -759,6 +759,40 @@ final class page_test extends TestCase
         $this->assertFalse($graph['pieces'][1]['result_more']);
     }
 
+    /** bcl_page_graph_json: 결과 파일에 깨진 UTF-8 바이트가 있어도 JSON 이 만들어짐 */
+    public function test_bcl_page_graph_json_깨진_글자()
+    {
+        $path = $this->filesDir . '/job-1/a-1.result.txt';
+        file_put_contents($path, "결과\xFF끝");
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'done', 'ok' => true, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => "PC-\xC3", 'status' => 'done', 'started' => 1700000000, 'ended' => 1700000010, 'result_path' => $path, 'attempt_id' => 7],
+            ]],
+            ['piece_id' => 'b', 'after' => ['a'], 'state' => 'pending', 'ok' => null, 'attempts' => []],
+        ]];
+
+        $json = bcl_page_graph_json(bcl_page_job_graph($job, $this->filesDir));
+
+        $this->assertIsString($json);
+        $this->assertSame('a', json_decode($json, true)['pieces'][0]['id']);
+    }
+
+    /** bcl_page_job_graph: attempt_url 은 결과를 가져온 마지막 done 시도 */
+    public function test_bcl_page_job_graph_attempt_url_done_시도()
+    {
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'running', 'ok' => null, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-A', 'status' => 'done', 'started' => 1700000000, 'ended' => 1700000010, 'result_path' => null, 'attempt_id' => 7],
+                ['attempt_no' => 2, 'node_id' => 'PC-B', 'status' => 'running', 'started' => 1700000100, 'ended' => null, 'result_path' => null, 'attempt_id' => 8],
+            ]],
+            ['piece_id' => 'b', 'after' => ['a'], 'state' => 'pending', 'ok' => null, 'attempts' => []],
+        ]];
+
+        $graph = bcl_page_job_graph($job, $this->filesDir);
+
+        $this->assertSame('attempt.php?id=7', $graph['pieces'][0]['attempt_url']);
+    }
+
     /** bcl_page_piece_ok_label: done 일 때만 성공·실패 */
     #[DataProvider('okLabelCases')]
     public function test_bcl_page_piece_ok_label_값마다($piece, $expected)
