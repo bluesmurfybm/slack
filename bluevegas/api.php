@@ -41,7 +41,7 @@ try {
                 'members' => bv_members($pdo),
                 'games'   => bv_list_games($pdo, $me),
                 'stats'   => bv_stats($pdo, $me, $_GET['year'] ?? ''),
-                'limits'  => ['min_players' => BV_MIN_PLAYERS, 'max_players' => BV_MAX_PLAYERS, 'min_by_kind' => BV_MIN_PLAYERS_KIND, 'max_balloons' => BV_DART_MAX],
+                'limits'  => ['min_players' => BV_MIN_PLAYERS, 'max_players' => BV_MAX_PLAYERS, 'min_by_kind' => BV_MIN_PLAYERS_KIND, 'max_balloons' => BV_DART_MAX, 'max_darts' => BV_DART_MAX_DARTS],
             ]);
 
         case 'POST games':

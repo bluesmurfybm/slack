@@ -647,7 +647,7 @@ ok($sd['status'] === 'done' && count($sd['results']) === 1 && $sd['results'][0][
 
 /* ---------- 풍선 다트 ---------- */
 $RB = ['robot' => 0, 'robot_lv' => 'normal'];
-ok(bv_clean_opts('dart', ['dist' => 'far', 'balloons' => 99, 'darts' => 99, 'time' => 90]) === ['dist' => 'far', 'balloons' => 36, 'darts' => 30, 'time' => 90] + $RB
+ok(bv_clean_opts('dart', ['dist' => 'far', 'balloons' => 99, 'darts' => 999, 'time' => 90]) === ['dist' => 'far', 'balloons' => 36, 'darts' => 99, 'time' => 90] + $RB && bv_clean_opts('dart', ['darts' => 7])['darts'] === 7 && bv_clean_opts('dart', ['darts' => -3])['darts'] === 0
    && bv_clean_opts('dart', ['dist' => 'x', 'time' => 7]) === ['dist' => 'mid', 'balloons' => 0, 'darts' => 5, 'time' => 60] + $RB && bv_clean_opts('dart', ['darts' => 0])['darts'] === 0, '다트 — 거리·풍선 갯수·다트 수·제한 시간 옵션');
 ok(bv_dart_cols(1) === 1 && bv_dart_cols(5) === 3 && bv_dart_cols(30) === 6, '벽은 한 줄에 여섯 칸까지');
 $dp = [['label' => '치킨', 'amount' => 20000, 'qty' => 1], ['label' => '커피', 'amount' => 5000, 'qty' => 2]];

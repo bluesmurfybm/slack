@@ -559,6 +559,9 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
 .dartg.watch .dart-view canvas{cursor:default}
 .dart-throw i{background:rgba(91,61,0,.3)!important;opacity:1}
 .dart-hud{font-size:13.5px}
+.dartnum{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dartnum .seg{flex:1;min-width:230px}
+.drawer .dartnum input[type="text"]{width:96px;flex:none}
 .dart-hud span:first-child{font-weight:800}
 .dart-pops{grid-template-columns:minmax(0,1fr)}
 .dart-pops:empty{display:none}

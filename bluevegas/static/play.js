@@ -1596,7 +1596,8 @@ function renderLiveOpts() {
   if (f.kind === 'balloon' || f.kind === 'dart') {
     const dart = f.kind === 'dart';
     const tip = { near: '2m — 풍선이 크고, 힘이 조금 어긋나도 맞습니다. 떼면 꽂힐 자리도 미리 짚어 줍니다', mid: '4m — 풍선이 조금 작고, 힘이 어긋나면 꽤 빗나갑니다. 손도 조금 떨립니다', far: '7m — 풍선이 작고 힘 막대가 빨리 오르내립니다. 조금만 어긋나도 위아래로 크게 벗어납니다' };
-    if (![3, 5, 10, 0].includes(o.darts)) o.darts = 5;
+    const maxDarts = S.limits.max_darts || 99, preset = [3, 5, 10, 0].includes(o.darts);   // 다트 수 — 고르거나 직접 적는다
+    if (!(o.darts >= 0 && o.darts <= maxDarts)) o.darts = 5;
     if (![30, 60, 90, 120].includes(o.time)) o.time = 60;
     if (!DART_DIST[o.dist]) o.dist = 'mid';
     box.innerHTML = `<h4>터뜨리는 방식</h4>
@@ -1607,7 +1608,9 @@ function renderLiveOpts() {
       ${dart ? `<div class="field"><label for="fBalloons">풍선 갯수 <span class="muted">— 참가자보다 많게 걸 수 있습니다(${S.limits.max_balloons || 36}개까지). 비우면 참가자 수만큼</span></label><input type="text" id="fBalloons" class="num" inputmode="numeric" placeholder="참가자 수만큼" value="${o.balloons || ''}" style="max-width:140px"></div>
         <div class="field"><label>던지는 거리</label><div class="seg">${Object.keys(DART_DIST).map(k => `<button type="button" data-opt="dist" data-v="${k}" class="${o.dist === k ? 'on' : ''}">${DART_DIST[k]}</button>`).join('')}</div></div>
         <p class="note">${tip[o.dist]}</p>
-        <div class="field"><label>한 사람이 던질 다트 수</label><div class="seg">${[3, 5, 10, 0].map(v => `<button type="button" data-opt="darts" data-v="${v}" class="${o.darts === v ? 'on' : ''}">${v ? v + '개' : '무제한'}</button>`).join('')}</div></div>
+        <div class="field"><label for="fDarts">한 사람이 던질 다트 수</label>
+          <div class="dartnum"><div class="seg" id="fDartSeg">${[3, 5, 10, 0].map(v => `<button type="button" data-opt="darts" data-v="${v}" class="${o.darts === v ? 'on' : ''}">${v ? v + '개' : '무제한'}</button>`).join('')}</div>
+          <input type="text" id="fDarts" class="num" inputmode="numeric" maxlength="2" placeholder="직접 입력" value="${preset ? '' : o.darts}" aria-label="다트 수 직접 입력 (1~${maxDarts})"><span class="muted">개 (1~${maxDarts})</span></div></div>
         <div class="field"><label>제한 시간</label><div class="seg">${[30, 60, 90, 120].map(v => `<button type="button" data-opt="time" data-v="${v}" class="${o.time === v ? 'on' : ''}">${v}초</button>`).join('')}</div></div>
         ${robotOpt(o, solo, o.robot ? '로봇이 좋은 풍선부터 하나씩 가져갑니다. 먼저 맞혀야 좋은 것을 받습니다' : soloNote('dart'))}
         <p class="muted">풍선은 벽 여기저기에 걸리고 풍선마다 상품(또는 꽝)이 하나씩 걸립니다. 무엇이 걸렸는지는 풍선에 적혀 있습니다(아래 옵션에서 '상품을 가린다'를 켜면 터질 때까지 안 보입니다). 제한 시간 안에 정해진 수의 다트를 던지고, 터트린 풍선에 걸린 것은 모두 그 사람이 받습니다 — 같은 풍선은 먼저 터트린 사람 것이고, 하나도 못 맞히면 꽝입니다.<br><b>걸 것 정하기</b> — ① 위에 풍선 갯수를 적고 ② 아래 <b>금액 · 꽝</b>에 전체금액과 꽝 갯수를 적은 뒤 ③ <b>무작위로 나누기</b>나 <b>똑같이 나누기</b>를 누르면, 풍선 갯수에서 꽝을 뺀 만큼으로 금액이 나뉘어 <b>상품</b> 목록에 채워집니다. ④ 채워진 줄은 이름·금액·갯수를 그대로 고칠 수 있습니다(직접 한 줄씩 적어도 됩니다).</p>` : ''}`;
@@ -2566,6 +2569,13 @@ function bind() {
   $('fLive').addEventListener('change', e => { if (e.target.id === 'fGroup') S.form.opts.group_size = parseInt(e.target.value, 10); });
   $('fLive').addEventListener('input', e => {
     if (e.target.id === 'fBanner') S.form.opts.banner = e.target.value;
+    if (e.target.id === 'fDarts') {   // 다트 수 직접 입력 — 적는 동안 칸을 다시 그리지 않는다(커서가 튄다). 고르는 단추의 표시만 맞춘다
+      const n = Math.min(toNum(e.target.value), S.limits.max_darts || 99);
+      if (n > 0) {
+        S.form.opts.darts = n;
+        document.querySelectorAll('#fDartSeg button').forEach(b => b.classList.toggle('on', parseInt(b.dataset.v, 10) === n));
+      }
+    }
     if (e.target.id === 'fBalloons') { S.form.opts.balloons = Math.min(toNum(e.target.value), S.limits.max_balloons || 36); updateCheck(); }
   });
   $('fSplitRandom').addEventListener('click', () => doSplit(true));

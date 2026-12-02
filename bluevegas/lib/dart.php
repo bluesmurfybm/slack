@@ -35,7 +35,7 @@
 
 const BV_DART_INTRO_SEC = 5;
 const BV_DART_MAX       = 36;    // 풍선은 많아야 이만큼(여섯 줄 × 여섯 칸)
-const BV_DART_MAX_DARTS = 30;    // 한 사람 다트 수의 위쪽 끝(0 은 무제한)
+const BV_DART_MAX_DARTS = 99;    // 한 사람 다트 수의 위쪽 끝(0 은 무제한). 화면에서 고르거나 직접 적는다
 const BV_DART_TIMES     = [30, 60, 90, 120];   // 고를 수 있는 제한 시간(초)
 const BV_DART_ROBOT_GAP = ['easy' => 14, 'normal' => 9, 'hard' => 6];   // 로봇이 풍선 하나를 가져가는 간격(초)
 const BV_DART_NEVER     = 9.0e15;   // '다시는 안 던진다' — 화면 없는 참가자가 다트를 다 썼을 때의 다음 던질 때
