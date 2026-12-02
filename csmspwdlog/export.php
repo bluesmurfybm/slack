@@ -31,8 +31,10 @@ try {
 
 $env = ['ops' => '운영', 'dev' => '테스트'];
 $rows = [];
+$no = (int)$res['total'];   // 화면과 같은 순번: 최신이 가장 큰 번호
 foreach ($res['rows'] as $r) {
     $rows[] = [
+        $no--,
         (string)$r['created_at'],
         (string)($r['portal_name'] ?: $r['slack_name'] ?: $r['slack_user_id']),
         (string)$r['slack_name'],
@@ -49,6 +51,6 @@ foreach ($res['rows'] as $r) {
 
 $x = new XlsxWriter();
 $x->addSheet('요청 이력',
-    ['요청 시각', '요청자', '슬랙 이름', '슬랙 이메일', '대학', '버전', '구분', '주소', '입력 원문', '결과', '비고'],
-    $rows, [20, 14, 16, 28, 26, 8, 8, 30, 44, 10, 26]);
+    ['순번', '요청 시각', '요청자', '슬랙 이름', '슬랙 이메일', '대학', '버전', '구분', '주소', '입력 원문', '결과', '비고'],
+    $rows, [8, 20, 14, 16, 28, 26, 8, 8, 30, 44, 10, 26]);
 $x->download('PwdLog_요청이력_' . date('Ymd_His') . '.xlsx');

@@ -94,10 +94,11 @@ function renderTable(){
   $("count").textContent = `${Number(RES.total).toLocaleString()}건`;
   if(!rows.length){ $("list").innerHTML = '<div class="empty">조건에 맞는 요청이 없습니다.</div>'; return; }
   $("list").innerHTML = `<table><thead><tr>
-      <th class="c-at">요청 시각</th><th class="c-who">요청자</th><th class="c-school">대학</th><th class="c-ver">버전</th>
+      <th class="c-no">순번</th><th class="c-at">요청 시각</th><th class="c-who">요청자</th><th class="c-school">대학</th><th class="c-ver">버전</th>
       <th class="c-env">구분</th><th class="c-url">입력한 주소</th><th class="c-res">결과</th>
     </tr></thead><tbody>` +
-    rows.map(r => `<tr>
+    rows.map((r, i) => `<tr>
+      <td class="c-no">${(RES.total - RES.offset - i).toLocaleString()}</td>
       <td class="c-at">${esc(String(r.created_at).slice(0, 16))}</td>
       <td class="c-who">${who(r)}</td>
       <td class="c-school">${r.school_name ? esc(r.school_name) : '<span class="muted">—</span>'}</td>
