@@ -18,6 +18,9 @@
 'use strict';
 
 const U = 100;   // 한 칸을 그리는 크기(캔버스 안의 단위)
+// 다트의 크기 — 그림은 길이 60쯤으로 그려 두고 줄여서 쓴다. 벽에 꽂힌 것은 풍선 지름의 3분의 1쯤(풍선보다 커 보이면 장난감 같다),
+// 날아오는 것은 손에서 떠날 때 그 두 배 남짓으로 보이다가 꽂히면서 줄어든다
+const DART_K = 0.4, DART_FLY = 1.0;
 
 function hueOf(i) { return Math.round((i * 137.5) % 360); }
 
@@ -275,11 +278,11 @@ function create(canvas, B, opt) {
         if (k >= 1) { land(d); continue; }
         const e = 1 - (1 - k) * (1 - k);
         const x = W / 2 + (d.x * U - W / 2) * e, y = (H + 80) + (d.y * U - (H + 80)) * e - Math.sin(k * Math.PI) * 60;
-        drawDart(x, y, 2.4 - 1.5 * e, 1, '#ff5c4d');
+        drawDart(x, y, DART_FLY - (DART_FLY - DART_K) * e, 1, '#ff5c4d');
       } else {
         const age = t - d.at;
         if (age > 3500 || (d.b != null && S.pops[d.b])) { S.darts.splice(i, 1); continue; }
-        drawDart(d.x * U, d.y * U, 0.9, Math.min(1, (3500 - age) / 800), '#ff5c4d');
+        drawDart(d.x * U, d.y * U, DART_K, Math.min(1, (3500 - age) / 800), '#ff5c4d');
       }
     }
     if (!watch) {

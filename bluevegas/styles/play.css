@@ -633,6 +633,9 @@ input.num{text-align:right}
 .splitbox{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--bg-subtle);border:1px solid var(--bo-primary);border-radius:var(--r8);padding:10px 12px}
 .splitbox .muted{flex-basis:100%}
 .splitbox select{height:30px;font-size:12.5px}
+.splitbox+.splitbox{margin-top:8px}
+.rankn{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--tx-tertiary)}
+.drawer .rankn input[type="text"]{width:56px;padding:5px 8px;height:30px}
 .prows{display:flex;flex-direction:column;gap:6px}
 .prow{display:grid;grid-template-columns:minmax(0,1fr) 116px 12px 60px auto;gap:6px;align-items:center}
 .prow .x2{color:var(--tx-quinary);text-align:center}

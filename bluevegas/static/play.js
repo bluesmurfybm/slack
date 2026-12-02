@@ -152,8 +152,11 @@ async function api(method, p, body) {
     opt.headers['X-CSRF-Token'] = CSRF;
     opt.body = JSON.stringify(body || {});
   }
-  let res, json;
-  try { res = await fetch('api.php?p=' + p, opt); } catch (e) { throw new Error('서버에 닿지 못했습니다'); }
+  // 답이 없는 요청은 끊는다 — 실시간 놀이는 앞의 요청이 끝나야 다음 알림을 보내는데, 하나가 걸려 있으면 그 화면은 서버에
+  // 아무 소식도 못 보낸다(레이스에서 달리고 있는데 나간 것으로 처리된다)
+  let res, json, timer = 0;
+  if (typeof AbortController !== 'undefined') { const ac = new AbortController(); opt.signal = ac.signal; timer = setTimeout(() => ac.abort(), 8000); }
+  try { res = await fetch('api.php?p=' + p, opt); } catch (e) { throw new Error('서버에 닿지 못했습니다'); } finally { clearTimeout(timer); }
   try { json = await res.json(); } catch (e) { throw new Error('서버 응답을 읽지 못했습니다'); }
   if (!res.ok || json.error) throw new Error(json.error || '처리에 실패했습니다');
   return json;
@@ -1122,6 +1125,7 @@ function renderForm() {
   const pay = f.purpose === 'pay';
   $('fPrizes').classList.toggle('priceonly', $('fPriceOnly').checked);   // 가격만 표시 — 이름 칸을 접는다(적어 둔 이름은 남는다)
   $('fPickRow').hidden = f.kind !== 'ladder';   // 번호 고르기는 사다리에만 있다
+  $('fRankBox').hidden = !RANK_KINDS.includes(f.kind);   // 등수별로 채우기 — 순위가 나오는 놀이에만
   renderLiveOpts();
   $('fPrizeLegend').textContent = pay ? '걸릴 것 (예: 커피 사기, 5,000원 내기)' : '상품';
   $('fBlankLab').textContent = pay ? '통과(안 걸림) 갯수' : '꽝 갯수';
@@ -1236,15 +1240,61 @@ function doSplit(random) {
     if (c.n < S.limits.min_players) throw new Error('참가자를 먼저 골라 주세요');
     if (c.n === 1 && !c.dart) throw new Error('혼자 하는 판은 금액을 나눌 사람이 없습니다. 상품을 직접 적어 주세요');
     const amounts = splitMoney(c.budget, c.target - c.blank, c.cap, unit, random);   // 풍선 다트는 풍선 갯수에서 꽝을 뺀 만큼으로 나눈다
-    const rows = [];
-    amounts.forEach(v => {
-      const last = rows[rows.length - 1];
-      if (last && last.amount === v) last.qty++; else rows.push({ label: '', amount: v, qty: 1 });
-    });
+    let rows = [];
+    if (random) {
+      // 무작위로 나눈 것은 금액 하나에 한 줄씩, 순서도 섞어서 보여 준다 — 한 줄씩 따로 고칠 수 있다
+      rows = amounts.map(v => ({ label: '', amount: v, qty: 1 }));
+      for (let i = rows.length - 1; i > 0; i--) { const j = rand(i + 1); const t = rows[i]; rows[i] = rows[j]; rows[j] = t; }
+    } else {
+      amounts.forEach(v => {
+        const last = rows[rows.length - 1];
+        if (last && last.amount === v) last.qty++; else rows.push({ label: '', amount: v, qty: 1 });
+      });
+    }
     S.form.prizes = rows;
     renderForm();
     const left = c.budget - amounts.reduce((x, y) => x + y, 0);
     toast(left ? `나눴습니다. 단위에 맞지 않는 ${won(left)}은 남겼습니다` : '금액을 나눴습니다');
+  } catch (e) { toast(e.message, true); }
+}
+
+/** 순위가 나오는 놀이 — 등수대로 좋은 것부터 돌아간다. 이 놀이들에서만 '등수별로 채우기'를 보여 준다 */
+const RANK_KINDS = ['dash', 'race', 'rps', 'ox', 'bak'];
+
+/**
+ * 등수별 상금. 전체금액을 등수가 높을수록 많이(n등까지면 n : n-1 : … : 1 의 비율로) unit 단위로 나눈다.
+ * 단위에 맞지 않아 남는 것은 1등에게 준다. 한 사람이 cap 을 넘지 않는다. 돌려주는 것은 1등부터의 금액 배열.
+ */
+function rankMoney(total, ranks, cap, unit) {
+  const units = Math.floor(total / unit), sum = ranks * (ranks + 1) / 2;
+  if (units < ranks) throw new Error(`전체금액이 작아 ${ranks}등까지 ${won(unit)}씩도 줄 수 없습니다`);
+  const a = [];
+  for (let i = 0; i < ranks; i++) a.push(Math.max(1, Math.floor(units * (ranks - i) / sum)));
+  let rest = units - a.reduce((x, y) => x + y, 0);
+  const c = cap ? Math.floor(cap / unit) : Infinity;
+  if (c < 1) throw new Error('1인 상한액이 금액 단위보다 작습니다');
+  // 남는 것은 위 등수부터, 상한을 넘은 것은 아래 등수로 내려보낸다
+  for (let i = 0; i < ranks; i++) { if (a[i] > c) { rest += a[i] - c; a[i] = c; } }
+  for (let i = 0; i < ranks && rest > 0; i++) { const add = Math.min(rest, c - a[i]); a[i] += add; rest -= add; }
+  for (let i = 1; i < ranks; i++) if (a[i] > a[i - 1]) a[i] = a[i - 1];   // 아래 등수가 위 등수보다 많이 받지 않게
+  return a.map(x => x * unit);
+}
+
+/** 상품 목록을 '1등·2등·…' 로 채운다. 등수 밖의 사람은 꽝. 전체금액이 없으면 이름만 채우고 금액은 비워 둔다(직접 적는다). */
+function doRank() {
+  const c = formCalc(), unit = parseInt($('fUnit').value, 10) || 1000;
+  try {
+    if (c.n < 1) throw new Error('참가자를 먼저 골라 주세요');
+    const ranks = Math.max(1, Math.min(toNum($('fRankN').value) || 3, c.n));
+    $('fRankN').value = ranks;
+    const amounts = c.budget ? rankMoney(c.budget, ranks, c.cap, unit) : null;
+    const old = S.form.prizes;
+    S.form.prizes = Array.from({ length: ranks }, (_, i) => ({ label: `${i + 1}등`, amount: amounts ? amounts[i] : (old[i] && old[i].qty === 1 ? old[i].amount : 0), qty: 1 }));
+    $('fBlank').value = c.n - ranks;
+    renderForm();
+    const left = amounts ? c.budget - amounts.reduce((x, y) => x + y, 0) : 0;
+    toast(amounts ? (left ? `${ranks}등까지 나눴습니다. 남은 ${won(left)}은 두었습니다` : `${ranks}등까지 금액을 나눴습니다 — 이름·금액은 고칠 수 있습니다`)
+                  : `${ranks}등까지 줄을 만들었습니다. 상품 이름이나 금액을 적어 주세요`);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1296,7 +1346,7 @@ function liveOf(g) { return S.liveId === g.id ? S.liveData : null; }
 
 function liveDesc(g) {
   const solo = g.players.length === 1;
-  if (g.kind === 'dart') return `겨누고 힘을 모아 다트를 던져 풍선을 터트립니다. 거리 ${DART_DIST[g.opts.dist] || '보통'} · ${g.opts.darts ? '한 사람 다트 ' + g.opts.darts + '개' : '다트 무제한'} · ${g.opts.time}초. 터트린 풍선에 걸린 것은 모두 받고, 같은 풍선은 먼저 터트린 사람 것입니다.${solo && g.opts.robot ? ` 🤖 로봇(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})이 좋은 풍선부터 하나씩 가져갑니다.` : ''}`;
+  if (g.kind === 'dart') return `겨누고 힘을 모아 다트를 던져 풍선을 터트립니다. 거리 ${DART_DIST[g.opts.dist] || '보통'} · ${g.opts.darts ? '한 사람 다트 ' + g.opts.darts + '개' : '다트 무제한'} · ${g.opts.time}초. 터트린 풍선에 걸린 것은 모두 받고, 같은 풍선은 먼저 터트린 사람 것입니다.${solo && g.opts.robot ? ` 🤖 로봇(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})이 남은 풍선을 하나씩 가져갑니다.` : ''}`;
   if (g.kind === 'bak') return `콩주머니를 던져 박을 터트립니다. 난이도 ${DASH_LEVEL[g.opts.level] || '쉬움'} · 박 한가운데를 세게 맞힐수록 이음매가 빨리 약해집니다. ${g.opts.robot ? `🤖 로봇 팀(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})과 붙습니다 — ${solo ? '로봇보다 먼저 터트리면 성공입니다.' : '모두 한 팀이 되어 로봇보다 먼저 터트리면 이깁니다. 상품은 많이 깎은 사람부터 돌아갑니다.'}` : solo ? '혼자 하는 판 — 제한 시간 안에 터트리면 성공입니다.' : `${Math.min(g.opts.teams, g.players.length)}팀으로 나뉘어(시작할 때 무작위) 먼저 터트린 팀이 이깁니다.`}`;
   if (g.kind === 'dash' && solo) return `← → 방향키로 장애물을 피해 결승선까지 달립니다. 난이도 ${DASH_LEVEL[g.opts.level] || '쉬움'} · ${g.opts.robot ? `🤖 로봇 차(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})와 겨룹니다 — 먼저 들어오면 성공입니다.` : '혼자 하는 판 — 목표 기록 안에 들어오면 성공입니다.'}`;
   if (g.kind === 'ox' && solo) return `상식 OX 문제 5개를 풉니다. 문제마다 ${g.opts.pick_sec}초 · ${g.opts.robot ? `🤖 로봇(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})도 같이 풉니다 — 더 많이 맞히면 성공, 같으면 한 문제씩 더 풉니다.` : '혼자 하는 판 — 3문제 이상 맞히면 성공입니다.'}`;
@@ -1565,7 +1615,7 @@ function drawRank(g, m) {
   const rec = q => (!dm ? '' : dm.times[q] != null ? secText(dm.times[q]) : `미완주 ${Math.round(dm.dists[q] / dm.len * 100)}%`);
   const row = (q, r) => {
     const slot = m.slots[m.assign[q]];
-    return `<li class="${slot.blank ? 'blank' : 'hit'}${g.my_seq === q ? ' me' : ''}"><i>${medal(r)}</i><b>${esc(g.players[q].name)}${dm ? ` <small>${rec(q)}</small>` : ''}</b><span>${esc(slotText(g, slot))}</span></li>`;
+    return `<li class="${slot.blank ? 'blank' : 'hit'}${g.my_seq === q ? ' me' : ''}"><i>${medal(r)}</i><b>${esc(g.players[q].name)}${dm ? ` <small>${rec(q)}</small>` : ''}</b><span>${esc(slotText(g, slot))}${extraAmount(g, slot) ? ' · ' + extraAmount(g, slot) : ''}</span></li>`;
   };
   const top = order[0], topSlot = m.slots[m.assign[top]];
   // 혼자 하는 판 — 순위 대신 도전에 성공했는지
@@ -1612,8 +1662,8 @@ function renderLiveOpts() {
           <div class="dartnum"><div class="seg" id="fDartSeg">${[3, 5, 10, 0].map(v => `<button type="button" data-opt="darts" data-v="${v}" class="${o.darts === v ? 'on' : ''}">${v ? v + '개' : '무제한'}</button>`).join('')}</div>
           <input type="text" id="fDarts" class="num" inputmode="numeric" maxlength="2" placeholder="직접 입력" value="${preset ? '' : o.darts}" aria-label="다트 수 직접 입력 (1~${maxDarts})"><span class="muted">개 (1~${maxDarts})</span></div></div>
         <div class="field"><label>제한 시간</label><div class="seg">${[30, 60, 90, 120].map(v => `<button type="button" data-opt="time" data-v="${v}" class="${o.time === v ? 'on' : ''}">${v}초</button>`).join('')}</div></div>
-        ${robotOpt(o, solo, o.robot ? '로봇이 좋은 풍선부터 하나씩 가져갑니다. 먼저 맞혀야 좋은 것을 받습니다' : soloNote('dart'))}
-        <p class="muted">풍선은 벽 여기저기에 걸리고 풍선마다 상품(또는 꽝)이 하나씩 걸립니다. 무엇이 걸렸는지는 풍선에 적혀 있습니다(아래 옵션에서 '상품을 가린다'를 켜면 터질 때까지 안 보입니다). 제한 시간 안에 정해진 수의 다트를 던지고, 터트린 풍선에 걸린 것은 모두 그 사람이 받습니다 — 같은 풍선은 먼저 터트린 사람 것이고, 하나도 못 맞히면 꽝입니다.<br><b>걸 것 정하기</b> — ① 위에 풍선 갯수를 적고 ② 아래 <b>금액 · 꽝</b>에 전체금액과 꽝 갯수를 적은 뒤 ③ <b>무작위로 나누기</b>나 <b>똑같이 나누기</b>를 누르면, 풍선 갯수에서 꽝을 뺀 만큼으로 금액이 나뉘어 <b>상품</b> 목록에 채워집니다. ④ 채워진 줄은 이름·금액·갯수를 그대로 고칠 수 있습니다(직접 한 줄씩 적어도 됩니다).</p>` : ''}`;
+        ${robotOpt(o, solo, o.robot ? '로봇이 남은 풍선을 하나씩 가져갑니다. 로봇이 가져가기 전에 많이 터트리세요' : soloNote('dart'))}
+        <p class="muted">풍선은 벽 여기저기에 걸리고 풍선마다 상품(또는 꽝)이 하나씩 걸립니다. 무엇이 걸렸는지는 터질 때까지 안 보입니다 — 풍선에는 번호만 적혀 있습니다. 제한 시간 안에 정해진 수의 다트를 던지고, 터트린 풍선에 걸린 것은 모두 그 사람이 받습니다 — 같은 풍선은 먼저 터트린 사람 것이고, 하나도 못 맞히면 꽝입니다.<br><b>걸 것 정하기</b> — ① 위에 풍선 갯수를 적고 ② 아래 <b>금액 · 꽝</b>에 전체금액과 꽝 갯수를 적은 뒤 ③ <b>무작위로 나누기</b>나 <b>똑같이 나누기</b>를 누르면, 풍선 갯수에서 꽝을 뺀 만큼으로 금액이 나뉘어 <b>상품</b> 목록에 채워집니다. ④ 채워진 줄은 이름·금액·갯수를 그대로 고칠 수 있습니다(직접 한 줄씩 적어도 됩니다).</p>` : ''}`;
     return;
   }
   if (f.kind === 'bak') {
@@ -2205,7 +2255,7 @@ function dartSync(g, d) {
   box.innerHTML = rows.map((r, k) => `<li class="${r.w[1] ? 'hit' : 'blank'}${r.q === me ? ' me' : ''}"><i>${k + 1}</i><b>${esc(r.name)} <small>🎈${r.w[0]}개${r.m ? ' · 다트 ' + r.m.thrown + (L.darts ? '/' + L.darts : '') + '개' : ''}</small></b><span>${r.w[1] ? won(r.w[1]) : r.w[2].length ? esc(cut(r.w[2].join(', '), 14)) : '–'}</span></li>`).join('');
   const msg = L.intro
     ? `<b>곧 시작합니다</b><span>${esc(liveDesc(g))}</span>`
-    : `<b>🎯 남은 풍선 ${L.board.n - L.pops.length}/${L.board.n}개</b><span>${me == null ? '구경 중입니다.' : L.robot ? `🤖 로봇이 ${L.robot.gap}초마다 남은 것 가운데 가장 좋은 풍선을 가져갑니다 — 먼저 맞히세요.` : '터트린 풍선에 걸린 것은 모두 내 것입니다. 같은 풍선은 먼저 터트린 사람이 가져갑니다.'} 시간이 다 되거나 풍선이 다 터지면 끝납니다.</span>`;
+    : `<b>🎯 남은 풍선 ${L.board.n - L.pops.length}/${L.board.n}개</b><span>${me == null ? '구경 중입니다.' : L.robot ? `🤖 로봇이 ${L.robot.gap}초마다 남은 풍선을 하나씩 가져갑니다 — 그 전에 많이 터트리세요.` : '터트린 풍선에 걸린 것은 모두 내 것입니다. 같은 풍선은 먼저 터트린 사람이 가져갑니다.'} 시간이 다 되거나 풍선이 다 터지면 끝납니다.</span>`;
   const mb = $('dartMsg');
   if (mb.dataset.k !== msg) { mb.dataset.k = msg; mb.innerHTML = msg; }
 }
@@ -2270,7 +2320,7 @@ function dartEvent(name, v) {
     sfx('pop');
     buzz(v.mine ? 60 : 15);
     if (v.mine) { setTimeout(() => sfx(v.good ? 'win' : 'lose'), 180); toast(`🎈 ${v.label}${v.good ? ' 🎉' : ''}`); if (v.good) confetti(50); }
-    else if (v.robot) toast(`🤖 로봇이 ${v.label} 풍선을 가져갔습니다`);
+    else if (v.robot) toast(`🤖 로봇이 풍선을 터트렸습니다 — ${v.label}`);
   }
 }
 
@@ -2580,6 +2630,7 @@ function bind() {
   });
   $('fSplitRandom').addEventListener('click', () => doSplit(true));
   $('fSplitEqual').addEventListener('click', () => doSplit(false));
+  $('fRankFill').addEventListener('click', doRank);
 
   // 다른 창에 갔다 오면 새로 받는다. 추첨을 기다리는 판을 보고 있으면 5초마다 살핀다.
   // 화면을 돌리거나 창 너비가 바뀌면 놀이판을 그 너비에 맞춰 다시 그린다(연출 중에는 건드리지 않는다)
@@ -2617,5 +2668,5 @@ if (HAS_DOM && $('main')) {
   loadState().then(() => { if (window.BV_OPEN) openGame(window.BV_OPEN); }).catch(e => toast(e.message, true));
 }
 // 시험(tests/split_test.js)이 금액 나누기만 따로 부른다
-if (typeof module !== 'undefined' && module.exports) module.exports = { splitMoney, plinkoSteps, raceOrder };
+if (typeof module !== 'undefined' && module.exports) module.exports = { splitMoney, plinkoSteps, raceOrder, rankMoney };
 })();

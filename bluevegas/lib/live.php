@@ -415,10 +415,12 @@ function bv_live_order(array $L) {
 /**
  * 순위 → 결과. 좋은 것부터 순위대로 준다.
  *   받기: 금액 큰 상품 → 작은 상품 → 꽝.   내기: 통과 → 적게 내는 것 → 많이 내는 것(꼴찌가 제일 많이 낸다)
+ *   금액이 같으면 상품 목록에 적은 순서대로 — 등수별 상품을 금액 없이 이름만 적어도(1등·2등·3등) 그 순서로 돌아간다.
  */
 function bv_live_result(array $L, array $prizes, $blankCount, $purpose, $playerCount) {
     if ($L['kind'] === 'dart') return bv_dart_result($L, $playerCount);   // 풍선 다트는 순위가 아니라 자기가 터트린 풍선으로 정해진다
-    $slots = bv_shuffle(bv_slots($prizes, $blankCount));
+    // 자리는 섞지 않는다 — 금액이 같은(또는 금액 없이 이름만 적은) 상품끼리는 적어 넣은 순서가 곧 등수다('1등·2등·3등', '금·은·동')
+    $slots = bv_slots($prizes, $blankCount);
     $solo  = $playerCount === 1;   // 혼자 하기 — 자리는 몇 개든 된다. 성공하면 가장 좋은 것, 실패하면 가장 나쁜 것
     if (!$solo && count($slots) !== $playerCount) throw new BvError('상품·꽝 갯수가 참가자 수와 맞지 않습니다');
     if (!$slots) throw new BvError('상품(또는 걸릴 것)이 없습니다');
@@ -518,7 +520,7 @@ function bv_live_start(PDO $pdo, array $me, $id) {
         $players = json_decode((string)$row['players'], true) ?: [];
         $opts    = bv_clean_opts($row['kind'], json_decode((string)$row['opts'], true));
         $L       = bv_live_init($row['kind'], $opts, count($players), microtime(true));
-        if ($row['kind'] === 'dart') $L = bv_dart_setup($L, json_decode((string)$row['prizes'], true) ?: [], (int)$row['blank_count'], !(int)$row['hide_prize'], $row['purpose'] === 'pay');
+        if ($row['kind'] === 'dart') $L = bv_dart_setup($L, json_decode((string)$row['prizes'], true) ?: [], (int)$row['blank_count'], false, $row['purpose'] === 'pay');   // 풍선에 무엇이 걸렸는지는 터질 때까지 보여 주지 않는다
         $up = $pdo->prepare("UPDATE bv_game SET status='live', live=?, run_by_name=?, updated_at=? WHERE id=? AND status='ready'");
         $up->execute([json_encode($L), $me['name'], bv_now(), $row['id']]);
         if ($up->rowCount() !== 1) throw new BvError('이미 시작한 판입니다');
