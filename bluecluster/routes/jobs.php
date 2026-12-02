@@ -153,6 +153,51 @@ function bcl_route_pieces_check($pieces)
     $keys = array_column($pieces, 'piece_id');
     $duplicates = array_diff_assoc($keys, array_unique($keys));
     if ($duplicates) throw new BclApiError(400, 'piece_id 중복: ' . reset($duplicates));
+
+    $after_error = bcl_pieces_after_error($pieces);
+    if ($after_error !== null) throw new BclApiError(400, $after_error);
+}
+
+/**
+ * 조각들의 after 에서 문제를 찾는다. 이름은 대소문자를 구분한다.
+ * @param array[] $pieces piece_id 가 올바른 조각들
+ * @return string|null 문제가 없으면 null, 있으면 400 에 실을 문구
+ */
+function bcl_pieces_after_error($pieces)
+{
+    $names = array_column($pieces, 'piece_id');
+    $graph = [];
+    foreach ($pieces as $piece) {
+        $key = $piece['piece_id'];
+        $after = $piece['after'] ?? [];
+        if (!is_array($after) || !array_is_list($after) || array_filter($after, 'is_string') !== $after) {
+            return 'after 값 오류: ' . json_encode($after, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+        $duplicates = array_diff_assoc($after, array_unique($after));
+        if ($duplicates) return 'after 중복: ' . reset($duplicates);
+        if (in_array($key, $after, true)) return 'after 에 자기 자신: ' . $key;
+        $unknown = array_diff($after, $names);
+        if ($unknown) return 'after 에 없는 조각: ' . reset($unknown);
+        $graph[$key] = $after;
+    }
+
+    $state = [];
+    $visit = function ($key, $path) use (&$visit, &$state, $graph) {
+        if (($state[$key] ?? 0) === 2) return null;
+        if (($state[$key] ?? 0) === 1) return 'after 순환: ' . implode(' -> ', array_merge(array_slice($path, array_search($key, $path, true)), [$key]));
+        $state[$key] = 1;
+        foreach ($graph[$key] as $before) {
+            $cycle = $visit($before, array_merge($path, [$key]));
+            if ($cycle !== null) return $cycle;
+        }
+        $state[$key] = 2;
+        return null;
+    };
+    foreach (array_keys($graph) as $key) {
+        $cycle = $visit((string)$key, []);
+        if ($cycle !== null) return $cycle;
+    }
+    return null;
 }
 
 /**
@@ -216,6 +261,7 @@ function bcl_route_piece_finish($ctx, $id, $pid, $req)
     foreach (['model_used' => BCL_MODELS, 'effort_used' => BCL_EFFORTS] as $field => $allowed) {
         if (array_key_exists($field, $body) && !in_array($body[$field], $allowed, true)) throw bcl_api_bad_value($field, $body[$field]);
     }
+    if (array_key_exists('ok', $body) && !is_bool($body['ok'])) throw bcl_api_bad_value('ok', $body['ok']);
 
     $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION;
     // 연관 배열로 읽은 본문은 빈 객체 {} 가 [] 로 바뀌므로 log 는 객체로 다시 읽는다
@@ -232,6 +278,7 @@ function bcl_route_piece_finish($ctx, $id, $pid, $req)
         'redactions_json' => empty($body['redactions']) ? '{}' : json_encode($body['redactions'], $flags),
         'model_used' => $body['model_used'] ?? null,
         'effort_used' => $body['effort_used'] ?? null,
+        'ok' => $body['ok'] ?? null,
     ], $ctx['now']);
 }
 

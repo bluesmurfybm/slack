@@ -293,18 +293,25 @@ function bcl_jobs_shape($pdo, $jobs)
                 'closed_by' => $row['closed_by'],
                 'model_used' => $row['model_used'],
                 'effort_used' => $row['effort_used'],
+                'ok' => $row['ok'] === null ? null : (bool)$row['ok'],
             ];
         }
     }
 
     $pieces_by_job = [];
     foreach ($piece_rows as $row) {
+        $attempts = $attempts_by_piece[$row['id']] ?? [];
+        $done = array_filter($attempts, function ($attempt) {
+            return $attempt['status'] === 'done';
+        });
         $pieces_by_job[$row['job_id']][] = [
             'piece_id' => $row['piece_key'],
             'repo' => $row['repo'],
             'desc' => $row['piece_desc'],
+            'after' => json_decode($row['after_keys'] ?? '[]', true) ?: [],
             'state' => $row['state'],
-            'attempts' => $attempts_by_piece[$row['id']] ?? [],
+            'ok' => $done ? end($done)['ok'] : null,
+            'attempts' => $attempts,
         ];
     }
 

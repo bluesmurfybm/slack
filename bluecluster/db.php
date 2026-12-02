@@ -66,6 +66,8 @@ function bcl_schema_alters()
         "ALTER TABLE `bcl_jobs` ADD COLUMN `peer_key` CHAR(64) NULL COMMENT 'PC 끼리 요청을 서명하는 작업 키(16진수). 옛 작업은 처음 줄 때 채운다' AFTER `fail_reason`",
         "ALTER TABLE `bcl_attempts` ADD COLUMN `model_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 모델' AFTER `closed_by`",
         "ALTER TABLE `bcl_attempts` ADD COLUMN `effort_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 추론 깊이' AFTER `model_used`",
+        "ALTER TABLE `bcl_pieces` ADD COLUMN `after_keys` TEXT NULL COMMENT '먼저 끝나야 하는 조각 이름(JSON 배열). NULL 은 없음' AFTER `piece_desc`",
+        "ALTER TABLE `bcl_attempts` ADD COLUMN `ok` TINYINT(1) NULL COMMENT '조각이 밝힌 성공 여부. NULL 은 밝히지 않음(옛 노드)' AFTER `effort_used`",
     ];
 }
 

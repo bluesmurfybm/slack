@@ -30,7 +30,7 @@
 
 ## 데이터
 
-- DB 테이블: `bcl_jobs`, `bcl_pieces`, `bcl_attempts`, `bcl_nodes` (`db.php` 가 `CREATE TABLE IF NOT EXISTS` 로 만든다). 봇 임시 토큰 표(`portal_bot`, `portal_api_temp_token`, `portal_api_temp_token_log`)도 `bcl_migrate` 가 `core/bot.php` 의 `portal_bot_migrate` 로 만든다. 나중에 붙인 열(`bcl_jobs.model`·`effort`·`fail_reason`·`leader_user`·`peer_key`, `bcl_attempts.model_used`·`effort_used`)은 `bcl_schema_alters()` 에 두고 `add_column_if_missing()` 으로 붙이므로 이미 있는 테이블에도 첫 요청 때 생긴다.
+- DB 테이블: `bcl_jobs`, `bcl_pieces`, `bcl_attempts`, `bcl_nodes` (`db.php` 가 `CREATE TABLE IF NOT EXISTS` 로 만든다). 봇 임시 토큰 표(`portal_bot`, `portal_api_temp_token`, `portal_api_temp_token_log`)도 `bcl_migrate` 가 `core/bot.php` 의 `portal_bot_migrate` 로 만든다. 나중에 붙인 열(`bcl_jobs.model`·`effort`·`fail_reason`·`leader_user`·`peer_key`, `bcl_pieces.after_keys`, `bcl_attempts.model_used`·`effort_used`·`ok`)은 `bcl_schema_alters()` 에 두고 `add_column_if_missing()` 으로 붙이므로 이미 있는 테이블에도 첫 요청 때 생긴다.
 - 모델·추론 깊이: 작업은 목표 `model`(`haiku` < `sonnet` < `opus` < `fable`, 기본 `sonnet`)과 `effort`(`low` < `medium` < `high` < `xhigh` < `max`, 기본 `medium`)를 가진다. 목록은 `inc/settings.php` 에 있다. 목표는 거절 사유가 아니다. 각 PC 는 주인이 설치 때 정한 상한(기본 `opus`/`high`)과 비교해 축마다 낮은 쪽으로 실행하고, 실제로 쓴 값을 조각 `finish` 의 `model_used`, `effort_used` 로 보낸다. 상세 화면은 시도마다 실제 값을 보여 주고 목표보다 낮으면 "(상한으로 낮춤)" 을 붙인다.
 - 저장소는 선택이다. `repos` 를 생략하거나 빈 목록으로 보내면 `[]` 로 저장하는 지시만 있는 작업이고, 조각의 `repo` 도 빈 문자열일 수 있다. 두 열 모두 `NOT NULL` 이라 빈 값이 들어가며 테이블 변경은 필요 없다.
 - 작업 상태: `open`(진행 중), `done`(리더가 끝냄), `failed`(리더가 `fail` 로 실패를 알렸거나 화면에서 취소됨, 이유는 `fail_reason`). `open` 이 아닌 작업은 리더 차지·리스·조각 등록·조각 시작·작업 끝·실패가 모두 `ok: false` 이고, 이미 실행 중이던 시도의 `finish`·`close` 만 받아 기록한다.

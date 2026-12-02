@@ -189,7 +189,7 @@ function bcl_job_lease($pdo, $job_key, $node_id, $epoch, $token_user, $now)
  * @param string $node_id
  * @param int $epoch
  * @param string $token_user 요청한 토큰의 주인 이메일
- * @param array[] $pieces [['piece_id' => 이름, 'repo' => 저장소, 'desc' => 설명], ...]
+ * @param array{piece_id: string, repo: string, desc: string, after?: string[]}[] $pieces
  * @return array ['ok' => bool]
  */
 function bcl_job_pieces($pdo, $job_key, $node_id, $epoch, $token_user, $pieces)
@@ -201,9 +201,9 @@ function bcl_job_pieces($pdo, $job_key, $node_id, $epoch, $token_user, $pieces)
         $st->execute([$job['id']]);
         if ((int)$st->fetchColumn() > 0) return ['ok' => true];
 
-        $insert = $pdo->prepare("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) VALUES (?, ?, ?, ?)");
+        $insert = $pdo->prepare("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, after_keys) VALUES (?, ?, ?, ?, ?)");
         foreach ($pieces as $piece) {
-            $insert->execute([$job['id'], $piece['piece_id'], $piece['repo'], $piece['desc']]);
+            $insert->execute([$job['id'], $piece['piece_id'], $piece['repo'], $piece['desc'], json_encode($piece['after'] ?? [])]);
         }
         return ['ok' => true];
     });
@@ -247,7 +247,7 @@ function bcl_piece_start($pdo, $files_dir, $job_key, $piece_key, $node_id, $acco
  * @param string $files_dir
  * @param string $job_key
  * @param string $piece_key
- * @param array $finish ['node_id' => 노드, 'token_user' => 요청한 토큰의 주인 이메일, 'attempt_no' => 시도 번호, 'status' => 상태, 'result' => 결과, 'patch' => 패치, 'log_json' => 로그 JSON, 'redactions_json' => 가린 횟수 JSON, 'model_used' => 실제 모델|null, 'effort_used' => 실제 추론 깊이|null]
+ * @param array $finish ['node_id' => 노드, 'token_user' => 요청한 토큰의 주인 이메일, 'attempt_no' => 시도 번호, 'status' => 상태, 'result' => 결과, 'patch' => 패치, 'log_json' => 로그 JSON, 'redactions_json' => 가린 횟수 JSON, 'model_used' => 실제 모델|null, 'effort_used' => 실제 추론 깊이|null, 'ok' => 성공 여부|null]
  * @param int $now
  * @return array ['ok' => bool]
  * @throws BclApiError 다른 사용자의 시도
@@ -262,8 +262,9 @@ function bcl_piece_finish($pdo, $files_dir, $job_key, $piece_key, $finish, $now)
 
         $paths = bcl_files_save_attempt($files_dir, $job['job_key'], $piece['piece_key'], (int)$attempt['attempt_no'],
             $finish['result'], $finish['patch'], $finish['log_json']);
-        $pdo->prepare("UPDATE bcl_attempts SET result_path = ?, patch_path = ?, log_path = ?, redactions = ?, model_used = ?, effort_used = ? WHERE id = ?")
-            ->execute([$paths['result_path'], $paths['patch_path'], $paths['log_path'], $finish['redactions_json'], $finish['model_used'], $finish['effort_used'], $attempt['id']]);
+        $pdo->prepare("UPDATE bcl_attempts SET result_path = ?, patch_path = ?, log_path = ?, redactions = ?, model_used = ?, effort_used = ?, ok = ? WHERE id = ?")
+            ->execute([$paths['result_path'], $paths['patch_path'], $paths['log_path'], $finish['redactions_json'], $finish['model_used'], $finish['effort_used'],
+                $finish['ok'] === null ? null : (int)$finish['ok'], $attempt['id']]);
         bcl_attempt_end($pdo, $piece, $attempt, $finish['status'], $now);
         return ['ok' => true];
     });
