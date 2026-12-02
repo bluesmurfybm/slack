@@ -10,6 +10,9 @@ const BCL_DOWNLOAD_KINDS = [
     'log' => ['column' => 'log_path', 'ext' => 'log.json', 'label' => '대화 기록'],
 ];
 
+/** 파일 내용을 보여 줄 최대 바이트 수 */
+const BCL_VIEW_MAX_BYTES = 1048576;
+
 /**
  * 목록 탭 값.
  * @param string|null $raw
@@ -310,4 +313,106 @@ function bcl_page_download_name($pdo, $attempt_id, $kind)
     $stem = preg_replace('/[^A-Za-z0-9._-]/', '_', "{$row['job_key']}-{$row['piece_key']}-{$row['attempt_no']}");
 
     return $stem . '.' . BCL_DOWNLOAD_KINDS[$kind]['ext'];
+}
+
+/**
+ * 파일 내용을 화면에 보일 만큼 읽는다.
+ * @param string $path
+ * @param int $max 최대 바이트
+ * @return array ['text' => string, 'cut' => bool]
+ */
+function bcl_page_read_text($path, $max = BCL_VIEW_MAX_BYTES)
+{
+    $bytes = (string)@file_get_contents($path, false, null, 0, $max + 1);
+    if (strlen($bytes) <= $max) return ['text' => $bytes, 'cut' => false];
+
+    return ['text' => mb_strcut($bytes, 0, $max, 'UTF-8'), 'cut' => true];
+}
+
+/**
+ * 대화 기록 JSON 을 문답 목록으로 바꾼다.
+ * @param string $json JSON 문자열
+ * @return array[]|null ['t' => int|null, 'from' => string, 'to' => string, 'text' => string] 목록, 읽을 수 없으면 null
+ */
+function bcl_page_conversation($json)
+{
+    $entries = json_decode($json, true);
+    if (!is_array($entries) || !array_is_list($entries)) return null;
+
+    $messages = [];
+    foreach ($entries as $entry) {
+        if (!is_array($entry) || !is_string($entry['text'] ?? null)) continue;
+        $messages[] = [
+            't' => is_numeric($entry['t'] ?? null) ? (int)$entry['t'] : null,
+            'from' => (string)($entry['from'] ?? ''),
+            'to' => (string)($entry['to'] ?? ''),
+            'text' => $entry['text'],
+        ];
+    }
+
+    return $messages;
+}
+
+/**
+ * 패치를 줄마다 종류를 붙여 나눈다.
+ * @param string $patch unified diff
+ * @return array[] ['kind' => file|hunk|add|del|ctx, 'text' => string] 목록
+ */
+function bcl_page_patch_lines($patch)
+{
+    if ($patch === '') return [];
+
+    $lines = [];
+    foreach (explode("\n", rtrim(str_replace("\r\n", "\n", $patch), "\n")) as $line) {
+        if (preg_match('/^(diff |index |--- |\+\+\+ )/', $line)) $kind = 'file';
+        elseif (str_starts_with($line, '@@')) $kind = 'hunk';
+        elseif (str_starts_with($line, '+')) $kind = 'add';
+        elseif (str_starts_with($line, '-')) $kind = 'del';
+        else $kind = 'ctx';
+        $lines[] = ['kind' => $kind, 'text' => $line];
+    }
+
+    return $lines;
+}
+
+/**
+ * 시도 하나의 정보와 결과·패치·대화 기록 내용.
+ * @param PDO $pdo
+ * @param int $attempt_id bcl_attempts.id
+ * @param string|null $files_dir 시도 결과 폴더
+ * @return array|null 시도가 없으면 null
+ */
+function bcl_page_attempt($pdo, $attempt_id, $files_dir = null)
+{
+    $st = $pdo->prepare("SELECT a.id, j.job_key, j.title, p.piece_key, a.attempt_no, a.node_id, a.account, a.status,
+                                a.model_used, a.effort_used, a.started, a.ended, a.result_path, a.patch_path, a.log_path
+                         FROM bcl_attempts a JOIN bcl_pieces p ON p.id = a.piece_id JOIN bcl_jobs j ON j.id = p.job_id
+                         WHERE a.id = ?");
+    $st->execute([$attempt_id]);
+    $row = $st->fetch();
+    if (!$row) return null;
+
+    $attempt = [
+        'attempt_id' => (int)$row['id'],
+        'job_id' => $row['job_key'],
+        'job_title' => $row['title'],
+        'piece_id' => $row['piece_key'],
+        'attempt_no' => (int)$row['attempt_no'],
+        'node_id' => $row['node_id'],
+        'account' => $row['account'],
+        'status' => $row['status'],
+        'model_used' => $row['model_used'],
+        'effort_used' => $row['effort_used'],
+        'started' => (int)$row['started'],
+        'ended' => $row['ended'] === null ? null : (int)$row['ended'],
+        'files' => [],
+    ];
+    $base = realpath($files_dir ?? bcl_files_dir());
+    foreach (BCL_DOWNLOAD_KINDS as $kind => $spec) {
+        $path = bcl_page_safe_path($row[$spec['column']], $base);
+        if ($path !== null) $attempt['files'][] = $kind;
+        $attempt[$kind] = $path === null ? null : bcl_page_read_text($path);
+    }
+
+    return $attempt;
 }
