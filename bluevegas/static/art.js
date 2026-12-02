@@ -120,6 +120,17 @@ window.BV_ART = (() => {
       <rect x="56" y="80" width="48" height="14" rx="7" fill="#16223b" opacity=".78"/><circle cx="66" cy="87" r="3" fill="#ff5c5c"/>
       <text x="85" y="90.5" font-size="8.5" font-weight="800" text-anchor="middle" fill="#fff" font-family="'Space Grotesk',sans-serif">LIVE</text>`),
 
+    bak: wrap('bak', '#ffb347', '#e8553e', `
+      <path d="M0 14 Q80 34 160 10" fill="none" stroke="#fff" stroke-width="1.2" opacity=".8"/>
+      <g>${[0, 1, 2, 3, 4, 5, 6, 7].map(i => `<path d="M${10 + i * 20} ${17 + (i < 4 ? i * 2.4 : (7 - i) * 2.6)} l10 0 l-5 9 z" fill="${['#2f6fed', '#fff', '#ffd166', '#12a071'][i % 4]}"/>`).join('')}</g>
+      <path d="M118 96 V26 H84 V34" fill="none" stroke="#7a5a34" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M84 34 a22 22 0 0 0 0 44 z" fill="#2f6fed" stroke="#16223b" stroke-width="1.2" transform="rotate(14 84 34) translate(-3 0)"/>
+      <path d="M84 34 a22 22 0 0 1 0 44 z" fill="#fff6e0" stroke="#16223b" stroke-width="1.2" transform="rotate(-14 84 34) translate(3 0)"/>
+      <path d="M76 52 h16 l1 40 l-9 -6 l-9 6 z" fill="#fffdf4" stroke="#d6342a" stroke-width="1.6"/>
+      <path d="M84 58 v6 M84 68 v6 M84 78 v4" stroke="#c0261d" stroke-width="2.4" stroke-linecap="round"/>
+      <g>${[[58, 46, '#ffd166'], [108, 50, '#fff'], [64, 70, '#12a071'], [104, 74, '#2f6fed'], [52, 60, '#fff'], [112, 62, '#ffd166'], [70, 86, '#e8553e']].map(c => `<rect x="${c[0]}" y="${c[1]}" width="5" height="3.4" fill="${c[2]}" transform="rotate(${c[0] * 7} ${c[0]} ${c[1]})"/>`).join('')}</g>
+      <circle cx="30" cy="84" r="6" fill="#fff" stroke="#16223b" stroke-width="1.2"/><path d="M26 84 h8" stroke="#e8553e" stroke-width="1.4"/>
+      <path d="M36 76 q14 -22 34 -26" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/>`),
     dash: wrap('dash', '#39b36b', '#127a5c', `
       <path d="M52 0 L108 0 L132 100 L28 100 Z" fill="#3a3f4b"/>
       <path d="M52 0 L28 100" stroke="#fff" stroke-width="3" stroke-dasharray="7 6"/><path d="M108 0 L132 100" stroke="#fff" stroke-width="3" stroke-dasharray="7 6"/>

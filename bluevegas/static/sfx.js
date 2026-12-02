@@ -138,6 +138,10 @@ window.BV_SFX = (() => {
 
     // --- 장애물 레이스 ---
     move:    () => noise({ d: 0.07, g: 0.08, kind: 'bandpass', f: 2200, f2: 900, q: 1.5 }),
+    // 박 터트리기 — 던지기(휙) · 맞음(툭) · 정통으로 맞음(쩍)
+    toss:    () => noise({ d: 0.16, g: 0.1, kind: 'bandpass', f: 700, f2: 2600, q: 1.2 }),
+    thud:    () => { noise({ d: 0.09, g: 0.3, f: 900, f2: 200 }); tone({ f: 190, f2: 90, d: 0.12, g: 0.25, type: 'sine' }); },
+    crack:   () => { noise({ d: 0.05, g: 0.5, kind: 'highpass', f: 1800 }); noise({ d: 0.22, g: 0.4, f: 1600, f2: 180 }); tone({ f: 240, f2: 60, d: 0.2, g: 0.3, type: 'square', lp: 700 }); },
     hit:     () => { noise({ d: 0.2, g: 0.55, f: 1400, f2: 150 }); tone({ f: 130, f2: 50, d: 0.2, g: 0.3, type: 'square', lp: 500 }); },
     boost:   () => { tone({ f: 300, f2: 1300, d: 0.32, g: 0.1, type: 'sawtooth', lp: 2600 }); noise({ d: 0.3, g: 0.06, kind: 'highpass', f: 2500 }); },
     zone:    () => { tone({ f: D5, d: 0.1, g: 0.1, type: 'triangle' }); tone({ f: 880, t: 0.1, d: 0.18, g: 0.1, type: 'triangle' }); },
@@ -152,7 +156,7 @@ window.BV_SFX = (() => {
   }
 
   // 첫 누름·첫 키에서 깨운다
-  ['pointerdown', 'keydown', 'touchstart'].forEach(ev => window.addEventListener(ev, wake, { capture: true, passive: true }));
+  ['pointerdown', 'keydown', 'touchstart', 'touchend', 'click'].forEach(ev => window.addEventListener(ev, wake, { capture: true, passive: true }));
 
   return {
     play,

@@ -48,7 +48,31 @@ ok($g['players'][4] === ['name' => '손님', 'email' => ''], '외부 사람은 �
 ok($g['prizes'][0]['label'] === '15,000원' && $g['prizes'][0]['amount'] === 15000, '이름이 비면 금액이 이름');
 throws(fn() => bv_clean_game(['title' => ''] + $base, $members), '판 이름', '이름 없음');
 throws(fn() => bv_clean_game(['kind' => 'dice'] + $base, $members), '놀이 종류', '모르는 종류');
-throws(fn() => bv_clean_game(['players' => [['email' => 'a@x.kr']]] + $base, $members), '2명 이상', '참가자 부족');
+throws(fn() => bv_clean_game(['players' => []] + $base, $members), '한 명 이상', '참가자 없음');
+throws(fn() => bv_clean_game(['kind' => 'race', 'players' => [['email' => 'a@x.kr']]] + $base, $members), '2명 이상', '달리기 경주는 혼자 못 한다');
+// 혼자 하기 — 자리는 몇 개든 되고 그 가운데 하나를 받는다
+$solo = bv_clean_game(['players' => [['email' => 'a@x.kr']]] + $base, $members);
+ok(count($solo['players']) === 1 && $solo['blank_count'] === 2 && count($solo['prizes']) === 2, '혼자 하기 — 자리 수를 참가자 수에 맞추지 않아도 된다');
+foreach (['wheel', 'card', 'plinko', 'slot', 'balloon'] as $k) {
+    $seen = [];
+    for ($i = 0; $i < 80; $i++) {
+        $r = bv_build_result($k, 1, $solo['prizes'], 2);
+        if (count($r['slots']) !== 5 || count($r['assign']) !== 1) { $seen = ['bad' => 1]; break; }
+        $seen[$r['assign'][0]] = 1;
+    }
+    ok(!isset($seen['bad']) && count($seen) === 5, "혼자 하기($k) — 자리 5개 가운데 아무거나 하나");
+}
+$r = bv_build_result('ladder', 1, $solo['prizes'], 2, [3]);
+ok(count($r['slots']) === 5 && $r['cols'] === [3] && $r['assign'] === [bv_ladder_trace($r['rungs'], $r['rows'], 3)], '혼자 하기(사다리) — 자리 수만큼 세로줄을 놓고 고른 줄을 탄다');
+$sid = bv_save_game($pdo, $alice, ['title' => '혼자 사다리', 'kind' => 'ladder', 'pick_number' => 1, 'players' => [['email' => 'a@x.kr']]] + $base, $members);
+throws(fn() => bv_pick_number($pdo, $alice, $sid, null, 5), '없는 번호', '혼자 하기 — 자리 수를 넘는 번호');
+bv_pick_number($pdo, $alice, $sid, null, 4);
+ok(bv_one_game($pdo, $alice, $sid)['picks'] === [4], '혼자 하기 — 참가자보다 큰 번호(자리 번호)를 고를 수 있다');
+$sd = bv_run_game($pdo, $alice, $sid);
+$sr = json_decode($sd['result'], true);
+$sg = bv_one_game($pdo, $alice, $sid);
+ok($sr['cols'] === [4] && count($sg['results']) === 1 && $sg['results'][0]['label'] === $sr['slots'][$sr['assign'][0]]['label'], '혼자 하기 — 고른 줄로 추첨하고 결과는 한 줄');
+bv_delete_game($pdo, $admin, $sid);
 throws(fn() => bv_clean_game(['cap' => 10000] + $base, $members), '상한액', '상한액 초과');
 throws(fn() => bv_clean_game(['budget' => 20000] + $base, $members), '전체금액', '전체금액 초과');
 throws(fn() => bv_clean_game(['blank_count' => 1] + $base, $members), '참가자 수에 맞춰', '자리 수 불일치');

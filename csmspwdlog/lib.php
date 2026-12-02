@@ -151,7 +151,7 @@ function csmspwdlog_dm_text(array $school, array $accounts, bool $mask = false):
 
 function csmspwdlog_curl_ca(): array {
     if (is_file((string)ini_get('curl.cainfo'))) return [];
-    foreach ([(string)ini_get('openssl.cafile'), dirname(__DIR__) . '/slackai/vendor/cacert.pem'] as $ca) {
+    foreach ([(string)ini_get('openssl.cafile'), dirname(__DIR__) . '/core/cacert.pem'] as $ca) {
         if ($ca !== '' && is_file($ca)) return [CURLOPT_CAINFO => $ca];
     }
     return [];
@@ -178,7 +178,7 @@ function csmspwdlog_slack(string $method, string $token, array $fields): array {
 }
 
 /** 이력 조회: ?q=&result=&from=YYYY-MM-DD&to=YYYY-MM-DD&limit=&offset= → ['rows','total','limit','offset','results'] */
-function csmspwdlog_list(PDO $pdo, array $get): array {
+function csmspwdlog_list(PDO $pdo, array $get, int $maxLimit = 500): array {
     $w = []; $p = [];
     $q = mb_substr(trim((string)($get['q'] ?? '')), 0, 100);
     if ($q !== '') {
@@ -193,7 +193,7 @@ function csmspwdlog_list(PDO $pdo, array $get): array {
     $to = (string)($get['to'] ?? '');
     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) { $w[] = 'l.created_at <= ?'; $p[] = $to . ' 23:59:59'; }
 
-    $limit  = max(1, min(500, (int)($get['limit'] ?? 100)));
+    $limit  = max(1, min($maxLimit, (int)($get['limit'] ?? 100)));
     $offset = max(0, (int)($get['offset'] ?? 0));
     // 슬랙 이메일 → 포털 사용자. portal_users.slack_email 이 비면 로그인 이메일이 슬랙 이메일이다.
     $base = " FROM csmspwdlog l

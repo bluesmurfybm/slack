@@ -1,13 +1,13 @@
 <?php
 /**
- * 웹 푸시 CLI 발송 — 터미널과 Python 워커(slackai/worker)용.
+ * 웹 푸시 CLI 발송 — 터미널과 Python 워커(onwatch/worker)용.
  *
  *   php dev/push_cli.php --kind test.ping --title "제목" --body "본문" --url dti/index.php --to a@x,b@y
  *   php dev/push_cli.php --json-file /tmp/push.json
  *
  * --json-file 은 {kind,title,body,url,tag,to,ttl,urgency} 를 담은 UTF-8 JSON 이다.
  * Windows 에서 한글 인자는 코드페이지 때문에 깨지기 쉬워, 다른 언어에서 부를 때는
- * 파일로 넘긴다(slackai/tools/post_cli.php 의 --text-file 과 같은 이유).
+ * 파일로 넘긴다.
  *
  * 출력은 push_send() 결과 JSON 한 줄. 발송이 0건이어도 종료 코드는 0 이다 —
  * 알림은 실패해도 부르는 쪽을 멈추지 않는다는 약속을 따른다. 인자가 잘못됐을 때만 2.

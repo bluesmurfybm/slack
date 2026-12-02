@@ -85,7 +85,7 @@ function envlog_ai_estimate_usd($model, $inputTokens) {
 /**
  * Anthropic 호출의 SSL 옵션. 운영(리눅스)은 시스템 CA 로 검증한다. 로컬 WAMP 의 PHP 에는 CA 번들이 없어
  * "unable to get local issuer certificate" 가 나므로, 윈도우이거나 config 'envlog_ai_insecure_ssl' => true 면 검증을 끈다.
- * 그 사이 단계로 slackai 가 두는 vendor/cacert.pem 이 있으면 그걸 쓴다.
+ * 그 사이 단계로 core/cacert.pem 이 있으면 그걸 쓴다.
  */
 function envlog_ai_ssl_opts(&$note) {
     $cfg = require __DIR__ . '/../config.php';
@@ -95,7 +95,7 @@ function envlog_ai_ssl_opts(&$note) {
         return [CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0];
     }
     $ca = ini_get('curl.cainfo') ?: (ini_get('openssl.cafile') ?: '');
-    if ($ca === '' && is_file(__DIR__ . '/../slackai/vendor/cacert.pem')) $ca = __DIR__ . '/../slackai/vendor/cacert.pem';
+    if ($ca === '' && is_file(__DIR__ . '/../core/cacert.pem')) $ca = __DIR__ . '/../core/cacert.pem';
     return ($ca !== '' && is_file($ca)) ? [CURLOPT_SSL_VERIFYPEER => true, CURLOPT_CAINFO => $ca] : [];
 }
 

@@ -112,7 +112,7 @@ function bv_dash_course($level) {
     ];
 }
 
-function bv_dash_init(array $opts, $now) {
+function bv_dash_init(array $opts, $now, $playerCount = 0) {
     return [
         'v' => 1, 'kind' => 'dash', 'mode' => 'dash',
         'phase' => 'reveal', 'intro' => true, 'deadline' => $now + BV_DASH_INTRO_SEC,
@@ -121,6 +121,8 @@ function bv_dash_init(array $opts, $now) {
         'start' => null,
         'run'  => [],     // 참가자 순번 => ['d' 간 거리, 'lane' 칸, 't' 기록(ms)|null, 'at' 마지막 소식, 's0' 처음 알린 때] — 저장은 bv_run
         'bots' => [],     // 화면이 없는 참가자 순번 => 기록(ms)
+        // 로봇과 대결(혼자 하는 판) — 로봇 차가 같이 달린다. t 는 로봇의 기록(ms), 출발할 때 정한다
+        'robot' => $playerCount === 1 && !empty($opts['robot']) ? ['lv' => $opts['robot_lv'], 't' => null] : null,
     ];
 }
 
@@ -150,6 +152,10 @@ function bv_dash_tick(array $L, array $players, $now) {
         $L['deadline'] = $now + $L['course']['limit'];
         foreach ($players as $s => $p) {
             if (($p['email'] ?? '') === '') $L['bots'][$s] = (int)round($L['course']['par_ms'] * random_int(98, 130) / 100);
+        }
+        if (!empty($L['robot'])) {
+            [$lo, $hi] = BV_DASH_ROBOT[$L['robot']['lv']];
+            $L['robot']['t'] = (int)round($L['course']['par_ms'] * random_int($lo, $hi) / 100);
         }
         return [$L, false];
     }
@@ -201,13 +207,19 @@ function bv_dash_finish(array $L, array $players) {
     $L['order'] = $order;
     $L['times'] = $times;
     $L['dists'] = $dists;
+    // 혼자 하기 — 목표 기록 안에 들어왔는가
+    if (count($players) === 1) {
+        $L['pass'] = !empty($L['robot']) ? $times[0] !== null && $times[0] < $L['robot']['t']          // 로봇보다 먼저 들어왔는가
+                                        : $times[0] !== null && $times[0] <= $L['course']['par_ms'] * BV_DASH_SOLO;
+    }
     $L['phase'] = 'done';
     return $L;
 }
 
 /** 결과에 같이 남길 것 — 순위 화면이 기록을 보여 준다 */
 function bv_dash_meta(array $L) {
-    return ['level' => $L['course']['level'], 'len' => $L['course']['len'], 'times' => $L['times'], 'dists' => $L['dists']];
+    return ['level' => $L['course']['level'], 'len' => $L['course']['len'], 'times' => $L['times'], 'dists' => $L['dists'],
+            'robot_t' => !empty($L['robot']) ? $L['robot']['t'] : null];
 }
 
 /** 화면에 줄 모양. 코스는 화면이 달라고 할 때만 싣는다(한 번 받으면 다시 안 받는다). */
@@ -230,6 +242,13 @@ function bv_dash_view(array $L, array $players, $mySeq, $now, $withCourse) {
         }
     }
     $mine = $mySeq !== null ? ($L['run'][$mySeq] ?? null) : null;
+    $robot = null;   // 로봇 차 — 화면 없는 참가자와 같은 식으로, 정해 둔 기록에 맞춰 고르게 달린다
+    if (!empty($L['robot'])) {
+        $t  = $L['robot']['t'];
+        $in = $t !== null && $el >= $t;
+        $d  = $in ? $C['len'] : ($t ? round($C['len'] * $el / $t, 1) : 0);
+        $robot = ['d' => $d, 'lane' => (intdiv((int)$d, 9) * 7 + 1) % $C['lanes'], 't' => $in ? $t : null, 'lv' => BV_BAK_ROBOT_LV[$L['robot']['lv']]['name']];
+    }
     return [
         'kind' => 'dash', 'mode' => 'dash', 'phase' => $L['phase'], 'intro' => !empty($L['intro']),
         'round' => $L['round'], 'stage' => $L['stage'],
@@ -242,6 +261,8 @@ function bv_dash_view(array $L, array $players, $mySeq, $now, $withCourse) {
         'elapsed_ms' => (int)round($el),
         'runners' => $runners,
         'my_time' => $mine ? $mine['t'] : null,
+        'target_ms' => count($players) === 1 && !$robot ? (int)round($C['par_ms'] * BV_DASH_SOLO) : null,   // 혼자 하기의 목표 기록
+        'robot' => $robot,
         'course'  => $withCourse ? $C : null,
     ];
 }
