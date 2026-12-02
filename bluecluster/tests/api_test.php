@@ -3422,6 +3422,240 @@ final class api_test extends TestCase
         $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $res['data']['jobs'][0]['peer_key']);
     }
 
+    /** bcl_route_piece_result: 실행 중인 시도가 있는 주인은 끝난 조각의 결과 본문 조회 */
+    public function test_piece_result_실행_중인_주인()
+    {
+        $leader = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $worker = ['pdo' => $this->pdo, 'user' => ['email' => 'user2@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+        bcl_api_handle($leader, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($leader, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($leader, 'POST', '/jobs/' . $job . '/pieces', json_encode([
+            'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'a', 'repo' => '', 'desc' => 'd'], ['piece_id' => 'b', 'repo' => '', 'desc' => 'd']],
+        ]));
+        bcl_api_handle($worker, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-B', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($worker, 'POST', '/jobs/' . $job . '/pieces/a/start', json_encode(['node_id' => 'PC-B', 'account' => 'acc']));
+        bcl_api_handle($worker, 'POST', '/jobs/' . $job . '/pieces/a/finish', json_encode([
+            'node_id' => 'PC-B', 'attempt_no' => 1, 'status' => 'done', 'result' => '가나다', 'patch' => '', 'log' => [], 'ok' => true,
+        ]));
+        bcl_api_handle($worker, 'POST', '/jobs/' . $job . '/pieces/b/start', json_encode(['node_id' => 'PC-B', 'account' => 'acc']));
+
+        $res = bcl_api_handle($worker, 'GET', '/jobs/' . $job . '/pieces/a/result', '');
+
+        $this->assertSame(200, $res['status']);
+        $this->assertSame(['piece_id' => 'a', 'attempt_no' => 1, 'ok' => true, 'result' => '가나다', 'truncated' => false], $res['data']);
+    }
+
+    /** bcl_route_piece_result: 리더 주인도 결과 본문 조회 */
+    public function test_piece_result_리더()
+    {
+        $leader = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $worker = ['pdo' => $this->pdo, 'user' => ['email' => 'user2@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+        bcl_api_handle($leader, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($leader, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($leader, 'POST', '/jobs/' . $job . '/pieces', json_encode([
+            'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'a', 'repo' => '', 'desc' => 'd']],
+        ]));
+        bcl_api_handle($worker, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-B', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($worker, 'POST', '/jobs/' . $job . '/pieces/a/start', json_encode(['node_id' => 'PC-B', 'account' => 'acc']));
+        bcl_api_handle($worker, 'POST', '/jobs/' . $job . '/pieces/a/finish', json_encode([
+            'node_id' => 'PC-B', 'attempt_no' => 1, 'status' => 'done', 'result' => 'abc', 'patch' => '', 'log' => [],
+        ]));
+
+        $res = bcl_api_handle($leader, 'GET', '/jobs/' . $job . '/pieces/a/result', '');
+
+        $this->assertSame(200, $res['status']);
+        $this->assertSame(['piece_id' => 'a', 'attempt_no' => 1, 'ok' => null, 'result' => 'abc', 'truncated' => false], $res['data']);
+    }
+
+    /** bcl_route_piece_result: 살아 있는 노드가 있어도 리더도 아니고 실행 중인 시도도 없는 주인은 403 */
+    public function test_piece_result_다른_주인()
+    {
+        $leader = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $other = ['pdo' => $this->pdo, 'user' => ['email' => 'user3@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+        bcl_api_handle($leader, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($leader, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($leader, 'POST', '/jobs/' . $job . '/pieces', json_encode([
+            'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'a', 'repo' => '', 'desc' => 'd']],
+        ]));
+        bcl_api_handle($leader, 'POST', '/jobs/' . $job . '/pieces/a/start', json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+        bcl_api_handle($leader, 'POST', '/jobs/' . $job . '/pieces/a/finish', json_encode([
+            'node_id' => 'PC-A', 'attempt_no' => 1, 'status' => 'done', 'result' => 'abc', 'patch' => '', 'log' => [],
+        ]));
+        bcl_api_handle($other, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-C', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+
+        $res = bcl_api_handle($other, 'GET', '/jobs/' . $job . '/pieces/a/result', '');
+
+        $this->assertSame(['status' => 403, 'data' => ['reason' => '결과를 볼 수 없음']], $res);
+    }
+
+    /** bcl_route_piece_result: 토큰이 아닌 로그인 세션 요청은 리더 주인이라도 403 */
+    public function test_piece_result_세션_요청()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+        bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode([
+            'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'a', 'repo' => '', 'desc' => 'd']],
+        ]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/start', json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/finish', json_encode([
+            'node_id' => 'PC-A', 'attempt_no' => 1, 'status' => 'done', 'result' => 'abc', 'patch' => '', 'log' => [],
+        ]));
+
+        $res = bcl_api_handle($ctx, 'GET', '/jobs/' . $job . '/pieces/a/result', '');
+
+        $this->assertSame(['status' => 403, 'data' => ['reason' => '결과를 볼 수 없음']], $res);
+    }
+
+    /** bcl_route_piece_result: done 시도가 없는 pending 조각은 404 */
+    public function test_piece_result_끝난_시도_없음()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+        bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode([
+            'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'a', 'repo' => '', 'desc' => 'd']],
+        ]));
+
+        $res = bcl_api_handle($ctx, 'GET', '/jobs/' . $job . '/pieces/a/result', '');
+
+        $this->assertSame(['status' => 404, 'data' => ['reason' => '끝난 시도 없음']], $res);
+    }
+
+    /** bcl_route_piece_result: 없는 조각은 404 없는 조각 */
+    public function test_piece_result_없는_조각()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+
+        $res = bcl_api_handle($ctx, 'GET', '/jobs/' . $job . '/pieces/zz/result', '');
+
+        $this->assertSame(['status' => 404, 'data' => ['reason' => '없는 조각']], $res);
+    }
+
+    /** bcl_route_piece_result: 없는 작업은 404 */
+    public function test_piece_result_없는_작업()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+
+        $res = bcl_api_handle($ctx, 'GET', '/jobs/nojob/pieces/a/result', '');
+
+        $this->assertSame(404, $res['status']);
+    }
+
+    /** bcl_route_piece_result: done 시도가 여럿이거나 lost 가 섞이면 attempt_no 가 가장 큰 done 시도 */
+    public function test_piece_result_마지막_done_시도()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+        bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode([
+            'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'a', 'repo' => '', 'desc' => 'd']],
+        ]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/start', json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/finish', json_encode([
+            'node_id' => 'PC-A', 'attempt_no' => 1, 'status' => 'lost', 'result' => 'x', 'patch' => '', 'log' => [],
+        ]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/start', json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/finish', json_encode([
+            'node_id' => 'PC-A', 'attempt_no' => 2, 'status' => 'done', 'result' => 'y', 'patch' => '', 'log' => [],
+        ]));
+
+        $res = bcl_api_handle($ctx, 'GET', '/jobs/' . $job . '/pieces/a/result', '');
+
+        $this->assertSame(200, $res['status']);
+        $this->assertSame(['y', 2], [$res['data']['result'], $res['data']['attempt_no']]);
+    }
+
+    /** bcl_route_piece_result: 결과가 빈 글이어도 200 */
+    public function test_piece_result_빈_결과()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+        bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode([
+            'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'a', 'repo' => '', 'desc' => 'd']],
+        ]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/start', json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/finish', json_encode([
+            'node_id' => 'PC-A', 'attempt_no' => 1, 'status' => 'done', 'result' => '', 'patch' => '', 'log' => [],
+        ]));
+
+        $res = bcl_api_handle($ctx, 'GET', '/jobs/' . $job . '/pieces/a/result', '');
+
+        $this->assertSame(200, $res['status']);
+        $this->assertSame(['', false], [$res['data']['result'], $res['data']['truncated']]);
+    }
+
+    /** bcl_route_piece_result: 결과 파일이 지워졌으면 빈 글 */
+    public function test_piece_result_파일_없음()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+        bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode([
+            'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'a', 'repo' => '', 'desc' => 'd']],
+        ]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/start', json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/finish', json_encode([
+            'node_id' => 'PC-A', 'attempt_no' => 1, 'status' => 'done', 'result' => 'abc', 'patch' => '', 'log' => [],
+        ]));
+        unlink($this->filesDir . '/' . $job . '/a-1.result.txt');
+
+        $res = bcl_api_handle($ctx, 'GET', '/jobs/' . $job . '/pieces/a/result', '');
+
+        $this->assertSame(200, $res['status']);
+        $this->assertSame(['', false], [$res['data']['result'], $res['data']['truncated']]);
+    }
+
+    /** bcl_route_piece_result: 상한을 넘는 결과는 뒤쪽 BCL_RESULT_MAX_BYTES 바이트만 */
+    public function test_piece_result_상한_넘음()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json', 'via_token' => true];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', [], 'i');
+        bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode([
+            'node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [['piece_id' => 'a', 'repo' => '', 'desc' => 'd']],
+        ]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/start', json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces/a/finish', json_encode([
+            'node_id' => 'PC-A', 'attempt_no' => 1, 'status' => 'done', 'result' => str_repeat('가', 30000), 'patch' => '', 'log' => [],
+        ]));
+
+        $res = bcl_api_handle($ctx, 'GET', '/jobs/' . $job . '/pieces/a/result', '');
+
+        $this->assertSame(200, $res['status']);
+        $this->assertTrue($res['data']['truncated']);
+        $this->assertSame(str_repeat('가', 21845), $res['data']['result']);
+    }
+
+    /** bcl_files_tail: 상한 안의 글은 그대로 */
+    public function test_bcl_files_tail_상한_안()
+    {
+        $this->assertSame(['text' => 'abc', 'truncated' => false], bcl_files_tail('abc', 3));
+    }
+
+    /** bcl_files_tail: 상한을 넘으면 뒤쪽을 남김 */
+    public function test_bcl_files_tail_뒤쪽_남김()
+    {
+        $this->assertSame(['text' => 'cdef', 'truncated' => true], bcl_files_tail('abcdef', 4));
+    }
+
+    /** bcl_files_tail: 글자 중간에서 자르지 않음 */
+    public function test_bcl_files_tail_글자_경계()
+    {
+        $this->assertSame(['text' => '다', 'truncated' => true], bcl_files_tail('가나다', 4));
+    }
+
     /** bcl_files_dir: config 의 bluecluster.files_dir */
     public function testFilesDirFromConfig()
     {

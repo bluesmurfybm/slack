@@ -60,3 +60,33 @@ function bcl_files_save_attempt($files_dir, $job_key, $piece_key, $attempt_no, $
 
     return array_map(fn($file) => $file[0], $files);
 }
+
+/**
+ * 저장된 경로가 기준 폴더 안의 실제 파일이면 그 경로를 돌려준다.
+ * @param string|null $stored 저장된 경로
+ * @param string|false $base 기준 폴더의 realpath
+ * @return string|null
+ */
+function bcl_files_safe_path($stored, $base)
+{
+    if (!$stored || $base === false) return null;
+
+    $path = realpath($stored);
+    if ($path === false) return null;
+
+    return strpos($path, $base . DIRECTORY_SEPARATOR) === 0 && is_file($path) ? $path : null;
+}
+
+/**
+ * 글의 뒤쪽 $max 바이트만 남긴다. 글자 중간에서 자르지 않는다.
+ * @param string $text UTF-8 글
+ * @param int $max 남길 최대 바이트
+ * @return array{text: string, truncated: bool}
+ */
+function bcl_files_tail($text, $max)
+{
+    if (strlen($text) <= $max) return ['text' => $text, 'truncated' => false];
+
+    // 잘린 글자의 남은 바이트가 앞에 붙어 있으면 버린다
+    return ['text' => preg_replace('/^[\x80-\xBF]+/', '', substr($text, -$max)), 'truncated' => true];
+}

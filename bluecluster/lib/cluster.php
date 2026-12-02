@@ -242,6 +242,45 @@ function bcl_piece_start($pdo, $files_dir, $job_key, $piece_key, $node_id, $acco
 }
 
 /**
+ * 끝난 조각의 결과 본문을 준다.
+ * @param PDO $pdo
+ * @param string $files_dir
+ * @param string $job_key
+ * @param string $piece_key
+ * @param string $email 요청한 토큰 주인 이메일
+ * @param int $now
+ * @return array{piece_id: string, attempt_no: int, ok: bool|null, result: string, truncated: bool}
+ * @throws BclApiError 없는 작업·조각, 볼 수 없는 주인, 끝난 시도 없음
+ */
+function bcl_piece_result($pdo, $files_dir, $job_key, $piece_key, $email, $now)
+{
+    $st = $pdo->prepare("SELECT * FROM bcl_jobs WHERE job_key = ?");
+    $st->execute([$job_key]);
+    $job = $st->fetch() ?: throw new BclApiError(404, '등록되지 않은 작업');
+    $piece = bcl_piece_row($pdo, $job, $piece_key);
+
+    $live = bcl_node_ids_live_of($pdo, $email, $now);
+    if (!bcl_job_is_led_by($pdo, $job_key, $email, $live) && !bcl_job_has_running_attempt_of($pdo, $job_key, $email, $live)) {
+        throw new BclApiError(403, '결과를 볼 수 없음');
+    }
+
+    $st = $pdo->prepare("SELECT attempt_no, ok, result_path FROM bcl_attempts WHERE piece_id = ? AND status = 'done' ORDER BY attempt_no DESC LIMIT 1");
+    $st->execute([$piece['id']]);
+    $attempt = $st->fetch() ?: throw new BclApiError(404, '끝난 시도 없음');
+
+    $path = bcl_files_safe_path($attempt['result_path'], realpath($files_dir));
+    $tail = bcl_files_tail($path === null ? '' : (string)file_get_contents($path), BCL_RESULT_MAX_BYTES);
+
+    return [
+        'piece_id' => $piece['piece_key'],
+        'attempt_no' => (int)$attempt['attempt_no'],
+        'ok' => $attempt['ok'] === null ? null : (bool)$attempt['ok'],
+        'result' => $tail['text'],
+        'truncated' => $tail['truncated'],
+    ];
+}
+
+/**
  * 노드가 조각 시도를 끝낸다.
  * @param PDO $pdo
  * @param string $files_dir

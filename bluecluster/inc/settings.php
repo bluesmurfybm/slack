@@ -29,6 +29,9 @@ const BCL_FAIL_REASON_MAX = 200;
 /** 작업 취소의 fail_reason */
 const BCL_CANCEL_REASON = '취소됨';
 
+/** 조각 결과 API 가 주는 본문 최대 바이트 */
+const BCL_RESULT_MAX_BYTES = 65536;
+
 /** 작업 봇 임시 토큰 유지 시간(초). 12시간 */
 const BCL_BOT_TOKEN_TTL_S = 43200;
 /** 작업 봇 임시 토큰 ref 앞부분 */

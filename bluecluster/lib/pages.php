@@ -234,7 +234,7 @@ function bcl_page_job_merge($job, $extra, $times, $files_dir = null)
             $attempt['token_user'] = $row['token_user'] ?? '';
             $attempt['files'] = [];
             foreach (BCL_DOWNLOAD_KINDS as $kind => $spec) {
-                if ($row && bcl_page_safe_path($row[$spec['column']], $base) !== null) $attempt['files'][] = $kind;
+                if ($row && bcl_files_safe_path($row[$spec['column']], $base) !== null) $attempt['files'][] = $kind;
             }
         }
         unset($attempt);
@@ -286,23 +286,7 @@ function bcl_page_download_path($pdo, $attempt_id, $kind, $files_dir = null)
     $stored = $st->fetchColumn();
     if (!$stored) return null;
 
-    return bcl_page_safe_path($stored, realpath($files_dir ?? bcl_files_dir()));
-}
-
-/**
- * 저장된 경로가 기준 폴더 안의 실제 파일이면 그 경로를 돌려준다.
- * @param string|null $stored 저장된 경로
- * @param string|false $base 기준 폴더의 realpath
- * @return string|null
- */
-function bcl_page_safe_path($stored, $base)
-{
-    if (!$stored || $base === false) return null;
-
-    $path = realpath($stored);
-    if ($path === false) return null;
-
-    return strpos($path, $base . DIRECTORY_SEPARATOR) === 0 && is_file($path) ? $path : null;
+    return bcl_files_safe_path($stored, realpath($files_dir ?? bcl_files_dir()));
 }
 
 /**
@@ -424,7 +408,7 @@ function bcl_page_attempt($pdo, $attempt_id, $files_dir = null)
     ];
     $base = realpath($files_dir ?? bcl_files_dir());
     foreach (BCL_DOWNLOAD_KINDS as $kind => $spec) {
-        $path = bcl_page_safe_path($row[$spec['column']], $base);
+        $path = bcl_files_safe_path($row[$spec['column']], $base);
         if ($path !== null) $attempt['files'][] = $kind;
         $attempt[$kind] = $path === null ? null : bcl_page_read_text($path);
     }

@@ -30,6 +30,7 @@ function bcl_route_jobs($ctx, $req)
         'POST /jobs/{id}/fail' => bcl_route_job_fail($ctx, $id, $body),
         'POST /jobs/{id}/pieces/{pid}/start' => bcl_route_piece_start($ctx, $id, $pid, $body),
         'POST /jobs/{id}/pieces/{pid}/finish' => bcl_route_piece_finish($ctx, $id, $pid, $req),
+        'GET /jobs/{id}/pieces/{pid}/result' => bcl_route_piece_result($ctx, $id, $pid),
         'POST /jobs/{id}/pieces/{pid}/close' => bcl_route_piece_close($ctx, $id, $pid, $body),
         default => throw new BclApiError(404, '없는 경로'),
     };
@@ -280,6 +281,19 @@ function bcl_route_piece_finish($ctx, $id, $pid, $req)
         'effort_used' => $body['effort_used'] ?? null,
         'ok' => $body['ok'] ?? null,
     ], $ctx['now']);
+}
+
+/**
+ * @param array $ctx
+ * @param string $id
+ * @param string $pid
+ * @return array
+ * @throws BclApiError 토큰 요청이 아닐 때
+ */
+function bcl_route_piece_result($ctx, $id, $pid)
+{
+    if (!bcl_route_via_token($ctx)) throw new BclApiError(403, '결과를 볼 수 없음');
+    return bcl_piece_result($ctx['pdo'], $ctx['files_dir'], $id, $pid, $ctx['user']['email'], $ctx['now']);
 }
 
 /**
