@@ -75,7 +75,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
         <div class="tbl-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>#</th><th>PC</th><th>계정</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>가림</th><th>닫은 노드</th><th>내려받기</th></tr>
+            <tr><th>#</th><th>PC</th><th>계정</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>가림</th><th>닫은 노드</th><th>보기·내려받기</th></tr>
           </thead>
           <tbody>
           <?php foreach ($piece['attempts'] as $attempt): ?>
@@ -96,8 +96,10 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
               <td><?= h(bcl_page_redactions($attempt['redactions'])) ?></td>
               <td><?= h($attempt['closed_by'] ?? '-') ?></td>
               <td>
-                <?php if (!$attempt['files']): ?>-<?php endif; ?>
                 <div class="links">
+                <?php if ($attempt['attempt_id'] !== null): ?>
+                  <a class="btn small" href="attempt.php?id=<?= (int)$attempt['attempt_id'] ?>">보기</a>
+                <?php endif; ?>
                 <?php foreach ($attempt['files'] as $kind): ?>
                   <a class="btn small" href="download.php?attempt=<?= (int)$attempt['attempt_id'] ?>&amp;kind=<?= h($kind) ?>"><?= h(BCL_DOWNLOAD_KINDS[$kind]['label']) ?></a>
                 <?php endforeach; ?>

@@ -511,4 +511,154 @@ final class page_test extends TestCase
         $this->assertSame('job-1-p_1_.._x-2.patch', bcl_page_download_name($this->pdo, $attemptId, 'patch'));
         $this->assertSame('job-1-p_1_.._x-2.log.json', bcl_page_download_name($this->pdo, $attemptId, 'log'));
     }
+
+    /** bcl_page_read_text: max 이하면 전체, cut false */
+    public function test_read_text_전체()
+    {
+        file_put_contents($this->filesDir . '/job-1/a.txt', "# 결과\n본문");
+
+        $this->assertSame(['text' => "# 결과\n본문", 'cut' => false], bcl_page_read_text($this->filesDir . '/job-1/a.txt', 100));
+    }
+
+    /** bcl_page_read_text: max 를 넘으면 UTF-8 글자 경계까지만, cut true */
+    public function test_read_text_max_초과()
+    {
+        file_put_contents($this->filesDir . '/job-1/a.txt', '가나다');
+
+        $this->assertSame(['text' => '가', 'cut' => true], bcl_page_read_text($this->filesDir . '/job-1/a.txt', 5));
+    }
+
+    /** bcl_page_conversation: t·from·to·text 목록 */
+    public function test_conversation_정상()
+    {
+        $json = '[{"t":1700000000.5,"from":"pc-1","to":"pc-2","text":"질문"},{"t":1700000001,"from":"pc-2","to":"pc-1","text":"답"}]';
+
+        $this->assertSame([
+            ['t' => 1700000000, 'from' => 'pc-1', 'to' => 'pc-2', 'text' => '질문'],
+            ['t' => 1700000001, 'from' => 'pc-2', 'to' => 'pc-1', 'text' => '답'],
+        ], bcl_page_conversation($json));
+    }
+
+    /** bcl_page_conversation: 빈 배열은 [] */
+    public function test_conversation_빈_배열()
+    {
+        $this->assertSame([], bcl_page_conversation('[]'));
+    }
+
+    /** bcl_page_conversation: 깨진 JSON·목록 아닌 값은 null */
+    public function test_conversation_읽을_수_없음()
+    {
+        $this->assertNull(bcl_page_conversation('[{"t":1,'));
+        $this->assertNull(bcl_page_conversation('{"t":1,"text":"x"}'));
+        $this->assertNull(bcl_page_conversation('"text"'));
+    }
+
+    /** bcl_page_conversation: text 없는 원소는 건너뛰고 t·from·to 가 없으면 null·'' */
+    public function test_conversation_빠진_필드()
+    {
+        $json = '[{"from":"pc-1"},"줄",{"text":"답만"}]';
+
+        $this->assertSame([['t' => null, 'from' => '', 'to' => '', 'text' => '답만']], bcl_page_conversation($json));
+    }
+
+    /** bcl_page_patch_lines: 줄마다 file·hunk·add·del·ctx */
+    public function test_patch_lines_종류()
+    {
+        $patch = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n 같음\n-옛줄\n+새줄\n";
+
+        $this->assertSame([
+            ['kind' => 'file', 'text' => 'diff --git a/x b/x'],
+            ['kind' => 'file', 'text' => '--- a/x'],
+            ['kind' => 'file', 'text' => '+++ b/x'],
+            ['kind' => 'hunk', 'text' => '@@ -1,2 +1,2 @@'],
+            ['kind' => 'ctx', 'text' => ' 같음'],
+            ['kind' => 'del', 'text' => '-옛줄'],
+            ['kind' => 'add', 'text' => '+새줄'],
+        ], bcl_page_patch_lines($patch));
+    }
+
+    /** bcl_page_patch_lines: 빈 패치는 [] */
+    public function test_patch_lines_빈_패치()
+    {
+        $this->assertSame([], bcl_page_patch_lines(''));
+    }
+
+    /** bcl_page_attempt: 시도 정보와 result·log 내용, 파일 없는 patch 는 null */
+    public function test_attempt_정상()
+    {
+        $dir = $this->filesDir . '/job-1';
+        $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
+            VALUES ('job-1', '제목', 'a@bluesoft.co.kr', '[\"r\"]', '지시', 1700000000)");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) SELECT id, 'p1', 'r', 'd' FROM bcl_jobs WHERE job_key = 'job-1'");
+        $this->pdo->prepare("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started, ended, result_path, patch_path, log_path, model_used, effort_used)
+            SELECT id, 2, 'pc-1', 'acc', 'done', 1700000000, 1700000100, ?, ?, ?, 'opus', 'high' FROM bcl_pieces WHERE piece_key = 'p1'")
+            ->execute(["{$dir}/p1-2.result.txt", "{$dir}/p1-2.patch", "{$dir}/p1-2.log.json"]);
+        $attemptId = (int)$this->pdo->query("SELECT id FROM bcl_attempts")->fetchColumn();
+        file_put_contents("{$dir}/p1-2.result.txt", '# 결과');
+        file_put_contents("{$dir}/p1-2.log.json", '[]');
+
+        $this->assertSame([
+            'attempt_id' => $attemptId,
+            'job_id' => 'job-1',
+            'job_title' => '제목',
+            'piece_id' => 'p1',
+            'attempt_no' => 2,
+            'node_id' => 'pc-1',
+            'account' => 'acc',
+            'status' => 'done',
+            'model_used' => 'opus',
+            'effort_used' => 'high',
+            'started' => 1700000000,
+            'ended' => 1700000100,
+            'files' => ['result', 'log'],
+            'result' => ['text' => '# 결과', 'cut' => false],
+            'patch' => null,
+            'log' => ['text' => '[]', 'cut' => false],
+        ], bcl_page_attempt($this->pdo, $attemptId, $this->filesDir));
+    }
+
+    /** bcl_page_attempt: 진행 중 시도는 ended null, 파일 없음 */
+    public function test_attempt_진행_중()
+    {
+        $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
+            VALUES ('job-1', '제목', 'a@bluesoft.co.kr', '[\"r\"]', '지시', 1700000000)");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) SELECT id, 'p1', 'r', 'd' FROM bcl_jobs WHERE job_key = 'job-1'");
+        $this->pdo->exec("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started)
+            SELECT id, 1, 'pc-1', 'acc', 'running', 1700000000 FROM bcl_pieces WHERE piece_key = 'p1'");
+        $attemptId = (int)$this->pdo->query("SELECT id FROM bcl_attempts")->fetchColumn();
+
+        $attempt = bcl_page_attempt($this->pdo, $attemptId, $this->filesDir);
+
+        $this->assertSame('running', $attempt['status']);
+        $this->assertNull($attempt['ended']);
+        $this->assertNull($attempt['model_used']);
+        $this->assertSame([], $attempt['files']);
+        $this->assertNull($attempt['result']);
+        $this->assertNull($attempt['patch']);
+        $this->assertNull($attempt['log']);
+    }
+
+    /** bcl_page_attempt: files_dir 밖 경로는 읽지 않음 */
+    public function test_attempt_files_dir_밖()
+    {
+        file_put_contents(sys_get_temp_dir() . '/bcl_page_outside.txt', '비밀');
+        $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
+            VALUES ('job-1', '제목', 'a@bluesoft.co.kr', '[\"r\"]', '지시', 1700000000)");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) SELECT id, 'p1', 'r', 'd' FROM bcl_jobs WHERE job_key = 'job-1'");
+        $this->pdo->prepare("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started, result_path)
+            SELECT id, 1, 'pc-1', 'acc', 'done', 1700000000, ? FROM bcl_pieces WHERE piece_key = 'p1'")
+            ->execute([sys_get_temp_dir() . '/bcl_page_outside.txt']);
+        $attemptId = (int)$this->pdo->query("SELECT id FROM bcl_attempts")->fetchColumn();
+
+        $attempt = bcl_page_attempt($this->pdo, $attemptId, $this->filesDir);
+
+        $this->assertSame([], $attempt['files']);
+        $this->assertNull($attempt['result']);
+    }
+
+    /** bcl_page_attempt: 없는 attempt 는 null */
+    public function test_attempt_없음()
+    {
+        $this->assertNull(bcl_page_attempt($this->pdo, 999999, $this->filesDir));
+    }
 }

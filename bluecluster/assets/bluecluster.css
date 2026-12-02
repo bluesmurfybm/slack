@@ -77,6 +77,33 @@ a{color:var(--blue)}
 .piece h3 .muted{font-weight:400;font-size:12.5px}
 .links{display:flex;gap:8px;flex-wrap:wrap}
 
+.md-src{white-space:pre-wrap;font-family:var(--sans);font-size:14px;margin:0}
+.md{font-size:14px;overflow-wrap:anywhere}
+.md h1,.md h2,.md h3{color:var(--navy);margin:14px 0 6px;line-height:1.35}
+.md h1{font-size:19px} .md h2{font-size:17px} .md h3{font-size:15px}
+.md p,.md ul,.md ol{margin:0 0 10px}
+.md code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:#F1F4FB;padding:1px 5px;border-radius:5px}
+.md pre{background:#F5F7FC;border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;overflow-x:auto}
+.md pre code{background:none;padding:0}
+.md table{border-collapse:collapse;margin:0 0 10px}
+.md th,.md td{border:1px solid var(--line);padding:5px 9px;text-align:left}
+.md blockquote{margin:0 0 10px;padding:2px 12px;border-left:3px solid var(--line);color:var(--muted)}
+.cut-note{font-size:12.5px;color:var(--mid);margin:8px 0 0}
+
+.chat{display:flex;flex-direction:column;gap:10px}
+.msg{max-width:80%;padding:8px 12px;border-radius:12px;border:1px solid var(--line)}
+.msg.ask{align-self:flex-start;background:#FBFCFF}
+.msg.answer{align-self:flex-end;background:#EAF1FF;border-color:#CFDDF9}
+.msg-meta{font-size:12px;color:var(--muted);margin-bottom:2px}
+.msg-text{white-space:pre-wrap;font-size:14px;overflow-wrap:anywhere}
+
+.diff{margin:0;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;line-height:1.5;background:#FBFCFF;border:1px solid var(--line-soft);border-radius:10px;padding:8px 0;overflow-x:auto}
+.diff span{display:block;padding:0 12px;white-space:pre}
+.d-file{font-weight:700;color:var(--navy)}
+.d-hunk{color:var(--blue);background:#F1F5FE}
+.d-add{color:var(--lo);background:var(--lo-bg)}
+.d-del{color:var(--hi);background:var(--hi-bg)}
+
 .form{display:flex;flex-direction:column;gap:14px}
 .field{margin-bottom:14px;min-width:0}
 .field:last-child{margin-bottom:0}
@@ -91,4 +118,4 @@ a{color:var(--blue)}
 .banner.bad{background:var(--hi-bg);border:1px solid var(--hi-line);color:var(--hi)}
 .form-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:4px 2px}
 
-@media (max-width:700px){.kv,.field-row{grid-template-columns:1fr}}
+@media (max-width:700px){.kv,.field-row{grid-template-columns:1fr}.msg{max-width:100%}}
