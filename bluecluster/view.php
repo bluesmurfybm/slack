@@ -69,13 +69,13 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     <?php if (!$job['pieces']): ?><p class="muted">리더 PC 가 아직 조각을 나누지 않았습니다.</p><?php endif; ?>
     <?php foreach ($job['pieces'] as $piece): ?>
       <div class="piece">
-        <h3><?= h($piece['piece_id']) ?> <span class="muted"><?= $piece['repo'] === '' ? '' : '· ' . h($piece['repo']) . ' ' ?>· <?= h($piece['state']) ?></span></h3>
+        <h3><?= h($piece['piece_id']) ?> <span class="muted"><?= $piece['repo'] === '' ? '' : '· ' . h($piece['repo']) . ' ' ?></span> <span class="pill st-<?= h($piece['state']) ?>"><?= h(bcl_page_status_label($piece['state'])) ?></span></h3>
         <p class="small muted" style="margin:0 0 6px"><?= h($piece['desc']) ?></p>
         <?php if (!$piece['attempts']): ?><p class="small muted">시도가 아직 없습니다.</p><?php else: ?>
         <div class="tbl-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>#</th><th>PC</th><th>계정</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>가림</th><th>닫은 노드</th><th>보기·내려받기</th></tr>
+            <tr><th>#</th><th>PC</th><th>계정</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>가림</th><th>닫은 노드</th><th>결과</th></tr>
           </thead>
           <tbody>
           <?php foreach ($piece['attempts'] as $attempt): ?>
@@ -96,14 +96,9 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
               <td><?= h(bcl_page_redactions($attempt['redactions'])) ?></td>
               <td><?= h($attempt['closed_by'] ?? '-') ?></td>
               <td>
-                <div class="links">
-                <?php if ($attempt['attempt_id'] !== null): ?>
+                <?php if ($attempt['attempt_id'] === null): ?>-<?php else: ?>
                   <a class="btn small" href="attempt.php?id=<?= (int)$attempt['attempt_id'] ?>">보기</a>
                 <?php endif; ?>
-                <?php foreach ($attempt['files'] as $kind): ?>
-                  <a class="btn small" href="download.php?attempt=<?= (int)$attempt['attempt_id'] ?>&amp;kind=<?= h($kind) ?>"><?= h(BCL_DOWNLOAD_KINDS[$kind]['label']) ?></a>
-                <?php endforeach; ?>
-                </div>
               </td>
             </tr>
           <?php endforeach; ?>

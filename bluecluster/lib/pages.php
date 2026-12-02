@@ -13,6 +13,9 @@ const BCL_DOWNLOAD_KINDS = [
 /** 파일 내용을 보여 줄 최대 바이트 수 */
 const BCL_VIEW_MAX_BYTES = 1048576;
 
+/** 시도 보기 화면 탭 */
+const BCL_ATTEMPT_TABS = ['result' => '결과', 'chat' => '리더와 문답', 'patch' => '변경 내용'];
+
 /**
  * 목록 탭 값.
  * @param string|null $raw
@@ -22,6 +25,16 @@ function bcl_page_tab($raw)
 {
     // done 은 closed 탭 이전의 주소다
     return in_array($raw, ['closed', 'done'], true) ? 'closed' : 'open';
+}
+
+/**
+ * 시도 보기 화면 탭 값.
+ * @param mixed $raw 주소의 tab 값
+ * @return string result·chat·patch
+ */
+function bcl_page_attempt_tab($raw)
+{
+    return is_string($raw) && isset(BCL_ATTEMPT_TABS[$raw]) ? $raw : 'result';
 }
 
 /**
@@ -43,7 +56,7 @@ function bcl_page_job_state_label($state)
  */
 function bcl_page_status_label($status)
 {
-    $labels = ['running' => '실행 중', 'done' => '완료', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
+    $labels = ['pending' => '대기', 'running' => '실행 중', 'done' => '완료', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
 
     return $labels[$status] ?? $status;
 }

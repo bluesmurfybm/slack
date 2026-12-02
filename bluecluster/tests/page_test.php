@@ -207,6 +207,26 @@ final class page_test extends TestCase
         $this->assertSame($tab, bcl_page_tab($raw));
     }
 
+    public static function attempt_tab_values()
+    {
+        return [
+            'result' => ['result', 'result'],
+            'chat' => ['chat', 'chat'],
+            'patch' => ['patch', 'patch'],
+            '모르는 값' => ['log', 'result'],
+            '대문자' => ['Chat', 'result'],
+            '배열' => [['chat'], 'result'],
+            'null' => [null, 'result'],
+        ];
+    }
+
+    /** bcl_page_attempt_tab: result·chat·patch 는 그대로, 나머지는 result */
+    #[DataProvider('attempt_tab_values')]
+    public function test_page_attempt_tab($raw, $tab)
+    {
+        $this->assertSame($tab, bcl_page_attempt_tab($raw));
+    }
+
     /** bcl_page_job_state_label: open 진행 중, done 완료, failed 실패, 모르는 값 그대로 */
     public function test_job_state_label()
     {
@@ -294,9 +314,10 @@ final class page_test extends TestCase
         $this->assertSame('secret_assign 2, email 1', bcl_page_redactions(['secret_assign' => 2, 'email' => 1]));
     }
 
-    /** bcl_page_status_label: 시도 상태 한글 */
+    /** bcl_page_status_label: 시도·조각 상태 한글 */
     public function test_status_label()
     {
+        $this->assertSame('대기', bcl_page_status_label('pending'));
         $this->assertSame('실행 중', bcl_page_status_label('running'));
         $this->assertSame('완료', bcl_page_status_label('done'));
         $this->assertSame('주인 중지', bcl_page_status_label('stopped_by_owner'));
