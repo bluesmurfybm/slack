@@ -41,6 +41,7 @@ $__bwCurrent = 'csmspwdlog';
     <span class="spacer"></span>
     <select id="flimit" title="한 번에 볼 건수"><option value="50">50건</option><option value="100" selected>100건</option><option value="200">200건</option><option value="500">500건</option></select>
     <button id="reload" type="button">새로고침</button>
+    <button id="excel" type="button" title="지금 걸린 검색 조건의 전체 목록을 내려받습니다">엑셀 다운로드</button>
   </div>
 
   <div class="box"><div id="list"><div class="empty">불러오는 중…</div></div></div>
@@ -53,12 +54,16 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&
 const ENV_LABEL = { ops: "운영", dev: "테스트" };
 let offset = 0, RES = null;
 
-function params(){
+function filters(){
   const p = new URLSearchParams();
   if($("fresult").value) p.set("result", $("fresult").value);
   if($("ffrom").value) p.set("from", $("ffrom").value);
   if($("fto").value) p.set("to", $("fto").value);
   const q = $("fq").value.trim(); if(q) p.set("q", q);
+  return p;
+}
+function params(){
+  const p = filters();
   p.set("limit", $("flimit").value); p.set("offset", offset);
   return p.toString();
 }
@@ -112,6 +117,7 @@ function renderPager(){
 ["fresult", "ffrom", "fto", "flimit"].forEach(id => $(id).addEventListener("change", () => { offset = 0; load(); }));
 let qt = null; $("fq").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { offset = 0; load(); }, 300); });
 $("reload").addEventListener("click", () => load());
+$("excel").addEventListener("click", () => { location.href = "export.php?" + filters().toString(); });
 load();
 </script>
 </body>
