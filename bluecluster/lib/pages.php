@@ -13,6 +13,9 @@ const BCL_DOWNLOAD_KINDS = [
 /** 파일 내용을 보여 줄 최대 바이트 수 */
 const BCL_VIEW_MAX_BYTES = 1048576;
 
+/** 시도 보기 화면 탭 */
+const BCL_ATTEMPT_TABS = ['result' => '결과', 'chat' => '리더와 문답', 'patch' => '변경 내용'];
+
 /**
  * 목록 탭 값.
  * @param string|null $raw
@@ -22,6 +25,16 @@ function bcl_page_tab($raw)
 {
     // done 은 closed 탭 이전의 주소다
     return in_array($raw, ['closed', 'done'], true) ? 'closed' : 'open';
+}
+
+/**
+ * 시도 보기 화면 탭 값.
+ * @param mixed $raw 주소의 tab 값
+ * @return string result·chat·patch
+ */
+function bcl_page_attempt_tab($raw)
+{
+    return is_string($raw) && isset(BCL_ATTEMPT_TABS[$raw]) ? $raw : 'result';
 }
 
 /**
@@ -43,7 +56,7 @@ function bcl_page_job_state_label($state)
  */
 function bcl_page_status_label($status)
 {
-    $labels = ['running' => '실행 중', 'done' => '완료', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
+    $labels = ['pending' => '대기', 'running' => '실행 중', 'done' => '완료', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
 
     return $labels[$status] ?? $status;
 }
@@ -113,14 +126,14 @@ function bcl_page_percent($value)
 }
 
 /**
- * 가린 횟수를 화면 문구로 바꾼다.
+ * 마스킹한 횟수를 화면 문구로 바꾼다.
  * @param array|stdClass|null $redactions 종류별 횟수
  * @return string
  */
 function bcl_page_redactions($redactions)
 {
     $counts = (array)$redactions;
-    if (!$counts) return '가림 없음';
+    if (!$counts) return '마스킹 없음';
 
     return implode(', ', array_map(fn($kind, $n) => "{$kind} {$n}", array_keys($counts), $counts));
 }
@@ -385,7 +398,7 @@ function bcl_page_patch_lines($patch)
 function bcl_page_attempt($pdo, $attempt_id, $files_dir = null)
 {
     $st = $pdo->prepare("SELECT a.id, j.job_key, j.title, p.piece_key, a.attempt_no, a.node_id, a.account, a.status,
-                                a.model_used, a.effort_used, a.started, a.ended, a.result_path, a.patch_path, a.log_path
+                                a.model_used, a.effort_used, a.started, a.ended, a.closed_by, a.redactions, a.result_path, a.patch_path, a.log_path
                          FROM bcl_attempts a JOIN bcl_pieces p ON p.id = a.piece_id JOIN bcl_jobs j ON j.id = p.job_id
                          WHERE a.id = ?");
     $st->execute([$attempt_id]);
@@ -405,6 +418,8 @@ function bcl_page_attempt($pdo, $attempt_id, $files_dir = null)
         'effort_used' => $row['effort_used'],
         'started' => (int)$row['started'],
         'ended' => $row['ended'] === null ? null : (int)$row['ended'],
+        'closed_by' => $row['closed_by'],
+        'redactions' => json_decode((string)$row['redactions'], true) ?: [],
         'files' => [],
     ];
     $base = realpath($files_dir ?? bcl_files_dir());

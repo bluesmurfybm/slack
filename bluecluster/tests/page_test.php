@@ -207,6 +207,26 @@ final class page_test extends TestCase
         $this->assertSame($tab, bcl_page_tab($raw));
     }
 
+    public static function attempt_tab_values()
+    {
+        return [
+            'result' => ['result', 'result'],
+            'chat' => ['chat', 'chat'],
+            'patch' => ['patch', 'patch'],
+            '모르는 값' => ['log', 'result'],
+            '대문자' => ['Chat', 'result'],
+            '배열' => [['chat'], 'result'],
+            'null' => [null, 'result'],
+        ];
+    }
+
+    /** bcl_page_attempt_tab: result·chat·patch 는 그대로, 나머지는 result */
+    #[DataProvider('attempt_tab_values')]
+    public function test_page_attempt_tab($raw, $tab)
+    {
+        $this->assertSame($tab, bcl_page_attempt_tab($raw));
+    }
+
     /** bcl_page_job_state_label: open 진행 중, done 완료, failed 실패, 모르는 값 그대로 */
     public function test_job_state_label()
     {
@@ -285,18 +305,19 @@ final class page_test extends TestCase
         $this->assertNull(bcl_page_job($this->pdo, 'job-999999', $this->filesDir));
     }
 
-    /** bcl_page_redactions: null, 빈 객체, 빈 배열은 가림 없음 / 종류별 횟수 */
+    /** bcl_page_redactions: null, 빈 객체, 빈 배열은 마스킹 없음 / 종류별 횟수 */
     public function test_redactions_세_모양()
     {
-        $this->assertSame('가림 없음', bcl_page_redactions(null));
-        $this->assertSame('가림 없음', bcl_page_redactions(new \stdClass()));
-        $this->assertSame('가림 없음', bcl_page_redactions([]));
+        $this->assertSame('마스킹 없음', bcl_page_redactions(null));
+        $this->assertSame('마스킹 없음', bcl_page_redactions(new \stdClass()));
+        $this->assertSame('마스킹 없음', bcl_page_redactions([]));
         $this->assertSame('secret_assign 2, email 1', bcl_page_redactions(['secret_assign' => 2, 'email' => 1]));
     }
 
-    /** bcl_page_status_label: 시도 상태 한글 */
+    /** bcl_page_status_label: 시도·조각 상태 한글 */
     public function test_status_label()
     {
+        $this->assertSame('대기', bcl_page_status_label('pending'));
         $this->assertSame('실행 중', bcl_page_status_label('running'));
         $this->assertSame('완료', bcl_page_status_label('done'));
         $this->assertSame('주인 중지', bcl_page_status_label('stopped_by_owner'));
@@ -590,8 +611,8 @@ final class page_test extends TestCase
         $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
             VALUES ('job-1', '제목', 'a@bluesoft.co.kr', '[\"r\"]', '지시', 1700000000)");
         $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) SELECT id, 'p1', 'r', 'd' FROM bcl_jobs WHERE job_key = 'job-1'");
-        $this->pdo->prepare("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started, ended, result_path, patch_path, log_path, model_used, effort_used)
-            SELECT id, 2, 'pc-1', 'acc', 'done', 1700000000, 1700000100, ?, ?, ?, 'opus', 'high' FROM bcl_pieces WHERE piece_key = 'p1'")
+        $this->pdo->prepare("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started, ended, closed_by, redactions, result_path, patch_path, log_path, model_used, effort_used)
+            SELECT id, 2, 'pc-1', 'acc', 'done', 1700000000, 1700000100, 'pc-leader', '{\"email\":1}', ?, ?, ?, 'opus', 'high' FROM bcl_pieces WHERE piece_key = 'p1'")
             ->execute(["{$dir}/p1-2.result.txt", "{$dir}/p1-2.patch", "{$dir}/p1-2.log.json"]);
         $attemptId = (int)$this->pdo->query("SELECT id FROM bcl_attempts")->fetchColumn();
         file_put_contents("{$dir}/p1-2.result.txt", '# 결과');
@@ -610,6 +631,8 @@ final class page_test extends TestCase
             'effort_used' => 'high',
             'started' => 1700000000,
             'ended' => 1700000100,
+            'closed_by' => 'pc-leader',
+            'redactions' => ['email' => 1],
             'files' => ['result', 'log'],
             'result' => ['text' => '# 결과', 'cut' => false],
             'patch' => null,
@@ -632,6 +655,8 @@ final class page_test extends TestCase
         $this->assertSame('running', $attempt['status']);
         $this->assertNull($attempt['ended']);
         $this->assertNull($attempt['model_used']);
+        $this->assertNull($attempt['closed_by']);
+        $this->assertSame([], $attempt['redactions']);
         $this->assertSame([], $attempt['files']);
         $this->assertNull($attempt['result']);
         $this->assertNull($attempt['patch']);
