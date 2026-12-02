@@ -59,6 +59,8 @@ bcl_page_head($me, "{$attempt['piece_id']} #{$attempt['attempt_no']} · {$attemp
       <?php if ($attempt['model_used'] !== null): ?><span><b>모델</b><?= h($attempt['model_used']) ?> / <?= h($attempt['effort_used']) ?></span><?php endif; ?>
       <span><b>시작</b><?= h(bcl_page_time($attempt['started'])) ?></span>
       <span><b>종료</b><?= h(bcl_page_time($attempt['ended'])) ?></span>
+      <?php if ($attempt['closed_by'] !== null): ?><span><b>닫은 노드</b><?= h($attempt['closed_by']) ?></span><?php endif; ?>
+      <?php if ($attempt['redactions']): ?><span><b>마스킹</b><?= h(bcl_page_redactions($attempt['redactions'])) ?></span><?php endif; ?>
     </div>
   </header>
 

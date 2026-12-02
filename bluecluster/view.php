@@ -75,14 +75,12 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
         <div class="tbl-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>#</th><th>PC</th><th>계정</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>마스킹</th><th>닫은 노드</th><th>결과</th></tr>
+            <tr><th>PC</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>결과</th></tr>
           </thead>
           <tbody>
           <?php foreach ($piece['attempts'] as $attempt): ?>
             <tr>
-              <td><?= h($attempt['attempt_no']) ?></td>
               <td><?= h($attempt['node_id']) ?></td>
-              <td><?= h($attempt['account']) ?></td>
               <td><?= h($attempt['token_user'] ?: '-') ?></td>
               <td><span class="pill st-<?= h($attempt['status']) ?>"><?= h(bcl_page_status_label($attempt['status'])) ?></span></td>
               <td>
@@ -93,8 +91,6 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
               </td>
               <td><?= h(bcl_page_time($attempt['started'])) ?></td>
               <td><?= h(bcl_page_time($attempt['ended'])) ?></td>
-              <td><?= h(bcl_page_redactions($attempt['redactions'])) ?></td>
-              <td><?= h($attempt['closed_by'] ?? '-') ?></td>
               <td>
                 <?php if ($attempt['attempt_id'] === null): ?>-<?php else: ?>
                   <a class="btn small" href="attempt.php?id=<?= (int)$attempt['attempt_id'] ?>">보기</a>

@@ -611,8 +611,8 @@ final class page_test extends TestCase
         $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
             VALUES ('job-1', '제목', 'a@bluesoft.co.kr', '[\"r\"]', '지시', 1700000000)");
         $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) SELECT id, 'p1', 'r', 'd' FROM bcl_jobs WHERE job_key = 'job-1'");
-        $this->pdo->prepare("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started, ended, result_path, patch_path, log_path, model_used, effort_used)
-            SELECT id, 2, 'pc-1', 'acc', 'done', 1700000000, 1700000100, ?, ?, ?, 'opus', 'high' FROM bcl_pieces WHERE piece_key = 'p1'")
+        $this->pdo->prepare("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started, ended, closed_by, redactions, result_path, patch_path, log_path, model_used, effort_used)
+            SELECT id, 2, 'pc-1', 'acc', 'done', 1700000000, 1700000100, 'pc-leader', '{\"email\":1}', ?, ?, ?, 'opus', 'high' FROM bcl_pieces WHERE piece_key = 'p1'")
             ->execute(["{$dir}/p1-2.result.txt", "{$dir}/p1-2.patch", "{$dir}/p1-2.log.json"]);
         $attemptId = (int)$this->pdo->query("SELECT id FROM bcl_attempts")->fetchColumn();
         file_put_contents("{$dir}/p1-2.result.txt", '# 결과');
@@ -631,6 +631,8 @@ final class page_test extends TestCase
             'effort_used' => 'high',
             'started' => 1700000000,
             'ended' => 1700000100,
+            'closed_by' => 'pc-leader',
+            'redactions' => ['email' => 1],
             'files' => ['result', 'log'],
             'result' => ['text' => '# 결과', 'cut' => false],
             'patch' => null,
@@ -653,6 +655,8 @@ final class page_test extends TestCase
         $this->assertSame('running', $attempt['status']);
         $this->assertNull($attempt['ended']);
         $this->assertNull($attempt['model_used']);
+        $this->assertNull($attempt['closed_by']);
+        $this->assertSame([], $attempt['redactions']);
         $this->assertSame([], $attempt['files']);
         $this->assertNull($attempt['result']);
         $this->assertNull($attempt['patch']);

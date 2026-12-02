@@ -398,7 +398,7 @@ function bcl_page_patch_lines($patch)
 function bcl_page_attempt($pdo, $attempt_id, $files_dir = null)
 {
     $st = $pdo->prepare("SELECT a.id, j.job_key, j.title, p.piece_key, a.attempt_no, a.node_id, a.account, a.status,
-                                a.model_used, a.effort_used, a.started, a.ended, a.result_path, a.patch_path, a.log_path
+                                a.model_used, a.effort_used, a.started, a.ended, a.closed_by, a.redactions, a.result_path, a.patch_path, a.log_path
                          FROM bcl_attempts a JOIN bcl_pieces p ON p.id = a.piece_id JOIN bcl_jobs j ON j.id = p.job_id
                          WHERE a.id = ?");
     $st->execute([$attempt_id]);
@@ -418,6 +418,8 @@ function bcl_page_attempt($pdo, $attempt_id, $files_dir = null)
         'effort_used' => $row['effort_used'],
         'started' => (int)$row['started'],
         'ended' => $row['ended'] === null ? null : (int)$row['ended'],
+        'closed_by' => $row['closed_by'],
+        'redactions' => json_decode((string)$row['redactions'], true) ?: [],
         'files' => [],
     ];
     $base = realpath($files_dir ?? bcl_files_dir());
