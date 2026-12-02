@@ -75,7 +75,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
         <div class="tbl-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>#</th><th>PC</th><th>계정</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>가림</th><th>닫은 노드</th><th>결과</th></tr>
+            <tr><th>#</th><th>PC</th><th>계정</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>마스킹</th><th>닫은 노드</th><th>결과</th></tr>
           </thead>
           <tbody>
           <?php foreach ($piece['attempts'] as $attempt): ?>

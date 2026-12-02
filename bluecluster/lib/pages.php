@@ -126,14 +126,14 @@ function bcl_page_percent($value)
 }
 
 /**
- * 가린 횟수를 화면 문구로 바꾼다.
+ * 마스킹한 횟수를 화면 문구로 바꾼다.
  * @param array|stdClass|null $redactions 종류별 횟수
  * @return string
  */
 function bcl_page_redactions($redactions)
 {
     $counts = (array)$redactions;
-    if (!$counts) return '가림 없음';
+    if (!$counts) return '마스킹 없음';
 
     return implode(', ', array_map(fn($kind, $n) => "{$kind} {$n}", array_keys($counts), $counts));
 }

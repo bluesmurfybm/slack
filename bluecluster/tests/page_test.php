@@ -305,12 +305,12 @@ final class page_test extends TestCase
         $this->assertNull(bcl_page_job($this->pdo, 'job-999999', $this->filesDir));
     }
 
-    /** bcl_page_redactions: null, 빈 객체, 빈 배열은 가림 없음 / 종류별 횟수 */
+    /** bcl_page_redactions: null, 빈 객체, 빈 배열은 마스킹 없음 / 종류별 횟수 */
     public function test_redactions_세_모양()
     {
-        $this->assertSame('가림 없음', bcl_page_redactions(null));
-        $this->assertSame('가림 없음', bcl_page_redactions(new \stdClass()));
-        $this->assertSame('가림 없음', bcl_page_redactions([]));
+        $this->assertSame('마스킹 없음', bcl_page_redactions(null));
+        $this->assertSame('마스킹 없음', bcl_page_redactions(new \stdClass()));
+        $this->assertSame('마스킹 없음', bcl_page_redactions([]));
         $this->assertSame('secret_assign 2, email 1', bcl_page_redactions(['secret_assign' => 2, 'email' => 1]));
     }
 
