@@ -185,6 +185,12 @@ $v = fn($f) => (int)@filemtime(__DIR__ . '/' . $f);
         <button type="button" class="btn-mini" id="fSplitRandom">🎲 무작위로 나누기</button>
         <button type="button" class="btn-mini" id="fSplitEqual">똑같이 나누기</button>
       </div>
+      <!-- 순위가 나오는 놀이에서만 보인다 — 1등부터 한 줄씩 상품 목록을 채운다(static/play.js 의 doRank) -->
+      <div class="splitbox" id="fRankBox" hidden>
+        <span class="muted">등수별 상품 — 1등부터 차례로 한 줄씩 채웁니다. 전체금액을 적어 두었으면 등수가 높을수록 많이 나누고, 나머지 사람은 꽝이 됩니다. 채운 뒤 이름(금·은·동 등)과 금액은 고칠 수 있습니다.</span>
+        <label class="rankn">상을 줄 등수 <input type="text" id="fRankN" class="num" inputmode="numeric" maxlength="2" value="3" aria-label="상을 줄 등수"> 등까지</label>
+        <button type="button" class="btn-mini" id="fRankFill">🥇 등수별로 채우기</button>
+      </div>
     </div>
 
     <div class="d-sec">

@@ -152,8 +152,11 @@ async function api(method, p, body) {
     opt.headers['X-CSRF-Token'] = CSRF;
     opt.body = JSON.stringify(body || {});
   }
-  let res, json;
-  try { res = await fetch('api.php?p=' + p, opt); } catch (e) { throw new Error('서버에 닿지 못했습니다'); }
+  // 답이 없는 요청은 끊는다 — 실시간 놀이는 앞의 요청이 끝나야 다음 알림을 보내는데, 하나가 걸려 있으면 그 화면은 서버에
+  // 아무 소식도 못 보낸다(레이스에서 달리고 있는데 나간 것으로 처리된다)
+  let res, json, timer = 0;
+  if (typeof AbortController !== 'undefined') { const ac = new AbortController(); opt.signal = ac.signal; timer = setTimeout(() => ac.abort(), 8000); }
+  try { res = await fetch('api.php?p=' + p, opt); } catch (e) { throw new Error('서버에 닿지 못했습니다'); } finally { clearTimeout(timer); }
   try { json = await res.json(); } catch (e) { throw new Error('서버 응답을 읽지 못했습니다'); }
   if (!res.ok || json.error) throw new Error(json.error || '처리에 실패했습니다');
   return json;
@@ -1122,6 +1125,7 @@ function renderForm() {
   const pay = f.purpose === 'pay';
   $('fPrizes').classList.toggle('priceonly', $('fPriceOnly').checked);   // 가격만 표시 — 이름 칸을 접는다(적어 둔 이름은 남는다)
   $('fPickRow').hidden = f.kind !== 'ladder';   // 번호 고르기는 사다리에만 있다
+  $('fRankBox').hidden = !RANK_KINDS.includes(f.kind);   // 등수별로 채우기 — 순위가 나오는 놀이에만
   renderLiveOpts();
   $('fPrizeLegend').textContent = pay ? '걸릴 것 (예: 커피 사기, 5,000원 내기)' : '상품';
   $('fBlankLab').textContent = pay ? '통과(안 걸림) 갯수' : '꽝 갯수';
@@ -1251,6 +1255,46 @@ function doSplit(random) {
     renderForm();
     const left = c.budget - amounts.reduce((x, y) => x + y, 0);
     toast(left ? `나눴습니다. 단위에 맞지 않는 ${won(left)}은 남겼습니다` : '금액을 나눴습니다');
+  } catch (e) { toast(e.message, true); }
+}
+
+/** 순위가 나오는 놀이 — 등수대로 좋은 것부터 돌아간다. 이 놀이들에서만 '등수별로 채우기'를 보여 준다 */
+const RANK_KINDS = ['dash', 'race', 'rps', 'ox', 'bak'];
+
+/**
+ * 등수별 상금. 전체금액을 등수가 높을수록 많이(n등까지면 n : n-1 : … : 1 의 비율로) unit 단위로 나눈다.
+ * 단위에 맞지 않아 남는 것은 1등에게 준다. 한 사람이 cap 을 넘지 않는다. 돌려주는 것은 1등부터의 금액 배열.
+ */
+function rankMoney(total, ranks, cap, unit) {
+  const units = Math.floor(total / unit), sum = ranks * (ranks + 1) / 2;
+  if (units < ranks) throw new Error(`전체금액이 작아 ${ranks}등까지 ${won(unit)}씩도 줄 수 없습니다`);
+  const a = [];
+  for (let i = 0; i < ranks; i++) a.push(Math.max(1, Math.floor(units * (ranks - i) / sum)));
+  let rest = units - a.reduce((x, y) => x + y, 0);
+  const c = cap ? Math.floor(cap / unit) : Infinity;
+  if (c < 1) throw new Error('1인 상한액이 금액 단위보다 작습니다');
+  // 남는 것은 위 등수부터, 상한을 넘은 것은 아래 등수로 내려보낸다
+  for (let i = 0; i < ranks; i++) { if (a[i] > c) { rest += a[i] - c; a[i] = c; } }
+  for (let i = 0; i < ranks && rest > 0; i++) { const add = Math.min(rest, c - a[i]); a[i] += add; rest -= add; }
+  for (let i = 1; i < ranks; i++) if (a[i] > a[i - 1]) a[i] = a[i - 1];   // 아래 등수가 위 등수보다 많이 받지 않게
+  return a.map(x => x * unit);
+}
+
+/** 상품 목록을 '1등·2등·…' 로 채운다. 등수 밖의 사람은 꽝. 전체금액이 없으면 이름만 채우고 금액은 비워 둔다(직접 적는다). */
+function doRank() {
+  const c = formCalc(), unit = parseInt($('fUnit').value, 10) || 1000;
+  try {
+    if (c.n < 1) throw new Error('참가자를 먼저 골라 주세요');
+    const ranks = Math.max(1, Math.min(toNum($('fRankN').value) || 3, c.n));
+    $('fRankN').value = ranks;
+    const amounts = c.budget ? rankMoney(c.budget, ranks, c.cap, unit) : null;
+    const old = S.form.prizes;
+    S.form.prizes = Array.from({ length: ranks }, (_, i) => ({ label: `${i + 1}등`, amount: amounts ? amounts[i] : (old[i] && old[i].qty === 1 ? old[i].amount : 0), qty: 1 }));
+    $('fBlank').value = c.n - ranks;
+    renderForm();
+    const left = amounts ? c.budget - amounts.reduce((x, y) => x + y, 0) : 0;
+    toast(amounts ? (left ? `${ranks}등까지 나눴습니다. 남은 ${won(left)}은 두었습니다` : `${ranks}등까지 금액을 나눴습니다 — 이름·금액은 고칠 수 있습니다`)
+                  : `${ranks}등까지 줄을 만들었습니다. 상품 이름이나 금액을 적어 주세요`);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1571,7 +1615,7 @@ function drawRank(g, m) {
   const rec = q => (!dm ? '' : dm.times[q] != null ? secText(dm.times[q]) : `미완주 ${Math.round(dm.dists[q] / dm.len * 100)}%`);
   const row = (q, r) => {
     const slot = m.slots[m.assign[q]];
-    return `<li class="${slot.blank ? 'blank' : 'hit'}${g.my_seq === q ? ' me' : ''}"><i>${medal(r)}</i><b>${esc(g.players[q].name)}${dm ? ` <small>${rec(q)}</small>` : ''}</b><span>${esc(slotText(g, slot))}</span></li>`;
+    return `<li class="${slot.blank ? 'blank' : 'hit'}${g.my_seq === q ? ' me' : ''}"><i>${medal(r)}</i><b>${esc(g.players[q].name)}${dm ? ` <small>${rec(q)}</small>` : ''}</b><span>${esc(slotText(g, slot))}${extraAmount(g, slot) ? ' · ' + extraAmount(g, slot) : ''}</span></li>`;
   };
   const top = order[0], topSlot = m.slots[m.assign[top]];
   // 혼자 하는 판 — 순위 대신 도전에 성공했는지
@@ -2586,6 +2630,7 @@ function bind() {
   });
   $('fSplitRandom').addEventListener('click', () => doSplit(true));
   $('fSplitEqual').addEventListener('click', () => doSplit(false));
+  $('fRankFill').addEventListener('click', doRank);
 
   // 다른 창에 갔다 오면 새로 받는다. 추첨을 기다리는 판을 보고 있으면 5초마다 살핀다.
   // 화면을 돌리거나 창 너비가 바뀌면 놀이판을 그 너비에 맞춰 다시 그린다(연출 중에는 건드리지 않는다)
@@ -2623,5 +2668,5 @@ if (HAS_DOM && $('main')) {
   loadState().then(() => { if (window.BV_OPEN) openGame(window.BV_OPEN); }).catch(e => toast(e.message, true));
 }
 // 시험(tests/split_test.js)이 금액 나누기만 따로 부른다
-if (typeof module !== 'undefined' && module.exports) module.exports = { splitMoney, plinkoSteps, raceOrder };
+if (typeof module !== 'undefined' && module.exports) module.exports = { splitMoney, plinkoSteps, raceOrder, rankMoney };
 })();
