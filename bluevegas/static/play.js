@@ -1236,11 +1236,17 @@ function doSplit(random) {
     if (c.n < S.limits.min_players) throw new Error('참가자를 먼저 골라 주세요');
     if (c.n === 1 && !c.dart) throw new Error('혼자 하는 판은 금액을 나눌 사람이 없습니다. 상품을 직접 적어 주세요');
     const amounts = splitMoney(c.budget, c.target - c.blank, c.cap, unit, random);   // 풍선 다트는 풍선 갯수에서 꽝을 뺀 만큼으로 나눈다
-    const rows = [];
-    amounts.forEach(v => {
-      const last = rows[rows.length - 1];
-      if (last && last.amount === v) last.qty++; else rows.push({ label: '', amount: v, qty: 1 });
-    });
+    let rows = [];
+    if (random) {
+      // 무작위로 나눈 것은 금액 하나에 한 줄씩, 순서도 섞어서 보여 준다 — 한 줄씩 따로 고칠 수 있다
+      rows = amounts.map(v => ({ label: '', amount: v, qty: 1 }));
+      for (let i = rows.length - 1; i > 0; i--) { const j = rand(i + 1); const t = rows[i]; rows[i] = rows[j]; rows[j] = t; }
+    } else {
+      amounts.forEach(v => {
+        const last = rows[rows.length - 1];
+        if (last && last.amount === v) last.qty++; else rows.push({ label: '', amount: v, qty: 1 });
+      });
+    }
     S.form.prizes = rows;
     renderForm();
     const left = c.budget - amounts.reduce((x, y) => x + y, 0);
@@ -1296,7 +1302,7 @@ function liveOf(g) { return S.liveId === g.id ? S.liveData : null; }
 
 function liveDesc(g) {
   const solo = g.players.length === 1;
-  if (g.kind === 'dart') return `겨누고 힘을 모아 다트를 던져 풍선을 터트립니다. 거리 ${DART_DIST[g.opts.dist] || '보통'} · ${g.opts.darts ? '한 사람 다트 ' + g.opts.darts + '개' : '다트 무제한'} · ${g.opts.time}초. 터트린 풍선에 걸린 것은 모두 받고, 같은 풍선은 먼저 터트린 사람 것입니다.${solo && g.opts.robot ? ` 🤖 로봇(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})이 좋은 풍선부터 하나씩 가져갑니다.` : ''}`;
+  if (g.kind === 'dart') return `겨누고 힘을 모아 다트를 던져 풍선을 터트립니다. 거리 ${DART_DIST[g.opts.dist] || '보통'} · ${g.opts.darts ? '한 사람 다트 ' + g.opts.darts + '개' : '다트 무제한'} · ${g.opts.time}초. 터트린 풍선에 걸린 것은 모두 받고, 같은 풍선은 먼저 터트린 사람 것입니다.${solo && g.opts.robot ? ` 🤖 로봇(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})이 남은 풍선을 하나씩 가져갑니다.` : ''}`;
   if (g.kind === 'bak') return `콩주머니를 던져 박을 터트립니다. 난이도 ${DASH_LEVEL[g.opts.level] || '쉬움'} · 박 한가운데를 세게 맞힐수록 이음매가 빨리 약해집니다. ${g.opts.robot ? `🤖 로봇 팀(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})과 붙습니다 — ${solo ? '로봇보다 먼저 터트리면 성공입니다.' : '모두 한 팀이 되어 로봇보다 먼저 터트리면 이깁니다. 상품은 많이 깎은 사람부터 돌아갑니다.'}` : solo ? '혼자 하는 판 — 제한 시간 안에 터트리면 성공입니다.' : `${Math.min(g.opts.teams, g.players.length)}팀으로 나뉘어(시작할 때 무작위) 먼저 터트린 팀이 이깁니다.`}`;
   if (g.kind === 'dash' && solo) return `← → 방향키로 장애물을 피해 결승선까지 달립니다. 난이도 ${DASH_LEVEL[g.opts.level] || '쉬움'} · ${g.opts.robot ? `🤖 로봇 차(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})와 겨룹니다 — 먼저 들어오면 성공입니다.` : '혼자 하는 판 — 목표 기록 안에 들어오면 성공입니다.'}`;
   if (g.kind === 'ox' && solo) return `상식 OX 문제 5개를 풉니다. 문제마다 ${g.opts.pick_sec}초 · ${g.opts.robot ? `🤖 로봇(솜씨 ${ROBOT_LV[g.opts.robot_lv] || '보통'})도 같이 풉니다 — 더 많이 맞히면 성공, 같으면 한 문제씩 더 풉니다.` : '혼자 하는 판 — 3문제 이상 맞히면 성공입니다.'}`;
@@ -1612,8 +1618,8 @@ function renderLiveOpts() {
           <div class="dartnum"><div class="seg" id="fDartSeg">${[3, 5, 10, 0].map(v => `<button type="button" data-opt="darts" data-v="${v}" class="${o.darts === v ? 'on' : ''}">${v ? v + '개' : '무제한'}</button>`).join('')}</div>
           <input type="text" id="fDarts" class="num" inputmode="numeric" maxlength="2" placeholder="직접 입력" value="${preset ? '' : o.darts}" aria-label="다트 수 직접 입력 (1~${maxDarts})"><span class="muted">개 (1~${maxDarts})</span></div></div>
         <div class="field"><label>제한 시간</label><div class="seg">${[30, 60, 90, 120].map(v => `<button type="button" data-opt="time" data-v="${v}" class="${o.time === v ? 'on' : ''}">${v}초</button>`).join('')}</div></div>
-        ${robotOpt(o, solo, o.robot ? '로봇이 좋은 풍선부터 하나씩 가져갑니다. 먼저 맞혀야 좋은 것을 받습니다' : soloNote('dart'))}
-        <p class="muted">풍선은 벽 여기저기에 걸리고 풍선마다 상품(또는 꽝)이 하나씩 걸립니다. 무엇이 걸렸는지는 풍선에 적혀 있습니다(아래 옵션에서 '상품을 가린다'를 켜면 터질 때까지 안 보입니다). 제한 시간 안에 정해진 수의 다트를 던지고, 터트린 풍선에 걸린 것은 모두 그 사람이 받습니다 — 같은 풍선은 먼저 터트린 사람 것이고, 하나도 못 맞히면 꽝입니다.<br><b>걸 것 정하기</b> — ① 위에 풍선 갯수를 적고 ② 아래 <b>금액 · 꽝</b>에 전체금액과 꽝 갯수를 적은 뒤 ③ <b>무작위로 나누기</b>나 <b>똑같이 나누기</b>를 누르면, 풍선 갯수에서 꽝을 뺀 만큼으로 금액이 나뉘어 <b>상품</b> 목록에 채워집니다. ④ 채워진 줄은 이름·금액·갯수를 그대로 고칠 수 있습니다(직접 한 줄씩 적어도 됩니다).</p>` : ''}`;
+        ${robotOpt(o, solo, o.robot ? '로봇이 남은 풍선을 하나씩 가져갑니다. 로봇이 가져가기 전에 많이 터트리세요' : soloNote('dart'))}
+        <p class="muted">풍선은 벽 여기저기에 걸리고 풍선마다 상품(또는 꽝)이 하나씩 걸립니다. 무엇이 걸렸는지는 터질 때까지 안 보입니다 — 풍선에는 번호만 적혀 있습니다. 제한 시간 안에 정해진 수의 다트를 던지고, 터트린 풍선에 걸린 것은 모두 그 사람이 받습니다 — 같은 풍선은 먼저 터트린 사람 것이고, 하나도 못 맞히면 꽝입니다.<br><b>걸 것 정하기</b> — ① 위에 풍선 갯수를 적고 ② 아래 <b>금액 · 꽝</b>에 전체금액과 꽝 갯수를 적은 뒤 ③ <b>무작위로 나누기</b>나 <b>똑같이 나누기</b>를 누르면, 풍선 갯수에서 꽝을 뺀 만큼으로 금액이 나뉘어 <b>상품</b> 목록에 채워집니다. ④ 채워진 줄은 이름·금액·갯수를 그대로 고칠 수 있습니다(직접 한 줄씩 적어도 됩니다).</p>` : ''}`;
     return;
   }
   if (f.kind === 'bak') {
@@ -2205,7 +2211,7 @@ function dartSync(g, d) {
   box.innerHTML = rows.map((r, k) => `<li class="${r.w[1] ? 'hit' : 'blank'}${r.q === me ? ' me' : ''}"><i>${k + 1}</i><b>${esc(r.name)} <small>🎈${r.w[0]}개${r.m ? ' · 다트 ' + r.m.thrown + (L.darts ? '/' + L.darts : '') + '개' : ''}</small></b><span>${r.w[1] ? won(r.w[1]) : r.w[2].length ? esc(cut(r.w[2].join(', '), 14)) : '–'}</span></li>`).join('');
   const msg = L.intro
     ? `<b>곧 시작합니다</b><span>${esc(liveDesc(g))}</span>`
-    : `<b>🎯 남은 풍선 ${L.board.n - L.pops.length}/${L.board.n}개</b><span>${me == null ? '구경 중입니다.' : L.robot ? `🤖 로봇이 ${L.robot.gap}초마다 남은 것 가운데 가장 좋은 풍선을 가져갑니다 — 먼저 맞히세요.` : '터트린 풍선에 걸린 것은 모두 내 것입니다. 같은 풍선은 먼저 터트린 사람이 가져갑니다.'} 시간이 다 되거나 풍선이 다 터지면 끝납니다.</span>`;
+    : `<b>🎯 남은 풍선 ${L.board.n - L.pops.length}/${L.board.n}개</b><span>${me == null ? '구경 중입니다.' : L.robot ? `🤖 로봇이 ${L.robot.gap}초마다 남은 풍선을 하나씩 가져갑니다 — 그 전에 많이 터트리세요.` : '터트린 풍선에 걸린 것은 모두 내 것입니다. 같은 풍선은 먼저 터트린 사람이 가져갑니다.'} 시간이 다 되거나 풍선이 다 터지면 끝납니다.</span>`;
   const mb = $('dartMsg');
   if (mb.dataset.k !== msg) { mb.dataset.k = msg; mb.innerHTML = msg; }
 }
@@ -2270,7 +2276,7 @@ function dartEvent(name, v) {
     sfx('pop');
     buzz(v.mine ? 60 : 15);
     if (v.mine) { setTimeout(() => sfx(v.good ? 'win' : 'lose'), 180); toast(`🎈 ${v.label}${v.good ? ' 🎉' : ''}`); if (v.good) confetti(50); }
-    else if (v.robot) toast(`🤖 로봇이 ${v.label} 풍선을 가져갔습니다`);
+    else if (v.robot) toast(`🤖 로봇이 풍선을 터트렸습니다 — ${v.label}`);
   }
 }
 

@@ -773,8 +773,9 @@ throws(fn() => bv_run_game($pdo, $alice, $dt), '게임 시작', '다트는 추�
 bv_live_start($pdo, $alice, $dt);
 $v = bv_live_poll($pdo, $bob, $dt);
 $dpos = $v['live']['board']['pos'];
-$ck = $v['live']['board']['tags'][0]['label'] === '치킨' ? 0 : 1;   // 치킨이 걸린 풍선
+$ck = json_decode($pdo->query("SELECT live FROM bv_game WHERE id = " . $pdo->quote($dt))->fetchColumn(), true)['slots'][0]['label'] === '치킨' ? 0 : 1;   // 치킨이 걸린 풍선
 ok($v['live']['kind'] === 'dart' && $v['live']['intro'] && $v['live']['board']['n'] === 2 && $v['live']['pops'] === [] && $v['live']['my_left'] === 2, '시작 — 초읽기');
+ok($v['live']['board']['tags'] === null, '풍선에 무엇이 걸렸는지는 터질 때까지 알려 주지 않는다');
 ok(bv_live_dart($pdo, $bob, $dt, $dpos[0][0], $dpos[0][1]) === null, '초읽기 중에는 던질 수 없다');
 throws(fn() => bv_live_pick($pdo, $bob, $dt, 0, 'r', false), '낼 것이 없는', '다트에는 손을 낼 수 없다');
 throws(fn() => bv_live_dart($pdo, $outsider, $dt, 0.5, 0.5), '참가자가 아닙니다', '참가자가 아니면 던질 수 없다');

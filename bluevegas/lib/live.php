@@ -518,7 +518,7 @@ function bv_live_start(PDO $pdo, array $me, $id) {
         $players = json_decode((string)$row['players'], true) ?: [];
         $opts    = bv_clean_opts($row['kind'], json_decode((string)$row['opts'], true));
         $L       = bv_live_init($row['kind'], $opts, count($players), microtime(true));
-        if ($row['kind'] === 'dart') $L = bv_dart_setup($L, json_decode((string)$row['prizes'], true) ?: [], (int)$row['blank_count'], !(int)$row['hide_prize'], $row['purpose'] === 'pay');
+        if ($row['kind'] === 'dart') $L = bv_dart_setup($L, json_decode((string)$row['prizes'], true) ?: [], (int)$row['blank_count'], false, $row['purpose'] === 'pay');   // 풍선에 무엇이 걸렸는지는 터질 때까지 보여 주지 않는다
         $up = $pdo->prepare("UPDATE bv_game SET status='live', live=?, run_by_name=?, updated_at=? WHERE id=? AND status='ready'");
         $up->execute([json_encode($L), $me['name'], bv_now(), $row['id']]);
         if ($up->rowCount() !== 1) throw new BvError('이미 시작한 판입니다');
