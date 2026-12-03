@@ -497,8 +497,8 @@ function rowHtml(r, detailId){   // detailId = 이 목록에서 상세를 펼칠
         ${attHtml(r.attachments)}
         <div class="links">
           ${LIST_URL?`<button type="button" class="slack-link copyLink" data-url="${esc(LIST_URL)}?record_id=${esc(r.id)}">링크 복사</button>`:''}
-          ${r.momo?`<a href="${esc(r.momo)}" target="_blank" rel="noopener">모모 이슈</a>`:''}
           ${r.lms?`<a href="${esc(r.lms)}" target="_blank" rel="noopener">LMS 링크</a>`:''}
+          ${accessSchoolsFor(r.lms).length?`<button type="button" class="accBtn" data-lms="${escAttr(r.lms)}">🔑 접속정보</button>`:''}
           <a href="similar/similar.php?id=${encodeURIComponent(r.id)}" target="_blank" rel="noopener">🔍 유사 이력</a>
           <button type="button" class="rdBtn" data-id="${esc(r.id)}" data-read="${r.is_read?0:1}">${r.is_read?'안읽음으로':'읽음으로'}</button>
           <button type="button" class="doHide" data-id="${esc(r.id)}" data-hide="${r.is_hidden?0:1}">${r.is_hidden ? ICON.eye+'숨김 해제' : ICON.eyeOff+'숨기기'}</button>
@@ -1442,7 +1442,7 @@ function closeRecPop(){ recPopSeq++; recPop.hidden = true; recPop.querySelector(
 async function openRecPop(id, href){
   const seq = ++recPopSeq, body = recPop.querySelector(".rp-body"), title = recPop.querySelector(".rp-title");
   recPop.dataset.id = id;
-  recPop.querySelector(".rp-slack").href = href;
+  Object.assign(recPop.querySelector(".rp-slack"), { href, textContent:"Slack", title:"Slack 에서 열기" });
   recPop.querySelector(".rp-main").hidden = true;
   title.textContent = "불러오는 중…";
   body.innerHTML = '<div class="cmt-loading">불러오는 중…</div>';
@@ -1484,6 +1484,83 @@ document.addEventListener("click", e=>{   // 캡처 단계: 행 클릭 등 다�
   openRecPop(m[1], a.href);
 }, true);
 recPop.querySelector(".rp-close").addEventListener("click", closeRecPop);
+
+/* ===== 접속정보(EnvHub) 팝업 =====
+   상세의 LMS 링크 도메인이 EnvHub(access/access.php)에 등록된 학교 운영 주소(schools.ops)와 같으면 '🔑 접속정보' 버튼을 붙이고,
+   누르면 그 학교 접속 정보를 위의 같은 팝업(끌어서 이동)으로 띄운다.
+   처음엔 학교별 운영 주소만 받고(비밀값 없음), 비밀번호가 든 정보는 버튼을 누를 때 그 학교 것만 받는다. */
+var ACCESS_HOSTS = null;   // 호스트 → [{school_id, name}]. var: 위쪽 rowHtml 이 이 줄보다 먼저 불려도 오류 없이 null
+const hostOf = u => { try{ return new URL(/^[a-z]+:\/\//i.test(u) ? u : "http://"+u).hostname.toLowerCase().replace(/^www\./, ""); }catch(e){ return ""; } };
+function accessSchoolsFor(lms){ const h = lms && ACCESS_HOSTS ? hostOf(lms) : ""; return (h && ACCESS_HOSTS[h]) || []; }
+async function loadAccessHosts(){
+  try{
+    const j = await (await fetch("../access/access_api.php?hosts=1", {cache:"no-store"})).json();
+    if(!j || !j.ok) return;
+    const m = {};
+    (j.rows||[]).forEach(s=>{ const h = hostOf(s.ops); if(h) (m[h] = m[h] || []).push(s); });
+    ACCESS_HOSTS = m;
+    if(openId) render();   // 이미 열린 상세에 버튼 붙이기
+  }catch(e){ /* 접속정보는 부가 기능 — 실패하면 버튼만 안 보인다 */ }
+}
+loadAccessHosts();
+/* EnvHub 서식 칸(Editor.js JSON) → 평문 */
+function accText(v){
+  v = (v||"").trim();
+  if(v.charAt(0)!=="{") return v;
+  let d; try{ d = JSON.parse(v); }catch(e){ return v; }
+  if(!d || !Array.isArray(d.blocks)) return v;
+  const strip = h=>{ const x=document.createElement("div"); x.innerHTML=h||""; return (x.textContent||"").replace(/ /g," "); };
+  const item = it => typeof it==="string" ? strip(it) : [strip(it&&it.content), ...((it&&it.items)||[]).map(item)].filter(Boolean).join("\n");
+  return d.blocks.map(b=>{ const t=(b&&b.data)||{}; return b&&b.type==="list" ? (t.items||[]).map(it=>"• "+item(it)).join("\n") : strip(t.text); })
+    .join("\n").replace(/\n{3,}/g,"\n\n").trim();
+}
+async function copyTxt(text, btn){
+  try{ await navigator.clipboard.writeText(text); }
+  catch(_){ const ta=document.createElement("textarea"); ta.value=text; ta.style.cssText="position:fixed;opacity:0"; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+  if(btn){ const o=btn.textContent; btn.textContent="✅"; setTimeout(()=>{ btn.textContent=o; }, 1000); }
+}
+async function openAccessPop(lms){
+  const schools = accessSchoolsFor(lms); if(!schools.length) return;
+  const seq = ++recPopSeq, body = recPop.querySelector(".rp-body"), title = recPop.querySelector(".rp-title");
+  title.textContent = "🔑 " + schools.map(s=>s.name).join(", ") + " 접속정보";
+  recPop.querySelector(".rp-main").hidden = true;
+  Object.assign(recPop.querySelector(".rp-slack"), { href:"../access/access.php", textContent:"EnvHub", title:"EnvHub 에서 열기(수정은 여기서)" });
+  body.innerHTML = '<div class="cmt-loading">불러오는 중…</div>';
+  if(recPop.hidden){ recPop.hidden = false; placeRecPop(); }
+  const parts = [];
+  for(const s of schools){
+    try{
+      const j = await (await fetch("../access/access_api.php?school_id="+encodeURIComponent(s.school_id), {cache:"no-store"})).json();
+      if(!j.ok) throw new Error(j.error||"실패");
+      (j.rows||[]).forEach(row=>parts.push(accessHtml(row, j.groups||[], schools.length>1 || j.rows.length>1)));
+    }catch(e){ parts.push(`<div class="cmt-empty">${esc(s.name)}: 접속정보를 불러오지 못했습니다 (${esc(e.message)})</div>`); }
+  }
+  if(seq!==recPopSeq) return;
+  body.innerHTML = parts.join("") || '<div class="cmt-empty">등록된 접속정보가 없습니다.</div>';
+}
+function accessHtml(row, groups, withName){
+  if(!row.access_id) return `<div class="acc-blk">${withName?`<div class="acc-nm">${esc(row.name)}</div>`:''}<div class="cmt-empty">아직 접속정보가 등록되지 않았습니다.</div></div>`;
+  const cell = f=>{
+    if(f.type==="check" || f.key==="name") return "";
+    const raw = f.type==="rich" ? accText(row[f.key]) : String(row[f.key]||"").trim();
+    if(!raw) return "";
+    const pw = f.type==="pw";
+    const shown = f.type==="url" ? `<a href="${escAttr(raw)}" target="_blank" rel="noopener">${esc(raw)}</a>`
+                : pw ? `<span class="acc-pw" data-v="${escAttr(raw)}">••••••••</span>` : esc(raw);
+    return `<div class="acc-row"><div class="acc-k">${esc(f.label)}</div><div class="acc-v">${shown}</div>
+      <div class="acc-btns">${pw?'<button type="button" class="acc-eye" title="보기">보기</button>':''}${(pw||f.copy||f.type==="url"||f.key.endsWith("_id"))?`<button type="button" class="acc-cp" data-cp="${escAttr(raw)}">복사</button>`:''}</div></div>`;
+  };
+  return `<div class="acc-blk">${withName?`<div class="acc-nm">${esc(row.name)}${row.ver?` <span class="acc-ver">${esc(row.ver)}</span>`:''}</div>`:''}
+    ${groups.map(g=>{ const rows = g.fields.map(cell).join(""); return rows ? `<div class="acc-sec">${esc(g.title)}</div>${rows}` : ""; }).join("")}</div>`;
+}
+document.addEventListener("click", e=>{
+  const b = e.target.closest && e.target.closest(".accBtn, .acc-cp, .acc-eye"); if(!b) return;
+  e.stopPropagation();
+  if(b.classList.contains("accBtn")) openAccessPop(b.dataset.lms);
+  else if(b.classList.contains("acc-cp")) copyTxt(b.dataset.cp, b);
+  else { const v = b.closest(".acc-row").querySelector(".acc-pw"); const show = v.textContent.startsWith("•");
+         v.textContent = show ? v.dataset.v : "••••••••"; b.textContent = show ? "숨기기" : "보기"; }
+});
 recPop.querySelector(".rp-main").addEventListener("click", ()=>{ const id = recPop.dataset.id; closeRecPop(); openRecent(id); });
 recPop.addEventListener("mouseup", saveRecPop);   // 모서리로 크기 바꾼 뒤 기억
 (function(){   // 머리글 끌어서 옮기기

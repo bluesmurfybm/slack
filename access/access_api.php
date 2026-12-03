@@ -35,8 +35,19 @@ try {
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
         access_session_release();
+        // ?hosts=1: 학교별 운영 주소만(비밀값 없음) — 업무현황판이 LMS 링크 도메인과 맞춰 '접속정보' 버튼을 붙일 때
+        if (isset($_GET['hosts'])) {
+            $rows = $pdo->query("SELECT id AS school_id, name, ops FROM schools WHERE active=1 AND ops <> ''")->fetchAll();
+            foreach ($rows as &$r) $r['school_id'] = (int)$r['school_id'];
+            unset($r);
+            echo json_encode(['ok' => true, 'rows' => $rows], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
         // 접속 정보가 아직 없는 학교도 보여야 한다(= 채워 넣어야 할 대상) → schools 기준 LEFT JOIN
         $where = isset($_GET['all']) ? '' : ' WHERE s.active=1';
+        // ?school_id=N: 한 학교만(업무현황판 팝업) — 버튼을 누를 때만 받아 모든 학교 비밀번호를 미리 내려보내지 않는다
+        $one = isset($_GET['school_id']);
+        if ($one) $where = ' WHERE s.id = ' . (int)$_GET['school_id'];
         $sel   = implode(',', array_map(fn($c) => "a.`$c`", $COLS));
         $rows  = $pdo->query("
             SELECT s.id AS school_id, s.name, s.ver, s.dev, s.ops, s.active,
@@ -56,11 +67,13 @@ try {
             foreach (access_secret_cols() as $c) $r[$c] = access_dec($r[$c]);
         }
         unset($r);
-        echo json_encode(['ok' => true, 'rows' => $rows], JSON_UNESCAPED_UNICODE);
+        $out = ['ok' => true, 'rows' => $rows];
+        if ($one) $out['groups'] = access_field_groups();   // 칸 이름·종류(비밀번호/서식/복사)를 화면과 같게
+        echo json_encode($out, JSON_UNESCAPED_UNICODE);
         exit;
     }
 
-    $in       = json_decode(file_get_contents('php://input'), true) ?: [];
+    $in      = json_decode(file_get_contents('php://input'), true) ?: [];
     $action   = $in['action'] ?? '';
     $schoolId = (int)($in['school_id'] ?? 0);
     $accessId = (int)($in['access_id'] ?? 0);   // 0 이면 이 학교의 첫 접속정보 = 신규
