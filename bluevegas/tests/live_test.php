@@ -158,6 +158,26 @@ ok($got(2)['blank'] === 1 && $got(4)['amount'] === 20000 && $got(0)['amount'] ==
 $a = $res['assign']; sort($a);
 ok($a === [0, 1, 2, 3, 4], '모두 서로 다른 자리를 받는다');
 
+// 등수별 상품 — 금액이 같거나 없으면 적어 넣은 순서가 등수다
+$Lk = ['kind' => 'rps', 'mode' => 'all', 'round' => 3, 'order' => [3, 1, 0, 2, 4]];
+for ($i = 0; $i < 20; $i++) {
+    $res = bv_live_result($Lk, [['label' => '금', 'amount' => 0, 'qty' => 1], ['label' => '은', 'amount' => 0, 'qty' => 1], ['label' => '동', 'amount' => 0, 'qty' => 1]], 2, 'gift', 5);
+    $lab = fn($seq) => $res['slots'][$res['assign'][$seq]]['label'];
+    if ([$lab(3), $lab(1), $lab(0), $lab(2), $lab(4)] !== ['금', '은', '동', '꽝', '꽝']) { ok(false, '등수별 상품 — 이름만 적어도 적은 순서대로 (' . $lab(3) . $lab(1) . $lab(0) . ')'); break; }
+}
+ok($i === 20, '등수별 상품 — 금액 없이 이름만 적어도 1등부터 적은 순서대로 받는다');
+$res = bv_live_result($Lk, [['label' => '3등', 'amount' => 1000, 'qty' => 1], ['label' => '1등', 'amount' => 5000, 'qty' => 1], ['label' => '2등', 'amount' => 3000, 'qty' => 1]], 2, 'gift', 5);
+ok($res['slots'][$res['assign'][3]]['label'] === '1등' && $res['slots'][$res['assign'][1]]['label'] === '2등' && $res['slots'][$res['assign'][0]]['label'] === '3등', '금액이 다르면 큰 것부터(적은 순서와 상관없이)');
+
+// 레이스 — 달리는 중인데 소식이 잠깐 끊긴 사람을 나간 것으로 보지 않는다
+$Lq = bv_live_init('dash', ['level' => 'easy'], 3, 0.0);
+[$Lq] = bv_live_tick($Lq, people(3), [], 6.0);
+$Lq = bv_dash_report($Lq, 0, 100, 0, false, 30.0);
+$Lq = bv_dash_report($Lq, 1, 150, 0, false, 40.0);
+$Lq = bv_dash_report($Lq, 1, $Lq['course']['len'], 42000, true, 48.0);
+ok(BV_DASH_STALE_SEC >= 20 && !bv_dash_all_done($Lq, 48.5) && !bv_dash_all_done($Lq, 30.0 + BV_DASH_STALE_SEC - 0.5), '한 명이 들어와도, 18초쯤 소식이 없던 사람을 기다린다');
+ok(bv_dash_all_done($Lq, 30.0 + BV_DASH_STALE_SEC + 0.5), '오래 소식이 없으면 그만둔 것으로 본다');
+
 /* ---------- DB 흐름 · 권한 ---------- */
 $pdo = new PDO('sqlite::memory:');
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);

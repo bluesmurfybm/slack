@@ -1,6 +1,6 @@
 /* BlueVegas 금액 나누기 시험 —  node bluevegas/tests/split_test.js
  * 전체금액·상한액·당첨자 수가 무엇이든: 합이 맞고, 상한을 넘지 않고, 0원이 없고, 단위에 맞아야 한다. */
-const { splitMoney, plinkoSteps, raceOrder } = require('../static/play.js');
+const { splitMoney, plinkoSteps, raceOrder, rankMoney } = require('../static/play.js');
 
 let pass = 0, fail = 0;
 const ok = (c, name) => { if (c) pass++; else { fail++; console.log('  실패: ' + name); } };
@@ -56,6 +56,27 @@ throws(() => splitMoney(30000, 3, 500, 1000, true), '단위보다 작습니다',
   const players = [{}, {}, {}, {}];
   ok(raceOrder({ purpose: 'gift', players }, m).join() === '1,2,0,3', '달리기 순위(받기)');
   ok(raceOrder({ purpose: 'pay', players }, m).join() === '0,3,2,1', '달리기 순위(내기)');
+}
+
+// 등수별 상금 — 1등이 가장 많고 아래로 갈수록 줄며, 합이 전체금액(단위에 맞춘 것)을 넘지 않는다
+{
+  let bad = '';
+  for (let i = 0; i < 2000 && !bad; i++) {
+    const unit = [100, 500, 1000, 5000][i % 4], ranks = 1 + Math.floor(Math.random() * 8);
+    const total = unit * (ranks + Math.floor(Math.random() * 150)) + (i % 3 ? 0 : 37);
+    const cap = i % 2 ? 0 : unit * (2 + Math.floor(Math.random() * 40));
+    const a = rankMoney(total, ranks, cap, unit), sum = a.reduce((x, y) => x + y, 0), units = Math.floor(total / unit) * unit;
+    if (a.length !== ranks) bad = '갯수';
+    else if (a.some(v => v < unit || v % unit)) bad = '0원이거나 단위에 안 맞음';
+    else if (a.some((v, k) => k && v > a[k - 1])) bad = '아래 등수가 더 많이 받음 ' + a.join();
+    else if (sum > units) bad = '합이 전체금액을 넘음';
+    else if (cap && a.some(v => v > cap)) bad = '상한을 넘음';
+    else if (!cap && sum !== units) bad = `상한이 없는데 다 못 나눔 (${sum}/${units})`;
+  }
+  ok(!bad, '등수별 상금 — ' + bad);
+  ok(rankMoney(60000, 3, 0, 1000).join() === '30000,20000,10000', '6만원을 3등까지 — 3:2:1 (' + rankMoney(60000, 3, 0, 1000).join() + ')');
+  ok(rankMoney(10000, 3, 0, 1000).join() === '6000,3000,1000' || rankMoney(10000, 3, 0, 1000)[0] >= 5000, '끝전은 1등에게 (' + rankMoney(10000, 3, 0, 1000).join() + ')');
+  throws(() => rankMoney(2000, 5, 0, 1000), '작아', '금액이 모자람');
 }
 
 console.log(`\nBlueVegas 금액 나누기: 통과 ${pass} · 실패 ${fail}`);

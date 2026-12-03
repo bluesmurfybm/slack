@@ -23,7 +23,9 @@
 const BV_DASH_LANES     = 3;
 const BV_DASH_INTRO_SEC = 6;      // 시작을 누른 뒤 출발까지
 const BV_DASH_MIN_SEC   = 10;     // 출발하고 이만큼은 '다 들어왔다'로 끝내지 않는다(늦게 들어온 사람이 달리기 시작할 틈)
-const BV_DASH_STALE_SEC = 6;      // 이만큼 소식이 없으면 그만둔 것으로 본다
+// 이만큼 소식이 없으면 그만둔 것으로 본다. 짧게 잡으면 안 된다 — 달리는 중인데 통신이 잠깐 막힌 사람을 나간 것으로 보고,
+// 다른 사람이 들어온 순간 레이스를 끝내 버린다(그 사람은 자기 화면에서 완주하고도 '미완주'가 된다). 2026-12-02 에 6초에서 늘렸다.
+const BV_DASH_STALE_SEC = 20;
 const BV_DASH_STUN_RATE = 0.3;    // 부딪힌 동안의 속도 배율
 const BV_DASH_BOOST     = [1.45, 1.6];   // 부스터 — 속도 배율, 지속 초
 
