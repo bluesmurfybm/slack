@@ -19,6 +19,9 @@ try {
     $where  = "WHERE r.archived = " . ($archivedMode ? 1 : 0);
     $board  = isset($_GET['board']) ? trim($_GET['board']) : '';
     if ($board !== '' && $board !== 'all') { $where .= " AND r.board = :board"; $params[':board'] = $board; }
+    // ?id=Rec…: 레코드 1건(보관 여부 무관) — 본문·댓글의 Slack 리스트 링크를 화면 안 팝업으로 열 때
+    $oneId = trim((string)($_GET['id'] ?? ''));
+    if ($oneId !== '') { $archivedMode = false; $where = "WHERE r.id = :id"; $params = [':uid' => $uid, ':uidp' => $uid, ':uidh' => $uid, ':id' => $oneId]; }
     $order  = $archivedMode ? "r.created DESC" : "is_pinned DESC, is_read ASC, r.created DESC";
 
     $total = null;

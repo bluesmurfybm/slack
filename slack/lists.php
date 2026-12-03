@@ -1409,6 +1409,106 @@ document.addEventListener("keydown", e=>{   // ESC → 상세(모달/드로어/�
   closeDetailModal();
 });
 
+/* ===== Slack 리스트 링크 → 화면 안 팝업 =====
+   본문·댓글의 coursemos.slack.com/lists/…?record_id=Rec… 링크는 Slack 으로 보내지 않고 이 화면에서 그 요청을 띄운다
+   (coursemos 계정이 아니면 Slack 링크로 들어갈 수 없다). 상세 모달 위에 뜨고, 머리글을 끌어 옮기고 오른쪽 아래 모서리로 크기를 바꾼다.
+   Ctrl/Shift+클릭은 원래대로 새 탭(Slack). 위치·크기는 기억한다. */
+const REC_LINK_RE = /^https:\/\/[\w-]+\.slack\.com\/lists\/[^?#]+\?(?:[^#]*&)?record_id=(Rec[0-9A-Za-z]+)/;
+const RECPOP_KEY = "slackapi_recpop";
+document.body.insertAdjacentHTML("beforeend", `
+  <div id="recPop" class="rec-pop" role="dialog" hidden>
+    <div class="rp-head" title="끌어서 옮기기">
+      <span class="rp-title"></span>
+      <button type="button" class="rp-main" title="이 요청을 목록에서 열기">목록에서 열기</button>
+      <a class="rp-slack" target="_blank" rel="noopener" title="Slack 에서 열기">Slack</a>
+      <button type="button" class="rp-close" title="닫기 (Esc)">✕</button>
+    </div>
+    <div class="rp-body"></div>
+  </div>`);
+const recPop = document.getElementById("recPop");
+let recPopSeq = 0;   // 팝업 안에서 다른 링크를 연달아 누르면 늦게 온 이전 응답은 버린다
+function placeRecPop(){
+  let s = {}; try{ s = JSON.parse(localStorage.getItem(RECPOP_KEY)||"{}")||{}; }catch(e){}
+  const w = Math.min(s.w||760, innerWidth-16), h = Math.min(s.h||Math.round(innerHeight*0.78), innerHeight-16);
+  const x = s.x!=null ? s.x : Math.round((innerWidth-w)/2)+40, y = s.y!=null ? s.y : 56;
+  Object.assign(recPop.style, { width:w+"px", height:h+"px",
+    left:Math.max(0, Math.min(x, innerWidth-w))+"px", top:Math.max(0, Math.min(y, innerHeight-48))+"px" });
+}
+function saveRecPop(){
+  const b = recPop.getBoundingClientRect();
+  try{ localStorage.setItem(RECPOP_KEY, JSON.stringify({x:Math.round(b.left), y:Math.round(b.top), w:Math.round(b.width), h:Math.round(b.height)})); }catch(e){}
+}
+function closeRecPop(){ recPopSeq++; recPop.hidden = true; recPop.querySelector(".rp-body").innerHTML = ""; }
+async function openRecPop(id, href){
+  const seq = ++recPopSeq, body = recPop.querySelector(".rp-body"), title = recPop.querySelector(".rp-title");
+  recPop.dataset.id = id;
+  recPop.querySelector(".rp-slack").href = href;
+  recPop.querySelector(".rp-main").hidden = true;
+  title.textContent = "불러오는 중…";
+  body.innerHTML = '<div class="cmt-loading">불러오는 중…</div>';
+  if(recPop.hidden){ recPop.hidden = false; placeRecPop(); }
+  let r = DATA.find(x=>x.id===id);
+  if(!r){   // 지금 목록에 없는 요청(보관·다른 탭 등) → 서버에서 1건
+    try{ r = ((await (await fetch("data.php?id="+encodeURIComponent(id), {cache:"no-store"})).json()).rows||[])[0]; }catch(e){}
+  }
+  if(seq!==recPopSeq) return;
+  if(!r){
+    title.textContent = "찾을 수 없는 요청";
+    body.innerHTML = '<div class="cmt-empty">이 화면에 없는 요청입니다 (다른 리스트이거나 아직 동기화 전). 위의 Slack 링크로 열어 보세요.</div>';
+    return;
+  }
+  title.textContent = r.title || "";
+  recPop.querySelector(".rp-main").hidden = !DATA.some(x=>x.id===id) || archivedMode !== !!r.archived;
+  body.innerHTML = `
+    <div class="meta">${metaItem('요청자', r.req||'—')}${metaItem('진행상태', r.status||'—')}${metaItem('처리담당자', r.asg||'—')}
+      ${metaItem('요청일', r.date?fmtYmd(r.date):fmtDate(r.created))}${r.done?metaItem('완료일', fmtYmd(r.done)):''}${metaItem('갱신', fmtDT(r.updated))}${r.archived?metaItem('구분', '🗄️ 보관'):''}</div>
+    <div class="body-card">${mrkdwn(r.body)}</div>
+    ${attHtml(r.attachments)}
+    <div class="rp-cmts-title">💬 댓글${r.cmt_count>0?` <span class="cmts-n">${r.cmt_count}</span>`:''}</div>
+    <div class="rp-cmts"><div class="cmt-loading">댓글 불러오는 중…</div></div>`;
+  bindLightbox(body); resolveMentions(body);
+  let html;
+  try{
+    const j = await (await fetch("comments.php?request_id="+encodeURIComponent(id), {cache:"no-store"})).json();
+    Object.assign(MENTION_NAMES, j.users || {});
+    html = cmtHtml(j.comments || []);
+  }catch(e){ html = '<div class="cmt-empty">댓글을 불러오지 못했습니다.</div>'; }
+  if(seq!==recPopSeq) return;
+  const box = body.querySelector(".rp-cmts"); box.innerHTML = html; bindLightbox(box); resolveMentions(box);
+}
+document.addEventListener("click", e=>{   // 캡처 단계: 행 클릭 등 다른 처리보다 먼저 가로챈다
+  const a = e.target.closest && e.target.closest("a[href]"); if(!a || a.classList.contains("rp-slack")) return;
+  const m = REC_LINK_RE.exec(a.href); if(!m) return;
+  if(e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation();
+  openRecPop(m[1], a.href);
+}, true);
+recPop.querySelector(".rp-close").addEventListener("click", closeRecPop);
+recPop.querySelector(".rp-main").addEventListener("click", ()=>{ const id = recPop.dataset.id; closeRecPop(); openRecent(id); });
+recPop.addEventListener("mouseup", saveRecPop);   // 모서리로 크기 바꾼 뒤 기억
+(function(){   // 머리글 끌어서 옮기기
+  const head = recPop.querySelector(".rp-head"); let sx, sy, ox, oy;
+  head.addEventListener("pointerdown", e=>{
+    if(e.button !== 0 || e.target.closest("button, a")) return;
+    const b = recPop.getBoundingClientRect(); sx = e.clientX; sy = e.clientY; ox = b.left; oy = b.top;
+    head.setPointerCapture(e.pointerId); head.classList.add("dragging");
+  });
+  head.addEventListener("pointermove", e=>{
+    if(!head.hasPointerCapture(e.pointerId)) return;
+    const w = recPop.offsetWidth;
+    recPop.style.left = Math.max(-w+80, Math.min(innerWidth-80, ox + e.clientX - sx)) + "px";   // 머리글 일부는 항상 화면 안
+    recPop.style.top  = Math.max(0, Math.min(innerHeight-40, oy + e.clientY - sy)) + "px";
+  });
+  const end = e=>{ if(head.hasPointerCapture(e.pointerId)){ head.releasePointerCapture(e.pointerId); head.classList.remove("dragging"); saveRecPop(); } };
+  head.addEventListener("pointerup", end); head.addEventListener("pointercancel", end);
+})();
+document.addEventListener("keydown", e=>{   // ESC → 팝업 먼저 닫기(상세 모달은 그대로). 사진 보기·입력 중엔 양보
+  if(e.key !== "Escape" || recPop.hidden) return;
+  if(document.getElementById("lightbox").classList.contains("open")) return;
+  const t = e.target; if(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||""))) return;
+  e.stopImmediatePropagation(); closeRecPop();
+}, true);
+
 /* 선택 항목 일괄 읽음/안읽음 */
 async function bulkRead(read){
   const ids = [...selected];
