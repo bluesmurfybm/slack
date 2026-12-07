@@ -11,6 +11,7 @@
   --info40:#0673e7; --info93:#eaf4fe;
   --dev40:#6b3fd4; --dev95:#f0eafd;
   --warn30:#9c7500; --warn90:#fff3cd;
+  --fav15:#4d3a00; --fav45:#e0a800; --fav60:#ffd43b; --fav70:#ffe066;
 
   --tx-primary:var(--gray10);
   --tx-secondary:var(--gray20);
@@ -102,6 +103,9 @@ div.tab{padding:0 0 0 14px}
 .tab.on .tab-fav:hover{background:rgba(255,255,255,.2)}
 .tab:hover .tab-fav,.tab.on .tab-fav,.tab-fav.on,.tab-fav:focus-visible{opacity:.8}
 .tab-fav.on{opacity:1}
+.tab.fav:not(.on){background:var(--fav60);border-color:var(--fav45);color:var(--fav15)}
+.tab.fav:not(.on):hover{background:var(--fav70)}
+.tab.on .tab-fav.on{color:var(--fav60)}
 /* 보관한 할일을 보는 중 — 초록(고른 탭)과 구분되게 노란 탭 */
 .tab.archived,.tab.archived.on{background:var(--warn90);border-color:#e6cf7a;color:var(--warn30)}
 .tab.archived .tab-more:hover{background:rgba(0,0,0,.08)}

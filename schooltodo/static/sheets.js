@@ -13,7 +13,7 @@ function renderTabs() {
     const complete = isComplete(s);
     const on = s.id === APP.sheetId;
     const archived = isArchived(s);
-    return `<div class="tab${on ? " on" : ""}${complete ? " complete" : ""}${archived ? " archived" : ""}" data-sheet="${s.id}">
+    return `<div class="tab${on ? " on" : ""}${complete ? " complete" : ""}${s.favorite ? " fav" : ""}${archived ? " archived" : ""}" data-sheet="${s.id}">
       <button type="button" class="tab-main" onclick="selectSheet(${s.id})">${archived ? "📦 " : ""}${lockMark(s)}${esc(s.title)} <span class="n">${s.done}/${s.target}</span></button>
       <button type="button" class="tab-fav${s.favorite ? " on" : ""}" onclick="toggleFavorite(${s.id})" aria-label="즐겨찾기" aria-pressed="${s.favorite ? "true" : "false"}" title="즐겨찾기">${s.favorite ? "★" : "☆"}</button>
       <button type="button" class="tab-more" onclick="openTabMenu(event, ${s.id})" aria-label="${esc(s.title)} 메뉴" title="메뉴">⋮</button>
