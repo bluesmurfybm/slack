@@ -65,6 +65,7 @@ abstract class TestCase extends BaseTestCase
         $this->pdo->exec("DELETE FROM portal_users");
         $this->pdo->exec("DELETE FROM schooltodo_sheet_viewers");
         $this->pdo->exec("DELETE FROM schooltodo_favorites");
+        $this->pdo->exec("DELETE FROM schooltodo_worker_jobs");
         $this->pdo->commit();
     }
 }

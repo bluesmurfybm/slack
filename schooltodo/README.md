@@ -136,6 +136,44 @@ python3 schooltodo/tools/tasksheet.py fill "jQuery 3.5.1" --school 한림대 --v
 python3 schooltodo/tools/tasksheet.py archive "jQuery 3.5.1"     # unarchive 로 꺼낸다
 ```
 
+## 워커
+TaskSheet 는 값만 저장하고, 외부 시트 기록·슬랙 알림·다른 탭 갱신 같은 뒷일은 워커가 한다. 워커는 `workers/` 의 Python 스크립트이고
+`workers/workers.json` 에 등록한다. 화면에서 바꾸든 API 로 바꾸든 칸이 실제로 바뀌면 같은 트랜잭션에서 `schooltodo_worker_jobs` 에 일감이 쌓인다.
+
+```json
+[
+  {"name": "sec2_report", "script": "sec2_report.py", "on": {"sheets": ["secpatch-2026-002-a"], "status": "운영반영"}},
+  {"name": "security_requests", "script": "security_requests.py", "every_minutes": 10}
+]
+```
+
+- `on` — `sheets`(탭 이름) 의 칸이 바뀌면 부른다. `status` 를 적으면 그 상태가 아니던 칸이 그 상태가 될 때만, 빼면 상태·메모가 바뀔 때마다.
+- `every_minutes` — 그 간격으로 부른다. `on` 과 같이 적어도 된다.
+
+**입력(stdin, JSON)** — `trigger` 는 `change` 또는 `schedule`. `change` 일 때만 `change` 가 있다.
+```json
+{"trigger": "change",
+ "change": {"sheet_id": 3, "sheet": "secpatch-2026-002-a",
+            "school": {"school_id": 12, "name": "가대", "ver": "3.9", "dev": "…", "ops": "…"},
+            "old_status": "개발반영", "old_note": "", "status": "운영반영", "note": "", "by": "홍길동", "at": "2026-12-07 10:00:00"},
+ "api": {"url": "https://<포털>/schooltodo/api.php", "token": "stw_…"}}
+```
+
+**API** — 워커는 `api.token` 을 `Authorization: Bearer` 로 보내 위 "API" 의 모든 경로를 부른다. 제한한 탭도 보이고, 탭 만들기·수정·삭제도 된다.
+토큰은 그 실행에만 쓰는 것으로 워커 제한 시간이 지나면 만료된다. 워커가 바꾼 칸은 `worker:<name>` 이름으로 이력에 남고,
+그 변경이 다른 워커의 일감이 된다(자기 변경은 자기를 다시 부르지 않는다). 즐겨찾기처럼 계정에 묶인 경로는 계정이 없어 401 이다.
+
+종료코드가 0 이 아니면 실패다. 실패한 일감은 다음 실행 때 다시 돌고, 5번(`SCHOOLTODO_WORKER_ATTEMPTS_MAX`) 실패하면
+`failed` 로 멈추며 stderr 가 `error` 에 남는다. 같은 일감으로 두 번 불릴 수 있으므로 워커는 몇 번 돌아도 결과가 같아야 한다.
+워커 하나는 120초(`SCHOOLTODO_WORKER_TIMEOUT_S`)를 넘기면 끊긴다. 끝난 일감은 30일 뒤 지운다.
+
+**실행기** — cron 이 1분마다 부른다. 앞 실행이 안 끝났으면 건너뛴다.
+```
+* * * * *  /usr/bin/php <포털 루트>/schooltodo/cron/run_workers.php >> /var/log/schooltodo_workers.log 2>&1
+```
+루트 `config.php` 에 적는 값(둘 다 선택) — `schooltodo_python`(기본 `workers/venv/bin/python`), `schooltodo_api_url`(워커에게 알려 줄 API 주소,
+기본 `https://iworks.bizblue.co.kr/schooltodo/api.php`).
+
 ## 포털 등록
 `core/worksystems.json`(`key: schooltodo`), `styles/icons/schooltodo.svg` → `python dev/gen_favicons.py`.
 

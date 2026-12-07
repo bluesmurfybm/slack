@@ -36,6 +36,10 @@ function schooltodo_config($over = []) {
     return $over + [
         'db' => [],
         'portal_url' => '..',
+        'workers' => [],
+        'key' => '',
+        'api_url' => 'https://iworks.bizblue.co.kr/schooltodo/api.php',
+        'python' => __DIR__ . '/workers/venv/bin/python',
     ];
 }
 
@@ -44,7 +48,11 @@ function schooltodo_config($over = []) {
  */
 function schooltodo_config_from_portal() {
     $portal = require __DIR__ . '/../config.php';
-    return schooltodo_config(['db' => $portal['db']]);
+    return schooltodo_config([
+        'db' => $portal['db'],
+        'workers' => schooltodo_workers_load(__DIR__ . '/workers/workers.json'),
+        'key' => $portal['key'],
+    ] + array_filter(['python' => $portal['schooltodo_python'] ?? '', 'api_url' => $portal['schooltodo_api_url'] ?? '']));
 }
 
 /**
@@ -170,5 +178,25 @@ function schooltodo_schema() {
             UNIQUE KEY `uq_user_sheet` (`user_id`, `sheet_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
           COMMENT='사람별 즐겨찾기 시트'",
+        "CREATE TABLE IF NOT EXISTS `schooltodo_worker_jobs` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `worker` VARCHAR(60) NOT NULL,
+            `sheet_id` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0 이면 주기 실행',
+            `school_id` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'schools.id',
+            `old_status` VARCHAR(20) NOT NULL DEFAULT '',
+            `old_note` VARCHAR(2000) NOT NULL DEFAULT '',
+            `status` VARCHAR(20) NOT NULL DEFAULT '',
+            `note` VARCHAR(2000) NOT NULL DEFAULT '',
+            `changed_by` VARCHAR(60) NOT NULL DEFAULT '',
+            `created_at` VARCHAR(19) NOT NULL DEFAULT '',
+            `state` VARCHAR(10) NOT NULL DEFAULT 'pending' COMMENT 'pending|done|failed',
+            `attempts` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+            `error` VARCHAR(2000) NOT NULL DEFAULT '',
+            `ran_at` VARCHAR(19) NOT NULL DEFAULT '',
+            PRIMARY KEY (`id`),
+            KEY `ix_state` (`state`, `id`),
+            KEY `ix_worker` (`worker`, `sheet_id`, `created_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+          COMMENT='워커가 처리할 일감'",
     ];
 }

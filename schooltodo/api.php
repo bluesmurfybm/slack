@@ -29,7 +29,7 @@ try {
 }
 
 $config = schooltodo_config_from_portal();
-$identity = schooltodo_session_identity();
+$identity = schooltodo_api_identity($config);
 // 세션 잠금을 쥐고 있으면 동시 요청이 직렬화된다
 if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
 

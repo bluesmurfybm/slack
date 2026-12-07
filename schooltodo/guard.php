@@ -20,6 +20,17 @@ function schooltodo_session_identity() {
 }
 
 /**
+ * @param array{key: string} $config
+ * @return array|null
+ */
+function schooltodo_api_identity($config) {
+    require_once __DIR__ . '/../core/auth.php';
+
+    $worker = portal_request_is_https() ? schooltodo_worker_identity($config['key'], portal_bearer_token(), time()) : null;
+    return $worker ?? schooltodo_session_identity();
+}
+
+/**
  * @return array
  */
 function schooltodo_page_begin() {
