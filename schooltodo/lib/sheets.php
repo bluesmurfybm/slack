@@ -9,6 +9,7 @@
 function schooltodo_sheets_all($ctx, $withArchived = false) {
     $pdo = $ctx['pdo'];
     $envs = schooltodo_school_envs($pdo);
+    $created = schooltodo_school_created($pdo);
     $cells = [];
     foreach ($pdo->query("SELECT sheet_id, school_id, `status` FROM schooltodo_cells") as $r) {
         $cells[(int)$r['sheet_id']][(int)$r['school_id']] = $r['status'];
@@ -22,7 +23,7 @@ function schooltodo_sheets_all($ctx, $withArchived = false) {
         $stages = schooltodo_stages($r);
         $rows = [];
         foreach ($envs as $schoolId => $env) {
-            $rows[] = schooltodo_stage_row($stages, $env, $cells[(int)$r['id']][$schoolId] ?? SCHOOLTODO_STATUS_TODO);
+            $rows[] = schooltodo_stage_row($stages, $env, $cells[(int)$r['id']][$schoolId] ?? schooltodo_status_unset($r, $created[$schoolId]));
         }
         $sheets[] = schooltodo_sheet_out($r, schooltodo_summary($stages, $rows), $favorites);
     }
@@ -70,7 +71,7 @@ function schooltodo_sheet_rows($pdo, $sheet) {
     $sheetId = (int)$sheet['id'];
     $stages = schooltodo_stages($sheet);
     $access = schooltodo_school_access($pdo);
-    $st = $pdo->prepare("SELECT s.id AS school_id, s.name, s.ver, s.dev, s.ops, c.status, c.note, c.updated_by, c.updated_at
+    $st = $pdo->prepare("SELECT s.id AS school_id, s.name, s.ver, s.dev, s.ops, s.created_at, c.status, c.note, c.updated_by, c.updated_at
                          FROM schools s
                          LEFT JOIN schooltodo_cells c ON c.school_id = s.id AND c.sheet_id = ?
                          WHERE s.active = 1
@@ -87,7 +88,7 @@ function schooltodo_sheet_rows($pdo, $sheet) {
             'code' => schooltodo_school_code($a['repo'], (string)$r['dev']),
             'ver' => (string)$r['ver'],
             'vpn' => implode(', ', array_unique($a['vpn'])),
-        ] + schooltodo_stage_row($stages, schooltodo_school_env($r, $a), $r['status'] ?? SCHOOLTODO_STATUS_TODO) + [
+        ] + schooltodo_stage_row($stages, schooltodo_school_env($r, $a), $r['status'] ?? schooltodo_status_unset($sheet, (string)$r['created_at'])) + [
             'note' => (string)($r['note'] ?? ''),
             'updated_by' => (string)($r['updated_by'] ?? ''),
             'updated_at' => (string)($r['updated_at'] ?? ''),

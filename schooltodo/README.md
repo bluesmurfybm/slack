@@ -12,7 +12,7 @@
   저장소 이름이고, 없으면 `schools.dev` 의 moodler.kr 앞머리다.
 - **표는 다섯** — `schooltodo_sheets`(탭), `schooltodo_cells`(탭 × 대학의 상태·메모), `schooltodo_cell_history`(셀이
   바뀌기 전 상태·메모·갱신한 사람·시각), `schooltodo_sheet_viewers`(탭을 볼 수 있는 사람 명단, `user_id`),
-  `schooltodo_favorites`(사람별 즐겨찾기 탭, `user_id`). 셀 행이 없는 대학은 `미조치` 다. 탭에는 `visibility`(`all`|`members`)와
+  `schooltodo_favorites`(사람별 즐겨찾기 탭, `user_id`). 셀 행이 없는 대학은 `미조치` 이고, 탭을 만든 뒤에 등록된 대학(`schools.created_at` 이 탭의 `created_at` 보다 늦은 대학)만 `해당없음` 이다. 탭에는 `visibility`(`all`|`members`)와
   `created_uid`(만든 사람 `portal_users.id`, 모르면 0)가 있다. 명단·만든 사람·즐겨찾기는 계정 번호로 저장해 이메일을 바꿔도 유지된다.
 - **이력** — 상태나 메모가 실제로 바뀔 때만 바뀌기 전 값을 남기고, 셀마다 최근 10건(`SCHOOLTODO_HISTORY_MAX`)만 둔다.
   같은 값을 다시 보내면 이력도 갱신 시각도 그대로다. 화면에서는 갱신 열을 누르면 보인다.

@@ -11,6 +11,7 @@ function schooltodo_cells_fill($ctx, $sheetId, $body) {
     $sheet = schooltodo_sheet_find($ctx, $sheetId);
     $stages = schooltodo_stages($sheet);
     $envs = schooltodo_school_envs($pdo);
+    $created = schooltodo_school_created($pdo);
 
     $items = $body['items'] ?? null;
     if (!is_array($items) || !$items) throw new SchooltodoError('items 를 한 건 이상 보내 주세요', 422);
@@ -25,7 +26,7 @@ function schooltodo_cells_fill($ctx, $sheetId, $body) {
             try {
                 if (!is_array($item)) throw new SchooltodoError('객체여야 합니다', 422);
                 $schoolId = schooltodo_school_resolve($pdo, $item);
-                $change = schooltodo_cell_save($pdo, $sheetId, $schoolId, $item, $by, $now, schooltodo_school_stages($stages, $envs[$schoolId]));
+                $change = schooltodo_cell_save($pdo, $sheetId, $schoolId, $item, $by, $now, schooltodo_school_stages($stages, $envs[$schoolId]), schooltodo_status_unset($sheet, $created[$schoolId]));
                 if ($change) schooltodo_worker_enqueue($pdo, $ctx['config']['workers'], $sheet, $schoolId, $change, $by, $now);
             } catch (SchooltodoError $e) {
                 throw new SchooltodoError("items[{$i}]: " . $e->getMessage(), $e->status());
@@ -86,9 +87,10 @@ function schooltodo_school_resolve($pdo, $item) {
  * @param string $by
  * @param string $now
  * @param string[] $allowed 그 대학이 고를 수 있는 단계
+ * @param string $unset 셀 행이 없을 때의 상태
  * @return array{old_status: string, old_note: string, status: string, note: string}|null 바뀐 것이 없으면 null
  */
-function schooltodo_cell_save($pdo, $sheetId, $schoolId, $item, $by, $now, $allowed) {
+function schooltodo_cell_save($pdo, $sheetId, $schoolId, $item, $by, $now, $allowed, $unset) {
     $hasStatus = array_key_exists('status', $item);
     $hasNote = array_key_exists('note', $item);
     if (!$hasStatus && !$hasNote) throw new SchooltodoError('status 나 note 중 하나는 있어야 합니다', 422);
@@ -97,7 +99,7 @@ function schooltodo_cell_save($pdo, $sheetId, $schoolId, $item, $by, $now, $allo
     $st->execute([$sheetId, $schoolId]);
     $cell = $st->fetch();
 
-    $oldStatus = $cell['status'] ?? SCHOOLTODO_STATUS_TODO;
+    $oldStatus = $cell['status'] ?? $unset;
     $oldNote = $cell['note'] ?? '';
     $status = $hasStatus ? schooltodo_want_stage($item['status'], $allowed) : $oldStatus;
     $note = $hasNote ? schooltodo_want_text($item['note'], 'note', 2000) : $oldNote;
