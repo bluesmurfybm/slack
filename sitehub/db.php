@@ -588,7 +588,8 @@ function sitehub_encrypt_secrets(PDO $pdo) {
 /* ── 칸 정의 — 상세 드로어·시트 폼·검색·API 화이트리스트가 전부 이 한 곳을 본다 ──────────
    type: input(한 줄) · area(여러 줄) · url(링크) · pw(가림+복사) · select(options) · date · number ·
          bool(스위치) · staff(portal_users 다중 선택)
-   copy: 1 이면 복사 버튼. required: 1 이면 빈 값 거절. hint: 입력 도움말. */
+   copy: 1 이면 복사 버튼. required: 1 이면 빈 값 거절. hint: 입력 도움말.
+   kinds: 그 종류일 때만 보임 · hide_kinds: 그 종류면 숨김(값은 지우지 않는다) · big_kinds: 그 종류면 입력창 6배 — 폼에서만. */
 
 function sitehub_field_groups() {
     return [
@@ -659,13 +660,13 @@ function sitehub_sub_fields($table = null) {
         'accounts' => ['table' => 'lab_site_accounts', 'title' => '접속 정보', 'one' => '접속 정보', 'fields' => [
             ['key' => 'kind',     'label' => '종류',        'type' => 'select', 'options' => sitehub_account_kinds(), 'required' => 1],
             ['key' => 'label',    'label' => '라벨',        'type' => 'input',  'hint' => '예: 카페24 관리자, 운영 DB'],
-            ['key' => 'host',     'label' => '호스트 / URL', 'type' => 'input', 'copy' => 1],
-            ['key' => 'port',     'label' => '포트',        'type' => 'input'],
-            ['key' => 'login_id', 'label' => '아이디',      'type' => 'input',  'copy' => 1],
-            ['key' => 'login_pw', 'label' => '비밀번호',    'type' => 'pw',     'copy' => 1],
+            ['key' => 'host',     'label' => '호스트 / URL', 'type' => 'input', 'copy' => 1, 'hide_kinds' => ['etc']],
+            ['key' => 'port',     'label' => '포트',        'type' => 'input', 'hide_kinds' => ['etc']],
+            ['key' => 'login_id', 'label' => '아이디',      'type' => 'input',  'copy' => 1, 'hide_kinds' => ['etc']],
+            ['key' => 'login_pw', 'label' => '비밀번호',    'type' => 'pw',     'copy' => 1, 'hide_kinds' => ['etc']],
             ['key' => 'expires_on', 'label' => '만료일',    'type' => 'date', 'kinds' => SITEHUB_EXPIRY_KINDS,
              'hint' => '호스팅·도메인·SSL 의 만료(갱신) 날짜 — 30일 전부터 사이트 목록 위에 안내한다'],
-            ['key' => 'note',     'label' => '메모',        'type' => 'area'],
+            ['key' => 'note',     'label' => '메모',        'type' => 'area', 'big_kinds' => ['etc']],
         ]],
         'contacts' => ['table' => 'lab_site_contacts', 'title' => '담당자', 'one' => '담당자', 'fields' => [
             ['key' => 'name',   'label' => '이름',      'type' => 'input', 'required' => 1],

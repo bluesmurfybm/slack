@@ -39,8 +39,9 @@ function fieldControl(f, value) {
 }
 
 function fieldHtml(f, value) {
-  // kinds 가 있는 칸(접속정보 만료일)은 그 종류를 골랐을 때만 보인다 — openSubForm 이 토글
-  return `<div class="field"${f.kinds ? ` data-kinds="${esc(f.kinds.join(","))}"` : ""}><label>${esc(f.label)}${f.required ? ' <span style="color:var(--nega50)">*</span>' : ""}</label>
+  // kinds 가 있는 칸(접속정보 만료일)은 그 종류를 골랐을 때만, hide_kinds 는 그 종류면 숨긴다. big_kinds 는 그 종류면 입력창을 6배로 — openSubForm 이 토글
+  const kindAttr = (name, list) => list ? ` data-${name}="${esc(list.join(","))}"` : "";
+  return `<div class="field"${kindAttr("kinds", f.kinds)}${kindAttr("hide-kinds", f.hide_kinds)}${kindAttr("big-kinds", f.big_kinds)}><label>${esc(f.label)}${f.required ? ' <span style="color:var(--nega50)">*</span>' : ""}</label>
     ${fieldControl(f, value)}${f.hint ? `<span class="fhint">${esc(f.hint)}</span>` : ""}</div>`;
 }
 
@@ -172,7 +173,7 @@ function openSubForm(table, siteId, rowId) {
       <button type="button" class="btn-mini ghost" onclick="closeSheet()">✕</button></div>
     <div class="sheet-body" id="subForm">
       ${pairs.map((p, i) => `<div class="two">${p.map(f => fieldHtml(f, row ? row[f.key] : defaultFor(f))).join("")}</div>${i === 0 ? probe : ""}`).join("")}
-      ${pwNote}
+      ${pwNote && table === "accounts" ? `<div data-hide-kinds="etc">${pwNote}</div>` : pwNote}
       ${def.fields.filter(wide).map(f => fieldHtml(f, row?.[f.key])).join("")}
     </div>
     <div class="sheet-foot">
@@ -190,7 +191,16 @@ function openSubForm(table, siteId, rowId) {
     }
   }
   const kindSel = form.querySelector('select[data-k="kind"]');
-  const applyKinds = () => form.querySelectorAll("[data-kinds]").forEach(el => { el.hidden = !kindSel || !el.dataset.kinds.split(",").includes(kindSel.value); });
+  const kindIn = list => !!kindSel && (list || "").split(",").includes(kindSel.value);
+  const applyKinds = () => {
+    form.querySelectorAll("[data-kinds]").forEach(el => { el.hidden = !kindIn(el.dataset.kinds); });
+    form.querySelectorAll("[data-hide-kinds]").forEach(el => { el.hidden = kindIn(el.dataset.hideKinds); });
+    form.querySelectorAll(".two").forEach(row => { row.hidden = [...row.children].every(c => c.hidden); });
+    form.querySelectorAll("[data-big-kinds] textarea").forEach(ta => {
+      ta.dataset.rows = ta.dataset.rows || ta.rows;
+      ta.rows = ta.dataset.rows * (kindIn(ta.closest("[data-big-kinds]").dataset.bigKinds) ? 6 : 1);
+    });
+  };
   if (kindSel) { kindSel.addEventListener("change", applyKinds); applyKinds(); }
 }
 
