@@ -51,6 +51,7 @@ _info
 !/dti/README.md
 !/studio/README.md
 !/onwatch/README.md
+!/bluecluster/README.md
 !/envlog/README.md
 !/blueledger/README.md
 !/book/README.md
@@ -60,5 +61,4 @@ _info
 !/sitehub/README.md
 !/schooltodo/README.md
 !/csmspwdlog/README.md
-!/slackai/README.md
-!/slackai/worker/knowledge/*.md
+!/csmspwcycle/README.md

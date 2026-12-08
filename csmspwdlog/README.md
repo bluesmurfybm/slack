@@ -32,6 +32,7 @@ iWorks 는 회사 안에서만 접근할 수 있어 Slack 이 HTTP 로 이벤트
 | `bot/bot.py` | Socket Mode 수신. `--selftest` 로 설정 점검 |
 | `bot/handle.php` | CLI 전용. 메시지 1건 처리. `--dry-run` 은 Slack·DB 기록 없이 문구만(비밀번호는 가림) |
 | `index.php`, `api.php` | 요청 이력 화면과 조회 API |
+| `export.php` | 요청 이력 엑셀 내려받기. 화면의 검색 조건을 그대로 받아 그 조건의 전체 목록을 내보낸다(페이지 나눔은 따르지 않음, 최대 50,000건). xlsx 는 `bluecart/includes/XlsxWriter.php` 로 만든다 |
 | `guard.php` | 포털 로그인 확인 |
 
 DB 는 `portal_db()` 로 붙는다. `access_db()` 는 부를 때마다 EnvHub 마이그레이션이 돌아서 쓰지 않는다.

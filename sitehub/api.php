@@ -117,7 +117,7 @@ try {
         sitehub_session_release();
 
         if (isset($_GET['staff'])) {
-            $rows = $pdo->query("SELECT email, name FROM portal_users ORDER BY name, email")->fetchAll();
+            $rows = $pdo->query("SELECT email, name FROM portal_users WHERE " . portal_bot_hide_sql('email') . " ORDER BY name, email")->fetchAll();
             sitehub_out(['ok' => true, 'staff' => $rows]);
         }
         if (isset($_GET['history_options'])) {   // 이력 추가·수정 폼의 선택지 (Slack 리스트 스키마 · 개인 토큰 필요)
@@ -254,7 +254,7 @@ try {
             }
         }
         $sites = sitehub_load_sites($pdo, null, true);
-        $staff = $pdo->query("SELECT email, name FROM portal_users ORDER BY name, email")->fetchAll();
+        $staff = $pdo->query("SELECT email, name FROM portal_users WHERE " . portal_bot_hide_sql('email') . " ORDER BY name, email")->fetchAll();
         sitehub_out(['ok' => true, 'sites' => $sites, 'staff' => $staff, 'meta' => sitehub_meta($pdo, $me), 'seeded' => $seeded,
                      'notice' => sitehub_notice_unread((int)$me['id']) ?: new stdClass()]);
     }

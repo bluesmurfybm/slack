@@ -8,9 +8,10 @@
  */
 function schooltodo_cells_fill($ctx, $sheetId, $body) {
     $pdo = $ctx['pdo'];
-    $sheet = schooltodo_sheet_find($pdo, $sheetId);
+    $sheet = schooltodo_sheet_find($ctx, $sheetId);
     $stages = schooltodo_stages($sheet);
     $envs = schooltodo_school_envs($pdo);
+    $created = schooltodo_school_created($pdo);
 
     $items = $body['items'] ?? null;
     if (!is_array($items) || !$items) throw new SchooltodoError('items 를 한 건 이상 보내 주세요', 422);
@@ -25,7 +26,8 @@ function schooltodo_cells_fill($ctx, $sheetId, $body) {
             try {
                 if (!is_array($item)) throw new SchooltodoError('객체여야 합니다', 422);
                 $schoolId = schooltodo_school_resolve($pdo, $item);
-                schooltodo_cell_save($pdo, $sheetId, $schoolId, $item, $by, $now, schooltodo_school_stages($stages, $envs[$schoolId]));
+                $change = schooltodo_cell_save($pdo, $sheetId, $schoolId, $item, $by, $now, schooltodo_school_stages($stages, $envs[$schoolId]), schooltodo_status_unset($sheet, $created[$schoolId]));
+                if ($change) schooltodo_worker_enqueue($pdo, $ctx['config']['workers'], $sheet, $schoolId, $change, $by, $now);
             } catch (SchooltodoError $e) {
                 throw new SchooltodoError("items[{$i}]: " . $e->getMessage(), $e->status());
             }
@@ -37,9 +39,9 @@ function schooltodo_cells_fill($ctx, $sheetId, $body) {
         throw $e;
     }
 
-    $all = schooltodo_sheet_rows($pdo, $sheetId);
+    $all = schooltodo_sheet_rows($pdo, $sheet);
     $rows = array_values(array_filter($all, fn($r) => in_array($r['school_id'], $schoolIds, true)));
-    return ['updated' => count($rows), 'rows' => $rows, 'sheet' => schooltodo_sheet_out($sheet, schooltodo_summary($stages, $all))];
+    return ['updated' => count($rows), 'rows' => $rows, 'sheet' => schooltodo_sheet_out($sheet, schooltodo_summary($stages, $all), schooltodo_favorite_ids($pdo, schooltodo_my_id($ctx['identity'])))];
 }
 
 /**
@@ -85,8 +87,10 @@ function schooltodo_school_resolve($pdo, $item) {
  * @param string $by
  * @param string $now
  * @param string[] $allowed 그 대학이 고를 수 있는 단계
+ * @param string $unset 셀 행이 없을 때의 상태
+ * @return array{old_status: string, old_note: string, status: string, note: string}|null 바뀐 것이 없으면 null
  */
-function schooltodo_cell_save($pdo, $sheetId, $schoolId, $item, $by, $now, $allowed) {
+function schooltodo_cell_save($pdo, $sheetId, $schoolId, $item, $by, $now, $allowed, $unset) {
     $hasStatus = array_key_exists('status', $item);
     $hasNote = array_key_exists('note', $item);
     if (!$hasStatus && !$hasNote) throw new SchooltodoError('status 나 note 중 하나는 있어야 합니다', 422);
@@ -95,20 +99,24 @@ function schooltodo_cell_save($pdo, $sheetId, $schoolId, $item, $by, $now, $allo
     $st->execute([$sheetId, $schoolId]);
     $cell = $st->fetch();
 
-    $status = $hasStatus ? schooltodo_want_stage($item['status'], $allowed) : ($cell['status'] ?? SCHOOLTODO_STATUS_TODO);
-    $note = $hasNote ? schooltodo_want_text($item['note'], 'note', 2000) : ($cell['note'] ?? '');
+    $oldStatus = $cell['status'] ?? $unset;
+    $oldNote = $cell['note'] ?? '';
+    $status = $hasStatus ? schooltodo_want_stage($item['status'], $allowed) : $oldStatus;
+    $note = $hasNote ? schooltodo_want_text($item['note'], 'note', 2000) : $oldNote;
+    $change = $oldStatus === $status && $oldNote === $note ? null : ['old_status' => $oldStatus, 'old_note' => $oldNote, 'status' => $status, 'note' => $note];
 
     if ($cell) {
         // 같은 값을 다시 보내면(일괄 변경 등) 이력이 중복으로 차서 앞선 이력이 밀려난다
-        if ($cell['status'] === $status && $cell['note'] === $note) return;
+        if (!$change) return null;
 
         schooltodo_history_push($pdo, $sheetId, $schoolId, $cell);
         $pdo->prepare("UPDATE schooltodo_cells SET `status` = ?, `note` = ?, `updated_by` = ?, `updated_at` = ? WHERE id = ?")
             ->execute([$status, $note, $by, $now, $cell['id']]);
-        return;
+        return $change;
     }
     $pdo->prepare("INSERT INTO schooltodo_cells (`sheet_id`, `school_id`, `status`, `note`, `updated_by`, `updated_at`) VALUES (?, ?, ?, ?, ?, ?)")
         ->execute([$sheetId, $schoolId, $status, $note, $by, $now]);
+    return $change;
 }
 
 /**
@@ -139,7 +147,7 @@ function schooltodo_history_push($pdo, $sheetId, $schoolId, $cell) {
  */
 function schooltodo_cell_history($ctx, $sheetId, $schoolId) {
     $pdo = $ctx['pdo'];
-    schooltodo_sheet_find($pdo, $sheetId);
+    schooltodo_sheet_find($ctx, $sheetId);
     $schoolId = schooltodo_school_resolve($pdo, ['school_id' => $schoolId]);
 
     $st = $pdo->prepare("SELECT status, note, updated_by, updated_at FROM schooltodo_cell_history

@@ -158,7 +158,7 @@ function book_seed(PDO $pdo, array $config): void {
  */
 function book_member_emails(): array {
     $map = [];
-    foreach (portal_db()->query("SELECT name, email FROM portal_users") as $r) {
+    foreach (portal_db()->query("SELECT name, email FROM portal_users WHERE " . portal_bot_hide_sql('email')) as $r) {
         $map[trim((string)$r['name'])] = (string)$r['email'];
     }
     return $map;

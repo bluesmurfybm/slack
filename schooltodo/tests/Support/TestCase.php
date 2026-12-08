@@ -29,6 +29,13 @@ abstract class TestCase extends BaseTestCase
             `dev` VARCHAR(500) NOT NULL DEFAULT '',
             `ops` VARCHAR(500) NOT NULL DEFAULT '',
             `active` TINYINT(1) NOT NULL DEFAULT 1,
+            `created_at` DATETIME NULL,
+            PRIMARY KEY (`id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $this->pdo->exec("CREATE TABLE IF NOT EXISTS `portal_users` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `name` VARCHAR(60) NOT NULL DEFAULT '',
+            `email` VARCHAR(190) NOT NULL DEFAULT '',
             PRIMARY KEY (`id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         // 실제 테이블 중 쓰는 열만 만든다
@@ -41,7 +48,7 @@ abstract class TestCase extends BaseTestCase
             PRIMARY KEY (`id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         // 열을 더하기 전에 만든 시험 DB
-        foreach (["`schools` ADD COLUMN `ops` VARCHAR(500) NOT NULL DEFAULT ''", "`school_access` ADD COLUMN `test_srv` TEXT NULL"] as $add) {
+        foreach (["`schools` ADD COLUMN `ops` VARCHAR(500) NOT NULL DEFAULT ''", "`school_access` ADD COLUMN `test_srv` TEXT NULL", "`schools` ADD COLUMN `created_at` DATETIME NULL"] as $add) {
             try {
                 $this->pdo->exec("ALTER TABLE {$add}");
             } catch (\PDOException $e) {
@@ -56,6 +63,10 @@ abstract class TestCase extends BaseTestCase
         $this->pdo->exec("DELETE FROM schooltodo_sheets");
         $this->pdo->exec("DELETE FROM schools");
         $this->pdo->exec("DELETE FROM school_access");
+        $this->pdo->exec("DELETE FROM portal_users");
+        $this->pdo->exec("DELETE FROM schooltodo_sheet_viewers");
+        $this->pdo->exec("DELETE FROM schooltodo_favorites");
+        $this->pdo->exec("DELETE FROM schooltodo_worker_jobs");
         $this->pdo->commit();
     }
 }

@@ -4,6 +4,7 @@
  */
 
 require_once __DIR__ . '/crypto.php';
+require_once __DIR__ . '/bot.php';
 
 // 요청마다 쓰지 않도록 마지막 사용 기록은 이 간격(초)보다 자주 고치지 않는다
 const PORTAL_API_TOKEN_TOUCH_SEC = 60;
@@ -55,15 +56,18 @@ function portal_api_token_user($pdo, $token, $ip) {
     $row = $st->fetch(PDO::FETCH_ASSOC);
     if (!$row) return null;
 
+    $st = $pdo->prepare("SELECT * FROM portal_users WHERE id = ?");
+    $st->execute([$row['user_id']]);
+    $user = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+    // 봇은 작업 임시 토큰의 묶음 권한으로만 API 를 쓴다
+    if ($user && portal_bot_is_email($user['email'])) return null;
+
     $now = time();
     if ($row['last_used_at'] === null || $now - strtotime($row['last_used_at']) >= PORTAL_API_TOKEN_TOUCH_SEC) {
         $pdo->prepare("UPDATE portal_api_token SET last_used_at = ?, last_used_ip = ? WHERE id = ?")
             ->execute([date('Y-m-d H:i:s', $now), substr((string)$ip, 0, 45), $row['id']]);
     }
-
-    $st = $pdo->prepare("SELECT * FROM portal_users WHERE id = ?");
-    $st->execute([$row['user_id']]);
-    return $st->fetch(PDO::FETCH_ASSOC) ?: null;
+    return $user;
 }
 
 /**

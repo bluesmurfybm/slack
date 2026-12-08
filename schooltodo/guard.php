@@ -5,15 +5,29 @@
  */
 function schooltodo_session_identity() {
     require_once __DIR__ . '/../core/auth.php';
+    require_once __DIR__ . '/../core/board.php';
 
     $user = current_portal_user();
     if (!$user) return null;
 
     return [
-        'email' => $user['email'],
+        'id' => (int)$user['id'],
+        'email' => strtolower(trim($user['email'])),
         'name' => $user['name'] ?? '',
         'color' => user_color($user),
+        'admin' => (bool)board_is_admin($user['email']),
     ];
+}
+
+/**
+ * @param array{key: string} $config
+ * @return array|null
+ */
+function schooltodo_api_identity($config) {
+    require_once __DIR__ . '/../core/auth.php';
+
+    $worker = portal_request_is_https() ? schooltodo_worker_identity($config['key'], portal_bearer_token(), time()) : null;
+    return $worker ?? schooltodo_session_identity();
 }
 
 /**

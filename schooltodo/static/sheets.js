@@ -2,16 +2,20 @@ const isArchived = (s) => !!s.archived_at;
 const activeSheets = () => APP.sheets.filter((s) => !isArchived(s));
 const archivedSheets = () => APP.sheets.filter(isArchived);
 
+const lockMark = (s) => (s.visibility === "members" ? "🔒 " : "");
+
 function renderTabs() {
   // 보관한 탭은 줄에 넣지 않는다. 다만 보관한 것을 보는 중이면 그것만 끝에 노란 탭으로 보인다.
   const cur = currentSheet();
-  const shown = activeSheets().concat(cur && isArchived(cur) ? [cur] : []);
+  const active = activeSheets();
+  const shown = active.filter((s) => s.favorite).concat(active.filter((s) => !s.favorite), cur && isArchived(cur) ? [cur] : []);
   const tab = (s) => {
     const complete = isComplete(s);
     const on = s.id === APP.sheetId;
     const archived = isArchived(s);
-    return `<div class="tab${on ? " on" : ""}${complete ? " complete" : ""}${archived ? " archived" : ""}" data-sheet="${s.id}">
-      <button type="button" class="tab-main" onclick="selectSheet(${s.id})">${archived ? "📦 " : ""}${esc(s.title)} <span class="n">${s.done}/${s.target}</span></button>
+    return `<div class="tab${on ? " on" : ""}${complete ? " complete" : ""}${s.favorite ? " fav" : ""}${archived ? " archived" : ""}" data-sheet="${s.id}">
+      <button type="button" class="tab-main" onclick="selectSheet(${s.id})">${archived ? "📦 " : ""}${lockMark(s)}${esc(s.title)} <span class="n">${s.done}/${s.target}</span></button>
+      <button type="button" class="tab-fav${s.favorite ? " on" : ""}" onclick="toggleFavorite(${s.id})" aria-label="즐겨찾기" aria-pressed="${s.favorite ? "true" : "false"}" title="즐겨찾기">${s.favorite ? "★" : "☆"}</button>
       <button type="button" class="tab-more" onclick="openTabMenu(event, ${s.id})" aria-label="${esc(s.title)} 메뉴" title="메뉴">⋮</button>
     </div>`;
   };
@@ -46,7 +50,8 @@ async function selectSheet(id, fromUrl) {
     APP.rows = detail.rows;
     syncCurrentSheet(detail);
   } catch (e) {
-    if (e.message !== "unauthenticated") showToast(e.message);
+    if (e.status === 404) dropMissingSheet(id);
+    else if (e.message !== "unauthenticated") showToast(e.message);
     return;
   }
   renderSheet();
@@ -58,6 +63,19 @@ function syncCurrentSheet(detail) {
   const sheet = { ...detail };
   delete sheet.rows;
   if (i >= 0) APP.sheets[i] = sheet; else APP.sheets.push(sheet);
+}
+
+function dropMissingSheet(id) {
+  if (!APP.sheets.some((s) => s.id === id)) return;
+  APP.sheets = APP.sheets.filter((s) => s.id !== id);
+  showToast("없는 시트입니다");
+  if (document.getElementById("archiveOverlay").classList.contains("open")) renderArchive();
+  if (APP.sheetId !== id) { renderTabs(); return; }
+  APP.sheetId = null;
+  APP.rows = [];
+  const next = activeSheets()[0];
+  if (next) selectSheet(next.id);
+  else { history.replaceState(null, "", location.pathname); renderTabs(); }
 }
 
 function renderSheet() {
@@ -95,6 +113,7 @@ function openTabMenu(e, id) {
   menu.innerHTML = `<div class="cm-title">${esc(s.title)}</div>
     <button type="button" class="cm-item" onclick="closeTabMenu(); openSheetForm(${id})">✎ 이름·설명 수정</button>
     <button type="button" class="cm-item" onclick="closeTabMenu(); copySheetLink(${id})">🔗 링크 복사</button>
+    <button type="button" class="cm-item" onclick="closeTabMenu(); openAccessForm(${id})">🔒 공개 범위</button>
     <button type="button" class="cm-item" onclick="closeTabMenu(); setArchived(${id}, ${isArchived(s) ? "false" : "true"})">${isArchived(s) ? "📂 보관함에서 꺼내기" : "📦 보관"}</button>
     <div class="cm-sep"></div>
     <button type="button" class="cm-item danger" onclick="closeTabMenu(); askDeleteSheet(${id})">🗑 삭제</button>`;
@@ -157,7 +176,7 @@ function renderArchive() {
     // 줄 어디를 눌러도 보관한 채로 그대로 본다(꺼내지 않는다). 단추 클릭은 줄 클릭으로 번지지 않게 막는다.
     return `<div class="arc-row${s.id === APP.sheetId ? " on" : ""}" onclick="selectSheet(${s.id})" title="보관한 채로 보기">
       <div class="arc-main">
-        <button type="button" class="arc-title">${esc(s.title)}</button>
+        <button type="button" class="arc-title">${lockMark(s)}${esc(s.title)}</button>
         <div class="arc-sub">완료 ${s.done} / 대상 ${s.target} (${percentOf(s)}%) ·${esc(s.archived_at.slice(0, 16))} 보관</div>
       </div>
       <div class="arc-act" onclick="event.stopPropagation()">
@@ -274,5 +293,114 @@ async function deleteSheet() {
   } else {
     renderTabs();
   }
+  if (document.getElementById("archiveOverlay").classList.contains("open")) renderArchive();
+}
+
+/* ---------- 즐겨찾기 ---------- */
+
+async function toggleFavorite(id) {
+  const s = APP.sheets.find((x) => x.id === id);
+  if (!s) return;
+  let res;
+  try {
+    res = await sendJSON("PUT", `/sheets/${id}/favorite`, { favorite: !s.favorite });
+  } catch (e) {
+    if (e.status === 404) dropMissingSheet(id);
+    else if (e.message !== "unauthenticated") showToast(e.message);
+    return;
+  }
+  const cur = APP.sheets.find((x) => x.id === id);
+  if (cur) cur.favorite = res.favorite;
+  renderTabs();
+}
+
+/* ---------- 공개 범위 ---------- */
+
+async function openAccessForm(id) {
+  let detail, members;
+  try {
+    [detail, members] = await Promise.all([api(`/sheets/${id}`), api("/members")]);
+  } catch (e) {
+    if (e.status === 404) dropMissingSheet(id);
+    else if (e.message !== "unauthenticated") showToast(e.message);
+    return;
+  }
+  const me = APP.boot.me.email.toLowerCase();
+  const known = new Set(members.map((m) => m.email.toLowerCase()));
+  APP.access = {
+    id,
+    visibility: detail.visibility,
+    me,
+    members,
+    emails: new Set(detail.viewers.map((v) => v.email.toLowerCase()).filter((e) => known.has(e))),
+  };
+  document.getElementById("accessTitle").textContent = `공개 범위 · ${detail.title}`;
+  document.getElementById("accessQ").value = "";
+  renderAccessForm();
+  document.getElementById("accessOverlay").classList.add("open");
+}
+function closeAccessForm() {
+  APP.access = null;
+  document.getElementById("accessOverlay").classList.remove("open");
+}
+
+function setAccessVisibility(visibility) {
+  const a = APP.access;
+  if (!a) return;
+  a.visibility = visibility;
+  if (visibility === "members" && !a.emails.size) {
+    a.emails.add(a.me);
+    a.members.filter((m) => m.bot).forEach((m) => a.emails.add(m.email.toLowerCase()));
+  }
+  renderAccessForm();
+}
+
+function toggleAccessEmail(email, on) {
+  if (!APP.access) return;
+  if (on) APP.access.emails.add(email.toLowerCase()); else APP.access.emails.delete(email.toLowerCase());
+}
+
+function renderAccessForm() {
+  const a = APP.access;
+  document.querySelectorAll("#accessOverlay input[name=accessVis]").forEach((r) => { r.checked = r.value === a.visibility; });
+  document.getElementById("accessPick").style.display = a.visibility === "members" ? "" : "none";
+  if (a.visibility === "members") renderAccessList();
+}
+
+function renderAccessList() {
+  const a = APP.access;
+  if (!a) return;
+  const q = document.getElementById("accessQ").value.trim().toLowerCase();
+  const rows = a.members.filter((m) => !q || m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q));
+  document.getElementById("accessList").innerHTML = rows.length ? rows.map((m) => {
+    const email = m.email.toLowerCase();
+    const self = email === a.me;
+    return `<label class="ac-row">
+      <input type="checkbox" data-email="${esc(m.email)}" ${self || a.emails.has(email) ? "checked" : ""} ${self ? "disabled" : ""}
+        onchange="toggleAccessEmail(this.dataset.email, this.checked)">
+      <span class="ac-name">${esc(m.name)}${m.bot ? ` <span class="ac-bot">봇</span>` : ""}</span>
+      <span class="ac-mail">${esc(m.email)}</span>
+    </label>`;
+  }).join("") : `<div class="arc-none">찾는 사람이 없어요.</div>`;
+}
+
+async function submitAccessForm() {
+  const a = APP.access;
+  if (!a) return;
+  const body = { visibility: a.visibility };
+  if (a.visibility === "members") body.viewers = [...new Set([...a.emails, a.me])];
+  let detail;
+  try {
+    detail = await sendJSON("PUT", `/sheets/${a.id}`, body);
+  } catch (e) {
+    if (e.status === 404) { closeAccessForm(); dropMissingSheet(a.id); }
+    else if (e.message !== "unauthenticated") showToast(e.message);
+    return;
+  }
+  const id = a.id;
+  syncCurrentSheet(detail);
+  closeAccessForm();
+  showToast("공개 범위를 바꿨습니다");
+  if (id === APP.sheetId) renderSheet(); else renderTabs();
   if (document.getElementById("archiveOverlay").classList.contains("open")) renderArchive();
 }

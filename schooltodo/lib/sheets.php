@@ -2,26 +2,30 @@
 
 /**
  * 보관한 시트는 기본으로 뺀다 — 봇·스킬이 목록을 받을 때 끝난 할일이 후보로 섞이지 않게. 화면은 all=1 로 전부 받는다.
- * @param PDO $pdo
+ * @param array $ctx
  * @param bool $withArchived
  * @return array[]
  */
-function schooltodo_sheets_all($pdo, $withArchived = false) {
+function schooltodo_sheets_all($ctx, $withArchived = false) {
+    $pdo = $ctx['pdo'];
     $envs = schooltodo_school_envs($pdo);
+    $created = schooltodo_school_created($pdo);
     $cells = [];
     foreach ($pdo->query("SELECT sheet_id, school_id, `status` FROM schooltodo_cells") as $r) {
         $cells[(int)$r['sheet_id']][(int)$r['school_id']] = $r['status'];
     }
 
+    $favorites = schooltodo_favorite_ids($pdo, schooltodo_my_id($ctx['identity']));
     $sheets = [];
     $where = $withArchived ? '' : "WHERE archived_at = ''";
     foreach ($pdo->query("SELECT * FROM schooltodo_sheets {$where} ORDER BY id") as $r) {
+        if (!schooltodo_can_view($pdo, $ctx['identity'], $r)) continue;
         $stages = schooltodo_stages($r);
         $rows = [];
         foreach ($envs as $schoolId => $env) {
-            $rows[] = schooltodo_stage_row($stages, $env, $cells[(int)$r['id']][$schoolId] ?? SCHOOLTODO_STATUS_TODO);
+            $rows[] = schooltodo_stage_row($stages, $env, $cells[(int)$r['id']][$schoolId] ?? schooltodo_status_unset($r, $created[$schoolId]));
         }
-        $sheets[] = schooltodo_sheet_out($r, schooltodo_summary($stages, $rows));
+        $sheets[] = schooltodo_sheet_out($r, schooltodo_summary($stages, $rows), $favorites);
     }
     return $sheets;
 }
@@ -29,41 +33,45 @@ function schooltodo_sheets_all($pdo, $withArchived = false) {
 /**
  * @param array $row
  * @param array $summary 단계와 단계별 대학 수
+ * @param int[] $favorites 요청한 사람이 즐겨찾기한 시트 id
  * @return array
  */
-function schooltodo_sheet_out($row, $summary) {
+function schooltodo_sheet_out($row, $summary, $favorites) {
     return [
         'id' => (int)$row['id'],
         'title' => (string)$row['title'],
         'description' => (string)$row['description'],
+        'visibility' => (string)$row['visibility'],
         'created_by' => (string)$row['created_by'],
         'created_at' => (string)$row['created_at'],
         'archived_at' => (string)($row['archived_at'] ?? ''),
+        'favorite' => in_array((int)$row['id'], $favorites, true),
     ] + $summary;
 }
 
 /**
- * @param PDO $pdo
+ * @param array $ctx
  * @param int $id
  * @return array
  */
-function schooltodo_sheet_find($pdo, $id) {
-    $st = $pdo->prepare("SELECT * FROM schooltodo_sheets WHERE id = ?");
+function schooltodo_sheet_find($ctx, $id) {
+    $st = $ctx['pdo']->prepare("SELECT * FROM schooltodo_sheets WHERE id = ?");
     $st->execute([$id]);
     $row = $st->fetch();
-    if (!$row) throw new SchooltodoError('없는 시트입니다', 404);
+    if (!$row || !schooltodo_can_view($ctx['pdo'], $ctx['identity'], $row)) throw new SchooltodoError('없는 시트입니다', 404);
     return $row;
 }
 
 /**
  * @param PDO $pdo
- * @param int $sheetId
+ * @param array $sheet schooltodo_sheets 행
  * @return array[]
  */
-function schooltodo_sheet_rows($pdo, $sheetId) {
-    $stages = schooltodo_stages(schooltodo_sheet_find($pdo, $sheetId));
+function schooltodo_sheet_rows($pdo, $sheet) {
+    $sheetId = (int)$sheet['id'];
+    $stages = schooltodo_stages($sheet);
     $access = schooltodo_school_access($pdo);
-    $st = $pdo->prepare("SELECT s.id AS school_id, s.name, s.ver, s.dev, s.ops, c.status, c.note, c.updated_by, c.updated_at
+    $st = $pdo->prepare("SELECT s.id AS school_id, s.name, s.ver, s.dev, s.ops, s.created_at, c.status, c.note, c.updated_by, c.updated_at
                          FROM schools s
                          LEFT JOIN schooltodo_cells c ON c.school_id = s.id AND c.sheet_id = ?
                          WHERE s.active = 1
@@ -80,7 +88,7 @@ function schooltodo_sheet_rows($pdo, $sheetId) {
             'code' => schooltodo_school_code($a['repo'], (string)$r['dev']),
             'ver' => (string)$r['ver'],
             'vpn' => implode(', ', array_unique($a['vpn'])),
-        ] + schooltodo_stage_row($stages, schooltodo_school_env($r, $a), $r['status'] ?? SCHOOLTODO_STATUS_TODO) + [
+        ] + schooltodo_stage_row($stages, schooltodo_school_env($r, $a), $r['status'] ?? schooltodo_status_unset($sheet, (string)$r['created_at'])) + [
             'note' => (string)($r['note'] ?? ''),
             'updated_by' => (string)($r['updated_by'] ?? ''),
             'updated_at' => (string)($r['updated_at'] ?? ''),
@@ -135,16 +143,16 @@ function schooltodo_has_table($pdo, $table) {
 }
 
 /**
- * @param PDO $pdo
+ * @param array $ctx
  * @param int $id
  * @param string|null $status
  * @param string|null $sort
  * @return array
  */
-function schooltodo_sheet_detail($pdo, $id, $status, $sort = null) {
-    $sheet = schooltodo_sheet_find($pdo, $id);
+function schooltodo_sheet_detail($ctx, $id, $status, $sort = null) {
+    $sheet = schooltodo_sheet_find($ctx, $id);
     $stages = schooltodo_stages($sheet);
-    $rows = schooltodo_sheet_rows($pdo, $id);
+    $rows = schooltodo_sheet_rows($ctx['pdo'], $sheet);
     $summary = schooltodo_summary($stages, $rows);
 
     if ($status !== null) {
@@ -152,7 +160,7 @@ function schooltodo_sheet_detail($pdo, $id, $status, $sort = null) {
         $rows = array_values(array_filter($rows, fn($r) => $r['status'] === $status));
     }
     if ($sort !== null) $rows = schooltodo_rows_sort($rows, $sort, $stages);
-    return schooltodo_sheet_out($sheet, $summary) + ['rows' => $rows];
+    return schooltodo_sheet_out($sheet, $summary, schooltodo_favorite_ids($ctx['pdo'], schooltodo_my_id($ctx['identity']))) + ['rows' => $rows, 'viewers' => schooltodo_viewers($ctx['pdo'], $id)];
 }
 
 /**
@@ -186,11 +194,22 @@ function schooltodo_sheet_create($ctx, $body) {
     $description = schooltodo_want_text($body['description'] ?? '', 'description', 2000);
 
     $stages = array_key_exists('stages', $body) ? schooltodo_want_stages($body['stages']) : SCHOOLTODO_STAGES_DEFAULT;
+    $visibility = array_key_exists('visibility', $body) ? schooltodo_want_visibility($body['visibility']) : 'all';
+    $viewers = array_key_exists('viewers', $body) ? schooltodo_want_viewers($pdo, $body['viewers']) : null;
 
-    $pdo->prepare("INSERT INTO schooltodo_sheets (`title`, `description`, `stages`, `created_by`, `created_at`) VALUES (?, ?, ?, ?, ?)")
-        ->execute([$title, $description, json_encode($stages, JSON_UNESCAPED_UNICODE), $ctx['identity']['name'], date('Y-m-d H:i:s')]);
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare("INSERT INTO schooltodo_sheets (`title`, `description`, `stages`, `visibility`, `created_by`, `created_uid`, `created_at`) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            ->execute([$title, $description, json_encode($stages, JSON_UNESCAPED_UNICODE), $visibility, $ctx['identity']['name'], schooltodo_my_id($ctx['identity']), date('Y-m-d H:i:s')]);
+        $id = (int)$pdo->lastInsertId();
+        schooltodo_access_apply($ctx, ['id' => $id, 'created_uid' => schooltodo_my_id($ctx['identity'])], $visibility, $viewers);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
 
-    return schooltodo_sheet_detail($pdo, (int)$pdo->lastInsertId(), null);
+    return schooltodo_sheet_detail($ctx, $id, null);
 }
 
 /**
@@ -201,7 +220,7 @@ function schooltodo_sheet_create($ctx, $body) {
  */
 function schooltodo_sheet_update($ctx, $id, $body) {
     $pdo = $ctx['pdo'];
-    $sheet = schooltodo_sheet_find($pdo, $id);
+    $sheet = schooltodo_sheet_find($ctx, $id);
 
     $title = array_key_exists('title', $body) ? schooltodo_want_title($pdo, $body['title'], $id) : $sheet['title'];
     $description = array_key_exists('description', $body)
@@ -216,10 +235,16 @@ function schooltodo_sheet_update($ctx, $id, $body) {
         if (!$body['archived']) $archivedAt = '';
     }
 
+    $visibility = array_key_exists('visibility', $body) ? schooltodo_want_visibility($body['visibility']) : $sheet['visibility'];
+    $viewers = array_key_exists('viewers', $body) ? schooltodo_want_viewers($pdo, $body['viewers']) : null;
+
     $pdo->beginTransaction();
     try {
-        $pdo->prepare("UPDATE schooltodo_sheets SET `title` = ?, `description` = ?, `archived_at` = ? WHERE id = ?")
-            ->execute([$title, $description, $archivedAt, $id]);
+        $pdo->prepare("UPDATE schooltodo_sheets SET `title` = ?, `description` = ?, `visibility` = ?, `archived_at` = ? WHERE id = ?")
+            ->execute([$title, $description, $visibility, $archivedAt, $id]);
+        if (array_key_exists('visibility', $body) || array_key_exists('viewers', $body)) {
+            schooltodo_access_apply($ctx, $sheet, $visibility, $viewers);
+        }
         if (array_key_exists('stages', $body)) schooltodo_stages_save($pdo, $sheet, $body['stages'], $body['renames'] ?? []);
         $pdo->commit();
     } catch (Throwable $e) {
@@ -227,7 +252,7 @@ function schooltodo_sheet_update($ctx, $id, $body) {
         throw $e;
     }
 
-    return schooltodo_sheet_detail($pdo, $id, null);
+    return schooltodo_sheet_detail($ctx, $id, null);
 }
 
 /**
@@ -253,26 +278,28 @@ function schooltodo_want_title($pdo, $value, $exceptId) {
  */
 function schooltodo_sheet_delete($ctx, $id) {
     $pdo = $ctx['pdo'];
-    schooltodo_sheet_find($pdo, $id);
+    schooltodo_sheet_find($ctx, $id);
     $pdo->prepare("DELETE FROM schooltodo_cell_history WHERE sheet_id = ?")->execute([$id]);
     $pdo->prepare("DELETE FROM schooltodo_cells WHERE sheet_id = ?")->execute([$id]);
+    $pdo->prepare("DELETE FROM schooltodo_favorites WHERE sheet_id = ?")->execute([$id]);
+    $pdo->prepare("DELETE FROM schooltodo_sheet_viewers WHERE sheet_id = ?")->execute([$id]);
     $pdo->prepare("DELETE FROM schooltodo_sheets WHERE id = ?")->execute([$id]);
 }
 
 /**
  * 한 시트의 대학별 상태·갱신 날짜를 버전별로 묶는다 — 외부 조회용(GET /sheets/{id}/versions).
  * 버전 순서는 숫자 순(2.9 → 3.2 → … → 4.5), 버전이 빈 학교는 맨 뒤. 버전마다 상태별 개수를 함께 준다.
- * @param PDO $pdo
+ * @param array $ctx
  * @param int $id
  * 응답의 상태는 영문 코드(SCHOOLTODO_STATUS_CODES)로 주고, 한글 이름은 status_label 에 둔다.
  * @param string|null $status 이 상태인 학교만 (한글 상태)
  * @param string|null $ver    이 버전만
  * @return array
  */
-function schooltodo_sheet_by_version($pdo, $id, $status, $ver) {
-    $sheet = schooltodo_sheet_find($pdo, $id);
+function schooltodo_sheet_by_version($ctx, $id, $status, $ver) {
+    $sheet = schooltodo_sheet_find($ctx, $id);
     $stages = schooltodo_stages($sheet);
-    $rows = schooltodo_sheet_rows($pdo, $id);
+    $rows = schooltodo_sheet_rows($ctx['pdo'], $sheet);
     $summary = schooltodo_summary($stages, $rows);
     if ($status !== null) schooltodo_want_stage($status, $stages);
 

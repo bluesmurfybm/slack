@@ -30,9 +30,7 @@ require_once __DIR__ . '/core/board.php';
 // 공지·일정을 등록할 수 있는 사람인지 서버가 먼저 판정한다. 화면을 그린 뒤
 // 자바스크립트가 버튼을 붙였다 떼면 한 번 번쩍인다.
 $__isAdmin = $__u ? board_is_admin($__u['email']) : false;
-// 서버 일괄 배포 가능 사용자에게만 '허용' 메뉴를 보여 준다. 실제 차단은 api/deploy.php 가 다시 한다.
-require_once __DIR__ . '/core/deploy.php';
-$__canDeploy = $__u ? deploy_is_member($__u['email']) : false;
+// 사용자 메뉴의 '서버 일괄 배포 허용'·'포털 관리' 를 보일지는 core/usermenu.php 가 정한다(모든 모듈 공통).
 // 화면에 적는 첨부 한계는 php.ini 를 반영한 실제 값이어야 한다.
 // 20MB 라 적어 놓고 2MB 에서 막히면 "왜 안 되지" 가 된다.
 $__uploadMax = board_max_upload_label();
@@ -85,7 +83,7 @@ $__notice = need_login_notice(isset($_GET['need_login']) ? (string)$_GET['need_l
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
 <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
-<link rel="stylesheet" href="styles/topbar.css">
+<link rel="stylesheet" href="styles/topbar.css?v=<?= (int)@filemtime(__DIR__ . '/styles/topbar.css') ?>">
 <link rel="stylesheet" href="styles/default.css">
 <link rel="stylesheet" href="styles/chatbot.css">
 <link rel="stylesheet" href="styles/board.css">
@@ -148,29 +146,8 @@ $__notice = need_login_notice(isset($_GET['need_login']) ? (string)$_GET['need_l
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
           <span class="nf-badge hidden" id="nf-badge"></span>
         </button>
-        <div class="user-menu" id="userMenu">
-          <div class="user-chip" onclick="toggleUserMenu(event)" title="메뉴">
-            <span class="avatar" id="tb-avatar"></span>
-            <span class="nm" id="tb-name"></span>
-            <span class="user-caret">▾</span>
-          </div>
-          <div class="dd-menu" id="userDd">
-            <a href="javascript:void(0)" onclick="closeUserMenu();showProfile()">👤 마이페이지</a>
-<?php if ($__canDeploy): ?>
-            <a href="javascript:void(0)" onclick="closeUserMenu();showDeploy()">🚀 서버 일괄 배포 허용</a>
-<?php endif; ?>
-            <a href="javascript:void(0)" onclick="closeUserMenu();showNotices(1)">📢 공지사항</a>
-<?php if ($__isAdmin): ?>
-            <a href="javascript:void(0)" onclick="closeUserMenu();showManage('events')">⚙️ 포털 관리</a>
-<?php endif; ?>
-            <div class="dd-sep"></div>
-            <?= work_systems_menu('', '', true) ?>
-            <div class="dd-sep"></div>
-            <!-- 설치할 수 있을 때만 보인다(pwa.js 의 bluePwa). 안내 띠에서 '다음에' 를 눌렀어도 여기서 다시 설치할 수 있다 -->
-            <a href="javascript:void(0)" id="menu-install" class="hidden" onclick="closeUserMenu();bluePwa.install()">📲 앱으로 설치</a>
-            <a href="javascript:void(0)" onclick="closeUserMenu();logout()">🚪 로그아웃</a>
-          </div>
-        </div>
+        <!-- 사용자 메뉴는 모든 모듈과 같은 것(core/usermenu.php). 여기서는 화면을 갈아 끼운다 — 아래 USER_MENU_ACTIONS -->
+        <?= portal_user_menu('', '', ['portal' => true]) ?>
       </div>
     </div>
   </div>
@@ -293,6 +270,7 @@ $__notice = need_login_notice(isset($_GET['need_login']) ? (string)$_GET['need_l
       <button role="tab" data-mtab="tiles"    aria-selected="false" onclick="showManage('tiles')">카드 묶음</button>
       <button role="tab" data-mtab="admins"   aria-selected="false" onclick="showManage('admins')">관리자</button>
       <button role="tab" data-mtab="deploy"   aria-selected="false" onclick="showManage('deploy')">일괄 배포</button>
+      <button role="tab" data-mtab="bot" aria-selected="false" onclick="showManage('bot')">봇 권한</button>
     </div>
     <div id="mg-body"></div>
   </div>
@@ -677,6 +655,13 @@ function enterApp(){
     showProfile();
     return;
   }
+  // 모듈의 사용자 메뉴(core/usermenu.php)에서 넘어온 경우 — 메인에서 고른 것과 같은 화면을 연다
+  const jump={deploy:()=>showDeploy(), notices:()=>showNotices(1), manage:()=>showManage("events")}[params.get("view")];
+  if(jump){
+    history.replaceState(null,"",location.pathname);
+    jump();
+    return;
+  }
   showDash();
 }
 
@@ -693,9 +678,9 @@ async function logout(){
 
 function renderShell(){
   const first=current.name.slice(0,1);
-  const av=document.getElementById("tb-avatar");
+  const av=document.querySelector("#hdrUserMenu .avatar");
   av.textContent=first; av.style.background=current.color||avatarColor(current.name);
-  document.getElementById("tb-name").textContent=current.name;
+  document.querySelector("#hdrUserMenu .nm").textContent=current.name;
   document.getElementById("hero-hi").textContent=`${current.name}님, 환영합니다`;
   // 로그인 직후에도 맞게 — 서버가 그린 값은 로그인 전 상태일 수 있다
   const nfBtn=document.getElementById("nfBtn");
@@ -703,16 +688,21 @@ function renderShell(){
   refreshNotifBadge();
 }
 
-function toggleUserMenu(e){
-  if(e) e.stopPropagation();
-  document.getElementById("userMenu").classList.toggle("open");
-}
-function closeUserMenu(){
-  document.getElementById("userMenu").classList.remove("open");
-}
+/* 사용자 메뉴 — 마크업과 여닫기는 core/usermenu.php. 모듈에서는 같은 항목이 ?view=… 로
+   넘어오지만(enterApp), 여기서는 새로 읽지 않고 화면만 갈아 끼운다. */
+const USER_MENU_ACTIONS={
+  profile:()=>showProfile(),
+  deploy: ()=>showDeploy(),
+  notices:()=>showNotices(1),
+  manage: ()=>showManage("events"),
+  logout: ()=>logout(),
+};
 document.addEventListener("click",(e)=>{
-  const um=document.getElementById("userMenu");
-  if(um && !um.contains(e.target)) um.classList.remove("open");
+  const a=e.target.closest("#hdrUserMenu a[data-um]");
+  const act=a && USER_MENU_ACTIONS[a.dataset.um];
+  if(!act) return;
+  e.preventDefault();
+  act();
 });
 
 /* ---- views ---- */
@@ -802,14 +792,6 @@ function showProfile(alertMsg, forceEdit){
   loadPushPanel();
   loadApiToken();
 }
-
-/* ---- 앱 설치 메뉴 ---- 설치할 수 있게 되면(pwa.js) 사용자 메뉴에 항목을 보인다 */
-function syncInstallMenu(){
-  const el=document.getElementById("menu-install");
-  if(el) el.classList.toggle("hidden", !(window.bluePwa && bluePwa.available()));
-}
-document.addEventListener("bluepwa:change", syncInstallMenu);
-window.addEventListener("load", syncInstallMenu);
 
 /* ---- 알림함 ----
    서버는 api/notifications.php. 알림을 눌러 열면 sw.js 가 읽음으로 바꾸고,
@@ -2181,6 +2163,7 @@ function showManage(tab){
   if(tab==="notices") return renderManageNotices(box);
   if(tab==="tiles")   return renderManageTiles(box);
   if(tab==="deploy")  return renderManageDeploy(box);
+  if(tab==="bot") return renderManageBot(box);
   return renderManageAdmins(box);
 }
 
@@ -2456,7 +2439,7 @@ async function renderManageDeploy(box){
          <span class="tt"><select id="mg-newdeploy" style="width:100%;font-family:var(--sans);font-size:14px;padding:9px 11px;border:1.5px solid var(--line);border-radius:10px;background:#FBFCFF">${opts}</select></span>
          <span class="btns"><button class="btn-sm" onclick="addDeployUser()">배포 가능 사용자로 추가</button></span>
        </div>`:"")+
-      `<div class="hintline" style="margin-top:12px">여기에 넣은 사람에게만 사용자 메뉴에 '서버 일괄 배포 허용' 이 보입니다. 넣는 것만으로는 배포할 수 없고, 본인이 그 메뉴에서 허용을 켜야 합니다(켠 뒤 ${esc(String(d.hours))}시간이 지나면 저절로 꺼집니다).</div>`;
+      `<div class="hintline" style="margin-top:12px">여기에 넣은 사람에게만 사용자 메뉴에 '서버 일괄 배포 허용' 이 보이고, 이 사람들만 허용을 켜고 끌 수 있습니다. 이 중 한 사람이라도 켜 두면 그동안 포털에 로그인한 팀원 누구나 일괄 배포를 실행할 수 있습니다(팀원을 여기에 넣을 필요는 없습니다). 켠 뒤 ${esc(String(d.hours))}시간이 지나면 저절로 꺼집니다.</div>`;
   }catch(e){ box.innerHTML=`<div class="panel-empty">${esc(e.message)}</div>`; }
 }
 
@@ -2479,6 +2462,60 @@ async function removeDeployUser(email){
   }catch(e){ toast(e.message); }
 }
 
+/* ---- 봇 권한 ---- */
+const BOT_ENVHUB_WARN="envhub.read 를 켜면 실행 중인 모든 ClusterAgent 작업이 모든 사이트 서버의 접속 비밀번호를 복호화된 값으로 받아 갈 수 있습니다.";
+let botSavedScopes=[];
+async function renderManageBot(box){
+  try{
+    const d=await bapi("api/bot.php");
+    const hint=`<div class="hintline" style="margin-top:12px">봇 권한은 작업을 올릴 수 있는 모든 사람의 권한이 됩니다. 작업에 참여 중인 PC의 주인은 그 작업의 봇 토큰을 직접 꺼낼 수 있습니다. envhub.read 는 서버 접속 정보(비밀번호 포함)를 엽니다.</div>`;
+    if(!d.bot){
+      const defaults=d.scopes.filter(s=>s.default).map(s=>s.name).join(", ");
+      box.innerHTML=
+        `<div class="mrow" style="background:var(--card);border:1px solid var(--line);border-radius:16px">
+           <span class="tt"><div class="nm">봇 계정이 없습니다</div><div class="sub">만들면 ${esc(defaults)} 만 켜진 채로 만들어집니다.</div></span>
+           <span class="btns"><button class="btn-sm" onclick="createBot()">봇 계정 만들기</button></span>
+         </div>`+hint;
+      return;
+    }
+    botSavedScopes=d.bot.scopes;
+    box.innerHTML=
+      `<div class="list-card" style="margin-bottom:16px">
+        <div class="mrow"><span class="tt"><div class="nm">${esc(d.bot.name)}</div><div class="sub">${esc(d.bot.email)}</div></span></div>`+
+      d.scopes.map(s=>`
+        <div class="mrow">
+          <span class="tt">
+            <label class="check"><input type="checkbox" data-bot-scope="${esc(s.name)}"${d.bot.scopes.includes(s.name)?" checked":""}> ${esc(s.name)}</label>
+            <div class="sub">${esc(s.label)}</div>
+            ${s.name==="envhub.read"?`<div class="err" style="margin:8px 0 0">${esc(BOT_ENVHUB_WARN)} 켤 때 한 번 더 확인합니다.</div>`:""}
+          </span>
+        </div>`).join("")+`</div>
+      <div style="display:flex;justify-content:flex-end"><button class="btn-sm" onclick="saveBotScopes()">저장</button></div>`+hint;
+  }catch(e){ box.innerHTML=`<div class="panel-empty">${esc(e.message)}</div>`; }
+}
+
+async function createBot(){
+  try{
+    await bapi("api/bot.php",{method:"POST",body:JSON.stringify({action:"create"})});
+    toast("봇 계정을 만들었습니다");
+    showManage("bot");
+  }catch(e){ toast(e.message); }
+}
+
+async function saveBotScopes(){
+  const scopes=[...document.querySelectorAll("[data-bot-scope]")].filter(i=>i.checked).map(i=>i.dataset.botScope);
+  const body={action:"scopes",scopes};
+  if(scopes.includes("envhub.read") && !botSavedScopes.includes("envhub.read")){
+    if(!confirm(BOT_ENVHUB_WARN+"\n\n정말 켤까요?")) return;
+    body.confirm=true;
+  }
+  try{
+    await bapi("api/bot.php",{method:"POST",body:JSON.stringify(body)});
+    toast("봇 권한을 저장했습니다");
+    showManage("bot");
+  }catch(e){ toast(e.message); }
+}
+
 /* 내 허용 상태 화면 */
 async function showDeploy(){
   showView("view-deploy");
@@ -2493,17 +2530,21 @@ function renderDeploy(d){
     box.innerHTML=`<div class="panel-empty">일괄 배포 가능 사용자가 아닙니다. 포털 관리자에게 요청하세요.</div>`;
     return;
   }
+  // own = 내가 켜 둔 상태, allowed = 누군가(나 또는 다른 배포 가능 사용자) 켜 두어 팀원이 실행할 수 있는 상태
+  const others=d.allowed && !d.own;
   box.innerHTML=`<div class="list-card"><div class="mrow">
       <span class="tt">
-        <div class="nm">${d.allowed?`허용 중 — ${esc((d.until||"").slice(0,16))} 까지`:"미허용"}</div>
-        <div class="sub">${d.allowed?"이 시각이 지나면 저절로 꺼집니다. 배포가 끝나면 바로 꺼 주세요.":"꺼져 있는 동안에는 일괄 배포 스킬이 실행되지 않습니다."}</div>
+        <div class="nm">${d.own?`허용 중 — ${esc((d.own_until||"").slice(0,16))} 까지`:"미허용"}</div>
+        <div class="sub">${d.own?"이 시각이 지나면 저절로 꺼집니다. 배포가 끝나면 바로 꺼 주세요."
+          :others?`지금은 ${esc(d.by||"다른 사용자")} 님이 켜 두어 ${esc((d.until||"").slice(0,16))} 까지 일괄 배포를 실행할 수 있습니다.`
+          :"꺼져 있는 동안에는 일괄 배포 스킬이 실행되지 않습니다."}</div>
       </span>
       <span class="btns">
-        <label class="check"><input type="checkbox" ${d.allowed?"checked":""} onchange="setDeployAllowed(this)"> <span>허용</span></label>
-        ${d.allowed?`<button class="btn-sm" onclick="extendDeployAllowed()">${esc(String(d.hours))}시간 연장</button>`:""}
+        <label class="check"><input type="checkbox" ${d.own?"checked":""} onchange="setDeployAllowed(this)"> <span>허용</span></label>
+        ${d.own?`<button class="btn-sm" onclick="extendDeployAllowed()">${esc(String(d.hours))}시간 연장</button>`:""}
       </span>
     </div></div>
-    <div class="hintline" style="margin-top:12px">blue-app 의 <b>deploy-svn-projects</b> 스킬(여러 대학 운영 서버에 소스를 한꺼번에 올림)을 내 계정으로 실행할 수 있게 합니다. 켜면 ${esc(String(d.hours))}시간 동안만 허용됩니다.</div>`;
+    <div class="hintline" style="margin-top:12px">blue-app 의 일괄 배포 스킬(<b>deploy-svn-projects</b>·<b>deploy-lxp-projects</b>, 여러 대학 운영 서버에 소스를 한꺼번에 올림)을 실행할 수 있게 합니다. <b>켜 두는 동안에는 포털에 로그인한 팀원 누구나 실행할 수 있습니다.</b> 켜면 ${esc(String(d.hours))}시간 동안만 허용됩니다.</div>`;
 }
 async function setDeployAllowed(input){
   input.disabled=true;

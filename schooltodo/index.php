@@ -28,7 +28,7 @@ $bootJson = json_encode([
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet"
     href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
-  <link rel="stylesheet" href="../styles/topbar.css">
+  <link rel="stylesheet" href="../styles/topbar.css?v=<?= (int)@filemtime(__DIR__ . '/../styles/topbar.css') ?>">
   <link rel="stylesheet" href="<?= schooltodo_asset('styles/style.css') ?>">
 </head>
 
@@ -38,20 +38,7 @@ $bootJson = json_encode([
       <a class="logo" href="<?= schooltodo_h($page['portal']) ?>/" style="text-decoration:none"><b>blue</b><span
           class="dash">-</span>iWorks</a>
       <div class="top-right">
-        <div class="user-menu" id="hdrUserMenu">
-          <div class="user-chip" onclick="toggleUserMenu(event)" title="메뉴">
-            <span class="avatar" style="background:<?= schooltodo_h($me['color'] ?: '#606D79') ?>"><?= schooltodo_h(mb_substr($me['name'], 0, 1)) ?></span>
-            <span class="nm"><?= schooltodo_h($me['name']) ?></span>
-            <span class="user-caret">▾</span>
-          </div>
-          <div class="dd-menu" id="hdrUserDd">
-            <a href="<?= schooltodo_h($page['portal']) ?>/?view=profile">👤 마이페이지</a>
-            <div class="dd-sep"></div>
-            <?= work_systems_menu('../', 'schooltodo') ?>
-            <div class="dd-sep"></div>
-            <a href="<?= schooltodo_h($page['portal']) ?>/api/logout.php">🚪 로그아웃</a>
-          </div>
-        </div>
+        <?= portal_user_menu('../', 'schooltodo') ?>
       </div>
     </div>
   </div>
@@ -164,6 +151,30 @@ $bootJson = json_encode([
       <div class="sheet-foot">
         <button class="btn-ghost" onclick="closeSheetForm()">취소</button>
         <button class="btn-submit" onclick="submitSheetForm()">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="accessOverlay" onclick="if(event.target===this)closeAccessForm()">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2 id="accessTitle">공개 범위</h2>
+        <button class="x" onclick="closeAccessForm()" aria-label="닫기">×</button>
+      </div>
+      <div class="sheet-body">
+        <div class="field ac-vis">
+          <label><input type="radio" name="accessVis" value="all" onchange="setAccessVisibility(this.value)"> 전체 공개</label>
+          <label><input type="radio" name="accessVis" value="members" onchange="setAccessVisibility(this.value)"> 지정한 사람만</label>
+        </div>
+        <div class="field" id="accessPick">
+          <input id="accessQ" type="text" placeholder="이름 검색" oninput="renderAccessList()" autocomplete="off">
+          <div class="vb-list" id="accessList"></div>
+        </div>
+        <div class="ac-note">명단에 없는 사람에게는 이 탭이 보이지 않습니다. 포털 관리자는 볼 수 있습니다.</div>
+      </div>
+      <div class="sheet-foot">
+        <button class="btn-ghost" onclick="closeAccessForm()">취소</button>
+        <button class="btn-submit" onclick="submitAccessForm()">저장</button>
       </div>
     </div>
   </div>

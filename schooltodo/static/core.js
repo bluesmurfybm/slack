@@ -11,6 +11,7 @@ const APP = {
   sort: { key: "ver", dir: 1 },
   editingSheetId: null,
   deletingSheetId: null,
+  access: null,
 };
 
 async function api(path, opts) {
@@ -24,7 +25,9 @@ async function api(path, opts) {
   if (!r.ok) {
     let msg = "요청이 실패했습니다";
     try { msg = (await r.json()).detail || msg; } catch (e) { }
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = r.status;
+    throw err;
   }
   return r.json();
 }
@@ -59,11 +62,3 @@ function showToast(m) {
   toastT = setTimeout(() => el.classList.remove("show"), 2200);
 }
 
-function toggleUserMenu(e) {
-  if (e) e.stopPropagation();
-  document.getElementById("hdrUserMenu").classList.toggle("open");
-}
-document.addEventListener("click", (e) => {
-  const um = document.getElementById("hdrUserMenu");
-  if (um && !um.contains(e.target)) um.classList.remove("open");
-});

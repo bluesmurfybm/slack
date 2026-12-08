@@ -4,9 +4,6 @@
     "badge": "inbox" },
   { "key": "slack", "emoji": "📥", "label": "Coursemos WorkHub", "path": "slack/lists.php",
     "desc": "유지보수 요청 현황을 확인하고 관리합니다.", "color": "#1F9D76" },
-  { "key": "slackai", "emoji": "🤖", "label": "WorkHub AI (test)", "path": "slackai/lists.php",
-    "desc": "WorkHub 에 AI 처리를 얹은 시험판입니다.", "color": "#5A667F",
-    "badge": "inbox" },
   { "key": "dti", "emoji": "📰", "label": "BlueMagazine", "path": "dti/index.php",
     "desc": "매거진을 읽고 지식을 공유합니다.", "color": "#7B5CF0",
     "badge": "inbox" },
@@ -41,5 +38,13 @@
     "desc": "대학마다 하나씩 해야 하는 일을 탭으로 만들고 대학별 조치 상태를 체크합니다.", "color": "#1D7044" },
   { "key": "csmspwdlog", "emoji": "🔐", "label": "Coursemos PwdLog", "path": "csmspwdlog/index.php",
     "desc": "슬랙에서 대학 관리자 계정을 요청해 받아 간 이력을 확인합니다.", "color": "#7A4B8F",
-    "group": "Coursemos" }
+    "group": "Coursemos" },
+  { "key": "csmspwcycle", "emoji": "🔄", "label": "Coursemos PwdCycle", "path": "csmspwcycle/index.php",
+    "desc": "대학 사이트 관리자 비밀번호를 주기적으로 바꾸고 회차별 결과를 확인합니다.", "color": "#3B4FB0",
+    "group": "Coursemos" },
+  { "key": "bluecluster", "emoji": "🧩", "label": "ClusterAgent (test)", "path": "bluecluster/index.php",
+    "desc": "사무실 PC들이 Claude 작업을 나눠 처리합니다.", "color": "#0E7490" },
+  { "key": "bluevegas", "emoji": "🎲", "label": "BlueVegas", "path": "bluevegas/index.php",
+    "desc": "사다리·돌림판·카드 뽑기로 간식과 선물을 나누고 내기를 합니다.", "color": "#E8590C",
+    "badge": "inbox" }
 ]

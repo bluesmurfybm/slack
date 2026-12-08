@@ -1,4 +1,6 @@
 <?php
+const PORTAL_API_SCOPES = ['GET' => 'me'];
+
 require_once __DIR__ . '/../core/auth.php';
 require_once __DIR__ . '/../core/board.php';   // board_bg_pref()
 header('Content-Type: application/json; charset=utf-8');

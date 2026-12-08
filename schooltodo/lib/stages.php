@@ -46,6 +46,30 @@ function schooltodo_school_envs($pdo) {
 }
 
 /**
+ * 사용하는 대학이 등록된 시각.
+ * @param PDO $pdo
+ * @return array<int, string> school_id => created_at. 모르면 빈 값
+ */
+function schooltodo_school_created($pdo) {
+    $created = [];
+    foreach ($pdo->query("SELECT id, created_at FROM schools WHERE active = 1") as $r) {
+        $created[(int)$r['id']] = (string)$r['created_at'];
+    }
+    return $created;
+}
+
+/**
+ * 셀 행이 없는 대학의 상태.
+ * @param array $sheet schooltodo_sheets 행
+ * @param string $schoolCreatedAt schools.created_at
+ * @return string
+ */
+function schooltodo_status_unset($sheet, $schoolCreatedAt) {
+    $sheetCreatedAt = (string)($sheet['created_at'] ?? '');
+    return $sheetCreatedAt !== '' && $schoolCreatedAt > $sheetCreatedAt ? SCHOOLTODO_STATUS_EXCLUDED : SCHOOLTODO_STATUS_TODO;
+}
+
+/**
  * 대학이 고를 수 있는 단계.
  * @param string[] $stages 시트의 단계
  * @param bool[] $env 그 대학에 개발·운영 서버가 있는지

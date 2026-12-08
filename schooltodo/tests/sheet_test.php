@@ -41,6 +41,41 @@ final class sheet_test extends TestCase
         $this->assertSame(['미조치' => 3, '진행중' => 0, '개발반영' => 0, '운영반영' => 0, '해당없음' => 0], $res['data'][1]['counts']);
     }
 
+    /** schooltodo_sheets_all: 셀 없는 대학의 counts 는 schools.created_at 이 시트 created_at 보다 늦으면 해당없음, 아니면 미조치 */
+    public function test_목록_counts_시트보다_나중에_등록된_대학(): void
+    {
+        $this->pdo->exec("INSERT INTO schools (id, name, ver, active, created_at) VALUES
+            (1, '가대', '4.5', 1, '2026-11-01 09:00:00'), (2, '나대', '4.5', 1, '2026-12-01 09:00:00')");
+        $this->pdo->exec("INSERT INTO schooltodo_sheets (id, title, created_at) VALUES (10, 'jQuery', '2026-11-17 10:00:00')");
+
+        $res = schooltodo_handle(
+            ['config' => $this->config, 'pdo' => $this->pdo, 'identity' => ['email' => 'user1@bluesoft.co.kr', 'name' => '사용자', 'color' => '']],
+            ['method' => 'GET', 'seg' => ['sheets'], 'body' => [], 'query' => []]
+        );
+
+        $this->assertSame(200, $res['status']);
+        $this->assertSame(['미조치' => 1, '진행중' => 0, '개발반영' => 0, '운영반영' => 0, '해당없음' => 1], $res['data'][0]['counts']);
+        $this->assertSame(1, $res['data'][0]['target']);
+    }
+
+    /** schooltodo_sheet_detail: 셀 없는 대학의 status 는 schools.created_at 이 시트 created_at 보다 늦으면 해당없음, 아니면 미조치 */
+    public function test_상세_rows_시트보다_나중에_등록된_대학(): void
+    {
+        $this->pdo->exec("INSERT INTO schools (id, name, ver, active, created_at) VALUES
+            (1, '가대', '4.5', 1, '2026-11-01 09:00:00'), (2, '나대', '4.5', 1, '2026-12-01 09:00:00')");
+        $this->pdo->exec("INSERT INTO schooltodo_sheets (id, title, created_at) VALUES (10, 'jQuery', '2026-11-17 10:00:00')");
+
+        $res = schooltodo_handle(
+            ['config' => $this->config, 'pdo' => $this->pdo, 'identity' => ['email' => 'user1@bluesoft.co.kr', 'name' => '사용자', 'color' => '']],
+            ['method' => 'GET', 'seg' => ['sheets', '10'], 'body' => [], 'query' => []]
+        );
+
+        $this->assertSame(200, $res['status']);
+        $this->assertSame(['가대', '나대'], array_column($res['data']['rows'], 'name'));
+        $this->assertSame(['미조치', '해당없음'], array_column($res['data']['rows'], 'status'));
+        $this->assertSame(['미조치' => 1, '진행중' => 0, '개발반영' => 0, '운영반영' => 0, '해당없음' => 1], $res['data']['counts']);
+    }
+
     /** schooltodo_sheet_create: title, description, created_by 저장 */
     public function test_등록(): void
     {
