@@ -861,10 +861,9 @@ function sitehub_load_sites(PDO $pdo, ?array $ids = null, bool $includeArchived 
     if (!$sites) return [];
 
     $in   = implode(',', array_keys($sites));
-    $kindOrder = "FIELD(kind, " . implode(',', array_map(fn($k) => $pdo->quote($k), array_keys(sitehub_account_kinds()))) . "), sort_no, id";
     foreach (sitehub_sub_fields() as $key => $def) {
-        // 계약은 최신(종료일이 늦은) 것이 위. 접속정보는 종류 순서(sitehub_account_kinds 순) 뒤 사람이 정한 순서, 담당자는 사람이 정한 순서.
-        $order = $key === 'accounts' ? $kindOrder : ($key === 'contracts' ? 'end_date IS NULL, end_date DESC, id DESC' : ($key === 'costs' ? 'paid_on IS NULL, paid_on DESC, id DESC' : 'sort_no, id'));
+        // 계약은 최신(종료일이 늦은) 것이 위. 접속정보는 최근에 등록·수정한 것이 위, 담당자는 사람이 정한 순서.
+        $order = $key === 'accounts' ? 'COALESCE(updated_at, created_at) DESC, id DESC' : ($key === 'contracts' ? 'end_date IS NULL, end_date DESC, id DESC' : ($key === 'costs' ? 'paid_on IS NULL, paid_on DESC, id DESC' : 'sort_no, id'));
         $rows = $pdo->query("SELECT * FROM `{$def['table']}` WHERE site_id IN ({$in}) ORDER BY {$order}")->fetchAll();
         foreach ($rows as $row) {
             $row['id']      = (int)$row['id'];
