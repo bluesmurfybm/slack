@@ -580,6 +580,11 @@ ul.cards li.card.sh-card{min-height:200px}
 .sh-rows .btn-mini svg,.kv .btn-mini svg{width:14px;height:14px;vertical-align:middle;display:inline-block}
 .sh-rows .s .btn-mini{height:24px;padding:0 8px;font-size:11.5px}
 .sh-rows .n{font-size:12.5px;color:var(--tx-tertiary);margin-top:6px;white-space:pre-wrap}
+/* 긴 메모·이력 내용은 80px 까지만 — 넘치는 것(.is-clipped, drawer.js 가 붙인다)만 누르면 펼쳐진다 */
+.sh-rows .n,.sh-hist-row .sh-hist-line,.sh-hist-row .s{max-height:80px;overflow:hidden;position:relative}
+.sh-rows .is-clipped{cursor:pointer}
+.sh-rows .is-clipped:not(.unclip)::after{content:"… 더 보기";position:absolute;right:0;bottom:0;padding:14px 4px 0 28px;font-size:11.5px;font-weight:600;color:var(--cos50);background:linear-gradient(to bottom,transparent,var(--bg-card) 55%)}
+.sh-rows .n.unclip,.sh-hist-row .sh-hist-line.unclip,.sh-hist-row .s.unclip{max-height:none}
 .sh-sec-head{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px}
 .sh-sec-head h4{margin:0}
 .sh-hist-body{font-size:13px;color:var(--tx-secondary);margin-top:8px;white-space:pre-wrap;display:none}

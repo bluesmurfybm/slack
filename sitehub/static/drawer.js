@@ -113,6 +113,19 @@ function renderTab(s) {
   else body.innerHTML = subSection(s, tab);
 }
 
+/* ── 긴 메모·이력 내용 접기 ── CSS 가 80px 로 자른다. 탭을 그리는 곳이 여럿이라 드로어를 지켜보다 넘치는 것에만 표시를 붙인다 */
+const CLIP_SEL = ".sh-rows .n, .sh-hist-row .sh-hist-line, .sh-hist-row .s";
+function markClipped() {
+  document.querySelectorAll("#drawer :is(" + CLIP_SEL + "):not(.unclip)").forEach(el => el.classList.toggle("is-clipped", el.scrollHeight > el.clientHeight + 1));
+}
+new MutationObserver(markClipped).observe($("drawer"), { childList: true, subtree: true });
+document.addEventListener("click", e => {
+  const el = e.target.closest && e.target.closest("#drawer .is-clipped");
+  if (!el || String(getSelection()) !== "") return;   // 글자를 긁어 복사하는 중이면 접지 않는다
+  if (el.classList.contains("s") && e.target.closest("button, a")) return;   // 복사·하위 작업 버튼은 제 할 일만
+  el.classList.toggle("unclip");
+});
+
 /* ── 기본 · 유지보수 방법: dl.kv, 칸을 누르면 그 자리에서 고친다 ── */
 function kvSection(s, groupKey) {
   const g = SH.groups.find(x => x.key === groupKey);

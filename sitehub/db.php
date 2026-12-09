@@ -589,7 +589,7 @@ function sitehub_encrypt_secrets(PDO $pdo) {
    type: input(한 줄) · area(여러 줄) · url(링크) · pw(가림+복사) · select(options) · date · number ·
          bool(스위치) · staff(portal_users 다중 선택)
    copy: 1 이면 복사 버튼. required: 1 이면 빈 값 거절. hint: 입력 도움말.
-   kinds: 그 종류일 때만 보임 · hide_kinds: 그 종류면 숨김(값은 지우지 않는다) · big_kinds: 그 종류면 입력창 6배 — 폼에서만. */
+   kinds: 그 종류일 때만 보임 · hide_kinds: 그 종류면 숨김(그 칸들에 값이 있으면 숨기지 않는다) · big_kinds: 그 종류면 입력창 6배 — 폼에서만. */
 
 function sitehub_field_groups() {
     return [

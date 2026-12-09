@@ -194,7 +194,9 @@ function openSubForm(table, siteId, rowId) {
   const kindIn = list => !!kindSel && (list || "").split(",").includes(kindSel.value);
   const applyKinds = () => {
     form.querySelectorAll("[data-kinds]").forEach(el => { el.hidden = !kindIn(el.dataset.kinds); });
-    form.querySelectorAll("[data-hide-kinds]").forEach(el => { el.hidden = kindIn(el.dataset.hideKinds); });
+    // 숨길 칸 중 하나라도 값이 있으면 전부 보여 준다 — 이미 적어 둔 호스트·아이디·비밀번호를 못 보고 못 고치는 일이 없게
+    const filled = [...form.querySelectorAll(".field[data-hide-kinds] [data-k]")].some(c => c.value !== "");
+    form.querySelectorAll("[data-hide-kinds]").forEach(el => { el.hidden = !filled && kindIn(el.dataset.hideKinds); });
     form.querySelectorAll(".two").forEach(row => { row.hidden = [...row.children].every(c => c.hidden); });
     form.querySelectorAll("[data-big-kinds] textarea").forEach(ta => {
       ta.dataset.rows = ta.dataset.rows || ta.rows;
