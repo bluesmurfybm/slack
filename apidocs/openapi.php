@@ -100,6 +100,24 @@ return <<<'JSON'
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"ok": {"type": "boolean"}, "count": {"type": "integer"}, "rows": {"type": "array", "items": {"$ref": "#/components/schemas/SchoolApiRow"}}}}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"}
         }
+      },
+      "post": {
+        "tags": ["EnvHub"],
+        "summary": "대학 사용 여부 변경",
+        "description": "없는 school_id 가 하나라도 있으면 아무것도 바꾸지 않습니다.",
+        "security": [{"bearerAuth": []}, {"sessionCookie": []}],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["school_id", "active"], "properties": {
+          "school_id": {"oneOf": [{"type": "integer"}, {"type": "array", "items": {"type": "integer"}}], "example": [49, 50]},
+          "active": {"type": "integer", "enum": [0, 1], "description": "1=사용, 0=미사용"}
+        }}}}},
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"ok": {"type": "boolean"}, "rows": {"type": "array", "items": {"type": "object", "properties": {
+            "school_id": {"type": "integer"}, "name": {"type": "string"}, "ver": {"type": "string"},
+            "before": {"type": "integer", "description": "바꾸기 전 active"}, "active": {"type": "integer"}
+          }}}}}}}},
+          "400": {"description": "school_id·active 누락, 없는 school_id, 0·1 이 아닌 active"},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
       }
     },
     "/schooltodo/api.php?p=/sheets": {

@@ -978,3 +978,36 @@ function access_norm_name($s) {
     $s = preg_replace('/\s+/u', '', (string)$s);
     return mb_strtolower($s, 'UTF-8');
 }
+
+/**
+ * 여러 학교의 사용 여부를 바꾼다.
+ * @param PDO $pdo
+ * @param int[] $ids schools.id
+ * @param int|bool|string $active 사용 여부(1=사용, 0=미사용)
+ * @param string $now updated_at 에 넣을 시각(Y-m-d H:i:s)
+ * @return array{school_id: int, name: string, ver: string, before: int, active: int}[]
+ */
+function access_schools_set_active($pdo, $ids, $active, $now) {
+    $ids = array_values(array_unique(array_map('intval', $ids)));
+    if (!$ids || min($ids) <= 0) throw new InvalidArgumentException('school_id 를 주세요');
+    if (!in_array($active, [0, 1, '0', '1', true, false], true)) throw new InvalidArgumentException('active 는 0 또는 1 이어야 합니다');
+    $active = (int)$active;
+
+    $in = implode(',', array_fill(0, count($ids), '?'));
+    $st = $pdo->prepare("SELECT id, name, ver, active FROM schools WHERE id IN ({$in})");
+    $st->execute($ids);
+    $found = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $found[(int)$r['id']] = $r;
+    $missing = array_diff($ids, array_keys($found));
+    if ($missing) throw new InvalidArgumentException('없는 school_id: ' . implode(', ', $missing));
+
+    $pdo->prepare("UPDATE schools SET active = ?, updated_at = ? WHERE id IN ({$in})")
+        ->execute(array_merge([$active, $now], $ids));
+
+    $out = [];
+    foreach ($ids as $id) {
+        $out[] = ['school_id' => $id, 'name' => (string)$found[$id]['name'], 'ver' => (string)$found[$id]['ver'],
+            'before' => (int)$found[$id]['active'], 'active' => $active];
+    }
+    return $out;
+}

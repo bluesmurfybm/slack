@@ -1,6 +1,6 @@
 <?php
 /**
- * Coursemos EnvHub 외부 조회 API — 모든 대학의 이름·버전·저장소·테스트 서버 정보를 내려준다.
+ * Coursemos EnvHub 외부 대학 API.
  *
  *   GET access/api_schools.php
  *   Authorization: Bearer <개인 API 토큰>   (포털 로그인 세션도 받는다)
@@ -20,11 +20,15 @@
  *   test_server 는 school_access.test_srv 를 칸별로 나눈 것(access_parse_test_srv()). 비어 있으면
  *   각 칸이 ''(port 는 null). 포트를 안 적은 곳도 null 이다 — 기본값(22)은 쓰는 쪽이 정한다.
  *
+ *   POST access/api_schools.php  {school_id: 12 또는 [12, 13], active: 0|1}
+ *   응답 {ok:true, rows:[{school_id, name, ver, before, active}]}  before=바꾸기 전 active
+ *
  * ※ 테스트 서버 비밀번호를 복호화해 평문으로 싣는다. 그래서 HTTPS 요청만 받는다
  *   (localhost 는 개발용으로 예외).
  */
 require_once __DIR__ . '/guard.php';
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/notice_lib.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -35,14 +39,36 @@ function api_schools_fail($code, $msg) {
     exit;
 }
 
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') api_schools_fail(405, 'GET 만 지원합니다');
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if (!in_array($method, ['GET', 'POST'], true)) api_schools_fail(405, 'GET·POST 만 지원합니다');
 if (!portal_request_is_https()) api_schools_fail(403, 'HTTPS 로만 호출할 수 있습니다');
 
-if (!current_portal_user()) {
+$me = current_portal_user();
+if (!$me) {
     header('WWW-Authenticate: Bearer');
     api_schools_fail(401, '로그인하거나 개인 API 토큰을 보내 주세요');
 }
 access_session_release();
+
+if ($method === 'POST') {
+    $in = json_decode(file_get_contents('php://input'), true);
+    if (!is_array($in) || !array_key_exists('active', $in)) api_schools_fail(400, 'active 를 주세요');
+    try {
+        $rows = access_schools_set_active(access_db(), (array)($in['school_id'] ?? []), $in['active'], date('Y-m-d H:i:s'));
+    } catch (InvalidArgumentException $e) {
+        api_schools_fail(400, $e->getMessage());
+    } catch (Throwable $e) {
+        error_log('[envhub api_schools] ' . $e->getMessage());
+        api_schools_fail(500, '저장 중 오류가 났습니다');
+    }
+    foreach ($rows as $r) {
+        foreach (access_notice_changed(['active' => $r['before']], ['active' => $r['active']]) as $label) {
+            access_notice_add($me, $r['school_id'], $label . ' 수정');
+        }
+    }
+    echo json_encode(['ok' => true, 'rows' => $rows], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    exit;
+}
 
 try {
     $pdo  = access_db();
