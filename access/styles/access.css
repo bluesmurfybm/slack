@@ -88,6 +88,10 @@ tr.r.ended, .card.ended { opacity:.6; }
 /* 같은 칸에 붙는 짧은 숫자 칸 — 운영 서버 OS 버전 옆 대수 */
 .dcell .dnum { display:flex; align-items:center; gap:6px; flex:none; font-size:13px; color:var(--txt); white-space:nowrap; }
 .dcell .dnum input { width:64px; height:32px; text-align:right; font-family:Consolas, "D2Coding", monospace; font-size:13px; }
+/* 서식 칸 위에 붙는 짧은 글 칸 — 개발·운영 DB 의 종류·버전 */
+.dcell .dsubs { display:flex; gap:12px; margin-bottom:6px; }
+.dcell .dtxt { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--txt); }
+.dcell .dtxt input { width:220px; height:32px; font-size:13px; }
 .gtag { font-size:11px; color:var(--muted); background:var(--bg2); border:1px solid var(--line);
         border-radius:8px; padding:0 6px; margin-left:4px; white-space:nowrap; }
 .ptag { display:inline-block; font-size:11px; font-weight:600; color:#8a4b12; background:#fdf0e2;

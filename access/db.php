@@ -93,7 +93,9 @@ function access_db() {
             `login_dev_id` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '테스트 계정 ID',
             `login_dev`   TEXT         NULL COMMENT '테스트(개발) 사이트 비밀번호',
             `dev_db`      TEXT         NULL COMMENT '개발(테스트) DB 정보',
+            `dev_db_ver` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '개발 DB 종류·버전',
             `ops_db`      TEXT         NULL COMMENT '운영 DB 정보',
+            `ops_db_ver` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '운영 DB 종류·버전',
             `haksa_db`    TEXT         NULL COMMENT '학사 DB 정보',
             `deploy`      TEXT         NULL COMMENT '배포 방법 (배포 계정 포함)',
             `note`        TEXT         NULL COMMENT '비고 (etc·기타·plink 통합)',
@@ -212,6 +214,12 @@ function access_db() {
     // 화면의 SSO 필터가 이 값으로 거른다.
     if (!access_has_column($pdo, 'ops_sso')) {
         add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `ops_sso` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '운영 SSO — 업체명 (실제 구현된 폴더 및 파일)' AFTER `ops_cnt`");
+    }
+    // 개발·운영 DB 종류·버전 (예: MariaDB 10.5)
+    foreach (['dev_db_ver' => ['dev_db', '개발 DB 종류·버전'], 'ops_db_ver' => ['ops_db', '운영 DB 종류·버전']] as $col => [$after, $comment]) {
+        if (!access_has_column($pdo, $col)) {
+            add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `{$col}` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '{$comment}' AFTER `{$after}`");
+        }
     }
     // 처음엔 제품명만 적는 80자 칸이었다. 괄호 안에 폴더·파일까지 적게 되면서 255자로 늘린다.
     // (로컬 시험용 SQLite 는 길이 정보가 없어 조회가 실패한다 — 길이 제한도 없으니 그냥 넘어간다.)
@@ -887,8 +895,8 @@ function access_sso_split($p) {
 /** school_access 에서 사용자가 편집할 수 있는 컬럼 (school_id/sort_no 는 제외) */
 function access_cols() {
     return ['os','ops_os','ops_cnt','opened','vpn','vpn_note','repo','test_srv','deploy','note',
-            'login_dev_id','login_dev','dev_note','dev_db',
-            'login_ops_id','login_ops','ops_sso','ops_note','ops_db','haksa_db'];
+            'login_dev_id','login_dev','dev_note','dev_db','dev_db_ver',
+            'login_ops_id','login_ops','ops_sso','ops_note','ops_db','ops_db_ver','haksa_db'];
 }
 
 /**
@@ -936,6 +944,8 @@ function access_field_groups() {
             ['key' => 'login_dev_id', 'label' => '아이디',    'type' => 'input'],
             ['key' => 'login_dev',    'label' => '비밀번호',  'type' => 'pw',    'copy' => 1],
             ['key' => 'dev_note',     'label' => '메모',      'type' => 'rich'],
+            ['key' => 'dev_db_ver', 'label' => '개발 DB 종류·버전', 'type' => 'input', 'suggest' => 1, 'in' => 'dev_db',
+             'short' => '종류·버전', 'placeholder' => '예: MariaDB 10.5'],
             ['key' => 'dev_db',       'label' => '개발 DB',   'type' => 'rich',  'copy' => 1],
         ]],
         ['title' => '운영 서버', 'fields' => [
@@ -947,6 +957,8 @@ function access_field_groups() {
             ['key' => 'ops_sso',      'label' => 'SSO 제품',  'type' => 'input', 'suggest' => 1,
              'hint' => "업체명 (실제 구현된 폴더 및 파일) 형태로 적습니다\n예: 케이사인 (ksign)"],
             ['key' => 'ops_note',     'label' => '메모',      'type' => 'rich'],
+            ['key' => 'ops_db_ver', 'label' => '운영 DB 종류·버전', 'type' => 'input', 'suggest' => 1, 'in' => 'ops_db',
+             'short' => '종류·버전', 'placeholder' => '예: MariaDB 10.5'],
             ['key' => 'ops_db',       'label' => '운영 DB',   'type' => 'rich',  'copy' => 1],
             ['key' => 'haksa_db',     'label' => '학사 DB',   'type' => 'rich',  'copy' => 1],
         ]],

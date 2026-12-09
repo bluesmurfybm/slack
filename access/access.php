@@ -112,6 +112,8 @@ $__bwCurrent = 'access';
 <div class="toast" id="toast" hidden></div>
 <!-- SSO 제품 자동 완성 후보 — buildSsoFilter 가 채운다 -->
 <datalist id="dl-ops_sso"></datalist>
+<datalist id="dl-dev_db_ver"></datalist>
+<datalist id="dl-ops_db_ver"></datalist>
 
 <script>
 /* 상세/편집 화면 구성(공통 / 테스트 서버 / 운영 서버)은 PHP 에서 내려받아 한 곳에서만 관리한다 */
@@ -465,6 +467,9 @@ function buildSsoFilter() {
   }
   $("dl-ops_sso").innerHTML = Object.values(full).sort((a, b) => a.localeCompare(b, "ko"))
     .map(v => `<option value="${escA(v)}">`).join("");
+  const dbVers = [...new Set(DATA.flatMap(r => [r.dev_db_ver, r.ops_db_ver]).map(v => (v || "").trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, "ko")).map(v => `<option value="${escA(v)}">`).join("");
+  $("dl-dev_db_ver").innerHTML = $("dl-ops_db_ver").innerHTML = dbVers;
 }
 function ssoMatch(r) {
   if (fsso === "all")  return true;
@@ -475,7 +480,7 @@ function ssoMatch(r) {
 
 function matches(r, q) {
   if (!q) return true;
-  return [r.name, r.ver, r.os, r.ops_os, r.vpn, r.ops_sso, r.dev, r.ops, r.repo,
+  return [r.name, r.ver, r.os, r.ops_os, r.vpn, r.ops_sso, r.dev_db_ver, r.ops_db_ver, r.dev, r.ops, r.repo,
           r.login_ops_id, r.login_ops, r.login_dev_id, r.login_dev,
           val(r, "note"), val(r, "dev_db"), val(r, "ops_db"), val(r, "haksa_db")]
     .some(v => (v || "").toLowerCase().includes(q));
@@ -756,7 +761,7 @@ function groupCell(r, f) {
   }
 
   return `<div class="dcell" data-f="${escA(f.key)}" data-type="${escA(f.type)}">
-    <div class="dlabel"><span>${esc([f.label, ...partsOf(f).map(p => p.short || p.label)].join(" · "))}</span>
+    <div class="dlabel"><span>${esc(f.type === "rich" ? f.label : [f.label, ...partsOf(f).map(p => p.short || p.label)].join(" · "))}</span>
       <span class="dbtns">
         ${extra}
         ${f.type === "pw" ? `<button class="cp deye" type="button" title="표시/숨김">보기</button>` : ""}
@@ -772,7 +777,9 @@ function groupCell(r, f) {
 /* 칸 하나의 입력 요소. data-orig 에 원래 값을 담아 두고 그것과 달라지면 저장 버튼을 띄운다. */
 function cellControl(f, v, r) {
   if (f.type === "rich") {
-    return `<div class="ejholder dedit" data-ej="${escA(f.key)}" data-orig="${escA(v)}"></div>`;
+    const ej = `<div class="ejholder dedit" data-ej="${escA(f.key)}" data-orig="${escA(v)}"></div>`;
+    const parts = partsOf(f);
+    return parts.length ? `<div class="dsubs">${parts.map(p => subControl(p, r)).join("")}</div>` + ej : ej;
   }
   if (f.type === "pw") {
     return `<input class="dedit dpw" type="password" value="${escA(flatPw(v))}"
@@ -802,9 +809,9 @@ function subControl(p, r) {
       <input class="dsub" type="checkbox" data-sub="${escA(p.key)}"${on ? " checked" : ""} data-orig="${on ? "1" : "0"}"> ${esc(p.text || p.label)}
     </label>`;
   }
-  return `<label class="dnum" title="${escA(p.label)}">
-      <input class="dsub" type="text"${p.num ? ' inputmode="numeric"' : ""} data-sub="${escA(p.key)}" value="${escA(v)}" data-orig="${escA(v)}">${p.text ? " " + esc(p.text) : ""}
-    </label>`;
+  const input = `<input class="dsub" type="text"${numOf(p.key)}${suggestOf(p.key)}${placeholderOf(p.key)} data-sub="${escA(p.key)}" value="${escA(v)}" data-orig="${escA(v)}">`;
+  if (p.num) return `<label class="dnum" title="${escA(p.label)}">${input}${p.text ? " " + esc(p.text) : ""}</label>`;
+  return `<label class="dtxt" title="${escA(p.label)}">${esc(p.short || p.label)} :${input}</label>`;
 }
 
 /* 상세 패널의 편집 요소를 붙인다 — 서식 칸은 Editor.js, 나머지는 입력칸 감시 */
@@ -837,7 +844,7 @@ function bindDetail(box, r) {
       data: ejParse(el.dataset.orig) || textToDoc(el.dataset.orig),
       tools: ejTools(),
       inlineToolbar: ["bold", "Color", "strikethrough"],
-      onChange: () => markDirty(el.closest(".dcell")),
+      onChange: () => { el.dataset.changed = "1"; markDirty(el.closest(".dcell")); },
     });
   });
 
@@ -891,7 +898,9 @@ async function saveCell(cell, r) {
   const jobs = [[cell.dataset.f, value]];
   const subs = [...cell.querySelectorAll("input.dsub")];
   if (subs.length) {
-    if (value === cell.querySelector(".dedit").dataset.orig) jobs.pop();
+    const main = cell.querySelector(".dedit");
+    // 서식 칸은 불러올 때마다 블록 id 가 바뀌어 원래 값과 견줄 수 없다
+    if (cell.dataset.type === "rich" ? !main.dataset.changed : value === main.dataset.orig) jobs.pop();
     for (const sub of subs) {
       const sv = sub.type === "checkbox" ? (sub.checked ? "1" : "0") : sub.value.trim();
       if (sv !== sub.dataset.orig) jobs.push([sub.dataset.sub, sv]);
@@ -917,7 +926,7 @@ async function saveCell(cell, r) {
       if (j.access_id && !r.access_id) { r.access_id = j.access_id; openKey = "a" + j.access_id; }
     }
     if (jobs.length) toast("저장했습니다");
-    if (jobs.some(([k]) => k === "ops_sso")) buildSsoFilter();   // 새 제품명이 필터 후보에 바로 뜨게
+    if (jobs.some(([k]) => ["ops_sso", "dev_db_ver", "ops_db_ver"].includes(k))) buildSsoFilter();   // 새 제품명이 필터 후보에 바로 뜨게
     resetDetail();         // 저장된 값으로 상세를 새로 그린다
     render();
   } catch (e) {
@@ -1054,7 +1063,7 @@ function cellHtml(key, label, type, value) {
   return `<label class="ecell${type === "area" ? " full" : ""}">
     <span>${esc(label)}</span>
     ${type === "area" ? `<textarea data-k="${escA(key)}" rows="${(ALLF.find(x => x.key === key) || {}).rows || 3}"${placeholderOf(key)}>${v}</textarea>`
-                      : `<input data-k="${escA(key)}" type="text"${numOf(key)}${suggestOf(key)} value="${escA(value || "")}">`}
+                      : `<input data-k="${escA(key)}" type="text"${numOf(key)}${suggestOf(key)}${placeholderOf(key)} value="${escA(value || "")}">`}
     ${hintOf(key)}
   </label>`;
 }
