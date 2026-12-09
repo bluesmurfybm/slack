@@ -83,6 +83,29 @@ return <<<'JSON'
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"ok": {"type": "boolean"}, "rows": {"type": "array", "items": {"$ref": "#/components/schemas/AccessRow"}}}}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"}
         }
+      },
+      "post": {
+        "tags": ["EnvHub"],
+        "summary": "접속 정보 저장·등록·삭제(`action` 으로 구분)",
+        "description": "`action` 값에 따라 하는 일이 다릅니다. `save_field` 는 칸 하나만 저장하고 다른 칸은 건드리지 않습니다. `key` 가 `name`·`ver`·`dev`·`ops`·`active` 면 대학 마스터(`schools`)를 고칩니다. `create` 는 새 대학을 등록하며, 이름·버전이 같은 대학이 이미 있으면 거절합니다. `save` 는 한 대학의 접속 정보 전체를 저장하므로 보내지 않은 칸은 빈 값으로 덮어씁니다. 칸 하나만 고칠 때는 `save_field` 를 씁니다. `delete` 는 접속 정보만 지우고 대학은 남깁니다. `notice_seen` 은 그 대학의 변경 알림을 읽음으로 표시합니다. 실패해도 HTTP 200 으로 답하며, 본문에 `ok: false` 와 `error`(이유)를 담습니다. 사용하지 않는 대학은 GET 에 `all` 을 줘야 `school_id`·`access_id` 를 알 수 있습니다.",
+        "security": [{"bearerAuth": []}, {"sessionCookie": []}],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "object", "required": ["action"], "properties": {
+          "action": {"type": "string", "enum": ["save_field", "create", "save", "delete", "notice_seen"]},
+          "school_id": {"type": "integer", "example": 272},
+          "access_id": {"type": "integer", "example": 265, "description": "고칠 접속 정보 행입니다. 0 이면 행을 새로 만듭니다(`save_field`·`save`)."},
+          "key": {"type": "string", "example": "test_srv", "description": "`save_field` 에서 고칠 칸 이름입니다. `name`·`ver`·`dev`·`ops`·`active` 면 `schools` 를 고칩니다."},
+          "value": {"type": "string", "description": "`save_field` 에서 저장할 값입니다. 비밀번호 칸은 암호화해서 저장합니다."},
+          "name": {"type": "string"}, "ver": {"type": "string"}, "dev": {"type": "string"}, "ops": {"type": "string"},
+          "test_srv": {"type": "string", "example": "10.0.0.12:22\nubion / 비밀번호", "description": "1줄 `아이피[:포트]`, 2줄 `아이디 / 비밀번호`, 3줄 프로젝트 폴더 위치(생략 가능) 순서로 적습니다. `--` 로 시작하는 줄은 메모입니다."}
+        }, "additionalProperties": {"type": "string", "description": "`create`·`save` 에서는 AccessRow 의 다른 칸(`repo`, `vpn`, `deploy`, `note` 등)도 같은 이름으로 보냅니다."}}}}},
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "ok": {"type": "boolean"}, "error": {"type": "string"},
+            "school_id": {"type": "integer"}, "access_id": {"type": "integer"},
+            "value": {"type": "string", "description": "`save_field` 가 정리해서 저장한 값입니다."}
+          }}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
       }
     },
     "/access/api_schools.php": {
