@@ -1,0 +1,65 @@
+/* 티켓 AI 관리 화면(플레이북, 지표). :root 색과 body 기본은 ../styles/common.css */
+.wrap { max-width: 1000px; margin: 0 auto; padding: 24px 12px 40px; }
+.head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.head h1 { font-size: 18px; margin: 0; }
+.head .nav { margin-left: auto; display: flex; gap: 14px; font-size: 13px; }
+.head .nav a { color: var(--info); text-decoration: none; }
+.panel { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+.panel h2 { font-size: 14px; margin: 0 0 10px; }
+.note { font-size: 12px; color: var(--muted); }
+input, button, select, textarea { font-family: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--txt); }
+input, button, select { height: 34px; padding: 0 10px; }
+input[type=checkbox] { height: auto; }
+textarea { width: 100%; padding: 8px 10px; line-height: 1.5; resize: vertical; }
+button { cursor: pointer; }
+button.primary { background: var(--info); color: #fff; border-color: var(--info); }
+button.danger { color: #e24b4a; border-color: #e24b4a; }
+button:disabled { opacity: .5; cursor: default; }
+
+table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.t th, table.t td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+table.t th { font-size: 12px; color: var(--muted); font-weight: 600; }
+table.t tr:last-child td { border-bottom: 0; }
+table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.t tr.pick { cursor: pointer; }
+table.t tr.pick:hover, table.t tr.on { background: var(--info-bg); }
+.chip { display: inline-block; padding: 1px 8px; border-radius: 10px; background: var(--bg2); border: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
+.chip.on { background: var(--info-bg); color: var(--info); border-color: transparent; }
+.chip.warn { background: rgba(230,150,30,.2); border-color: transparent; }
+
+/* 플레이북 편집 */
+.form { display: grid; grid-template-columns: 130px 1fr; gap: 8px 12px; align-items: start; }
+.form > label { font-size: 12px; color: var(--muted); padding-top: 8px; }
+.form input[type=text], .form select { width: 100%; }
+.args { display: grid; gap: 6px; }
+.arg { display: grid; grid-template-columns: 130px 200px 1fr 34px; gap: 6px; }
+.arg input { width: 100%; font-family: ui-monospace, Consolas, monospace; }
+.arg input.desc { font-family: inherit; }
+.bar { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.bar .grow { flex: 1; }
+.msg { font-size: 13px; }
+.msg.err { color: #e24b4a; padding: 0; }
+[hidden] { display: none !important; }
+
+/* 지표 */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.tile { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.tile .k { font-size: 12px; color: var(--muted); }
+.tile .v { font-size: 22px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.tile .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+/* 티켓 목록·플레이북·지표를 오가는 버튼 */
+.head .back { padding: 6px 14px; border-radius: 8px; background: var(--info); color: #fff; font-size: 13px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.head .back:hover { filter: brightness(1.1); }
+.head .nav { gap: 6px; }
+.head .nav a { padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); color: var(--txt); font-weight: 600; }
+.head .nav a:hover { border-color: var(--info); color: var(--info); }
+.head .nav a.on { border-color: var(--info); color: var(--info); }
+
+/* 설정 화면 */
+.form.set { grid-template-columns: 260px 1fr; margin-top: 12px; }
+.form.set input[type=text] { max-width: 320px; }
+.form.set input[type=number] { width: 140px; }
+.form.set .usd { color: var(--muted); }
+.sw { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--muted); }
+.sw.on { border-color: var(--info); color: var(--info); }

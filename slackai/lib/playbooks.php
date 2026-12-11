@@ -1,0 +1,191 @@
+<?php
+/**
+ * 플레이북: 개발자가 미리 정해 둔 처리 방식.
+ *   reply   정해진 안내 답변(틀에 인자를 넣어 만든다)
+ *   action  등록된 스크립트 + 인자 규칙. 봇은 임의 명령을 만들지 않고, 등록된 경로에 검증된 인자만 붙인다
+ *   fix     수정 지침. 분석 모델과 개발자에게 보여 주는 글이다
+ * 인자는 [{name, regex, desc}] 이고, 값은 문의에서 모델이 뽑은 뒤 여기서 정규식으로 다시 확인한다.
+ */
+require_once __DIR__ . '/jobs.php';
+
+const SLACKAI_PLAYBOOK_KINDS = ['reply', 'action', 'fix'];
+const SLACKAI_PLAYBOOK_MIN_CONF = 0.8;   // 이보다 낮게 맞은 것은 자동으로 쓰지 않는다
+
+/** 인자 규칙 JSON 을 확인해 정리한다. 잘못된 것이 있으면 SlackAiError */
+function slackai_playbook_args_clean($args) {
+    if (is_string($args)) $args = json_decode($args, true);
+    if ($args === null || $args === '') return [];
+    if (!is_array($args)) throw new SlackAiError('인자 규칙은 목록이어야 합니다');
+    $out = []; $seen = [];
+    foreach ($args as $a) {
+        if (!is_array($a)) throw new SlackAiError('인자 규칙 형식이 다릅니다');
+        $name = trim((string)($a['name'] ?? ''));
+        $regex = trim((string)($a['regex'] ?? ''));
+        if (!preg_match('/^[a-z][a-z0-9_]{0,29}$/', $name)) throw new SlackAiError("인자 이름은 영문 소문자·숫자·_ 입니다: {$name}");
+        if (isset($seen[$name])) throw new SlackAiError("인자 이름이 겹칩니다: {$name}");
+        if ($regex === '' || strlen($regex) > 200) throw new SlackAiError("인자 {$name} 의 정규식을 넣어 주세요(200자 이내)");
+        if (@preg_match('~^(?:' . str_replace('~', '\~', $regex) . ')$~u', '') === false) throw new SlackAiError("인자 {$name} 의 정규식이 올바르지 않습니다");
+        $seen[$name] = 1;
+        $out[] = ['name' => $name, 'regex' => $regex, 'desc' => slackai_cut($a['desc'] ?? '', 200)];
+    }
+    if (count($out) > 10) throw new SlackAiError('인자는 10개까지입니다');
+    return $out;
+}
+
+function slackai_playbook_row(array $r) {
+    $r['id'] = (int)$r['id'];
+    $r['auto'] = (int)$r['auto'];
+    $r['enabled'] = (int)$r['enabled'];
+    $r['args'] = json_decode((string)($r['args'] ?? ''), true) ?: [];
+    return $r;
+}
+
+function slackai_playbooks(PDO $pdo, bool $enabledOnly = false) {
+    $rows = $pdo->query("SELECT * FROM slackai_playbooks" . ($enabledOnly ? " WHERE enabled = 1" : "") . " ORDER BY id")->fetchAll();
+    return array_map('slackai_playbook_row', $rows);
+}
+
+function slackai_playbook(PDO $pdo, int $id) {
+    $st = $pdo->prepare("SELECT * FROM slackai_playbooks WHERE id = ?");
+    $st->execute([$id]);
+    $r = $st->fetch();
+    return $r ? slackai_playbook_row($r) : null;
+}
+
+/** 새로 만들거나(id 없음) 고친다. @return int id */
+function slackai_playbook_save(PDO $pdo, int $now, array $in, string $by) {
+    $kind = (string)($in['kind'] ?? '');
+    if (!in_array($kind, SLACKAI_PLAYBOOK_KINDS, true)) throw new SlackAiError('종류는 reply · action · fix 중 하나입니다');
+    $name = slackai_cut($in['name'] ?? '', 120);
+    $hint = slackai_cut($in['match_hint'] ?? '', 2000);
+    if ($name === '' || $hint === '') throw new SlackAiError('이름과 "어떤 문의에 쓰는지" 는 꼭 적어야 합니다');
+    $args = slackai_playbook_args_clean($in['args'] ?? []);
+    $tpl = slackai_cut($in['reply_tpl'] ?? '', 3000);
+    $script = slackai_cut($in['script'] ?? '', 300);
+    $guide = slackai_cut($in['guide'] ?? '', 4000);
+    if ($kind === 'reply' && $tpl === '') throw new SlackAiError('안내 답변의 틀을 적어 주세요');
+    if ($kind === 'action') {
+        if ($script === '') throw new SlackAiError('실행할 스크립트 경로를 적어 주세요');
+        // 경로만 받는다. 공백·따옴표·셸 기호가 들어가면 명령을 덧붙일 수 있다
+        if (!preg_match('~^[A-Za-z0-9_./\\\\:-]+$~', $script)) throw new SlackAiError('스크립트 경로에는 공백이나 기호를 쓸 수 없습니다');
+        if (strpos($script, '..') !== false) throw new SlackAiError('스크립트 경로에 .. 은 쓸 수 없습니다');
+        if (strncmp($script, 'builtin:', 8) === 0 && slackai_action_builtin($script) === '') {
+            throw new SlackAiError('내장 조치는 builtin:' . implode(' · builtin:', SLACKAI_ACTION_BUILTINS) . ' 뿐입니다');
+        }
+    }
+    if ($kind === 'fix' && $guide === '') throw new SlackAiError('수정 지침을 적어 주세요');
+    $names = array_column($args, 'name');
+    preg_match_all('/\{([a-z][a-z0-9_]*)\}/', $tpl, $m);
+    $unknown = array_diff(array_unique($m[1]), $names, ['result']);
+    if ($unknown) throw new SlackAiError('답변 틀에 인자 규칙에 없는 자리가 있습니다: {' . implode('}, {', $unknown) . '}');
+    // fix 는 항상 검토 뒤에 쓴다
+    $auto = $kind === 'fix' ? 0 : (int)!empty($in['auto']);
+    $vals = [$kind, $name, $hint, $tpl ?: null, $script ?: null, json_encode($args, JSON_UNESCAPED_UNICODE), $guide ?: null,
+             $auto, (int)(!isset($in['enabled']) || !empty($in['enabled'])), slackai_cut($by, 190), slackai_dt($now)];
+
+    $id = (int)($in['id'] ?? 0);
+    if ($id) {
+        if (!slackai_playbook($pdo, $id)) throw new SlackAiError('없는 플레이북입니다', 404);
+        $pdo->prepare("UPDATE slackai_playbooks SET kind=?, name=?, match_hint=?, reply_tpl=?, script=?, args=?, guide=?, auto=?, enabled=?, updated_by=?, updated_at=? WHERE id=?")
+            ->execute([...$vals, $id]);
+    } else {
+        $pdo->prepare("INSERT INTO slackai_playbooks (kind, name, match_hint, reply_tpl, script, args, guide, auto, enabled, updated_by, updated_at, created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")->execute([...$vals, slackai_dt($now)]);
+        $id = (int)$pdo->lastInsertId();
+    }
+    slackai_event($pdo, $now, $by, 'playbook.saved', null, null, ['id' => $id, 'name' => $name, 'kind' => $kind, 'auto' => $auto]);
+    return $id;
+}
+
+function slackai_playbook_delete(PDO $pdo, int $now, int $id, string $by) {
+    $pdo->prepare("DELETE FROM slackai_playbooks WHERE id = ?")->execute([$id]);
+    slackai_event($pdo, $now, $by, 'playbook.deleted', null, null, ['id' => $id]);
+}
+
+/** 워커에게 줄 목록: 고를 때 필요한 것만(스크립트 경로와 답변 틀은 보내지 않는다) */
+function slackai_playbooks_for_worker(PDO $pdo) {
+    return array_map(fn($p) => ['id' => $p['id'], 'kind' => $p['kind'], 'name' => $p['name'], 'match_hint' => $p['match_hint'],
+                                'guide' => $p['kind'] === 'fix' ? (string)$p['guide'] : '',
+                                'args' => array_map(fn($a) => ['name' => $a['name'], 'desc' => $a['desc']], $p['args'])],
+                     slackai_playbooks($pdo, true));
+}
+
+/**
+ * 모델이 뽑은 인자를 규칙으로 다시 확인하고, 답변과 실행할 명령을 만든다.
+ * @param array $values {이름: 값}
+ * @return array{ok:bool, errors:string[], args:array, reply:string, command:string}
+ *         ok 는 인자가 모두 있고 정규식에 맞을 때만 true
+ */
+function slackai_playbook_apply(array $pb, array $values) {
+    $errors = []; $args = [];
+    foreach ($pb['args'] as $rule) {
+        $v = $values[$rule['name']] ?? null;
+        $v = is_scalar($v) ? trim((string)$v) : '';
+        if ($v === '') { $errors[] = "{$rule['name']}: 문의에서 찾지 못했습니다"; continue; }
+        if (!preg_match('~^(?:' . str_replace('~', '\~', $rule['regex']) . ')$~u', $v)) { $errors[] = "{$rule['name']}: 형식이 맞지 않습니다 ({$v})"; continue; }
+        $args[$rule['name']] = $v;
+    }
+    $ok = !$errors;
+    $reply = '';
+    if ($ok && (string)($pb['reply_tpl'] ?? '') !== '') {
+        $reply = preg_replace_callback('/\{([a-z][a-z0-9_]*)\}/', fn($m) => $args[$m[1]] ?? $m[0], (string)$pb['reply_tpl']);
+    }
+    $command = '';
+    if ($ok && $pb['kind'] === 'action') {
+        // 값은 정규식을 통과했어도 셸에서 뜻이 바뀌지 않게 따옴표로 감싼다
+        $parts = [(string)$pb['script']];
+        foreach ($pb['args'] as $rule) $parts[] = '--' . $rule['name'] . '=' . escapeshellarg($args[$rule['name']]);
+        $command = implode(' ', $parts);
+    }
+    return ['ok' => $ok, 'errors' => $errors, 'args' => $args, 'reply' => $reply, 'command' => $command];
+}
+
+/**
+ * 분석에 붙은 플레이북을 화면용으로 푼다. 플레이북이 지워졌거나 꺼졌으면 null.
+ * auto_ready: 봇이 스스로 답변해도 되는 조건을 모두 채웠는가(자동 켜짐, 인자 통과, 신뢰도, 대학 확정, 실행 결과가 필요 없는 답변)
+ */
+function slackai_playbook_for_analysis(PDO $pdo, ?array $analysis, ?array $school = null) {
+    $id = (int)($analysis['playbook_id'] ?? 0);
+    if (!$id) return null;
+    $pb = slackai_playbook($pdo, $id);
+    if (!$pb || !$pb['enabled']) return null;
+    $conf = (float)($analysis['playbook_conf'] ?? 0);
+    $applied = slackai_playbook_apply($pb, json_decode((string)($analysis['playbook_args'] ?? ''), true) ?: []);
+    $why = [];
+    if (!$pb['auto']) $why[] = '자동이 꺼져 있음';
+    if (!$applied['ok']) $why[] = '인자 확인 실패';
+    if ($conf < SLACKAI_PLAYBOOK_MIN_CONF) $why[] = '매칭 신뢰도 낮음';
+    if ($pb['kind'] === 'action') {
+        if (($school['status'] ?? '') !== 'confirmed') $why[] = '대학이 하나로 정해지지 않음';
+        $why[] = '조치를 실행한 뒤에 답변한다';
+    }
+    if ($pb['kind'] === 'fix') $why[] = '수정은 항상 검토 뒤';
+    if ($applied['reply'] === '' || strpos($applied['reply'], '{result}') !== false) $why[] = '실행 결과가 들어가야 하는 답변';
+    return ['id' => $pb['id'], 'kind' => $pb['kind'], 'name' => $pb['name'], 'auto' => $pb['auto'], 'guide' => (string)($pb['guide'] ?? ''),
+            'conf' => $conf, 'ok' => $applied['ok'], 'errors' => $applied['errors'], 'args' => $applied['args'],
+            'reply' => $applied['reply'], 'command' => $applied['command'],
+            'auto_ready' => !$why, 'auto_blockers' => array_values(array_unique($why))];
+}
+
+/**
+ * 플레이북별 채택 기록: 그 플레이북이 맞은 티켓에서 사람이 등록한 답변이 초안 그대로였던 연속 횟수.
+ * 기준을 넘으면 화면이 "자동으로 바꿀 수 있음" 을 알린다. 스스로 바꾸지는 않는다.
+ * @return array [playbook_id => ['posted'=>int, 'unedited_streak'=>int]]
+ */
+function slackai_playbook_adoption(PDO $pdo) {
+    $rows = $pdo->query("SELECT e.detail FROM slackai_events e WHERE e.type = 'reply.posted' ORDER BY e.id DESC LIMIT 2000")->fetchAll(PDO::FETCH_COLUMN);
+    $out = []; $open = [];
+    foreach ($rows as $detail) {
+        $d = json_decode((string)$detail, true) ?: [];
+        $pid = (int)($d['playbook_id'] ?? 0);
+        if (!$pid || !empty($d['auto'])) continue;
+        $out[$pid] ??= ['posted' => 0, 'unedited_streak' => 0];
+        $out[$pid]['posted']++;
+        // 최신부터 본다: 고친 것이 나오기 전까지가 연속 횟수
+        if (!isset($open[$pid])) {
+            if (empty($d['edited'])) $out[$pid]['unedited_streak']++;
+            else $open[$pid] = false;
+        }
+    }
+    return $out;
+}

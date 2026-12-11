@@ -1,0 +1,201 @@
+<?php
+
+namespace SlackAi\Tests;
+
+use InvalidArgumentException;
+use PDO;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/../lib/coach.php';
+
+/**
+ * ai-coach 처리 기록: 저장·덮어쓰기, 주제 집계와 자동화 단계, 비슷한 기록 찾기, 커밋 연결, 틀림 표시.
+ * 메모리 sqlite 에서 돈다(표는 여기서 만든다 — 칸 이름은 slackai_coach_migrate 와 같다).
+ */
+final class coach_test extends TestCase
+{
+    private const NOW = '2026-12-11 10:00:00';
+    private const USER = ['id' => 7, 'name' => '김개발'];
+
+    private PDO $pdo;
+
+    protected function setUp(): void
+    {
+        $this->pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+        $this->pdo->exec("CREATE TABLE slackai_coach_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id TEXT NOT NULL, ticket_url TEXT DEFAULT '', title TEXT DEFAULT '',
+            school_name TEXT DEFAULT '', access_id INTEGER DEFAULT 0, project TEXT DEFAULT '', moodle_ver TEXT DEFAULT '', user_id INTEGER NOT NULL, user_name TEXT DEFAULT '',
+            route TEXT DEFAULT '', handling TEXT NOT NULL, topic_key TEXT NOT NULL, source_dep TEXT NOT NULL, auto_level TEXT NOT NULL, auto_reason TEXT DEFAULT '',
+            auto_steps TEXT, auto_params TEXT DEFAULT '', summary TEXT, cause TEXT, resolution TEXT, reply TEXT, files TEXT, queries TEXT, diff TEXT,
+            commit_id TEXT DEFAULT '', commit_repo TEXT DEFAULT '', db_queries INTEGER DEFAULT 0, used_logs INTEGER DEFAULT 0, fixed INTEGER DEFAULT 0,
+            resolved INTEGER DEFAULT 0, wrong INTEGER DEFAULT 0, wrong_note TEXT DEFAULT '', wrong_by TEXT DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            UNIQUE (ticket_id, user_id))");
+        $this->pdo->exec("CREATE TABLE slackai_coach_topics (topic_key TEXT PRIMARY KEY, label TEXT NOT NULL, decision TEXT DEFAULT '', note TEXT DEFAULT '',
+            decided_by TEXT DEFAULT '', decided_at TEXT, auto_off INTEGER DEFAULT 0, auto_off_reason TEXT DEFAULT '', created_at TEXT NOT NULL)");
+    }
+
+    private function input(array $over = []): array
+    {
+        return $over + [
+            'ticket_url' => 'https://coursemos.slack.com/lists/T1/F1?record_id=Rec0AAAAAA1',
+            'title' => '[가나대] 크론이 돌지 않습니다', 'school_name' => '가나대', 'moodle_ver' => '3.9',
+            'route' => 'b', 'handling' => 'server', 'topic_key' => 'Cron Stopped', 'topic_label' => '크론 멈춤',
+            'source_dep' => 'none', 'auto_level' => 'approve', 'summary' => '운영 서버 크론이 멈춰 학사 동기화가 되지 않음',
+            'cause' => 'root crontab 줄이 주석 처리됨', 'resolution' => '주석을 풀고 실행 확인', 'files' => ['admin/cli/cron.php', ''],
+            'queries' => ['SELECT 1 FROM {user} WHERE username = :학번'],
+        ];
+    }
+
+    private function record(array $over = [], array $user = self::USER, string $now = self::NOW): int
+    {
+        return slackai_coach_record($this->pdo, slackai_coach_clean($this->input($over)), $user, $now);
+    }
+
+    /** slackai_coach_clean: 주제 키 정규화, 티켓 ID 추출, 빈 파일 제거, 패치가 있으면 fixed */
+    public function test_clean_정리(): void
+    {
+        $row = slackai_coach_clean($this->input(['diff' => "--- a/x\n+++ b/x\n"]));
+
+        $this->assertSame('Rec0AAAAAA1', $row['ticket_id']);
+        $this->assertSame('cron-stopped', $row['topic_key']);
+        $this->assertSame('B', $row['route']);
+        $this->assertSame('["admin/cli/cron.php"]', $row['files']);
+        $this->assertSame(1, $row['fixed']);
+    }
+
+    /** slackai_coach_clean: 정해진 값이 아니면 거절 */
+    public function test_clean_거절(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        slackai_coach_clean($this->input(['handling' => 'magic']));
+    }
+
+    /** slackai_coach_clean: 주소에 레코드 ID 가 없으면 거절 */
+    public function test_clean_티켓_없음(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        slackai_coach_clean($this->input(['ticket_url' => 'https://example.com/']));
+    }
+
+    /** slackai_coach_record: 같은 사람·같은 티켓은 덮어쓰고 틀림 표시가 풀림 */
+    public function test_record_덮어쓰기(): void
+    {
+        $id = $this->record();
+        slackai_coach_mark($this->pdo, $id, true, '원인이 다름', '박검수', self::NOW);
+        $again = $this->record(['summary' => '다시 분석한 요약'], self::USER, '2026-12-12 09:00:00');
+
+        $this->assertSame($id, $again);
+        $run = slackai_coach_run($this->pdo, $id);
+        $this->assertSame('다시 분석한 요약', $run['summary']);
+        $this->assertSame(0, $run['wrong']);
+        $this->assertSame(self::NOW, $run['created_at']);
+        $this->assertSame('김개발', $run['user_name']);
+    }
+
+    /** slackai_coach_topics: 티켓 3건·방식 일치면 ready, 틀림 표시는 세지 않음 */
+    public function test_topics_후보(): void
+    {
+        $this->record();
+        $this->record(['ticket_url' => 'x?record_id=Rec0AAAAAA2', 'school_name' => '다라대']);
+        $wrong = $this->record(['ticket_url' => 'x?record_id=Rec0AAAAAA3', 'school_name' => '마바대']);
+
+        $this->assertSame('ready', slackai_coach_topics($this->pdo)[0]['tier']);
+
+        slackai_coach_mark($this->pdo, $wrong, true, '', '박검수', self::NOW);
+        $t = slackai_coach_topics($this->pdo)[0];
+        $this->assertSame(['크론 멈춤', 2, 2, 'server', 'watch'], [$t['label'], $t['tickets'], $t['schools'], $t['handling'], $t['tier']]);
+    }
+
+    /** slackai_coach_topics: 대학별 소스에 기대는 주제는 건수가 많아도 후보가 아님 */
+    public function test_topics_대학별_소스(): void
+    {
+        foreach ([1, 2, 3] as $i) {
+            $this->record(['ticket_url' => "x?record_id=Rec0AAAAAA{$i}", 'handling' => 'code_school', 'source_dep' => 'school', 'topic_key' => 'custom-report']);
+        }
+
+        $this->assertSame('watch', slackai_coach_topics($this->pdo)[0]['tier']);
+    }
+
+    /** slackai_coach_topics: 같은 티켓을 두 사람이 분석하면 한 건 */
+    public function test_topics_같은_티켓(): void
+    {
+        $this->record();
+        $this->record([], ['id' => 8, 'name' => '이개발']);
+
+        $this->assertSame(1, slackai_coach_topics($this->pdo)[0]['tickets']);
+    }
+
+    /** slackai_coach_recall: 비슷한 기록만, 틀림 표시와 같은 티켓은 제외, 같은 대학 표시 */
+    public function test_recall(): void
+    {
+        $this->record();
+        $this->record(['ticket_url' => 'x?record_id=Rec0AAAAAA2', 'title' => '[다라대] 과제 제출 버튼 문구 변경', 'handling' => 'text', 'topic_key' => 'text-change',
+                       'topic_label' => '문구 변경', 'summary' => '과제 제출 버튼의 문구를 바꿔 달라는 요청']);
+        $wrong = $this->record(['ticket_url' => 'x?record_id=Rec0AAAAAA3', 'title' => '크론이 돌지 않습니다 확인 부탁']);
+        slackai_coach_mark($this->pdo, $wrong, true, '', '박검수', self::NOW);
+
+        $found = slackai_coach_recall($this->pdo, '크론이 돌지 않습니다', '학사 동기화가 멈췄습니다', '가나대');
+        $this->assertSame(['Rec0AAAAAA1'], array_column($found, 'ticket_id'));
+        $this->assertTrue($found[0]['same_school']);
+        $this->assertSame('크론 멈춤', $found[0]['topic_label']);
+        $this->assertArrayNotHasKey('diff', $found[0]);
+
+        $this->assertSame([], slackai_coach_recall($this->pdo, '크론이 돌지 않습니다', '', '', 'Rec0AAAAAA1'));
+    }
+
+    /** slackai_coach_link: 커밋 연결, 기록에 패치가 없을 때만 diff 저장 */
+    public function test_link(): void
+    {
+        $id = $this->record();
+
+        $this->assertSame(1, slackai_coach_link($this->pdo, '(슬랙 Rec0AAAAAA1)', '0a1b2c3d', 'http://git/csms45.git', "+고친 줄\n", self::NOW));
+        $run = slackai_coach_run($this->pdo, $id);
+        $this->assertSame(['0a1b2c3d', 'http://git/csms45.git', 1, "+고친 줄\n"], [$run['commit_id'], $run['commit_repo'], $run['fixed'], $run['diff']]);
+
+        slackai_coach_link($this->pdo, 'Rec0AAAAAA1', 'r1234', '', "+다른 줄\n", self::NOW);
+        $this->assertSame("+고친 줄\n", slackai_coach_run($this->pdo, $id)['diff']);
+        $this->assertSame(0, slackai_coach_link($this->pdo, 'Rec0ZZZZZZ9', 'r1', '', '', self::NOW));
+    }
+
+    /** slackai_coach_link: 커밋 아이디 형식이 아니면 거절 */
+    public function test_link_거절(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        slackai_coach_link($this->pdo, 'Rec0AAAAAA1', 'HEAD; rm -rf', '', '', self::NOW);
+    }
+
+    /** slackai_coach_merge: 기록을 옮기고 원래 주제는 삭제 */
+    public function test_merge(): void
+    {
+        $this->record();
+        $this->record(['ticket_url' => 'x?record_id=Rec0AAAAAA2', 'topic_key' => 'cron-not-running', 'topic_label' => '크론 안 돎']);
+
+        $this->assertSame(1, slackai_coach_merge($this->pdo, 'cron-not-running', 'cron-stopped'));
+        $topics = slackai_coach_topics($this->pdo);
+        $this->assertSame([['cron-stopped', 2]], array_map(fn($t) => [$t['key'], $t['tickets']], $topics));
+    }
+
+    /** slackai_coach_decide: 판정·이름 변경·자동 다시 켜기 */
+    public function test_decide(): void
+    {
+        $this->record();
+        $this->pdo->exec("UPDATE slackai_coach_topics SET auto_off = 1, auto_off_reason = '재문의'");
+
+        slackai_coach_decide($this->pdo, 'cron-stopped', 'adopted', '크론 되살리기로', '크론 중단', '박검수', self::NOW, true);
+
+        $t = slackai_coach_topics($this->pdo)[0];
+        $this->assertSame(['adopted', '크론 중단', '박검수', 0], [$t['decision'], $t['label'], $t['decided_by'], $t['auto_off']]);
+    }
+
+    /** slackai_coach_runs: 검색어·주제·틀림 필터 */
+    public function test_runs_필터(): void
+    {
+        $this->record();
+        $id = $this->record(['ticket_url' => 'x?record_id=Rec0AAAAAA2', 'title' => '100% 진도율 표시 오류', 'topic_key' => 'progress', 'handling' => 'data']);
+        slackai_coach_mark($this->pdo, $id, true, '', '박검수', self::NOW);
+
+        $this->assertSame(['Rec0AAAAAA2'], array_column(slackai_coach_runs($this->pdo, ['q' => '100%']), 'ticket_id'));
+        $this->assertSame(['Rec0AAAAAA1'], array_column(slackai_coach_runs($this->pdo, ['topic' => 'cron-stopped']), 'ticket_id'));
+        $this->assertSame(['Rec0AAAAAA2'], array_column(slackai_coach_runs($this->pdo, ['wrong' => 1]), 'ticket_id'));
+        $this->assertCount(2, slackai_coach_runs($this->pdo));
+    }
+}
