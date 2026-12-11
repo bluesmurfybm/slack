@@ -95,6 +95,20 @@ function slackai_coach_migrate(PDO $pdo) {
             PRIMARY KEY (`topic_key`)
         ) $E COMMENT='ai-coach 문의 주제와 자동화 판정'
     ");
+    // 실제 커밋의 변경 내용(AI 가 제안한 수정 diff 와 비교한다)과 누가 언제 붙였는지
+    $have = $pdo->query("SHOW COLUMNS FROM `slackai_coach_runs`")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ([
+        'commit_diff' => "MEDIUMTEXT NULL COMMENT '실제 커밋의 변경 내용. diff(AI 제안)와 비교한다' AFTER `commit_repo`",
+        'commit_by'   => "VARCHAR(60) NOT NULL DEFAULT '' COMMENT '커밋을 붙인 사람' AFTER `commit_diff`",
+        'commit_at'   => "DATETIME NULL AFTER `commit_by`",
+    ] as $col => $def) {
+        if (in_array($col, $have, true)) continue;
+        try {
+            $pdo->exec("ALTER TABLE `slackai_coach_runs` ADD COLUMN `{$col}` {$def}");
+        } catch (PDOException $e) {
+            if ($e->getCode() !== '42S21') throw $e;
+        }
+    }
 }
 
 function slackai_coach_cut($s, int $n): string {
@@ -213,24 +227,114 @@ function slackai_coach_record(PDO $pdo, array $row, array $user, string $now): i
     return (int)$pdo->lastInsertId();
 }
 
+/** 커밋 아이디 다듬기: git 해시(7~40자) 또는 svn 리비전(r1234, 숫자만 적어도 된다). 아니면 '' */
+function slackai_coach_commit_id($s): string {
+    $s = strtolower(trim((string)$s));
+    if (preg_match('/^\d{1,6}$/', $s)) return 'r' . $s;
+    return preg_match('/^(?:[0-9a-f]{7,40}|r\d{1,9})$/', $s) ? $s : '';
+}
+
 /**
- * 커밋을 그 티켓의 기록에 붙인다(ai-coach 는 커밋하지 않으므로 나중에 커밋 명령이 부른다).
- * 기록에 패치가 없으면 함께 온 diff 를 넣는다.
+ * 커밋을 그 티켓의 기록에 붙인다(ai-coach 세션에서 커밋했을 때, 또는 커밋 명령이 부른다).
+ * 함께 온 diff 는 "실제 커밋" 으로 따로 둔다 — 기록의 패치(AI 가 제안한 수정)와 비교하려고 덮어쓰지 않는다.
  * @return int 붙인 기록 수
  */
-function slackai_coach_link(PDO $pdo, string $ticket, string $commit, string $repo, string $diff, string $now): int {
+function slackai_coach_link(PDO $pdo, string $ticket, string $commit, string $repo, string $diff, string $now, string $by = ''): int {
     $ticket = slackai_coach_ticket_id($ticket);
     if ($ticket === '') throw new InvalidArgumentException('티켓 ID(Rec…)가 필요합니다');
     if (!preg_match('/^(?:[0-9a-f]{7,40}|r\d{1,9})$/', $commit)) throw new InvalidArgumentException('커밋 아이디(git 해시나 r리비전)가 아닙니다');
     if (strlen($diff) > SLACKAI_COACH_DIFF_MAX) $diff = '';
-    $st = $pdo->prepare("UPDATE slackai_coach_runs SET commit_id = ?, commit_repo = ?, fixed = 1, updated_at = ? WHERE ticket_id = ?");
-    $st->execute([$commit, slackai_coach_cut($repo, 300), $now, $ticket]);
-    $n = $st->rowCount();
-    if ($n && $diff !== '') {
-        $pdo->prepare("UPDATE slackai_coach_runs SET diff = ? WHERE ticket_id = ? AND (diff IS NULL OR diff = '')")
-            ->execute([mb_scrub($diff, 'UTF-8'), $ticket]);
+    $diff = trim($diff) === '' ? null : mb_scrub($diff, 'UTF-8');
+    // commit_diff 를 먼저 정한다(MySQL 은 SET 을 왼쪽부터 적용한다). diff 가 없으면 같은 커밋일 때만 전 것을 둔다
+    $st = $pdo->prepare("UPDATE slackai_coach_runs SET commit_diff = CASE WHEN ? IS NOT NULL THEN ? WHEN commit_id = ? THEN commit_diff ELSE NULL END,
+                         commit_id = ?, commit_repo = ?, commit_by = ?, commit_at = ?, fixed = 1, updated_at = ? WHERE ticket_id = ?");
+    $st->execute([$diff, $diff, $commit, $commit, slackai_coach_cut($repo, 300), slackai_coach_cut($by, 60), $now, $now, $ticket]);
+    return $st->rowCount();
+}
+
+/**
+ * 화면에서 기록 한 건에 커밋 아이디(또는 리비전)를 직접 적는다. 세션에서 커밋하지 않아 자동으로 붙지 않은 기록용이다.
+ * $commit 이 비면 붙인 커밋을 지운다. $diff(선택)는 그 커밋의 변경 내용을 붙여 넣은 것 — 있으면 AI 제안과 비교한다.
+ */
+function slackai_coach_commit_set(PDO $pdo, int $id, string $commit, string $diff, string $by, string $now): void {
+    $raw = trim($commit);
+    $cid = slackai_coach_commit_id($raw);
+    if ($raw !== '' && $cid === '') throw new InvalidArgumentException('커밋 아이디(git 해시 7자 이상)나 svn 리비전(r1234)을 적으세요');
+    if (strlen($diff) > SLACKAI_COACH_DIFF_MAX) throw new InvalidArgumentException('diff 가 너무 큽니다');
+    $diff = trim(mb_scrub($diff, 'UTF-8')) === '' ? null : mb_scrub($diff, 'UTF-8');
+    if ($cid === '') {
+        $st = $pdo->prepare("UPDATE slackai_coach_runs SET commit_id = '', commit_repo = '', commit_diff = NULL, commit_by = '', commit_at = NULL WHERE id = ?");
+        $st->execute([$id]);
+    } else {
+        // diff 를 주지 않았으면 전에 붙은 것을 그대로 둔다(같은 커밋일 때만. 커밋이 바뀌면 지운다)
+        $st = $pdo->prepare("UPDATE slackai_coach_runs SET commit_diff = CASE WHEN ? IS NOT NULL THEN ? WHEN commit_id = ? THEN commit_diff ELSE NULL END,
+                             commit_id = ?, commit_by = ?, commit_at = ?, fixed = 1 WHERE id = ?");
+        $st->execute([$diff, $diff, $cid, $cid, slackai_coach_cut($by, 60), $now, $id]);
     }
-    return $n;
+    $chk = $pdo->prepare("SELECT 1 FROM slackai_coach_runs WHERE id = ?");
+    $chk->execute([$id]);
+    if (!$chk->fetchColumn()) throw new InvalidArgumentException('없는 기록입니다');
+}
+
+/**
+ * 패치에서 파일마다 바뀐 줄을 뽑는다(더한 줄과 뺀 줄. 앞뒤 공백은 무시). git · svn 의 unified diff 를 읽는다.
+ * @return array<string, array<string, true>> 파일 경로 → {"+줄" | "-줄" => true}
+ */
+function slackai_diff_changes(string $diff): array {
+    $out = []; $file = '';
+    foreach (preg_split('/\R/u', $diff) as $ln) {
+        if (strncmp($ln, '+++ ', 4) === 0) {
+            $p = trim(preg_replace('/\t.*$/', '', substr($ln, 4)));          // svn: "+++ 경로\t(revision 12)"
+            $p = preg_replace('#^[ab]/#', '', $p);
+            $file = $p === '/dev/null' ? $file : str_replace('\\', '/', $p);
+            if ($file !== '') $out[$file] ??= [];
+            continue;
+        }
+        if (strncmp($ln, '--- ', 4) === 0) {
+            $p = preg_replace('#^[ab]/#', '', trim(preg_replace('/\t.*$/', '', substr($ln, 4))));
+            if ($p !== '/dev/null') $file = str_replace('\\', '/', $p);          // 지운 파일은 +++ 가 /dev/null 이다
+            continue;
+        }
+        if ($file === '' || $ln === '' || ($ln[0] !== '+' && $ln[0] !== '-')) continue;
+        $text = trim(substr($ln, 1));
+        if ($text !== '') $out[$file][$ln[0] . $text] = true;
+    }
+    return array_filter($out);
+}
+
+/**
+ * AI 가 제안한 수정과 실제 커밋을 파일 단위로 견준다.
+ * @return array|null 둘 중 하나라도 없으면 null.
+ *   {verdict: same|partial|different, similarity: 0~1, files: [{file, verdict: same|partial|different|ai_only|commit_only, ai, commit, shared}]}
+ */
+function slackai_coach_compare(string $aiDiff, string $commitDiff): ?array {
+    $ai = slackai_diff_changes($aiDiff);
+    $co = slackai_diff_changes($commitDiff);
+    if (!$ai || !$co) return null;
+    // 저장소가 달라 경로 앞부분이 다를 수 있다(csms45 ↔ 대학 저장소). 한쪽이 다른 쪽의 끝과 같으면 같은 파일로 본다
+    $pair = [];
+    foreach (array_keys($ai) as $a) {
+        foreach (array_keys($co) as $c) {
+            if (in_array($c, $pair, true)) continue;
+            if ($a === $c || str_ends_with($a, '/' . $c) || str_ends_with($c, '/' . $a)) { $pair[$a] = $c; break; }
+        }
+    }
+    $files = []; $shared = 0; $union = 0;
+    foreach ($ai as $a => $la) {
+        $lc = isset($pair[$a]) ? $co[$pair[$a]] : [];
+        $s = count(array_intersect_key($la, $lc));
+        $u = count($la + $lc);
+        $shared += $s; $union += $u;
+        $files[] = ['file' => $a, 'verdict' => !isset($pair[$a]) ? 'ai_only' : ($s === $u ? 'same' : ($s > 0 ? 'partial' : 'different')),
+                    'ai' => count($la), 'commit' => count($lc), 'shared' => $s];
+    }
+    foreach ($co as $c => $lc) {
+        if (in_array($c, $pair, true)) continue;
+        $union += count($lc);
+        $files[] = ['file' => $c, 'verdict' => 'commit_only', 'ai' => 0, 'commit' => count($lc), 'shared' => 0];
+    }
+    $sim = $union ? round($shared / $union, 3) : 0.0;
+    return ['verdict' => $sim >= 0.999 ? 'same' : ($shared > 0 ? 'partial' : 'different'), 'similarity' => $sim, 'files' => $files];
 }
 
 /** 기록을 틀림으로 표시하거나 푼다. 틀림 표시된 기록은 대조·집계에 쓰지 않는다 */
@@ -305,7 +409,8 @@ function slackai_coach_row(array $r, bool $withDiff = false): array {
     foreach (['id', 'access_id', 'user_id', 'db_queries', 'used_logs', 'fixed', 'resolved', 'wrong'] as $c) $r[$c] = (int)$r[$c];
     foreach (['files', 'queries'] as $c) $r[$c] = json_decode((string)$r[$c], true) ?: [];
     $r['has_diff'] = (string)($r['diff'] ?? '') !== '';
-    if (!$withDiff) unset($r['diff']);
+    $r['has_commit_diff'] = (string)($r['commit_diff'] ?? '') !== '';
+    if (!$withDiff) unset($r['diff'], $r['commit_diff']);
     return $r;
 }
 
@@ -348,7 +453,12 @@ function slackai_coach_for_ticket(PDO $pdo, string $rid): array {
         $r = slackai_coach_row($r, true);
         $r['diff'] = (string)($r['diff'] ?? '');
         $r['diff_cut'] = strlen($r['diff']) > 60000;
+        // AI 가 제안한 수정과 실제 커밋의 비교(둘 다 있을 때만). 자르기 전의 전체로 견준다
+        $r['commit_diff'] = (string)($r['commit_diff'] ?? '');
+        $r['compare'] = slackai_coach_compare($r['diff'], $r['commit_diff']);
         if ($r['diff_cut']) $r['diff'] = mb_strcut($r['diff'], 0, 60000, 'UTF-8');
+        $r['commit_diff_cut'] = strlen($r['commit_diff']) > 60000;
+        if ($r['commit_diff_cut']) $r['commit_diff'] = mb_strcut($r['commit_diff'], 0, 60000, 'UTF-8');
         $r['topic_label']    = (string)($r['topic_label'] ?? '') ?: $r['topic_key'];
         $r['handling_label'] = SLACKAI_COACH_HANDLINGS[$r['handling']]['label'] ?? $r['handling'];
         $r['source_label']   = SLACKAI_COACH_SOURCE_DEPS[$r['source_dep']] ?? '';

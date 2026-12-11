@@ -183,7 +183,7 @@ function slackai_notify_job(PDO $pdo, int $now, array $cfg, int $jobId, string $
     if (!$job || $job['kind'] !== 'triage' || $job['status'] !== 'done') return ['posted' => false, 'reason' => 'not_done'];
 
     $rid = (string)$job['request_id'];
-    $st = $pdo->prepare("SELECT can_answer, reply_md, playbook_id FROM slackai_analysis WHERE request_id = ? AND job_id = ?");
+    $st = $pdo->prepare("SELECT can_answer, reply_md, playbook_id, match_run_id, match_conf, match_route, match_reason, action_md FROM slackai_analysis WHERE request_id = ? AND job_id = ?");
     $st->execute([$rid, $jobId]);
     $a = $st->fetch();
     if (!$a) return ['posted' => false, 'reason' => 'no_analysis'];
@@ -192,5 +192,58 @@ function slackai_notify_job(PDO $pdo, int $now, array $cfg, int $jobId, string $
         return slackai_notify_reply($pdo, $now, $cfg, $rid, (string)$a['reply_md'], $listUrl, 'bot',
                                     ['auto' => true, 'job_id' => $jobId, 'playbook_id' => $a['playbook_id']], $post, $find);
     }
+    // 처리 기록과 같은 건으로 본 티켓(서버 조치 · 같은 코드 수정 · 문구 수정)은 시험 채널에 "자동화 후보" 로만 알린다. 실행하지 않는다
+    require_once __DIR__ . '/match.php';
+    if (in_array((string)$a['match_route'], SLACKAI_MATCH_NOTE_ROUTES, true)) {
+        $text = slackai_match_note_text($pdo, $a);
+        if ($text !== '') return slackai_notify_note($pdo, $now, $cfg, $rid, $text, $listUrl, $jobId, $post);
+    }
     return ['posted' => false, 'reason' => 'draft'];
+}
+
+/**
+ * 내부 알림 글을 시험 채널(slackai_post_channel)의 그 티켓 스레드에 단다. 답변이 아니므로 실제 티켓 스레드에는 어떤 설정에서도 쓰지 않는다.
+ * @return array{posted:bool, reason?:string, thread_ts?:string, ts?:string}
+ */
+function slackai_notify_note(PDO $pdo, int $now, array $cfg, string $rid, string $text, string $listUrl, ?int $jobId, callable $post) {
+    $token = (string)($cfg['post_token'] ?? '');
+    $channel = (string)($cfg['post_channel'] ?? '');
+    if ($token === '' || $channel === '') return ['posted' => false, 'reason' => 'off'];
+    $st = $pdo->prepare("SELECT id, title, list_id FROM requests WHERE id = ?");
+    $st->execute([$rid]);
+    $req = $st->fetch();
+    if (!$req) return ['posted' => false, 'reason' => 'no_ticket'];
+    $send = function (string $t, string $threadTs = '') use ($post, $token, $channel) {
+        $fields = ['channel' => $channel, 'text' => $t, 'unfurl_links' => 'false', 'unfurl_media' => 'false'];
+        if ($threadTs !== '') $fields['thread_ts'] = $threadTs;
+        try {
+            $res = $post('chat.postMessage', $token, $fields);
+        } catch (Throwable $e) {
+            return ['', 'exception: ' . $e->getMessage()];
+        }
+        if (!is_array($res)) return ['', 'no_response'];
+        if (empty($res['ok'])) return ['', (string)($res['error'] ?? 'unknown')];
+        return [(string)($res['ts'] ?? ''), ''];
+    };
+    $body = slackai_mrkdwn_from_md(slackai_cut($text, SLACKAI_REPLY_MAX));
+    $thread = slackai_notify_thread($pdo, $rid, $channel);
+    $ts = ''; $error = '';
+    if ($thread !== '') {
+        [$ts, $error] = $send($body, $thread);
+        if ($error === 'thread_not_found') $thread = '';
+    }
+    if ($thread === '') {
+        [$thread, $error] = $send(slackai_notify_ticket_text($req, $listUrl));
+        if ($error === '' && $thread === '') $error = 'no_ts';
+        if ($error === '') {
+            slackai_event($pdo, $now, 'notify', 'notify.posted', $rid, $jobId, ['channel' => $channel, 'thread_ts' => $thread]);
+            [$ts, $error] = $send($body, $thread);
+        }
+    }
+    if ($error !== '') {
+        slackai_event($pdo, $now, 'notify', 'notify.failed', $rid, $jobId, ['error' => slackai_cut($error, 300)]);
+        return ['posted' => false, 'reason' => $error];
+    }
+    slackai_event($pdo, $now, 'bot', 'match.noted', $rid, $jobId, ['channel' => $channel, 'thread_ts' => $thread, 'ts' => $ts]);
+    return ['posted' => true, 'mode' => 'note', 'channel' => $channel, 'thread_ts' => $thread, 'ts' => $ts];
 }

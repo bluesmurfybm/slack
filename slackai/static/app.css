@@ -257,3 +257,19 @@ details.sa-co-one > summary { cursor:pointer; }
 .sa-blank.sa-co-none { margin-top:12px; font-size:13.5px; }
 .sa-co-none { padding:28px 16px; line-height:1.8; }
 .sa-co-wrong { color:var(--bad); font-size:12.5px; }
+
+/* 처리 기록 대조 결과 */
+.sa-match { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line, #d0d7de); border-left: 4px solid #8b949e; border-radius: 8px; }
+.sa-match.auto { border-left-color: #2da44e; }
+.sa-match.hit { border-left-color: #bf8700; }
+.sa-match-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.sa-match .sa-line { margin: 2px 0; }
+
+/* AI 제안 ↔ 실제 커밋 비교, 커밋 직접 입력 */
+.sa-cmp { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line, #d0d7de); border-radius: 8px; }
+.sa-cmp-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.sa-cmp-t { width: 100%; border-collapse: collapse; font-size: 12px; }
+.sa-cmp-t td { padding: 3px 8px 3px 0; vertical-align: middle; }
+.sa-cmp-t td:first-child { word-break: break-all; }
+.sa-commit { margin: 10px 0; display: grid; gap: 6px; }
+.sa-commit .sa-in { padding: 6px 8px; border: 1px solid var(--line, #d0d7de); border-radius: 6px; background: transparent; color: inherit; }

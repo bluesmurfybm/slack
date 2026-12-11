@@ -143,6 +143,17 @@ final class ai_jobs_test extends TestCase
         }
     }
 
+
+    /** 사람이 ai-coach 로 처리한 기록 하나(다른 티켓의 것) */
+    private function coachRun(array $o = []): int
+    {
+        return slackai_coach_record($this->pdo, slackai_coach_clean($o + [
+            'ticket_id' => 'RecPAST001', 'title' => '과제 제출 오류', 'school_name' => '다라대', 'handling' => 'guide', 'topic_key' => 'assign-submit',
+            'topic_label' => '과제 제출 오류', 'source_dep' => 'none', 'auto_level' => 'auto', 'summary' => '과제 제출이 안 된다는 문의',
+            'cause' => '제출 용량 제한', 'resolution' => '과제 설정에서 최대 용량을 올린다', 'reply' => '과제 설정에서 최대 제출 용량을 올리시면 됩니다.',
+        ]), ['id' => 7, 'name' => '홍길동'], slackai_dt(self::NOW - 86400));
+    }
+
     public function test_처음_켠_때의_티켓은_분석하지_않는다(): void
     {
         $this->ticket('RecOld1');
@@ -151,13 +162,20 @@ final class ai_jobs_test extends TestCase
         $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_jobs"));
         $this->assertSame(3, (int)$this->one("SELECT COUNT(*) FROM slackai_seen WHERE reason = 'baseline'"));
 
-        $this->ticket('RecNew');
+        // ai-coach 처리 기록이 하나도 없으면 새 티켓도 일감을 만들지 않는다(모델을 부르지 않는다)
+        $this->ticket('RecNoHit');
+        $this->assertSame(0, slackai_scan_new($this->pdo, self::CFG, self::NOW));
+        // 기록이 있으면 새 티켓을 대조 일감으로 올린다(전체 분석이 아니다)
+        $this->coachRun();
+        $this->ticket('RecNew', ['title' => '[가나대] 과제 제출 오류 문의']);
         $this->ticket('RecOther', ['list_id' => 'F0OTHER']);                          // 대상 보드가 아님
         $this->ticket('RecArchived', ['archived' => 1]);
         $this->ticket('RecStale', ['created' => self::NOW - 8 * 86400]);
         $this->ticket('RecEmpty', ['title' => ' ']);
         $this->assertSame(1, slackai_scan_new($this->pdo, self::CFG, self::NOW));
         $this->assertSame('RecNew', $this->one("SELECT request_id FROM slackai_jobs"));
+        $this->assertSame(['source' => 'scan', 'mode' => 'match'], json_decode($this->one("SELECT params FROM slackai_jobs"), true));
+        $this->assertSame('nomatch', $this->one("SELECT reason FROM slackai_seen WHERE request_id = 'RecNoHit'"));
         $this->assertSame(3, (int)$this->one("SELECT COUNT(*) FROM slackai_seen WHERE reason = 'skipped'"));
         $this->assertFalse($this->one("SELECT 1 FROM slackai_seen WHERE request_id = 'RecOther'"));
 

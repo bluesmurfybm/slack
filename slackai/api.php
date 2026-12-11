@@ -28,6 +28,7 @@
  *   POST ?r=coach/record {…}         분석 1건 저장(같은 사람·같은 티켓은 덮어씀)
  *   POST ?r=coach/recall {title, body, school_name, ticket_url, limit}   비슷한 과거 기록
  *   POST ?r=coach/link   {ticket, commit, repo, diff}    그 티켓의 기록에 커밋을 붙인다
+ *   POST ?r=coach/commit {id, commit, diff}               기록에 커밋 아이디·리비전을 직접 적는다(빈 값이면 지움). diff 는 선택
  *   POST ?r=coach/mark   {id, wrong, note}               틀림 표시(대조·집계에서 뺀다)·해제
  *   POST ?r=coach/decide {topic_key, decision, note, label, auto_on}   주제에 사람의 판정
  *   POST ?r=coach/merge  {from, to}                      키가 갈린 주제 합치기
@@ -303,9 +304,15 @@ try {
 
         case 'coach/link':
             $str = fn($k) => is_string($body[$k] ?? null) ? $body[$k] : '';
-            $n = slackai_coach_link($pdo, $str('ticket'), trim($str('commit')), $str('repo'), $str('diff'), slackai_dt($now));
+            $n = slackai_coach_link($pdo, $str('ticket'), trim($str('commit')), $str('repo'), $str('diff'), slackai_dt($now), (string)$user['name']);
             if ($n) slackai_event($pdo, $now, $user['email'], 'coach.linked', slackai_coach_ticket_id($str('ticket')), null, ['commit' => trim($str('commit'))]);
             slackai_out(['ok' => true, 'linked' => $n]);
+
+        case 'coach/commit':
+            slackai_coach_commit_set($pdo, (int)($body['id'] ?? 0), is_string($body['commit'] ?? null) ? $body['commit'] : '',
+                                     is_string($body['diff'] ?? null) ? $body['diff'] : '', (string)$user['name'], slackai_dt($now));
+            slackai_event($pdo, $now, $user['email'], 'coach.commit', null, null, ['run' => (int)($body['id'] ?? 0), 'commit' => slackai_coach_commit_id($body['commit'] ?? '')]);
+            slackai_out(['ok' => true]);
 
         case 'coach/mark':
             slackai_coach_mark($pdo, (int)($body['id'] ?? 0), !empty($body['wrong']), (string)($body['note'] ?? ''), (string)$user['name'], slackai_dt($now));

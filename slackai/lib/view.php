@@ -31,6 +31,8 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
                      'candidates' => $school['candidates'] ?? []],
         // 이 티켓을 사람이 ai-coach 로 처리한 기록(있으면 티켓 맨 위에 바로 보인다)
         'coach' => slackai_coach_for_ticket($pdo, $rid),
+        // 새 티켓을 처리 기록과 대조한 결과(갈래와 근거 기록). 대조하지 않은 티켓은 null
+        'match' => slackai_view_match($pdo, $state['analysis']),
         'playbook' => slackai_playbook_for_analysis($pdo, $state['analysis'], $school),
         'action' => slackai_action_get($pdo, $rid),
         // 보이지 않는 수정안은 패치를 화면으로 보내지 않는다
@@ -53,6 +55,24 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
         'ticket_url' => $req ? slackai_ticket_url((string)($cfg['list_url'] ?? ''), (string)($req['list_id'] ?? ''), $rid) : '',
         'can_post' => $target['mode'] !== 'off',
     ];
+}
+
+function slackai_view_match(PDO $pdo, ?array $a) {
+    require_once __DIR__ . '/match.php';
+    $route = (string)($a['match_route'] ?? '');
+    if (!isset(SLACKAI_MATCH_ROUTES[$route])) return null;
+    $run = null;
+    if ((int)($a['match_run_id'] ?? 0) > 0) {
+        $st = $pdo->prepare("SELECT r.id, r.ticket_id, r.title, r.school_name, r.user_name, r.handling, r.updated_at, t.label AS topic_label
+                             FROM slackai_coach_runs r LEFT JOIN slackai_coach_topics t ON t.topic_key = r.topic_key WHERE r.id = ?");
+        $st->execute([(int)$a['match_run_id']]);
+        if ($r = $st->fetch()) {
+            $run = ['id' => (int)$r['id'], 'ticket_id' => (string)$r['ticket_id'], 'title' => (string)$r['title'], 'school' => (string)$r['school_name'],
+                    'by' => (string)$r['user_name'], 'at' => substr((string)$r['updated_at'], 0, 10), 'topic' => (string)$r['topic_label'],
+                    'handling' => SLACKAI_COACH_HANDLINGS[$r['handling']]['label'] ?? (string)$r['handling']];
+        }
+    }
+    return ['route' => $route, 'label' => SLACKAI_MATCH_ROUTES[$route], 'conf' => (float)$a['match_conf'], 'reason' => (string)($a['match_reason'] ?? ''), 'run' => $run];
 }
 
 /** 화면에는 패치의 앞부분만 보낸다(전체는 ?r=patch 로 받는다) */

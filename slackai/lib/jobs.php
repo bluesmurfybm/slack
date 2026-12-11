@@ -63,6 +63,8 @@ function slackai_enqueue(PDO $pdo, int $now, string $kind, string $rid, array $p
  *  - 처음 한 번은 지금 있는 티켓을 모두 '이미 본 것'으로 적는다(켜자마자 과거 티켓이 한꺼번에 분석되지 않게).
  *  - 그 뒤로는 slackai_boards 에 든 리스트의 티켓 중 slackai_seen 에 없는 것이 새 티켓이다.
  *  - 제목이 비었거나 보관됐거나 new_days 보다 오래된 것은 분석하지 않고 본 것으로만 적는다.
+ *  - 새 티켓은 전체 분석이 아니라 ai-coach 처리 기록과의 대조 일감으로 올린다(lib/match.php: 가벼운 모델로 주제 선별 → 맞을 때만 대조).
+ *    처리 기록이 하나도 없으면 'nomatch' 로 적고 일감을 만들지 않는다(모델을 부르지 않는다). 화면에서 [분석 요청] 을 누르면 전체 분석을 한다.
  * @return int 새로 등록한 일감 수
  */
 function slackai_scan_new(PDO $pdo, array $cfg, int $now) {
@@ -77,6 +79,8 @@ function slackai_scan_new(PDO $pdo, array $cfg, int $now) {
     if (!$cfg['boards']) return 0;
 
     $in = implode(',', array_fill(0, count($cfg['boards']), '?'));
+    require_once __DIR__ . '/match.php';
+    $hasRecords = (bool)slackai_match_topics($pdo);
     $st = $pdo->prepare("SELECT r.id, r.title, r.archived, r.created FROM requests r
                          LEFT JOIN slackai_seen s ON s.request_id = r.id
                          WHERE s.request_id IS NULL AND r.list_id IN ($in) ORDER BY r.created LIMIT 200");
@@ -86,8 +90,9 @@ function slackai_scan_new(PDO $pdo, array $cfg, int $now) {
     $queued = 0;
     foreach ($st->fetchAll() as $r) {
         $ok = trim((string)$r['title']) !== '' && !(int)$r['archived'] && (int)$r['created'] >= $oldest;
-        $mark->execute([$r['id'], $ok ? 'queued' : 'skipped', $at]);
-        if ($ok && $mark->rowCount() && slackai_enqueue($pdo, $now, 'triage', $r['id'], ['source' => 'scan'], 'scan')['created']) {
+        $hit = $ok && $hasRecords;
+        $mark->execute([$r['id'], !$ok ? 'skipped' : ($hit ? 'queued' : 'nomatch'), $at]);
+        if ($hit && $mark->rowCount() && slackai_enqueue($pdo, $now, 'triage', $r['id'], ['source' => 'scan', 'mode' => 'match'], 'scan')['created']) {
             $queued++;
         }
     }
@@ -213,7 +218,10 @@ function slackai_report(PDO $pdo, int $now, array $body) {
     $pdo->beginTransaction();
     try {
         $summary = [];
-        if ($job['kind'] === 'triage') {
+        if ($job['kind'] === 'triage' && !empty($result['skip'])) {
+            // 처리 기록과 대조했지만 맞는 주제가 없었다: 분석을 저장하지 않고 끝낸다
+            $summary = ['skipped' => 1, 'match_route' => 'none', 'reason' => slackai_cut($result['reason'] ?? '', 300)];
+        } elseif ($job['kind'] === 'triage') {
             $summary = slackai_save_triage($pdo, $now, $job, $result, $usage);
         } elseif ($job['kind'] === 'action') {
             $summary = slackai_save_action($pdo, $now, $job, $result, $usage);
@@ -303,6 +311,24 @@ function slackai_save_triage(PDO $pdo, int $now, array $job, array $result, arra
                    slackai_cut($a['ask_md'] ?? '', 1500) ?: null, $pbId, $pbArgs, $pbConf,
                    $hash, $usage[0], $usage[3], (int)$job['id'], $at, $at]);
 
+    // 처리 기록 대조 결과(대조하지 않은 분석이면 모두 비운다). 기록 id 는 실제로 있는 것만
+    $m = is_array($a['match'] ?? null) ? $a['match'] : null;
+    $mRoute = $m && in_array($m['route'] ?? '', ['answer', 'action', 'code', 'text', 'manual', 'none'], true) ? $m['route'] : null;
+    $mRun = null;
+    if ($mRoute !== null && (int)($m['run_id'] ?? 0) > 0) {
+        $st = $pdo->prepare("SELECT id FROM slackai_coach_runs WHERE id = ? AND wrong = 0");
+        $st->execute([(int)$m['run_id']]);
+        $mRun = (int)$st->fetchColumn() ?: null;
+    }
+    if ($mRoute !== null && $mRoute !== 'none' && !$mRun) $mRoute = 'none';
+    $pdo->prepare("UPDATE slackai_analysis SET match_run_id = ?, match_conf = ?, match_route = ?, match_reason = ? WHERE request_id = ?")
+        ->execute([$mRun, $mRoute === null ? null : round(min(1, max(0, (float)($m['conf'] ?? 0))), 3), $mRoute,
+                   $mRoute === null ? null : (slackai_cut($m['reason'] ?? '', 300) ?: null), $rid]);
+    if ($mRoute !== null && $mRoute !== 'answer' && $canAnswer) {   // 봇이 스스로 답하는 것은 안내·설정 갈래뿐이다
+        $pdo->prepare("UPDATE slackai_analysis SET can_answer = 0 WHERE request_id = ?")->execute([$rid]);
+        $canAnswer = 0;
+    }
+
     // 유사 문의: 실제로 있는 티켓만, 자기 자신은 빼고 저장한다
     $rows = [];
     foreach ((array)($result['similar'] ?? []) as $s) {
@@ -331,7 +357,8 @@ function slackai_save_triage(PDO $pdo, int $now, array $job, array $result, arra
                            (int)$job['id'], $at]);
         }
     }
-    return ['problem_type' => $type, 'urgency' => $urg, 'difficulty' => $diff, 'needs_dev' => $needsDev, 'can_answer' => $canAnswer, 'playbook_id' => $pbId, 'similar_top' => $top];
+    return ['problem_type' => $type, 'urgency' => $urg, 'difficulty' => $diff, 'needs_dev' => $needsDev, 'can_answer' => $canAnswer, 'playbook_id' => $pbId, 'similar_top' => $top]
+        + ($mRoute !== null ? ['match_route' => $mRoute, 'match_run_id' => $mRun] : []);
 }
 
 /**

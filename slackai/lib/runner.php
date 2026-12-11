@@ -11,6 +11,7 @@
  */
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/triage.php';
+require_once __DIR__ . '/match.php';
 require_once __DIR__ . '/notify.php';
 require_once __DIR__ . '/stats.php';
 
@@ -110,7 +111,10 @@ function slackai_runner_pass(PDO $pdo, array $cfg, array $opt = []): array {
             $report = fn(array $b) => slackai_report($pdo, $clock(), ['job_id' => $jobId, 'worker' => SLACKAI_RUNNER_NAME] + $b);
             $usage = [];
             try {
-                $input = slackai_triage_input($pdo, $rid, $opt['comments'] ?? null);
+                $params = json_decode((string)$job['params'], true) ?: [];
+                // 새 티켓(자동)은 처리 기록과 대조만 한다. 사람이 [분석 요청] 한 것은 전체 분석이다
+                $match = ($params['mode'] ?? '') === 'match';
+                $input = $match ? slackai_match_input($pdo, $rid, $opt['comments'] ?? null) : slackai_triage_input($pdo, $rid, $opt['comments'] ?? null);
                 if (!$input) throw new SlackAiError('티켓이 없습니다');
                 // 사람이 요청한 분석을 그 사람의 개인 키로 돌리는 설정(기본 꺼짐)
                 $key = $apiKey;
@@ -124,12 +128,15 @@ function slackai_runner_pass(PDO $pdo, array $cfg, array $opt = []): array {
                 }
                 $llm = fn(string $system, string $user, array $schema, string $model, string $effort) =>
                     $generate($key, ['system' => $system, 'user' => $user, 'schema' => $schema, 'model' => $model, 'effort' => $effort, 'timeout' => 240]);
-                $r = slackai_triage_run($input, json_decode((string)$job['params'], true) ?: [], $llm, $models,
-                                        fn(string $t) => $report(['event' => 'progress', 'progress' => $t]));
+                $step = fn(string $t) => $report(['event' => 'progress', 'progress' => $t]);
+                $r = $match
+                    ? slackai_match_run($input, $params, $llm, $models, fn(array $keys) => slackai_match_records($pdo, $keys, $rid, (string)$input['request']['title']), $step)
+                    : slackai_triage_run($input, $params, $llm, $models, $step);
                 $usage = $r['usage'];
                 foreach ($r['warnings'] as $w) slackai_event($pdo, $clock(), SLACKAI_RUNNER_NAME, 'job.warning', $rid, $jobId, ['warning' => slackai_cut($w, 300)]);
                 $report(['event' => 'done', 'result' => $r['result'], 'usage' => $usage]);
                 $out['done']++;
+                if (!empty($r['result']['skip'])) continue;   // 맞는 주제가 없었다: 알릴 것이 없다
             } catch (Throwable $e) {
                 // 저장 단계에서 실패했어도 모델 비용은 이미 나갔으므로 함께 적는다
                 if ($e instanceof SlackAiLlmUsageError) $usage = $e->usage;

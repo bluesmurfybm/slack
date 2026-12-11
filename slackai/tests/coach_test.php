@@ -26,7 +26,7 @@ final class coach_test extends TestCase
             school_name TEXT DEFAULT '', access_id INTEGER DEFAULT 0, project TEXT DEFAULT '', moodle_ver TEXT DEFAULT '', user_id INTEGER NOT NULL, user_name TEXT DEFAULT '',
             route TEXT DEFAULT '', handling TEXT NOT NULL, topic_key TEXT NOT NULL, source_dep TEXT NOT NULL, auto_level TEXT NOT NULL, auto_reason TEXT DEFAULT '',
             auto_steps TEXT, auto_params TEXT DEFAULT '', summary TEXT, cause TEXT, resolution TEXT, reply TEXT, files TEXT, queries TEXT, diff TEXT,
-            commit_id TEXT DEFAULT '', commit_repo TEXT DEFAULT '', db_queries INTEGER DEFAULT 0, used_logs INTEGER DEFAULT 0, fixed INTEGER DEFAULT 0,
+            commit_id TEXT DEFAULT '', commit_repo TEXT DEFAULT '', commit_diff TEXT, commit_by TEXT DEFAULT '', commit_at TEXT, db_queries INTEGER DEFAULT 0, used_logs INTEGER DEFAULT 0, fixed INTEGER DEFAULT 0,
             resolved INTEGER DEFAULT 0, wrong INTEGER DEFAULT 0, wrong_note TEXT DEFAULT '', wrong_by TEXT DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             UNIQUE (ticket_id, user_id))");
         $this->pdo->exec("CREATE TABLE slackai_coach_topics (topic_key TEXT PRIMARY KEY, label TEXT NOT NULL, decision TEXT DEFAULT '', note TEXT DEFAULT '',
@@ -142,18 +142,73 @@ final class coach_test extends TestCase
         $this->assertSame([], slackai_coach_recall($this->pdo, '크론이 돌지 않습니다', '', '', 'Rec0AAAAAA1'));
     }
 
-    /** slackai_coach_link: 커밋 연결, 기록에 패치가 없을 때만 diff 저장 */
+    private const AI_DIFF = "--- a/local/ubion/lib.php\n+++ b/local/ubion/lib.php\n@@ -1,3 +1,3 @@\n context\n-    \$limit = 10;\n+    \$limit = 20;\n";
+
+    /** slackai_coach_link: 커밋과 그 diff 는 따로 두고 AI 가 제안한 패치는 덮어쓰지 않음 */
     public function test_link(): void
     {
-        $id = $this->record();
+        $id = $this->record(['diff' => self::AI_DIFF]);
 
-        $this->assertSame(1, slackai_coach_link($this->pdo, '(슬랙 Rec0AAAAAA1)', '0a1b2c3d', 'http://git/csms45.git', "+고친 줄\n", self::NOW));
+        $this->assertSame(1, slackai_coach_link($this->pdo, '(슬랙 Rec0AAAAAA1)', '0a1b2c3d', 'http://git/csms45.git', "+고친 줄\n", self::NOW, '김개발'));
         $run = slackai_coach_run($this->pdo, $id);
-        $this->assertSame(['0a1b2c3d', 'http://git/csms45.git', 1, "+고친 줄\n"], [$run['commit_id'], $run['commit_repo'], $run['fixed'], $run['diff']]);
+        $this->assertSame(['0a1b2c3d', 'http://git/csms45.git', 1, self::AI_DIFF, "+고친 줄\n", '김개발'],
+            [$run['commit_id'], $run['commit_repo'], $run['fixed'], $run['diff'], $run['commit_diff'], $run['commit_by']]);
 
-        slackai_coach_link($this->pdo, 'Rec0AAAAAA1', 'r1234', '', "+다른 줄\n", self::NOW);
-        $this->assertSame("+고친 줄\n", slackai_coach_run($this->pdo, $id)['diff']);
+        // 같은 커밋을 diff 없이 다시 붙이면 전 diff 가 남고, 다른 커밋이면 지워진다
+        slackai_coach_link($this->pdo, 'Rec0AAAAAA1', '0a1b2c3d', '', '', self::NOW);
+        $this->assertSame("+고친 줄\n", slackai_coach_run($this->pdo, $id)['commit_diff']);
+        slackai_coach_link($this->pdo, 'Rec0AAAAAA1', 'r1234', '', '', self::NOW);
+        $this->assertNull(slackai_coach_run($this->pdo, $id)['commit_diff']);
         $this->assertSame(0, slackai_coach_link($this->pdo, 'Rec0ZZZZZZ9', 'r1', '', '', self::NOW));
+    }
+
+    /** slackai_coach_commit_set: 화면에서 커밋 직접 입력 — 숫자는 리비전으로, 비우면 지움, 형식이 아니면 거절 */
+    public function test_commit_set(): void
+    {
+        $id = $this->record(['diff' => self::AI_DIFF]);
+
+        slackai_coach_commit_set($this->pdo, $id, ' 4321 ', self::AI_DIFF, '박검수', self::NOW);
+        $run = slackai_coach_run($this->pdo, $id);
+        $this->assertSame(['r4321', self::AI_DIFF, '박검수', 1], [$run['commit_id'], $run['commit_diff'], $run['commit_by'], $run['fixed']]);
+
+        $row = slackai_coach_for_ticket($this->pdo, 'Rec0AAAAAA1')[0];
+        $this->assertSame('same', $row['compare']['verdict']);
+
+        slackai_coach_commit_set($this->pdo, $id, '', '', '박검수', self::NOW);
+        $run = slackai_coach_run($this->pdo, $id);
+        $this->assertSame(['', null, self::AI_DIFF], [$run['commit_id'], $run['commit_diff'], $run['diff']]);
+        $this->assertNull(slackai_coach_for_ticket($this->pdo, 'Rec0AAAAAA1')[0]['compare']);
+
+        $this->expectException(InvalidArgumentException::class);
+        slackai_coach_commit_set($this->pdo, $id, 'HEAD~1', '', '박검수', self::NOW);
+    }
+
+    /** slackai_coach_commit_set: 없는 기록이면 거절 */
+    public function test_commit_set_없는_기록(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        slackai_coach_commit_set($this->pdo, 999, 'r1', '', '박검수', self::NOW);
+    }
+
+    /** slackai_coach_compare: 파일별 판정 — 같음·일부·AI 만·커밋에만, 저장소가 달라 경로 앞이 달라도 같은 파일 */
+    public function test_compare(): void
+    {
+        $ai = self::AI_DIFF . "--- a/lang/ko/a.php\n+++ b/lang/ko/a.php\n@@\n-\$s['x'] = '가';\n+\$s['x'] = '나';\n"
+            . "--- a/only_ai.php\n+++ b/only_ai.php\n@@\n+echo 1;\n";
+        // svn diff 꼴, 경로 앞에 폴더가 하나 더 있고 들여쓰기가 다르다
+        $commit = "Index: htdocs/local/ubion/lib.php\n--- htdocs/local/ubion/lib.php\t(revision 10)\n+++ htdocs/local/ubion/lib.php\t(revision 11)\n@@ -1,3 +1,3 @@\n-\t\$limit = 10;\n+\t\$limit = 20;\n"
+            . "--- htdocs/lang/ko/a.php\t(revision 10)\n+++ htdocs/lang/ko/a.php\t(revision 11)\n@@\n-\$s['x'] = '가';\n+\$s['x'] = '다';\n"
+            . "--- htdocs/extra.php\t(revision 10)\n+++ htdocs/extra.php\t(revision 11)\n@@\n+echo 2;\n";
+
+        $c = slackai_coach_compare($ai, $commit);
+        $this->assertSame('partial', $c['verdict']);
+        $this->assertSame(['local/ubion/lib.php' => 'same', 'lang/ko/a.php' => 'partial', 'only_ai.php' => 'ai_only', 'htdocs/extra.php' => 'commit_only'],
+            array_column($c['files'], 'verdict', 'file'));
+        $this->assertSame(0.429, $c['similarity']);   // 같은 줄 3 / 전체 7
+
+        $this->assertSame('same', slackai_coach_compare(self::AI_DIFF, self::AI_DIFF)['verdict']);
+        $this->assertSame('different', slackai_coach_compare(self::AI_DIFF, "--- a/z.php\n+++ b/z.php\n@@\n+x\n")['verdict']);
+        $this->assertNull(slackai_coach_compare(self::AI_DIFF, ''));
     }
 
     /** slackai_coach_link: 커밋 아이디 형식이 아니면 거절 */

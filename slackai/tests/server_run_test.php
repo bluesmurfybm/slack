@@ -265,12 +265,28 @@ final class server_run_test extends TestCase
     private function model(array &$calls, array $o = []): callable
     {
         return function (string $key, array $opt) use (&$calls, $o) {
-            $step = str_contains($opt['system'], '접수 분석한다') ? 'triage' : (str_contains($opt['system'], '상위 5건') ? 'rerank' : 'resolve');
+            $step = str_contains($opt['system'], '후보만 추린다') ? 'pick' : (str_contains($opt['system'], '후보들과 대조한다') ? 'match'
+                  : (str_contains($opt['system'], '접수 분석한다') ? 'triage' : (str_contains($opt['system'], '상위 5건') ? 'rerank' : 'resolve')));
             $calls[] = [$key, $step, $opt['model']];
             if (isset($o['throw'][$step])) throw $o['throw'][$step];
-            $data = ['triage' => self::TRIAGE, 'rerank' => ['top' => []], 'resolve' => ($o['resolve'] ?? []) + self::RESOLVE][$step];
+            if ($step === 'match' || $step === 'pick') $calls[count($calls) - 1][] = $opt['user'];
+            $data = ['triage' => self::TRIAGE, 'rerank' => ['top' => []], 'resolve' => ($o['resolve'] ?? []) + self::RESOLVE,
+                     'pick' => ($o['pick'] ?? []) + ['topic_keys' => ['assign-submit', 'assign-button', 'no-such-topic'], 'reason' => '과제 제출 문제'],
+                     'match' => ($o['match'] ?? []) + ['match_id' => 1, 'same_issue' => true, 'confidence' => 0.9, 'match_reason' => '같은 증상과 원인',
+                                                       'cause_md' => '- 제출 용량 제한', 'action_md' => '- 과제 설정에서 최대 용량을 올린다',
+                                                       'reply' => '안녕하세요. 과제 설정에서 최대 제출 용량을 올리시면 됩니다.'] + self::TRIAGE][$step];
             return ['data' => $data, 'model' => 'claude-sonnet-5-5', 'tokens_in' => 100, 'tokens_out' => 20, 'cost_usd' => 0.01];
         };
+    }
+
+    /** 사람이 ai-coach 로 처리한 기록 하나(다른 티켓의 것) */
+    private function coachRun(array $o = []): int
+    {
+        return slackai_coach_record($this->pdo, slackai_coach_clean($o + [
+            'ticket_id' => 'RecPAST001', 'title' => '과제 제출 오류', 'school_name' => '다라대', 'handling' => 'guide', 'topic_key' => 'assign-submit',
+            'topic_label' => '과제 제출 오류', 'source_dep' => 'none', 'auto_level' => 'auto', 'summary' => '과제 제출이 안 된다는 문의',
+            'cause' => '제출 용량 제한', 'resolution' => '과제 설정에서 최대 용량을 올린다', 'reply' => '과제 설정에서 최대 제출 용량을 올리시면 됩니다.',
+        ]), ['id' => 7, 'name' => '홍길동'], slackai_dt(self::NOW - 86400));
     }
 
     private function pass(array $opt, array $cfg = []): array
@@ -289,37 +305,111 @@ final class server_run_test extends TestCase
         $this->assertSame('queued', $this->one("SELECT status FROM slackai_jobs"));   // 워커 몫으로 남는다
     }
 
-    public function test_서버가_새_티켓을_찾아_분석하고_시험_채널에만_올린다(): void
+    private function posts(array &$posts): callable
+    {
+        return function ($method, $token, $fields) use (&$posts) {
+            $posts[] = [$method, $token, $fields];
+            return ['ok' => true, 'ts' => '1796000000.00000' . count($posts)];
+        };
+    }
+
+    public function test_새_티켓은_처리_기록과_맞는_것만_대조하고_안내는_시험_채널에_답한다(): void
     {
         // 처음 한 번은 지금 있는 티켓을 '이미 본 것'으로만 적는다
         $this->ticket('RecOLD001');
         $calls = [];
         $this->assertSame(['ran' => 0, 'done' => 0, 'failed' => 0, 'queued' => 0, 'skipped' => ''], $this->pass(['generate' => $this->model($calls)]));
 
+        // 처리 기록이 하나도 없을 때의 새 티켓: 모델을 부르지 않는다
+        $this->ticket('RecNEW000', ['title' => '[가나대] 성적표 출력 양식 변경']);
+        $this->assertSame([0, 0], [$this->pass(['generate' => function () { $this->fail('기록이 없는데 모델을 불렀다'); }])['ran'], (int)$this->one("SELECT COUNT(*) FROM slackai_jobs")]);
+        $this->assertSame('nomatch', $this->one("SELECT reason FROM slackai_seen WHERE request_id = 'RecNEW000'"));
+
+        // 안내로 처리한 기록이 있는 새 티켓: 가벼운 모델로 주제를 고르고 → 본 모델로 대조하고 → 봇이 시험 채널에 답한다
+        $runId = $this->coachRun();
         $this->ticket('RecNEW001', ['title' => '[가나대] 과제 제출 오류']);
         $posts = [];
-        $post = function ($method, $token, $fields) use (&$posts) {
-            $posts[] = [$method, $token, $fields];
-            return ['ok' => true, 'ts' => '1796000000.00000' . count($posts)];
-        };
-        $r = $this->pass(['generate' => $this->model($calls), 'post' => $post]);
+        $r = $this->pass(['generate' => $this->model($calls, ['match' => ['match_id' => $runId]]), 'post' => $this->posts($posts)]);
         $this->assertSame(['ran' => 1, 'done' => 1, 'failed' => 0, 'queued' => 1, 'skipped' => ''], $r);
+        $this->assertSame([['sk-test', 'pick', 'haiku'], ['sk-test', 'match', 'sonnet']], array_map(fn($c) => array_slice($c, 0, 3), $calls));
+        // 선별에는 주제 목록만 간다(기록의 조치·답변은 가지 않는다)
+        $this->assertStringContainsString('- key: assign-submit | 과제 제출 오류 | 안내 답변 | 과제 제출이 안 된다는 문의', $calls[0][3]);
+        $this->assertStringNotContainsString('최대 용량', $calls[0][3]);
+        // 모델에는 기록의 조치가 구분 블록으로 들어간다
+        $this->assertStringContainsString("기록 id {$runId} — 주제: 과제 제출 오류 / 처리 방식: 안내 답변", $calls[1][3]);
+        $this->assertStringContainsString('조치: 과제 설정에서 최대 용량을 올린다', $calls[1][3]);
 
-        // 회사 키로 세 단계: 접수 분석 → 과거 문의(RecOLD001)와 비교 → 처리 방안
-        $this->assertSame([['sk-test', 'triage', 'sonnet'], ['sk-test', 'rerank', 'haiku'], ['sk-test', 'resolve', 'sonnet']], $calls);
         $job = $this->pdo->query("SELECT * FROM slackai_jobs")->fetch();
-        $this->assertSame(['done', 'server', 'claude-sonnet-5-5', 300, '0.0300'], [$job['status'], $job['worker'], $job['model'], (int)$job['tokens_in'], $job['cost_usd']]);
+        $this->assertSame(['done', 'server', 200, '0.0200'], [$job['status'], $job['worker'], (int)$job['tokens_in'], $job['cost_usd']]);
         $st = slackai_view($this->pdo, self::CFG, 'RecNEW001');
-        $this->assertSame(['- 과제 제출이 안 됨', '- 용량 제한 (추정)', true], [$st['analysis']['summary_md'], $st['analysis']['cause_md'], (bool)$st['analysis']['can_answer']]);
+        // (선별 + 대조 두 번의 사용량이 한 일감에 합쳐진다)
+        $this->assertSame(['- 과제 제출이 안 됨', '- 제출 용량 제한', 1], [$st['analysis']['summary_md'], $st['analysis']['cause_md'], $st['analysis']['can_answer']]);
+        $this->assertSame(['answer', 0.9, $runId, '다라대', '홍길동'], [$st['match']['route'], $st['match']['conf'], $st['match']['run']['id'], $st['match']['run']['school'], $st['match']['run']['by']]);
 
         // 봇 글은 시험 채널에만: 티켓 제목 글 하나와 그 스레드의 답변 하나. 실제 티켓 스레드는 찾지도 않는다($find 는 부르면 실패)
         $this->assertCount(2, $posts);
         foreach ($posts as $p) $this->assertSame(['chat.postMessage', 'xoxb-test', 'C0TEST'], [$p[0], $p[1], $p[2]['channel']]);
+        $this->assertStringContainsString('최대 제출 용량을 올리시면 됩니다', $posts[1][2]['text']);
 
         // 다시 돌려도 같은 티켓을 또 분석하지 않는다
         $calls = [];
         $this->assertSame(0, $this->pass(['generate' => $this->model($calls)])['ran']);
         $this->assertSame([], $calls);
+    }
+
+    public function test_대조의_갈래는_서버가_정하고_코드_수정은_후보로만_알린다(): void
+    {
+        $this->pdo->exec("INSERT INTO slackai_seen (request_id, reason, created_at) VALUES ('" . SLACKAI_BASELINE_ID . "', 'baseline', NOW())");
+        $guide = $this->coachRun();
+        $code = $this->coachRun(['ticket_id' => 'RecPAST002', 'title' => '과제 제출 버튼 오류', 'handling' => 'code_common', 'topic_key' => 'assign-button', 'topic_label' => '과제 제출 버튼',
+                                 'source_dep' => 'common', 'diff' => "--- a/x.php\n+++ b/x.php\n@@ -1 +1 @@\n-a\n+b\n"]);
+        $run = function (string $rid, array $match, array $o = []) {
+            $this->ticket($rid, ['title' => '[가나대] 과제 제출 오류']);
+            $calls = []; $posts = [];
+            $this->pass(['generate' => $this->model($calls, ['match' => $match] + $o), 'post' => $this->posts($posts)]);
+            return [slackai_view($this->pdo, self::CFG, $rid), $posts];
+        };
+
+        // 같은 코드 수정: 답변은 달지 않고 "자동화 후보" 글만 시험 채널에 남긴다. 화면에는 초안으로 남는다
+        [$st, $posts] = $run('RecNEW001', ['match_id' => $code]);
+        $this->assertSame(['code', 0, null], [$st['match']['route'], $st['analysis']['can_answer'], $st['reply_posted']]);
+        $this->assertCount(2, $posts);
+        $this->assertStringContainsString('*자동화 후보* — 같은 코드 수정', $posts[1][2]['text']);
+        $this->assertStringContainsString('근거 기록: [다라대] 과제 제출 버튼 오류 — 공통 소스 수정, 홍길동', $posts[1][2]['text']);
+        $this->assertStringContainsString('아직 자동으로 실행하지 않습니다', $posts[1][2]['text']);
+        $this->assertStringNotContainsString(SLACKAI_AI_FOOTER, $posts[1][2]['text']);
+
+        // 신뢰도가 낮으면 사람에게: 아무것도 올리지 않는다
+        [$st, $posts] = $run('RecNEW002', ['match_id' => $guide, 'confidence' => 0.6]);
+        $this->assertSame(['manual', 0, []], [$st['match']['route'], $st['analysis']['can_answer'], $posts]);
+
+        // 같은 문의가 아니라고 했거나, 후보에 없는 기록을 댔으면 '기록 없음'. 답변 초안도 쓰지 않는다
+        [$st, $posts] = $run('RecNEW003', ['match_id' => $guide, 'same_issue' => false]);
+        $this->assertSame(['none', null, '', []], [$st['match']['route'], $st['match']['run'], (string)$st['analysis']['reply_md'], $posts]);
+        [$st] = $run('RecNEW004', ['match_id' => 999]);
+        $this->assertSame('none', $st['match']['route']);
+
+        // 선별에서 맞는 주제가 없으면(목록에 없는 key 도 버린다) 대조하지 않고, 분석도 저장하지 않는다
+        [$st, $posts] = $run('RecNEW00A', ['match_id' => $guide], ['pick' => ['topic_keys' => ['no-such-topic']], 'throw' => ['match' => new \RuntimeException('대조를 불렀다')]]);
+        $this->assertSame([null, null, [], 'done'], [$st['analysis'], $st['match'], $posts, $st['job']['status']]);
+        $this->assertSame(['skipped' => 1, 'match_route' => 'none', 'reason' => '과제 제출 문제'], json_decode($this->one("SELECT result FROM slackai_jobs WHERE request_id = 'RecNEW00A'"), true));
+
+        // 주제의 자동 처리가 꺼져 있으면 안내라도 봇이 답하지 않는다
+        $this->pdo->exec("UPDATE slackai_coach_topics SET auto_off = 1 WHERE topic_key = 'assign-submit'");
+        [$st, $posts] = $run('RecNEW005', ['match_id' => $guide]);
+        $this->assertSame(['manual', []], [$st['match']['route'], $posts]);
+
+        // 사람이 '제외' 로 판정한 주제의 기록만 있으면 대조하지 않는다(일감도 만들지 않는다)
+        $this->pdo->exec("UPDATE slackai_coach_topics SET decision = 'rejected'");
+        $this->ticket('RecNEW006', ['title' => '[가나대] 과제 제출 오류']);
+        $this->assertSame(0, $this->pass(['generate' => function () { $this->fail('제외한 주제인데 모델을 불렀다'); }])['ran']);
+
+        // 사람이 [분석 요청] 을 누른 티켓은 예전처럼 전체 분석이고, 대조 결과는 비운다
+        slackai_enqueue($this->pdo, self::NOW, 'triage', 'RecNEW001', ['source' => 'user', 'force' => 1], 'a@example.com', 5);
+        $calls = [];
+        $this->pass(['generate' => $this->model($calls, ['resolve' => ['can_answer' => false]])]);
+        $this->assertSame('triage', $calls[0][1]);
+        $this->assertNull(slackai_view($this->pdo, self::CFG, 'RecNEW001')['match']);
     }
 
     public function test_설정_화면의_모델을_쓰고_한_번에_정한_건수만_돈다(): void

@@ -293,11 +293,27 @@
   }
 
   // ① 분석: 요약과 원인은 짧게. 자세한 것은 접어 둔다
+  // 새 티켓을 ai-coach 처리 기록과 대조한 결과: 갈래와 근거가 된 기록
+  function matchBox(st) {
+    const m = st.match;
+    if (!m) return "";
+    const r = m.run, hit = m.route !== "none";
+    const auto = ["answer", "action", "code", "text"].includes(m.route);
+    return `<div class="sa-match ${auto ? "auto" : hit ? "hit" : "none"}">
+      <div class="sa-match-h"><b>처리 기록 대조</b><span class="sa-chip">${h(m.label)}</span>${hit ? `<span class="sa-why">신뢰도 ${Number(m.conf).toFixed(2)}</span>` : ""}</div>
+      ${r ? `<div class="sa-line">근거 기록: <b>${h((r.school ? "[" + r.school + "] " : "") + r.title)}</b> <span class="sa-why">${h([r.handling, r.topic, r.by, r.at].filter(Boolean).join(" · "))}</span> <a href="coach.php">처리 기록 보기 →</a></div>` : ""}
+      ${m.reason ? `<div class="sa-line sa-why">${h(m.reason)}</div>` : ""}
+      ${auto && m.route !== "answer" ? `<div class="sa-line sa-why">자동화 후보로 시험 채널에 알렸습니다. 아직 자동으로 실행하지 않습니다.</div>` : ""}
+      ${!hit ? `<div class="sa-line sa-why">같은 처리 기록이 없습니다. [문의 · 댓글] 탭의 "내 PC 에서 처리" 로 처리하면 기록이 쌓여 다음부터 대조됩니다.</div>` : ""}
+    </div>`;
+  }
+
   function analysisCard(st) {
     const a = st.analysis, rq = st.request || {};
     let b = jobLine(st.job, "triage");
     if (a && a.rejected_at) b += `<div class="sa-job failed">반려된 분석입니다 — ${h(who(a.rejected_by))}${a.reject_reason ? ": " + h(a.reject_reason) : ""}</div>`;
     if (!busy(st.job) && (!a || a.rejected_at)) b += requestRow(st);
+    if (a) b += matchBox(st);
     if (a) {
       // 화면에는 요약 세 줄과 원인 한 줄만. 나머지는 "분석 자세히" 에 접어 둔다
       const sum = String(a.summary_md || "").split(/\r?\n/).filter(x => x.trim());
@@ -536,6 +552,38 @@
         <button type="button" class="sa-btn sm" data-do="thread-reload" ${t.loading ? "disabled" : ""} title="슬랙에서 댓글을 다시 읽습니다">${t.loading ? "읽는 중…" : "새로 고침"}</button>`, list + write);
   }
 
+  // AI 가 제안한 수정과 실제 커밋의 비교(둘 다 있을 때만 서버가 계산해 준다)
+  const CMP = { same: ["같음", "ok"], partial: ["일부 다름", "warn"], different: ["다름", "bad"], ai_only: ["AI 만 고침", "warn"], commit_only: ["커밋에만 있음", "warn"] };
+  function compareBox(r) {
+    const c = r.compare;
+    if (!c) {
+      if (r.diff && r.commit_id && !r.commit_diff) return `<div class="sa-line sa-why">커밋 ${h(String(r.commit_id).slice(0, 8))} 의 변경 내용이 없어 AI 제안과 비교하지 못합니다. 아래에 그 커밋의 diff 를 붙여 넣으면 비교합니다.</div>`;
+      return "";
+    }
+    const v = CMP[c.verdict] || [c.verdict, ""];
+    return `<div class="sa-cmp">
+      <div class="sa-cmp-h"><b>AI 제안 ↔ 실제 커밋</b><span class="sa-chip ${v[1]}">${v[0]}</span><span class="sa-why">바뀐 줄 ${Math.round(c.similarity * 100)}% 일치</span></div>
+      <table class="sa-cmp-t"><tbody>${c.files.map(f => { const fv = CMP[f.verdict] || [f.verdict, ""];
+        return `<tr><td class="sa-mono">${h(f.file)}</td><td><span class="sa-chip ${fv[1]}">${fv[0]}</span></td><td class="sa-why">AI ${f.ai}줄 · 커밋 ${f.commit}줄 · 같은 줄 ${f.shared}</td></tr>`; }).join("")}</tbody></table>
+    </div>`;
+  }
+  // 커밋 아이디·리비전 직접 적기(세션에서 커밋하지 않아 자동으로 붙지 않은 기록용). 눌러야 입력 칸이 열린다
+  let commitOpen = 0;
+  function commitBox(r) {
+    if (commitOpen !== r.id) {
+      return `<div class="sa-bar"><span class="sa-why sa-grow">${r.commit_id ? `커밋 ${h(r.commit_id)}${r.commit_by ? " · " + h(r.commit_by) + " 가 붙임" : ""}` : "아직 붙은 커밋이 없습니다. ai-coach 세션에서 커밋하면 자동으로 붙습니다."}</span>
+        <button type="button" class="sa-btn sm" data-do="commit-open" data-run="${r.id}">${r.commit_id ? "커밋 고치기" : "커밋 직접 입력"}</button></div>`;
+    }
+    return `<div class="sa-commit">
+      <div class="sa-sub">실제 커밋</div>
+      <input type="text" class="sa-in sa-mono" id="commit-id" maxlength="41" placeholder="git 커밋 아이디(7자 이상) 또는 svn 리비전(r1234)" value="${h(r.commit_id || "")}">
+      <textarea class="sa-reply sa-mono" id="commit-diff" rows="5" placeholder="(선택) 그 커밋의 diff 를 붙여 넣으면 AI 제안과 비교합니다 — git show <커밋> 또는 svn diff -c <리비전> 의 출력"></textarea>
+      <div class="sa-bar"><span class="sa-why sa-grow">아이디를 비우고 저장하면 붙은 커밋을 지웁니다.</span>
+        <button type="button" class="sa-btn sm" data-do="commit-cancel">닫기</button>
+        <button type="button" class="sa-btn sm primary" data-do="commit-save" data-run="${r.id}">저장</button></div>
+    </div>`;
+  }
+
   // 이 티켓을 사람이 ai-coach 로 처리한 기록. 있으면 티켓 맨 위에 바로 보인다(여러 사람이 처리했으면 최신 것이 펼쳐진다)
   function coachCard(st) {
     const runs = st.coach || [];
@@ -556,7 +604,10 @@
         <div class="sa-line sa-why">주제: <b>${h(r.topic_label)}</b>${how ? " · " + h(how) : ""}</div>
         ${r.wrong && r.wrong_note ? `<div class="sa-line sa-co-wrong">틀린 점: ${h(r.wrong_note)}</div>` : ""}
         <div class="sa-co-secs">${sec("요약", r.summary, "sum")}${sec("원인", r.cause, "cause")}${sec("조치", r.resolution, "fixd")}${sec("고객 답변 요지", r.reply, "reply")}</div>
-        ${r.diff ? fold("co-diff-" + r.id, `고친 내용(diff)${r.diff_cut ? " — 앞부분만" : ""}`, diffHtml({ diff: r.diff }), i === 0) : ""}
+        ${compareBox(r)}
+        ${r.diff ? fold("co-diff-" + r.id, `AI 가 제안한 수정(diff)${r.diff_cut ? " — 앞부분만" : ""}`, diffHtml({ diff: r.diff }), i === 0 && !r.commit_diff) : ""}
+        ${r.commit_diff ? fold("co-cdiff-" + r.id, `실제 커밋 ${String(r.commit_id).slice(0, 8)}(diff)${r.commit_diff_cut ? " — 앞부분만" : ""}`, diffHtml({ diff: r.commit_diff }), false) : ""}
+        ${commitBox(r)}
         ${r.auto_steps || r.auto_reason ? fold("co-auto-" + r.id, "같은 문의가 다시 오면(자동화 판단 · 절차)",
             sec("자동화 판단", r.auto_reason) + sec("다시 쓸 수 있는 절차", r.auto_steps) + sec("티켓마다 달라지는 값", r.auto_params), false) : ""}
         ${(r.files || []).length || (r.queries || []).length ? fold("co-src-" + r.id, `본 파일 ${(r.files || []).length}개${(r.queries || []).length ? ` · 조회 ${r.queries.length}건` : ""}`,
@@ -586,7 +637,7 @@
         <div class="sa-line sa-why">키는 암호화해 서버에만 저장되고 화면에 다시 나오지 않습니다. EnvLog 의 AI 상자에 등록하는 키와 같은 것입니다.</div>`
       : ` <button type="button" class="sa-btn sm" data-do="key-open">${st.my_key ? "내 API 키 바꾸기" : "내 API 키 등록"}</button>`;
     return `<div class="sa-bar">
-        <span class="sa-why sa-grow">${a ? "반려한 분석입니다. 다시 분석할 수 있습니다." : "아직 분석하지 않은 티켓입니다. AI 가 문의 글과 과거 사례로 요약·원인·답변 초안을 만듭니다."}</span>
+        <span class="sa-why sa-grow">${a ? "반려한 분석입니다. 다시 분석할 수 있습니다." : "아직 분석하지 않은 티켓입니다(새 티켓은 처리 기록과 맞는 것만 자동으로 대조합니다). 요청하면 AI 가 문의 글과 과거 사례로 요약·원인·답변 초안을 만듭니다."}</span>
         <button type="button" class="sa-btn primary" data-do="reanalyze" ${busy(st.job) ? "disabled" : ""}>${a ? "다시 분석" : "분석 요청"}</button>
       </div>${off ? "" : `<div class="sa-line sa-why">${h(key)}${keyOpen ? "" : keyUi}</div>${keyOpen ? keyUi : ""}`}`;
   }
@@ -649,6 +700,14 @@
         .then(() => { delete posting[id]; if (S.sel === id) paintTicket(true); });
     },
     "thread-reload": () => { loadComments(S.sel, true); paintTicket(); },
+    "commit-open": b => { commitOpen = +b.dataset.run; paintTicket(true); if ($("commit-id")) $("commit-id").focus(); },
+    "commit-cancel": () => { commitOpen = 0; paintTicket(true); },
+    "commit-save": b => {
+      const commit = val("commit-id").trim(), diff = val("commit-diff");
+      fetch(API + "?r=coach/commit", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: +b.dataset.run, commit, diff }) })
+        .then(r => r.json().then(d => { if (!r.ok) throw new Error(d.detail || r.status); }))
+        .then(() => { commitOpen = 0; loadState(true); }).catch(e => alert("저장하지 못했습니다: " + e.message));
+    },
     "coach-wrong": b => {
       const wrong = b.dataset.to === "1";
       const note = wrong ? prompt("무엇이 틀렸는지 적어 주세요(선택)") : "";

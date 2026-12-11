@@ -119,6 +119,10 @@ function slackai_migrate(PDO $pdo) {
         'rejected_at'       => "DATETIME NULL COMMENT '개발자가 이 분석을 반려한 시각. 다시 분석하면 지운다'",
         'rejected_by'       => "VARCHAR(190) NULL",
         'reject_reason'     => "VARCHAR(300) NULL",
+        'match_run_id'      => "INT UNSIGNED NULL COMMENT '같은 문의로 본 ai-coach 처리 기록(slackai_coach_runs.id). 없으면 NULL'",
+        'match_conf'        => "DECIMAL(4,3) NULL COMMENT '대조 신뢰도 0~1'",
+        'match_route'       => "VARCHAR(12) NULL COMMENT '갈래: answer|action|code|text|manual|none. 대조하지 않은 분석은 NULL'",
+        'match_reason'      => "VARCHAR(300) NULL",
     ] as $col => $def) {
         if (in_array($col, $have, true)) continue;
         try {
