@@ -8,7 +8,7 @@
  *   'slackai_new_days'    => 7               이 일수 안에 만들어진 티켓만 자동 분석
  *   'slackai_daily_usd'   => 10              하루 비용 상한(USD). 넘으면 워커에 일감을 주지 않는다
  *   'slackai_api_key'     => 'sk-ant-…'       회사 Claude API 키. 있으면 서버가 접수 분석을 직접 돌린다(워커 PC 불필요, 쓴 만큼 비용).
- *                                            없으면 워커(slackai/worker)가 떠 있을 때만 분석된다. 서버 cron: php slackai/run.php
+ *                                            없으면 분석이 돌지 않는다(요청은 대기로 남는다). 서버 cron: php slackai/run.php
  *   'slackai_slack_token' => 'xox…'          과거 문의의 댓글(처리 내용)을 읽을 토큰. 없으면 댓글 없이 분석
  *   'slackai_post_channel' => 'C…'           분석이 끝나면 요약을 올릴 채널(시험 채널). 티켓 댓글에는 쓰지 않는다
  *   'slackai_post_token'   => 'xoxb-…'       그 채널에 글을 올릴 봇 토큰(chat:write). 둘 중 하나라도 없으면 올리지 않는다

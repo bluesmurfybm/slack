@@ -1070,7 +1070,6 @@ DELETE api/event_words.php?kind=…       한 종류를 기본값으로         
 |---|---|---|
 | `csmspwdlog/bot/.env` | csmspwdlog 봇 설정(Slack 앱 토큰 xapp/xoxb, 채널 ID, PHP 경로) | `csmspwdlog/bot/.env.example` 복사 |
 | `csmspwcycle/worker/.env` | 비밀번호 정기 변경 작업기 설정(포털 주소, 개인 API 토큰) — 사무실 중계 PC 에만 둔다 | `csmspwcycle/worker/.env.example` 복사. 있으면 envlog 엔진이 작업기를 같이 돌린다 |
-| `slackai/worker/.env` | 티켓 AI 워커 설정(iWorks 주소, 개인 API 토큰, 모델·비용 상한) — 워커를 돌리는 사내망 PC 에만 둔다 | `slackai/worker/.env.example` 복사. 자세한 것은 `slackai/README.md` |
 | `config.local.php` (루트) | 포털 SSO 토큰 암호화 키 | **자동 생성됨**(최초 실행 시) |
 | `sso_secret.key` (루트) | book과 공유하는 SSO 서명 키 | **자동 생성됨**(최초 실행 시) |
 | `vapid.key` (루트) | 웹 푸시 서명 키쌍 | **자동 생성됨**(첫 알림 사용 시). 서버를 옮기면 같이 옮겨야 구독이 유지된다 |
@@ -1239,7 +1238,6 @@ location ^~ /learn/var/     { deny all; }
 location ^~ /envlog/daemon/ { deny all; }
 location ^~ /csmspwdlog/bot/ { deny all; }
 location ^~ /csmspwcycle/worker/ { deny all; }
-location ^~ /slackai/worker/  { deny all; }
 location ^~ /book/tools/    { deny all; }
 location ~ \.db$            { deny all; }
 ```
