@@ -8,7 +8,7 @@
  *  - 기록: lab_monitor_checks(점검마다) · lab_monitor_state(주소별 현재 상태) · lab_monitor_incidents(확정된 장애).
  *  - 알림: 상태가 바뀔 때만 웹훅(Slack #blumo). confirm_failures 회 연속 실패해야 장애로 확정해 한 번 알리고,
  *    장애가 이어져도 다시 보내지 않는다. 복구되면 지속시간과 함께 알림. 무음(mute_until) 중이면 기록만.
- *    포털 알림(sitehub_notice_down)은 장애가 확정될 때 한 번만. repeat_alert_min 은 경고(alert_on_warn) 재알림 간격.
+ *    포털 알림(sitehub_notice_down)은 장애가 확정될 때 한 번만. repeat_alert_min 은 느림 경고(alert_on_warn) 재알림 간격 — SSL 만료 임박은 하루 한 번(전날부터 네 번).
  *  - 설정은 lab_sync_meta 의 blumo_* (웹훅 주소는 enc:v1 암호문). 화면은 monitor.php › 설정(지정 계정).
  *  - 자동 점검은 작업 스케줄러가 monitor_run.php 를 5분마다 부른다(tools/monitor-task.bat).
  *
@@ -38,6 +38,7 @@ const BLUMO_BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 const BLUMO_UA = BLUMO_BROWSER_UA . ' Blumo/1.0 (+bluesoft.co.kr)';
 const BLUMO_ACCEPT = ['Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language: ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7'];
 const BLUMO_RETRY_CODES = [403, 406];   // 봇 차단이 주로 쓰는 코드 — 이때만 브라우저 UA 로 재확인
+const BLUMO_CERT_URGENT_DAYS = 1;      // SSL 만료까지 남은 날이 이 이하면 경고를 하루 네 번(6시간마다), 그 전에는 하루 한 번
 const BLUMO_CLIENT_HOPS = 3;            // 화면 안의 이동(meta refresh · location.href)을 따라가는 횟수
 /**
  * 사람 확인(봇 차단) 화면의 글. 200 으로 오고 본문에 이 글이 있으면 BOT_CHECK.
@@ -473,7 +474,8 @@ function blumo_state(PDO $pdo, array $cfg, array $m, array $r): void {
     $status = $row['status'] ?: 'up';
     $alert = $row['last_alert'] ? strtotime($row['last_alert']) : 0;
     $since = $row['since'] ? strtotime($row['since']) : $now;
-    $repeat = $cfg['repeat_alert_min'] * 60;
+    // SSL 만료 임박은 만료일까지 계속 그 상태라 재알림 간격(repeat_alert_min)을 쓰면 매시간 울린다 — 하루 한 번, 남은 날이 1일 이하면 하루 네 번
+    $repeat = $r['class'] === 'TLS_EXPIRING' ? ($r['cert_days'] !== null && $r['cert_days'] <= BLUMO_CERT_URGENT_DAYS ? 6 : 24) * 3600 : $cfg['repeat_alert_min'] * 60;
 
     if ($isDown && $fail >= $cfg['confirm_failures'] && $status !== 'down') {
         $status = 'down';

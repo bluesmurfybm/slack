@@ -116,6 +116,8 @@ BlueLab 팀이 유지보수하는 **사이트** 정보를  관리하는 모듈(`
 - 점검 요청은 브라우저처럼 보낸다(`BLUMO_UA` = 크롬 UA + `Blumo/1.0`, Accept 머리글). 403·406 이면 순수 브라우저 UA 로 한 번 더 열어
   되면 정상으로 보고 원인에 `Blumo 점검 요청만 차단` 을, 그래도 막히면 `브라우저 UA 로도 403 — IP·서버 설정 차단 · 응답 서버 <IP>` 를 붙인다
   (`blumo_probe_note`). 응답 서버 IP 가 실제 사이트 IP 와 다르면 점검 서버의 DNS 문제, 같으면 사이트 쪽에서 점검 서버의 나가는 IP(환경 진단)를 허용해야 한다.
+- 경고 알림(`alert_on_warn`)의 재알림: 느림(`SLOW`)은 `repeat_alert_min` 간격, SSL 만료 임박(`TLS_EXPIRING`)은 그 값과 상관없이 하루 한 번(24시간마다),
+  남은 날이 1일 이하(`BLUMO_CERT_URGENT_DAYS`)면 하루 네 번(6시간마다)이다. 마지막 알림 시각(`lab_monitor_state.last_alert`) 기준이라 시각은 고정되지 않는다.
 - **주소 이동은 끝까지 따라가 마지막 화면으로 판정한다.** HTTP 3xx 는 curl 이 따라가고(5번), 첫 화면이 글 없이 다른 주소로 넘기기만 하는 화면이면
   (`<meta http-equiv="refresh">` 5초 이하 · 보이는 글이 100자 미만인 화면의 `location.href=`/`location.replace()`) 그 주소를 이어 연다(`blumo_client_redirect`, 3번까지).
   같은 curl 핸들에 쿠키 엔진을 켜 두어 쿠키를 심고 되돌리는 사이트도 무한 이동이 되지 않는다. 정상 판정 문구는 마지막 화면에서 찾고, 응답시간은 이동을 다 합친 값이다.

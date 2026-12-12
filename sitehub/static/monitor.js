@@ -457,7 +457,7 @@ async function monSettings() {
         <div class="field"><label>형식</label><select data-k="webhook_format">${[["slack", "슬랙"], ["jandi", "잔디"], ["raw", "JSON(자체 수신)"]].map(([k, l]) => `<option value="${k}"${c.webhook_format === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>
         ${num("confirm_failures", "장애 확정 (연속 실패 횟수)", "깜빡임 무시 — 이만큼 연속 실패해야 장애")}
       </div>
-      <div class="two">${num("repeat_alert_min", "경고 재알림 (분)", "느림 · SSL 만료 임박 알림을 켰을 때")}
+      <div class="two">${num("repeat_alert_min", "느림 경고 재알림 (분)", "SSL 만료 임박은 이 값과 상관없이 하루 한 번, 만료 전날부터 하루 네 번")}
         <div class="field"><label>경고 알림</label><label class="check" style="height:40px;width:max-content"><input type="checkbox" data-k="alert_on_warn"${Number(c.alert_on_warn) ? " checked" : ""}> 느림 · SSL 만료 임박도 알림</label></div></div>
       <div class="sh-panel-head" style="margin-top:8px"><h3>판정 기준</h3><p>감시 주소마다 따로 정하지 않으면 이 값</p></div>
       <div class="two">${num("slow_ms", "느림 기준 (ms)")}${num("timeout", "페이지 대기 한도 (초)")}</div>
