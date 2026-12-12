@@ -156,6 +156,10 @@ function expiryBadge(x, withKind) {
 /* ── BLUMO 감시 원 ── 감시 대상(monitor=1)만. 서버가 준 monitor_status.code: up 초록 · down 빨강 ·
    unknown/empty/paused 회색(점검 전·BLUMO 보고 끊김·감시 주소 없음·BLUMO 에서 멈춤). 글자 없이 원만, 뜻은 title 로. */
 const MON_WORD = { up: "정상", down: "장애", unknown: "확인 필요", empty: "감시 주소 없음", paused: "자동 점검 멈춤" };
+// 살아 있지만 정상(OK)은 아닌 판정 — 화면에서 '경고' 색으로 그린다 (monitor_engine.php BLUMO_UP_CLASSES 에서 OK 를 뺀 것).
+// BOT_CHECK = 사람 확인(봇 차단) 화면: 서버는 응답하지만 내용을 검사하지 못한 상태
+const MON_WARN_CLASSES = ["SLOW", "TLS_EXPIRING", "BOT_CHECK"];
+const monClassSev = c => (c === "OK" ? "ok" : MON_WARN_CLASSES.includes(c) ? "warn" : "down");
 function monitorDot(ms, extraTitle) {
   if (!ms) return "";
   const code = MON_WORD[ms.code] ? ms.code : "unknown";

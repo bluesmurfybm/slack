@@ -107,8 +107,8 @@ BlueLab 팀이 유지보수하는 **사이트** 정보를  관리하는 모듈(`
 
 ## BLUMO 감시(`monitor_*.php`)
 - 따로 돌던 예전 BLUMO 를 SiteHub 안으로 옮겼다. 옛 폴더는 지웠고 원본 SQLite 는 `var/sitehub/blumo_legacy.sqlite`(웹훅 주소 포함, 웹 차단).
-- 감시 대상은 사이트 상세의 `감시 설정` 탭(`lab_site_monitors`). 판정 규칙(`blumo_classify` · `blumo_cause`)은 예전 그대로 —
-  바꾸면 장애 이력의 뜻이 달라진다.
+- 감시 대상은 사이트 상세의 `감시 설정` 탭(`lab_site_monitors`). 판정 규칙(`blumo_classify` · `blumo_cause`)은 예전 BLUMO 것에
+  `BOT_CHECK` 와 화면 안 이동 따라가기만 더했다(아래) — 그 밖의 규칙을 바꾸면 장애 이력의 뜻이 달라진다.
 - 자동 점검은 작업 스케줄러가 `monitor_run.php` 를 5분마다(리눅스 운영 서버는 `sudo -u <웹서버 계정> sh sitehub/tools/monitor-cron.sh [php 경로]` 로 cron 등록 — root 로 등록하면 var/sitehub 잠금·로그가 root 소유가 되어 화면 점검이 막힌다. 윈도우는 `sitehub/tools/monitor-task.bat`, 이때는 **관리자 명령창**에서 돌려야 SYSTEM 계정으로 등록돼 로그오프 중에도 돈다. PHP 를 못 찾으면 인자로 php.exe 경로를 준다. 등록 전에 `--doctor` 로 CLI PHP 를 진단하고, 실행 오류는 `var/sitehub/monitor_run.log`). `confirm_failures`(기본 2)회
   연속 실패면 장애로 확정하고, 상태가 바뀔 때만 웹훅을 보낸다.
 - 설정은 `lab_sync_meta` 의 `blumo_*`(웹훅 주소는 enc:v1). https 점검은 `monitor/cacert.pem` 으로 인증서를 검증한다 —
@@ -116,6 +116,19 @@ BlueLab 팀이 유지보수하는 **사이트** 정보를  관리하는 모듈(`
 - 점검 요청은 브라우저처럼 보낸다(`BLUMO_UA` = 크롬 UA + `Blumo/1.0`, Accept 머리글). 403·406 이면 순수 브라우저 UA 로 한 번 더 열어
   되면 정상으로 보고 원인에 `Blumo 점검 요청만 차단` 을, 그래도 막히면 `브라우저 UA 로도 403 — IP·서버 설정 차단 · 응답 서버 <IP>` 를 붙인다
   (`blumo_probe_note`). 응답 서버 IP 가 실제 사이트 IP 와 다르면 점검 서버의 DNS 문제, 같으면 사이트 쪽에서 점검 서버의 나가는 IP(환경 진단)를 허용해야 한다.
+- **주소 이동은 끝까지 따라가 마지막 화면으로 판정한다.** HTTP 3xx 는 curl 이 따라가고(5번), 첫 화면이 글 없이 다른 주소로 넘기기만 하는 화면이면
+  (`<meta http-equiv="refresh">` 5초 이하 · 보이는 글이 100자 미만인 화면의 `location.href=`/`location.replace()`) 그 주소를 이어 연다(`blumo_client_redirect`, 3번까지).
+  같은 curl 핸들에 쿠키 엔진을 켜 두어 쿠키를 심고 되돌리는 사이트도 무한 이동이 되지 않는다. 정상 판정 문구는 마지막 화면에서 찾고, 응답시간은 이동을 다 합친 값이다.
+  내용 판정(`CONTENT_MISMATCH`·`EMPTY_BODY`·`BOT_CHECK`)이 적어 둔 주소와 다른 곳에서 났으면 원인 줄 끝에 `마지막 주소 …` 를 붙인다.
+- **사람 확인(봇 차단) 화면은 `BOT_CHECK`** (2026-12 추가). 200 으로 온 본문에 `BLUMO_BOT_MARKERS` 의 글이 있을 때다 —
+  `strong`(`Please prove that you are human`)은 확인 화면에만 나오는 글이라 늘 보고, `weak`(`자동등록방지`)는 정상 화면의 캡차 폼에도 나오므로
+  정상 판정 문구를 못 찾았거나 본문이 너무 작을 때만 본다. **정상 판정 문구가 본문에 있으면 그 글이 있어도 정상 화면이다.**
+  이때 순수 브라우저 UA 로 한 번 더 열어 `Blumo` 가 든 UA 만 막는 것이면 정상(`Blumo 점검 요청만 차단`)으로, 그래도 확인 화면이면 `BOT_CHECK` 로 둔다. 확인 화면을 풀지는 않는다.
+  `BOT_CHECK` 는 '살아 있음'(`BLUMO_UP_CLASSES`) 이라 장애 이력·웹훅에 들지 않고 가용률에도 정상으로 센다. 다만 **내용은 검사하지 못한 상태**라
+  그동안의 백지·변조는 못 잡는다 — 화면에는 `정상 추정`(노란 `BOT_CHECK`)으로 보인다. 경고 알림(`alert_on_warn`)은 보내지 않는다(계속 그 상태라 매시간 울린다).
+  내용까지 다시 보려면 사이트의 봇 차단 설정에서 점검 서버 IP 나 UA `Blumo/1.0` 을 예외로 둔다. 다른 확인 화면 글이 보이면 `BLUMO_BOT_MARKERS` 에 더한다.
+  403 으로 오는 차단은 예전대로 `HTTP_403` 이다. 이 판정이 생기기 전에 확인 화면 때문에 남은 `CONTENT_MISMATCH` 기록·장애 이력은 그대로 둔다.
+  감시 주소 폼의 `주소 열어 확인` 은 확인 화면이 열리면 그 화면의 제목을 정상 판정 문구로 채우지 않는다(그 문구로 두면 확인 화면만 떠도 늘 정상이 된다).
 - 사이트 폴더 용량은 에이전트 v1.1(`monitor/agent.tpl`) 이 잰다 — 에이전트가 있는 폴더 전체와 업로드 폴더(`uploads`·`files`·`data`, 에이전트 `upload_dirs` 로 지정).
   하루 한 번만 새로 재고, 파일이 많으면 한 번 호출에 `usage_budget_s`(8초)까지만 훑고 다음 점검에서 잇는다(진행 상태는 쓰기 가능한 폴더의 `.blumo_usage.php`,
   첫 줄 `exit` 라 웹으로 열어도 안 보인다). `exec`·`du` 는 쓰지 않는다. v1.0 에이전트에는 이 값이 없으니 새로 받아 올려야 한다.

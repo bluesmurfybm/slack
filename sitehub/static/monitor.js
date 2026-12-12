@@ -146,7 +146,7 @@ async function monOpenDetail(id) {
       ${j.checks.map(c => {
         const more = c.health || c.snippet;
         return `<tr class="${more ? "is-more" : ""}"${more ? ` onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden"` : ""}>
-          <td>${esc(String(c.at).slice(5, 19))}</td><td>${monSevTag(c.class === "OK" ? "ok" : (["SLOW", "TLS_EXPIRING"].includes(c.class) ? "warn" : "down")).replace(/>[^<]+</, ">" + esc(c.class) + "<")}${more ? " ▾" : ""}</td>
+          <td>${esc(String(c.at).slice(5, 19))}</td><td>${monSevTag(monClassSev(c.class)).replace(/>[^<]+</, ">" + esc(c.class) + "<")}${more ? " ▾" : ""}</td>
           <td class="sh-mcause">${esc(c.cause)}</td><td class="num">${c.code ?? ""}</td><td class="num">${c.dns_ms ?? ""}</td><td class="num">${c.connect_ms ?? ""}</td>
           <td class="num">${c.tls_ms ?? ""}</td><td class="num">${c.ttfb_ms ?? ""}</td><td class="num">${c.total_ms === null ? "" : monN(c.total_ms) + "ms"}</td></tr>
           ${more ? `<tr hidden class="sh-mmore"><td colspan="9">
@@ -168,7 +168,7 @@ function monBars(checks) {
   const s = checks.slice(0, 60).reverse();
   if (!s.length) return "";
   const mx = Math.max(1, ...s.map(c => c.total_ms || 0));
-  const sev = c => c.class === "OK" ? "ok" : (["SLOW", "TLS_EXPIRING"].includes(c.class) ? "warn" : "down");
+  const sev = c => monClassSev(c.class);
   return `<div class="sh-mbars-wrap"><div class="sh-mbars-head"><b>최근 응답시간</b><span class="muted">점검 ${s.length}회 · 최대 ${monN(mx)}ms</span>
       <span class="sh-mbars-key"><i class="ok"></i>정상 <i class="warn"></i>경고 <i class="down"></i>장애</span></div>
     <div class="sh-mbars" role="img" aria-label="최근 응답시간 막대 — 값은 아래 점검 기록 표에 있습니다">

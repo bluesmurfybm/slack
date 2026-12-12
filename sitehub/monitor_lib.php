@@ -47,6 +47,7 @@ function sitehub_monitor_one(array $m, ?array $st): array {
     $age = time() - strtotime($st['checked_at']);
     if ($st['status'] === 'down') return ['code' => 'down', 'text' => '장애 · ' . ($st['cause'] ?: $st['class'])];
     if ($age > SITEHUB_MONITOR_STALE_MIN * 60) return ['code' => 'unknown', 'text' => '마지막 점검이 ' . sitehub_ago($age) . ' — 자동 점검(작업 스케줄러)이 멈췄는지 확인'];
+    if ($st['class'] === 'BOT_CHECK') return ['code' => 'up', 'text' => '정상 추정 · 사람 확인(봇 차단) 화면이라 내용 검사는 못 함'];
     return ['code' => 'up', 'text' => '정상' . ($st['class'] && $st['class'] !== 'OK' ? ' · ' . $st['class'] : '')];
 }
 

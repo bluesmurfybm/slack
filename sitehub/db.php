@@ -704,7 +704,7 @@ function sitehub_sub_fields($table = null) {
              'hint' => 'BLUMO 가 5분마다 여는 주소. http/https 를 빼면 https 로 본다'],
             ['key' => 'label',      'label' => '구분',           'type' => 'input', 'hint' => '주소가 둘 이상일 때만 — 예: 국문, 영문'],
             ['key' => 'expect',     'label' => '정상 판정 문구', 'type' => 'input',
-             'hint' => '정상 페이지에 반드시 있는 글(보통 사이트 제목). 없으면 200 이어도 화면 이상으로 본다. 비우면 응답 크기로만'],
+             'hint' => '정상 페이지에 반드시 있는 글(보통 사이트 제목). 없으면 200 이어도 화면 이상으로 본다. 비우면 응답 크기로만. 주소가 다른 곳으로 넘어가면 마지막 화면에서 찾는다'],
             ['key' => 'health',     'label' => '에이전트 주소',  'type' => 'url', 'hint' => '사이트에 올린 blumo-agent.php — 붙이면 DB·디스크·세션·에러로그까지 원인을 본다'],
             ['key' => 'health_key', 'label' => '에이전트 키',    'type' => 'pw', 'gen' => 1, 'copy' => 1,
              'hint' => '사이트마다 다른 키. 바꾸면 사이트에 올린 에이전트 파일도 다시 올려야 한다'],

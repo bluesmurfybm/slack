@@ -341,7 +341,7 @@ function monitorRow(s, m, on) {
     if (st.status === "down") parts.push(`<b class="sh-neg">장애</b> ${esc(st.cause || st.class)}${st.since ? ` · ${esc(String(st.since).slice(5, 16))}부터` : ""}`);
     else if (w.code === "unknown") parts.push(`<b>확인 필요</b> <span class="muted">${esc(w.text)}</span>`);
     else if (st.class === "OK") parts.push(`<b class="sh-pos">정상</b>`);
-    else parts.push(`<b class="sh-warn">${["SLOW", "TLS_EXPIRING"].includes(st.class) ? "경고" : "확인 중"}</b> <span class="badge sh-st-soon">${esc(st.class)}</span> ${esc(st.cause || "")}`);
+    else parts.push(`<b class="sh-warn">${st.class === "BOT_CHECK" ? "정상 추정" : MON_WARN_CLASSES.includes(st.class) ? "경고" : "확인 중"}</b> <span class="badge sh-st-soon">${esc(st.class)}</span> ${esc(st.cause || "")}`);
     if (st.total_ms !== null) parts.push(`${Number(st.total_ms).toLocaleString("ko-KR")}ms`);
     if (st.cert_days !== null) parts.push(`SSL ${st.cert_days}일`);
     if (st.avail_24h !== null && st.avail_24h !== undefined) parts.push(`24시간 ${st.avail_24h}%`);

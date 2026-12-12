@@ -15,6 +15,11 @@
  * 함수 이름 blumo_* — 판정 규칙(blumo_classify · blumo_cause)은 예전 BLUMO 와 같다. 바꾸면 장애 이력의 뜻이 달라진다.
  * 요청은 브라우저처럼 보낸다(BLUMO_UA + Accept 머리글). 403·406 이면 브라우저 UA 그대로 한 번 더 열어
  * 봇 차단(UA 규칙)인지 IP·서버 설정 차단인지 가르고, 원인 줄에 그 결과와 응답한 서버 IP 를 붙인다(blumo_probe_note).
+ *
+ * 주소 이동은 끝까지 따라가 마지막 화면으로 판정한다 — HTTP 3xx 는 curl 이(5번까지), 첫 화면이 글 없이 다른 주소로 넘기기만 하는
+ * 화면(meta refresh · location.href)이면 그 주소를 한 번 더 연다(BLUMO_CLIENT_HOPS 번까지, 쿠키는 이어 간다). 정상 판정 문구는 마지막 화면에서 찾는다.
+ * 사람 확인(봇 차단) 화면이 200 으로 오면 BOT_CHECK — 서버는 응답하고 있으니 장애로 치지 않되(BLUMO_UP_CLASSES) 내용은 검사하지 못한 상태다.
+ * 백지·변조(CONTENT_MISMATCH · EMPTY_BODY) 경보와 섞이지 않게 따로 둔다. 확인 화면을 풀려고 하지는 않는다(브라우저 UA 로 한 번 다시 열어 볼 뿐).
  */
 
 const BLUMO_DEFAULTS = [
@@ -26,12 +31,24 @@ const BLUMO_RANGES = [   // 설정 화면에서 받는 값의 범위
     'timeout' => [3, 60], 'health_timeout' => [3, 60], 'slow_ms' => [500, 60000], 'cert_warn_days' => [1, 90],
     'confirm_failures' => [1, 10], 'repeat_alert_min' => [5, 1440], 'retention_days' => [30, 730], 'disk_warn_pct' => [50, 99],
 ];
-const BLUMO_UP_CLASSES = ['OK', 'SLOW', 'TLS_EXPIRING'];   // 이 셋은 '살아 있음' — 장애가 아니다
+const BLUMO_UP_CLASSES = ['OK', 'SLOW', 'TLS_EXPIRING', 'BOT_CHECK'];   // '살아 있음' — 장애가 아니다
+const BLUMO_WARN_CLASSES = ['SLOW', 'TLS_EXPIRING'];   // 경고 알림(alert_on_warn)을 보내는 것 — BOT_CHECK 는 계속 그 상태라 알리지 않고 화면에만 보인다
 // 'Blumo/1.0' 만 보내면 Mozilla 로 시작하지 않는 UA·Accept 없는 요청을 막는 사이트(.htaccess 봇 차단)가 멀쩡해도 403 을 준다
 const BLUMO_BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const BLUMO_UA = BLUMO_BROWSER_UA . ' Blumo/1.0 (+bluesoft.co.kr)';
 const BLUMO_ACCEPT = ['Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language: ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7'];
 const BLUMO_RETRY_CODES = [403, 406];   // 봇 차단이 주로 쓰는 코드 — 이때만 브라우저 UA 로 재확인
+const BLUMO_CLIENT_HOPS = 3;            // 화면 안의 이동(meta refresh · location.href)을 따라가는 횟수
+/**
+ * 사람 확인(봇 차단) 화면의 글. 200 으로 오고 본문에 이 글이 있으면 BOT_CHECK.
+ *  - strong: 확인 화면에만 나오는 글 — 정상 판정 문구를 안 적은 주소에서도 본다.
+ *  - weak:   정상 화면의 글쓰기·문의 폼(캡차)에도 나오는 글 — 정상 판정 문구를 못 찾았거나 본문이 너무 작을 때만 본다.
+ * 정상 판정 문구가 본문에 있으면 어느 쪽 글이 있어도 정상 화면이다. 사이트를 더 보면 여기에 글을 더한다(대소문자 무시).
+ */
+const BLUMO_BOT_MARKERS = [
+    'strong' => ['Please prove that you are human'],
+    'weak'   => ['자동등록방지'],
+];
 
 /** config.php — 화면은 guard.php 의 sitehub_config(), CLI(monitor_run.php)는 세션 없이 직접 읽는다 */
 function blumo_site_config(): array {
@@ -109,6 +126,7 @@ function blumo_target_row(array $m): array {
 
 function blumo_probe(array $m, array $cfg): array {
     $r = blumo_fetch($m, $cfg, BLUMO_UA);
+    $r['class'] = blumo_classify($m, $cfg, $r);
     if (!$r['errno'] && in_array($r['code'], BLUMO_RETRY_CODES, true)) {
         $b = blumo_fetch($m, $cfg, BLUMO_BROWSER_UA, true);
         if (!$b['errno'] && $b['code'] >= 200 && $b['code'] < 400) {
@@ -118,12 +136,29 @@ function blumo_probe(array $m, array $cfg): array {
         } else {
             $r['ua_retry'] = $b['errno'] ? 'err' : (string)$b['code'];
         }
+        $r['class'] = blumo_classify($m, $cfg, $r);
+    } elseif ($r['class'] === 'BOT_CHECK') {
+        // 사람 확인 화면 — 'Blumo' 가 든 UA 만 막는 규칙인지 브라우저 UA 로 한 번 더 열어 본다. 그래도 확인 화면이면 그대로 BOT_CHECK
+        $b = blumo_fetch($m, $cfg, BLUMO_BROWSER_UA, true);
+        $bc = $b['errno'] ? '' : blumo_classify($m, $cfg, $b);
+        if ($bc !== '' && $bc !== 'BOT_CHECK' && $b['code'] >= 200 && $b['code'] < 400) {
+            $b['ua_retry'] = 'ok';
+            $b['ts'] = $r['ts'];
+            $b['class'] = $bc;
+            $r = $b;
+        } else {
+            $r['ua_retry'] = 'bot';
+        }
     }
-    $r['class'] = blumo_classify($m, $cfg, $r);
     return $r;
 }
 
-/** 주소를 한 번 연다. $browser 면 브라우저가 첫 화면을 열 때 붙이는 머리글까지 보낸다 */
+/**
+ * 주소를 연다. $browser 면 브라우저가 첫 화면을 열 때 붙이는 머리글까지 보낸다.
+ * HTTP 리다이렉트는 curl 이 따라가고, 받은 화면이 '다른 주소로 넘기기만 하는 화면'이면(blumo_client_redirect) 같은 핸들로 그 주소를 이어 연다 —
+ * 쿠키 엔진을 켜 두어 중간에 받은 쿠키가 다음 요청에 실린다(쿠키를 심고 되돌리는 사이트가 무한 이동이 되지 않게).
+ * 응답시간(total_ms)은 이동을 다 합친 값이고 나머지 구간 시간·크기·IP 는 마지막 요청의 것이다.
+ */
 function blumo_fetch(array $m, array $cfg, string $ua, bool $browser = false): array {
     $timeout = $m['timeout'] ?? $cfg['timeout'];
     $body = '';
@@ -131,7 +166,7 @@ function blumo_fetch(array $m, array $cfg, string $ua, bool $browser = false): a
     if ($browser) array_push($headers, 'Upgrade-Insecure-Requests: 1', 'Sec-Fetch-Dest: document', 'Sec-Fetch-Mode: navigate', 'Sec-Fetch-Site: none', 'Sec-Fetch-User: ?1');
     $ch = curl_init();
     curl_setopt_array($ch, [
-        CURLOPT_URL => $m['url'], CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5,
+        CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5, CURLOPT_COOKIEFILE => '',
         CURLOPT_CONNECTTIMEOUT => min(10, $timeout), CURLOPT_TIMEOUT => $timeout,
         CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_CERTINFO => true, CURLOPT_ENCODING => '',
         CURLOPT_USERAGENT => $ua, CURLOPT_HTTPHEADER => $headers, CURLOPT_HEADER => false,
@@ -141,36 +176,126 @@ function blumo_fetch(array $m, array $cfg, string $ua, bool $browser = false): a
         },
     ]);
     blumo_ca($ch, $cfg);
-    curl_exec($ch);
-    $errno = curl_errno($ch);
-    $err = curl_error($ch);
-    $i = curl_getinfo($ch);
+    $url = $m['url'];
+    $ts = time();
+    $total = 0.0; $cert = null; $hops = [];
+    $deadline = microtime(true) + $timeout;   // 이동을 다 합쳐도 주소 하나의 제한 시간을 넘기지 않는다
+    while (true) {
+        $body = '';
+        curl_setopt($ch, CURLOPT_URL, $url);
+        if ($hops) {
+            curl_setopt($ch, CURLOPT_REFERER, end($hops));
+            curl_setopt($ch, CURLOPT_TIMEOUT, max(1, (int)ceil($deadline - microtime(true))));
+        }
+        curl_exec($ch);
+        $errno = curl_errno($ch);
+        $err = curl_error($ch);
+        $i = curl_getinfo($ch);
+        $total += isset($i['total_time']) ? (float)$i['total_time'] : 0.0;
+        $cert = blumo_cert_days($i) ?? $cert;
+        $here = (string)($i['url'] ?? $url);
+        if ($errno || count($hops) >= BLUMO_CLIENT_HOPS || microtime(true) >= $deadline) break;
+        $next = blumo_client_redirect($body, $here, (int)($i['http_code'] ?? 0));
+        if ($next === null || $next === $here || in_array($next, $hops, true)) break;
+        $hops[] = $here;
+        $url = $next;
+    }
     curl_close($ch);
 
     $g = fn($k) => isset($i[$k]) ? (float)$i[$k] : 0.0;
     $appc = $g('appconnect_time') > 0 ? $g('appconnect_time') : $g('connect_time');
     $r = [
-        'ts' => time(), 'errno' => $errno, 'err' => $err,
-        'code' => (int)($i['http_code'] ?? 0), 'final_url' => $i['url'] ?? $m['url'],
+        'ts' => $ts, 'errno' => $errno, 'err' => $err, 'url' => $m['url'],
+        'code' => (int)($i['http_code'] ?? 0), 'final_url' => $i['url'] ?? $url,
         'dns_ms' => (int)round($g('namelookup_time') * 1000),
         'connect_ms' => (int)round(($g('connect_time') - $g('namelookup_time')) * 1000),
         'tls_ms' => (int)round(($appc - $g('connect_time')) * 1000),
         'ttfb_ms' => (int)round($g('starttransfer_time') * 1000),
-        'total_ms' => (int)round($g('total_time') * 1000),
+        'total_ms' => (int)round($total * 1000),
         'size' => isset($i['size_download']) ? (int)$i['size_download'] : strlen($body),
-        'cert_days' => blumo_cert_days($i), 'body' => $body, 'health' => null,
+        'cert_days' => $cert, 'body' => $body, 'health' => null,
         'ip' => (string)($i['primary_ip'] ?? ''),
+        'hops' => count($hops),
     ];
     return $r;
 }
 
+/** 본문에 사람 확인(봇 차단) 화면의 글이 있으면 그 글, 없으면 null. $weak 면 약한 글(정상 화면의 폼에도 나오는 것)까지 본다 */
+function blumo_bot_marker(string $body, bool $weak): ?string {
+    foreach (array_merge(BLUMO_BOT_MARKERS['strong'], $weak ? BLUMO_BOT_MARKERS['weak'] : []) as $s) {
+        if ($s !== '' && stripos($body, $s) !== false) return $s;
+    }
+    if (!preg_match('//u', $body)) {   // EUC-KR 화면 — 한글 글은 바꿔서 한 번 더
+        $u = (string)@mb_convert_encoding($body, 'UTF-8', 'EUC-KR');
+        if ($u !== '' && preg_match('//u', $u)) return blumo_bot_marker($u, $weak);
+    }
+    return null;
+}
+
+/** 화면에 보이는 글만 — script · style · 주석 · 태그를 걷어 낸다 */
+function blumo_visible_text(string $body): string {
+    $t = preg_replace('#<(script|style|noscript|head)\b.*?</\1>#is', ' ', $body) ?? $body;
+    $t = preg_replace('#<!--.*?-->#s', ' ', $t) ?? $t;
+    return trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($t), ENT_QUOTES)) ?? '');
+}
+
+/**
+ * 받은 화면이 '다른 주소로 넘기기만 하는 화면'이면 넘어갈 주소(절대 주소), 아니면 null.
+ *  - meta refresh: 5초 안에 다른 주소로 넘기는 것만(몇 분마다 새로 고치는 화면은 아님).
+ *  - 스크립트 이동(location.href = · location.replace()): 보이는 글이 거의 없는 화면(100자 미만)에서만 — 글이 있는 화면의 스크립트는 조건부 이동일 수 있다.
+ * 사람 확인 화면은 따라가지 않는다(그 화면 그대로 BOT_CHECK 로 판정).
+ */
+function blumo_client_redirect(string $body, string $base, int $code): ?string {
+    if ($code < 200 || $code >= 300 || $body === '' || strlen($body) > 65536) return null;
+    if (blumo_bot_marker($body, true) !== null) return null;
+    $to = null;
+    if (preg_match('#<meta\b[^>]*http-equiv\s*=\s*["\']?refresh["\']?[^>]*>#i', $body, $tag)
+        && preg_match('#content\s*=\s*(["\'])\s*(\d+(?:\.\d+)?)\s*[;,]\s*(?:url\s*=\s*)?[\'"]?([^"\'>]+?)[\'"]?\s*\1#i', $tag[0], $mm)
+        && (float)$mm[2] <= 5) {
+        $to = $mm[3];
+    } elseif (mb_strlen(blumo_visible_text($body)) < 100) {
+        $obj = '(?:(?:window|document|top|self|parent)\s*\.\s*)?location';
+        if (preg_match('#' . $obj . '(?:\s*\.\s*href)?\s*=\s*(["\'])([^"\'\s]+)\1#i', $body, $mm)
+            || preg_match('#' . $obj . '\s*\.\s*(?:replace|assign)\s*\(\s*(["\'])([^"\'\s]+)\1\s*\)#i', $body, $mm)) $to = $mm[2];
+    }
+    if ($to === null) return null;
+    return blumo_abs_url($base, html_entity_decode(trim($to), ENT_QUOTES));
+}
+
+/** 상대 주소 → 절대 주소(http·https 만). 못 만들면 null */
+function blumo_abs_url(string $base, string $rel): ?string {
+    if ($rel === '' || $rel[0] === '#') return null;
+    if (preg_match('#^[a-z][a-z0-9+.\-]*:#i', $rel)) return preg_match('#^https?://[^/\s]+#i', $rel) ? $rel : null;
+    $b = parse_url($base);
+    if (empty($b['scheme']) || empty($b['host'])) return null;
+    $origin = $b['scheme'] . '://' . $b['host'] . (isset($b['port']) ? ':' . $b['port'] : '');
+    if (strncmp($rel, '//', 2) === 0) return $b['scheme'] . ':' . $rel;
+    $path = $b['path'] ?? '/';
+    if ($rel[0] === '?') return $origin . $path . $rel;
+    if ($rel[0] !== '/') $rel = substr($path, 0, (int)strrpos($path, '/') + 1) . $rel;
+    // ./ 와 ../ 정리 (쿼리 앞까지만)
+    $q = '';
+    if (($p = strcspn($rel, '?#')) < strlen($rel)) { $q = substr($rel, $p); $rel = substr($rel, 0, $p); }
+    $out = [];
+    foreach (explode('/', $rel) as $seg) {
+        if ($seg === '..') { if (count($out) > 1) array_pop($out); }
+        elseif ($seg !== '.') $out[] = $seg;
+    }
+    if (strpos($q, '#') !== false) $q = substr($q, 0, (int)strpos($q, '#'));
+    return $origin . implode('/', $out) . $q;
+}
+
 /** 원인 줄 뒤에 붙이는 확인 결과 — UA 재확인 결과와, 오류로 답한 서버의 IP(DNS 가 엉뚱한 서버를 가리키는지 볼 수 있게) */
 function blumo_probe_note(array $r): string {
-    if (($r['ua_retry'] ?? '') === 'ok') return ' (Blumo 점검 요청만 차단 — 브라우저 UA 로는 정상)';
+    $retry = $r['ua_retry'] ?? null;
     $n = [];
-    if (isset($r['ua_retry'])) $n[] = '브라우저 UA 로도 ' . ($r['ua_retry'] === 'err' ? '실패' : $r['ua_retry']) . ' — UA 가 아닌 IP·서버 설정 차단';
+    if ($retry === 'bot') $n[] = '브라우저 UA 로도 같은 확인 화면';
+    elseif ($retry !== null && $retry !== 'ok') $n[] = '브라우저 UA 로도 ' . ($retry === 'err' ? '실패' : $retry) . ' — UA 가 아닌 IP·서버 설정 차단';
     if ($r['code'] >= 400 && ($r['ip'] ?? '') !== '') $n[] = '응답 서버 ' . $r['ip'];
-    return $n ? ' | ' . implode(' · ', $n) : '';
+    // 내용으로 판정한 결과는 어느 화면을 보고 한 말인지 — 적어 둔 주소와 다른 곳에서 끝났으면 마지막 주소를 적는다
+    if (in_array($r['class'] ?? '', ['CONTENT_MISMATCH', 'EMPTY_BODY', 'BOT_CHECK'], true) && ($r['final_url'] ?? '') !== '' && ($r['url'] ?? '') !== ''
+        && sitehub_monitor_key($r['final_url']) !== sitehub_monitor_key($r['url'])) $n[] = '마지막 주소 ' . preg_replace('#^https?://#i', '', $r['final_url']);
+    return ($retry === 'ok' ? ' (Blumo 점검 요청만 차단 — 브라우저 UA 로는 정상)' : '') . ($n ? ' | ' . implode(' · ', $n) : '');
 }
 
 function blumo_cert_days(array $i): ?int {
@@ -216,9 +341,16 @@ function blumo_classify(array $m, array $cfg, array $r): string {
     if ($r['code'] === 404) return 'HTTP_404';
     if ($r['code'] === 0) return 'NO_RESPONSE';
     if ($r['code'] >= 400) return 'HTTP_' . $r['code'];
-    // 7. 200 인데 내용이 비정상 (백지 / 변조 / 템플릿 깨짐)
-    if ($r['size'] < ($m['min_size'] ?? 500)) return 'EMPTY_BODY';
-    if (($m['expect'] ?? '') !== '' && strpos($body, $m['expect']) === false) return 'CONTENT_MISMATCH';
+    // 7. 200 인데 내용이 비정상 (백지 / 변조 / 템플릿 깨짐) — 그중 사람 확인(봇 차단) 화면은 따로 가른다.
+    //    정상 판정 문구가 본문에 있으면 캡차가 달린 폼이 있어도 정상 화면이고, 문구를 안 적은 주소는 확인 화면에만 나오는 글로만 본다
+    $expect = (string)($m['expect'] ?? '');
+    $small = $r['size'] < ($m['min_size'] ?? 500);
+    $miss = $expect !== '' && strpos($body, $expect) === false;
+    if ($small || $miss) {
+        if (($expect === '' || $miss) && blumo_bot_marker($body, true) !== null) return 'BOT_CHECK';
+        return $small ? 'EMPTY_BODY' : 'CONTENT_MISMATCH';
+    }
+    if ($expect === '' && blumo_bot_marker($body, false) !== null) return 'BOT_CHECK';
     // 8. 인증서 만료 임박
     if ($r['cert_days'] !== null && $r['cert_days'] <= $cfg['cert_warn_days']) return 'TLS_EXPIRING';
     // 9. 느림
@@ -291,6 +423,7 @@ function blumo_cause(array $r): string {
         'APP_DB_ERROR' => 'DB 연결 실패 메시지가 화면에 노출됨',
         'PHP_FATAL' => 'PHP 치명적 오류 노출',
         'CONTENT_MISMATCH' => '200이지만 기대 문구 없음 — 백지/변조/템플릿 깨짐',
+        'BOT_CHECK' => '사람 확인(봇 차단) 화면 — 서버는 응답 중, 정상 추정 · 내용 검사는 못 함',
         'EMPTY_BODY' => '응답 본문이 비정상적으로 작음', 'NO_RESPONSE' => '응답 없음',
         'HTTP_403' => '403 — 접근 차단(권한/방화벽/WAF)', 'HTTP_404' => '404 — 경로 또는 리라이트 설정 문제',
         'HTTP_500' => '500 — 애플리케이션 오류', 'HTTP_502' => '502 — 백엔드(PHP-FPM) 응답 불가',
@@ -328,7 +461,7 @@ function blumo_store(PDO $pdo, array $m, array $r): void {
 /** 상태 전이 + 알림. 무음(mute_until) 중이면 기록·상태만 바꾸고 알림은 보내지 않는다 */
 function blumo_state(PDO $pdo, array $cfg, array $m, array $r): void {
     $isDown = !in_array($r['class'], BLUMO_UP_CLASSES, true);
-    $isWarn = in_array($r['class'], ['SLOW', 'TLS_EXPIRING'], true);
+    $isWarn = in_array($r['class'], BLUMO_WARN_CLASSES, true);
     $now = time();
     $st = $pdo->prepare("SELECT * FROM lab_monitor_state WHERE monitor_id = ?");
     $st->execute([$m['id']]);
@@ -626,8 +759,12 @@ function blumo_probe_url(PDO $pdo, string $url): array {
     $title = preg_match('#<title[^>]*>(.*?)</title>#is', $body, $mm) ? trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($mm[1]), ENT_QUOTES, 'UTF-8'))) : '';
     // '사이트명 | 페이지명' 처럼 길면 앞머리만 — 페이지마다 바뀌는 뒷부분 때문에 오판하지 않게
     $expect = trim(preg_split('/\s+[|\-–—:·]\s+|\s*\|\s*/u', $title)[0] ?? '');
+    // 사람 확인(봇 차단) 화면이 열렸으면 그 화면의 제목을 정상 판정 문구로 권하지 않는다 — 그 문구로 두면 확인 화면만 떠도 늘 '정상'이 된다.
+    // strong=확인 화면이 확실 · weak=캡차가 달린 정상 화면일 수도 있어 문구는 주되 화면에서 확인하라고 알린다
+    $bot = blumo_bot_marker($body, false) !== null ? 'strong' : (blumo_bot_marker($body, true) !== null ? 'weak' : '');
+    if ($bot === 'strong') $expect = '';
     return ['url' => $u, 'final_url' => $r['final_url'], 'code' => $r['code'], 'class' => $r['class'], 'ms' => $r['total_ms'],
-            'size' => $r['size'], 'cert_days' => $r['cert_days'], 'title' => mb_substr($title, 0, 200), 'expect' => mb_substr($expect, 0, 200)];
+            'size' => $r['size'], 'cert_days' => $r['cert_days'], 'title' => mb_substr($title, 0, 200), 'expect' => mb_substr($expect, 0, 200), 'bot' => $bot];
 }
 
 /* ── 환경 진단 (설정 화면) ─────────────────────────────────────────────────────────── */

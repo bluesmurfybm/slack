@@ -87,7 +87,9 @@ async function probeMonitor(btn) {
     const j = await postJSON({ action: "monitor_probe", url: u.value });
     out.innerHTML = `<b>HTTP ${j.code}</b> · ${Number(j.ms).toLocaleString("ko-KR")}ms · ${Number(j.size).toLocaleString("ko-KR")}bytes · 제목: ${esc(j.title || "(없음)")}`
       + (j.final_url && j.final_url.replace(/\/$/, "") !== j.url.replace(/\/$/, "") ? `<br><span class="sh-mon-warn">다른 주소로 넘어갑니다 → ${esc(j.final_url)}</span>` : "")
-      + (j.size < 1000 ? `<br><span class="sh-mon-warn">응답이 작습니다 — 안내·이동 페이지면 실제 첫 화면 주소로 바꾸세요</span>` : "");
+      + (j.bot === "strong" ? `<br><span class="sh-mon-warn">사람 확인(봇 차단) 화면이 열렸습니다 — 이 화면의 제목은 정상 판정 문구로 쓸 수 없습니다. 브라우저로 연 첫 화면에 늘 있는 글(사이트 이름 등)을 직접 적으세요</span>`
+        : j.bot === "weak" ? `<br><span class="sh-mon-warn">‘자동등록방지’ 글이 있습니다 — 사람 확인 화면일 수 있으니 위 제목이 실제 사이트 제목인지 확인하세요</span>`
+        : j.size < 1000 ? `<br><span class="sh-mon-warn">응답이 작습니다 — 안내·이동 페이지면 실제 첫 화면 주소로 바꾸세요</span>` : "");
     u.value = j.url;
     if (ex && !ex.value.trim() && j.expect) ex.value = j.expect;
   } catch (e) {
