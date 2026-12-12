@@ -1,0 +1,1466 @@
+<?php
+
+namespace SlackAi\Tests;
+
+use PDO;
+use PHPUnit\Framework\TestCase;
+use SlackAiError;
+
+require_once __DIR__ . '/../db.php';
+require_once __DIR__ . '/../lib/jobs.php';
+require_once __DIR__ . '/../lib/notify.php';
+require_once __DIR__ . '/../lib/stats.php';
+require_once __DIR__ . '/../lib/view.php';
+
+/**
+ * 티켓 AI 일감 큐·새 티켓 감지·분석 결과 저장. 시험 DB(이름이 _test 로 끝나는 것)에서만 돈다.
+ * requests 는 업무 화면의 표라서 여기서는 AI 쪽이 읽는 칸만 가진 표를 만들어 쓴다.
+ */
+final class ai_jobs_test extends TestCase
+{
+    private const NOW = 1796000000;
+    private const BOARD = 'F0TESTBOARD';
+    private const CFG = ['enabled' => true, 'boards' => [self::BOARD], 'new_days' => 7, 'daily_usd' => 10.0, 'slack_token' => ''];
+
+    private PDO $pdo;
+
+    protected function setUp(): void
+    {
+        date_default_timezone_set('Asia/Seoul');
+        $db = (require __DIR__ . '/../../config.php')['db'];
+        $name = getenv('SLACKAI_TEST_DB') ?: 'slackapi_test';
+        if (!preg_match('/^\w+_test$/', $name)) {
+            $this->fail('시험 DB 이름은 _test 로 끝나야 합니다');
+        }
+        $this->pdo = new PDO("mysql:host={$db['host']};port={$db['port']};charset={$db['charset']}", $db['user'], $db['pass'], [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]);
+        $this->pdo->exec("CREATE DATABASE IF NOT EXISTS `{$name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        $this->pdo->exec("USE `{$name}`");
+
+        $this->pdo->exec("DROP TABLE IF EXISTS `requests`");
+        $this->pdo->exec("CREATE TABLE `requests` (
+            `id` VARCHAR(32) NOT NULL, `title` VARCHAR(500) NOT NULL DEFAULT '', `body` MEDIUMTEXT NULL,
+            `lms` VARCHAR(500) NOT NULL DEFAULT '', `req` VARCHAR(120) NOT NULL DEFAULT '—', `asg` VARCHAR(255) NOT NULL DEFAULT '—',
+            `status` VARCHAR(60) NOT NULL DEFAULT '', `priority` VARCHAR(40) NOT NULL DEFAULT '', `team` VARCHAR(60) NOT NULL DEFAULT '',
+            `cmt_count` INT UNSIGNED NOT NULL DEFAULT 0, `date` DATE NULL, `done` DATE NULL, `created` INT UNSIGNED NOT NULL DEFAULT 0,
+            `attachments` MEDIUMTEXT NULL, `list_id` VARCHAR(32) NULL, `board` VARCHAR(40) NULL, `archived` TINYINT(1) NOT NULL DEFAULT 0,
+            `kind` VARCHAR(60) NOT NULL DEFAULT '',
+            PRIMARY KEY (`id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        foreach (['slackai_seen', 'slackai_jobs', 'slackai_analysis', 'slackai_similar', 'slackai_events',
+                  'slackai_playbooks', 'slackai_code', 'slackai_lessons', 'slackai_asks', 'slackai_actions', 'slackai_feedback', 'slackai_proposals', 'slackai_qna', 'slackai_settings',
+                  'slackai_coach_runs', 'slackai_coach_topics', 'school_access', 'schools'] as $t) {
+            $this->pdo->exec("DROP TABLE IF EXISTS `{$t}`");
+        }
+        slackai_migrate($this->pdo);
+        require_once __DIR__ . '/../lib/coach.php';
+        slackai_coach_migrate($this->pdo);
+    }
+
+    private function ticket(string $id, array $o = []): void
+    {
+        $o += ['title' => "[가나대] 문의 {$id}", 'body' => '본문', 'list_id' => self::BOARD, 'board' => '시험', 'archived' => 0,
+               'created' => self::NOW - 3600, 'cmt_count' => 0, 'attachments' => null];
+        $this->pdo->prepare("INSERT INTO requests (id, title, body, list_id, board, archived, created, cmt_count, attachments) VALUES (?,?,?,?,?,?,?,?,?)")
+            ->execute([$id, $o['title'], $o['body'], $o['list_id'], $o['board'], $o['archived'], $o['created'], $o['cmt_count'], $o['attachments']]);
+    }
+
+    private function job(int $id): array
+    {
+        $st = $this->pdo->prepare("SELECT * FROM slackai_jobs WHERE id = ?");
+        $st->execute([$id]);
+        return $st->fetch();
+    }
+
+    private function one(string $sql, array $args = [])
+    {
+        $st = $this->pdo->prepare($sql);
+        $st->execute($args);
+        return $st->fetchColumn();
+    }
+
+    private function claimed(string $rid, string $worker = 'pc:1', int $now = self::NOW): array
+    {
+        slackai_enqueue($this->pdo, $now, 'triage', $rid, [], 'user@example.com');
+        return slackai_claim($this->pdo, self::CFG, $now, $worker);
+    }
+
+    private function done(array $job, array $result, int $now = self::NOW, string $worker = 'pc:1'): array
+    {
+        return slackai_report($this->pdo, $now, ['job_id' => $job['id'], 'worker' => $worker, 'event' => 'done', 'result' => $result,
+                                                 'usage' => ['model' => 'sonnet', 'tokens_in' => 100, 'tokens_out' => 20, 'cost_usd' => 0.05]]);
+    }
+
+    public function test_설정_기본값은_꺼짐(): void
+    {
+        $c = slackai_cfg([]);
+        $this->assertFalse($c['enabled']);
+        $this->assertSame([], $c['boards']);
+        $this->assertSame(7, $c['new_days']);
+        $this->assertSame(['F1'], slackai_cfg(['slackai_enabled' => 1, 'slackai_boards' => ['F1', '']])['boards']);
+    }
+
+    public function test_표를_만들어도_requests_는_그대로다(): void
+    {
+        $before = $this->pdo->query("SHOW CREATE TABLE requests")->fetch()['Create Table'];
+        slackai_migrate($this->pdo);   // 두 번 불러도 된다
+        $this->assertSame($before, $this->pdo->query("SHOW CREATE TABLE requests")->fetch()['Create Table']);
+        $this->assertSame(12, (int)$this->one("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'slackai\\_%'"));
+    }
+
+    public function test_열린_일감은_티켓당_하나(): void
+    {
+        $a = slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec1', ['note' => 'x'], 'u');
+        $b = slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec1', [], 'u');
+        $this->assertTrue($a['created']);
+        $this->assertFalse($b['created']);
+        $this->assertSame($a['id'], $b['id']);
+        $this->assertTrue(slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec2', [], 'u')['created']);
+
+        $this->ticket('Rec1');
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        $this->assertFalse(slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec1', [], 'u')['created']);   // 실행 중에도 하나
+        $this->done($job, ['analysis' => ['summary_md' => '- 요약']]);
+        $this->assertTrue(slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec1', [], 'u')['created']);    // 끝나면 다시 등록 가능
+    }
+
+    public function test_모르는_일감_종류는_거절(): void
+    {
+        // 같은 티켓이라도 종류가 다르면 따로 열린다
+        $this->assertTrue(slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec1', [], 'u')['created']);
+        $this->assertTrue(slackai_enqueue($this->pdo, self::NOW, 'reply', 'Rec1', [], 'u')['created']);
+        // 뺀 기능의 일감(소스 분석·수정안 작성·질문·처리 결과 정리)도 받지 않는다
+        foreach (['shell', 'code', 'fix', 'qna', 'lesson'] as $kind) {
+            try {
+                slackai_enqueue($this->pdo, self::NOW, $kind, 'Rec1', [], 'u');
+                $this->fail("거절돼야 한다: {$kind}");
+            } catch (SlackAiError $e) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+
+    /** 사람이 ai-coach 로 처리한 기록 하나(다른 티켓의 것) */
+    private function coachRun(array $o = []): int
+    {
+        return slackai_coach_record($this->pdo, slackai_coach_clean($o + [
+            'ticket_id' => 'RecPAST001', 'title' => '과제 제출 오류', 'school_name' => '다라대', 'handling' => 'guide', 'topic_key' => 'assign-submit',
+            'topic_label' => '과제 제출 오류', 'source_dep' => 'none', 'auto_level' => 'auto', 'summary' => '과제 제출이 안 된다는 문의',
+            'cause' => '제출 용량 제한', 'resolution' => '과제 설정에서 최대 용량을 올린다', 'reply' => '과제 설정에서 최대 제출 용량을 올리시면 됩니다.',
+        ]), ['id' => 7, 'name' => '홍길동'], slackai_dt(self::NOW - 86400));
+    }
+
+    public function test_처음_켠_때의_티켓은_분석하지_않는다(): void
+    {
+        $this->ticket('RecOld1');
+        $this->ticket('RecOld2');
+        $this->assertSame(0, slackai_scan_new($this->pdo, self::CFG, self::NOW));
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_jobs"));
+        $this->assertSame(3, (int)$this->one("SELECT COUNT(*) FROM slackai_seen WHERE reason = 'baseline'"));
+
+        // ai-coach 처리 기록이 하나도 없으면 새 티켓도 일감을 만들지 않는다(모델을 부르지 않는다)
+        $this->ticket('RecNoHit');
+        $this->assertSame(0, slackai_scan_new($this->pdo, self::CFG, self::NOW));
+        // 기록이 있으면 새 티켓을 대조 일감으로 올린다(전체 분석이 아니다)
+        $this->coachRun();
+        $this->ticket('RecNew', ['title' => '[가나대] 과제 제출 오류 문의']);
+        $this->ticket('RecOther', ['list_id' => 'F0OTHER']);                          // 대상 보드가 아님
+        $this->ticket('RecArchived', ['archived' => 1]);
+        $this->ticket('RecStale', ['created' => self::NOW - 8 * 86400]);
+        $this->ticket('RecEmpty', ['title' => ' ']);
+        $this->assertSame(1, slackai_scan_new($this->pdo, self::CFG, self::NOW));
+        $this->assertSame('RecNew', $this->one("SELECT request_id FROM slackai_jobs"));
+        $this->assertSame(['source' => 'scan', 'mode' => 'match'], json_decode($this->one("SELECT params FROM slackai_jobs"), true));
+        $this->assertSame('nomatch', $this->one("SELECT reason FROM slackai_seen WHERE request_id = 'RecNoHit'"));
+        $this->assertSame(3, (int)$this->one("SELECT COUNT(*) FROM slackai_seen WHERE reason = 'skipped'"));
+        $this->assertFalse($this->one("SELECT 1 FROM slackai_seen WHERE request_id = 'RecOther'"));
+
+        $this->assertSame(0, slackai_scan_new($this->pdo, self::CFG, self::NOW + 15));   // 같은 티켓을 두 번 등록하지 않는다
+        $this->assertSame(1, (int)$this->one("SELECT COUNT(*) FROM slackai_jobs"));
+    }
+
+    public function test_대상_보드가_없으면_자동_분석_없음(): void
+    {
+        slackai_scan_new($this->pdo, self::CFG, self::NOW);
+        $this->ticket('RecNew');
+        $this->assertSame(0, slackai_scan_new($this->pdo, ['boards' => []] + self::CFG, self::NOW));
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_jobs"));
+    }
+
+    public function test_가져가기는_우선순위_순이고_리스를_건다(): void
+    {
+        $low = slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec1', [], 'scan')['id'];
+        $high = slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec2', [], 'u', 5)['id'];
+
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        $this->assertSame($high, (int)$job['id']);
+        $row = $this->job($high);
+        $this->assertSame('running', $row['status']);
+        $this->assertSame(1, (int)$row['attempts']);
+        $this->assertSame(slackai_dt(self::NOW + SLACKAI_LEASE_SEC), $row['lease_until']);
+
+        $this->assertSame($low, (int)slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:2')['id']);
+        $this->assertNull(slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:3'));
+    }
+
+    public function test_하루_비용_상한을_넘으면_일감을_주지_않는다(): void
+    {
+        $this->ticket('Rec1');
+        $job = $this->claimed('Rec1');
+        slackai_report($this->pdo, self::NOW, ['job_id' => $job['id'], 'worker' => 'pc:1', 'event' => 'done',
+                                               'result' => ['analysis' => ['summary_md' => '- 요약']], 'usage' => ['cost_usd' => 10]]);
+        slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec2', [], 'u');
+        $this->assertTrue(slackai_over_budget($this->pdo, self::CFG, self::NOW));
+        $this->assertNull(slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1'));
+        $this->assertNotNull(slackai_claim($this->pdo, self::CFG, self::NOW + 86400, 'pc:1'));   // 다음 날에는 다시 준다
+    }
+
+    public function test_진행_보고는_리스를_늘리고_남의_일감은_거절(): void
+    {
+        $job = $this->claimed('Rec1');
+        slackai_report($this->pdo, self::NOW + 100, ['job_id' => $job['id'], 'worker' => 'pc:1', 'event' => 'progress', 'progress' => '접수 분석']);
+        $row = $this->job((int)$job['id']);
+        $this->assertSame('접수 분석', $row['progress']);
+        $this->assertSame(slackai_dt(self::NOW + 100 + SLACKAI_LEASE_SEC), $row['lease_until']);
+
+        try {
+            slackai_report($this->pdo, self::NOW, ['job_id' => $job['id'], 'worker' => 'pc:9', 'event' => 'progress']);
+            $this->fail('다른 워커의 보고가 통과했다');
+        } catch (SlackAiError $e) {
+            $this->assertSame(409, $e->status());
+        }
+        try {
+            slackai_report($this->pdo, self::NOW, ['job_id' => 99999, 'worker' => 'pc:1', 'event' => 'progress']);
+            $this->fail('없는 일감 보고가 통과했다');
+        } catch (SlackAiError $e) {
+            $this->assertSame(404, $e->status());
+        }
+    }
+
+    public function test_실패는_한_번_다시_시도하고_그다음은_실패로_끝난다(): void
+    {
+        $job = $this->claimed('Rec1');
+        $fail = ['job_id' => $job['id'], 'worker' => 'pc:1', 'event' => 'failed', 'error' => '시간 초과', 'retryable' => true,
+                 'usage' => ['cost_usd' => 0.02]];
+        $this->assertTrue(slackai_report($this->pdo, self::NOW, $fail)['retry']);
+        $row = $this->job((int)$job['id']);
+        $this->assertSame('queued', $row['status']);
+        $this->assertNull(slackai_claim($this->pdo, self::CFG, self::NOW + 10, 'pc:1'));                 // 대기 시간 전
+        $again = slackai_claim($this->pdo, self::CFG, self::NOW + SLACKAI_RETRY_WAIT_SEC, 'pc:1');
+        $this->assertSame(2, $again['attempts']);
+
+        $this->assertFalse(slackai_report($this->pdo, self::NOW + 100, $fail)['retry']);
+        $row = $this->job((int)$job['id']);
+        $this->assertSame('failed', $row['status']);
+        $this->assertNull($row['open_key']);
+        $this->assertSame('0.0400', $row['cost_usd']);                                                   // 두 시도의 비용 합
+        $this->assertSame(1, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'job.failed'"));
+    }
+
+    public function test_다시_시도할_수_없는_실패는_바로_끝난다(): void
+    {
+        $job = $this->claimed('Rec1');
+        $r = slackai_report($this->pdo, self::NOW, ['job_id' => $job['id'], 'worker' => 'pc:1', 'event' => 'failed', 'error' => 'x', 'retryable' => false]);
+        $this->assertFalse($r['retry']);
+        $this->assertSame('failed', $this->job((int)$job['id'])['status']);
+    }
+
+    public function test_소식이_끊긴_일감_정리(): void
+    {
+        $job = $this->claimed('Rec1');
+        slackai_stale_sweep($this->pdo, self::NOW + SLACKAI_LEASE_SEC - 1);
+        $this->assertSame('running', $this->job((int)$job['id'])['status']);
+
+        slackai_stale_sweep($this->pdo, self::NOW + SLACKAI_LEASE_SEC + 1);
+        $this->assertSame('queued', $this->job((int)$job['id'])['status']);
+
+        $t = self::NOW + SLACKAI_LEASE_SEC + 1 + SLACKAI_RETRY_WAIT_SEC;
+        $this->assertNotNull(slackai_claim($this->pdo, self::CFG, $t, 'pc:2'));
+        slackai_stale_sweep($this->pdo, $t + SLACKAI_LEASE_SEC + 1);
+        $row = $this->job((int)$job['id']);
+        $this->assertSame('failed', $row['status']);
+        $this->assertNull($row['open_key']);
+    }
+
+    public function test_분석_결과_저장은_값을_확인한다(): void
+    {
+        $this->ticket('Rec1');
+        $this->ticket('RecA');
+        $this->ticket('RecB', ['archived' => 1]);
+        $job = $this->claimed('Rec1');
+        $this->done($job, [
+            'analysis' => ['summary_md' => "\n- 과제 제출이 안 됨\n- 전체 강좌", 'customer' => '가나대', 'problem_type' => '이상한값', 'urgency' => 'high',
+                           'difficulty' => 9, 'needs_dev' => false, 'questions' => ['강좌 주소', '', 3], 'content_hash' => 'zz'],
+            'similar' => [
+                ['id' => 'RecA', 'score_tfidf' => 0.4, 'score_llm' => 3, 'rank' => 1, 'why_similar' => '같은 증상', 'resolution' => '설정 변경'],
+                ['id' => 'RecB', 'score_tfidf' => 0.3, 'rank' => 0],
+                ['id' => 'RecGhost', 'rank' => 2],    // 없는 티켓
+                ['id' => 'Rec1', 'rank' => 3],        // 자기 자신
+                ['id' => 'RecA', 'rank' => 4],        // 중복
+                '문자열',
+            ],
+        ]);
+
+        $s = slackai_state($this->pdo, 'Rec1');
+        $a = $s['analysis'];
+        $this->assertSame('과제 제출이 안 됨', $a['summary_short']);
+        $this->assertSame(['other', 'high', 5, 0], [$a['problem_type'], $a['urgency'], (int)$a['difficulty'], $a['needs_dev']]);
+        $this->assertSame(['강좌 주소'], $a['questions']);
+        $this->assertNull($a['content_hash']);
+        $this->assertSame(1, (int)$a['version']);
+        $this->assertSame(['RecA', 'RecB'], array_column($s['similar'], 'id'));          // 순위 있는 것이 먼저, 보관 항목도 포함
+        $this->assertSame('1.000', $s['similar'][0]['score_llm']);
+        $this->assertSame(1, (int)$s['similar'][1]['archived']);
+        $this->assertSame('done', $s['job']['status']);
+        $this->assertSame('0.0500', $s['job']['cost_usd']);
+
+        // 다시 분석하면 덮어쓰고 version 이 오른다
+        $job2 = $this->claimed('Rec1', 'pc:1', self::NOW + 60);
+        $this->done($job2, ['analysis' => ['summary_md' => '- 새 요약', 'needs_dev' => true], 'similar' => []], self::NOW + 60);
+        $s = slackai_state($this->pdo, 'Rec1');
+        $this->assertSame(['새 요약', 2, 1], [$s['analysis']['summary_short'], (int)$s['analysis']['version'], $s['analysis']['needs_dev']]);
+        $this->assertSame([], $s['similar']);
+    }
+
+    public function test_분석이_없는_완료_보고는_저장하지_않는다(): void
+    {
+        $job = $this->claimed('Rec1');
+        try {
+            $this->done($job, ['similar' => []]);
+            $this->fail('분석 없는 결과가 통과했다');
+        } catch (SlackAiError $e) {
+            $this->assertSame('running', $this->job((int)$job['id'])['status']);
+            $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_analysis"));
+        }
+    }
+
+    public function test_워커에게_주는_입력(): void
+    {
+        $this->ticket('Rec1', ['title' => '[가나대] 대용량 과제 제출 링크 생성 요청', 'body' => '과제 파일이 커서 올라가지 않습니다', 'cmt_count' => 2,
+                               'attachments' => json_encode([['name' => 'a.png', 'url' => 'https://files.example/secret'], ['x' => 1]])]);
+        $this->ticket('RecSame', ['title' => '[다라대] 대용량 과제 제출 링크 생성', 'body' => '과제 파일 용량 초과', 'archived' => 1, 'cmt_count' => 3]);
+        $this->ticket('RecNoCmt', ['title' => '[가나대] 대용량 과제 링크 생성 요청', 'body' => '과제 파일']);
+        $this->ticket('RecFar', ['title' => '성적 엑셀 내려받기 오류', 'body' => '성적부']);
+
+        $asked = [];
+        $in = slackai_triage_input($this->pdo, 'Rec1', function (array $row) use (&$asked) {
+            $asked[] = $row['id'];
+            return "[1] 홍길동: 처리 완료";
+        });
+
+        $this->assertSame(md5('[가나대] 대용량 과제 제출 링크 생성 요청과제 파일이 커서 올라가지 않습니다'), $in['request']['content_hash']);
+        $this->assertSame(['a.png'], $in['request']['attachment_names']);
+        $this->assertArrayNotHasKey('attachments', $in['request']);                      // 첨부 주소는 워커로 보내지 않는다
+        $this->assertStringContainsString('처리 완료', $in['request']['comments']);
+        $ids = array_column($in['candidates'], 'id');
+        $this->assertContains('RecSame', $ids);                                          // 보관된 문의도 후보
+        $this->assertContains('RecNoCmt', $ids);
+        $this->assertNotContains('RecFar', $ids);
+        $this->assertNotContains('Rec1', $ids);
+        $this->assertSame(['Rec1', 'RecSame'], $asked);                                  // 댓글이 있는 것만 읽는다
+
+        $this->assertNull(slackai_triage_input($this->pdo, 'RecNone'));
+        $this->assertSame('', slackai_triage_input($this->pdo, 'Rec1')['request']['comments']);
+    }
+
+    private const POST_CFG = ['post_channel' => 'C0TEST', 'post_token' => 'xoxb-test'];
+    private const LIST_URL = 'https://example.slack.com/lists/T1/F0OTHER';
+
+    /** 끝난 분석 일감 하나를 만들고 그 id 를 준다. $resolve 로 처리 방안 값을 바꾼다 */
+    private function analyzed(array $resolve = []): int
+    {
+        $this->ticket('Rec1', ['title' => '[가나대] 과제 <제출> 오류 & 문의']);
+        $job = $this->claimed('Rec1');
+        $this->done($job, [
+            'analysis' => $resolve + ['summary_md' => '- 과제 제출이 안 됨', 'customer' => '가나대', 'problem_type' => 'question',
+                           'cause_md' => '- 용량 제한 (추정)', 'action_md' => '- 설정 확인', 'can_answer' => true, 'can_answer_reason' => '안내만으로 끝남',
+                           'reply_md' => "안녕하세요. **설정**에서 바꾸시면 됩니다.\n- <강좌> 설정"],
+            'similar' => [],
+        ]);
+        return (int)$job['id'];
+    }
+
+    /** 슬랙 대신 부를 것: 부른 내용을 $calls 에 쌓고 ts 를 차례로 준다 */
+    private function slack(array &$calls, array $errors = []): callable
+    {
+        return function ($method, $token, $fields) use (&$calls, $errors) {
+            $calls[] = [$method, $token, $fields];
+            $n = count($calls);
+            return isset($errors[$n]) ? ['ok' => false, 'error' => $errors[$n]] : ['ok' => true, 'ts' => "1796000000.00000{$n}"];
+        };
+    }
+
+    public function test_처리_방안을_저장하고_화면에_준다(): void
+    {
+        $this->analyzed();
+        $s = slackai_state($this->pdo, 'Rec1');
+        $a = $s['analysis'];
+        $this->assertSame(['- 용량 제한 (추정)', '- 설정 확인', 1, '안내만으로 끝남'], [$a['cause_md'], $a['action_md'], $a['can_answer'], $a['can_answer_reason']]);
+        $this->assertStringStartsWith('안녕하세요.', $a['reply_md']);
+        $this->assertNull($s['reply_posted']);
+        $this->assertSame(1, json_decode((string)$this->one("SELECT result FROM slackai_jobs WHERE request_id = 'Rec1'"), true)['can_answer']);
+    }
+
+    public function test_바로_답변은_참이고_답변이_있을_때만(): void
+    {
+        foreach ([['can_answer' => 1], ['can_answer' => 'true'], ['can_answer' => false], ['reply_md' => ' ']] as $i => $resolve) {
+            $this->pdo->exec("DELETE FROM requests");
+            $this->analyzed($resolve);
+            $this->assertSame(0, slackai_state($this->pdo, 'Rec1')['analysis']['can_answer'], "경우 {$i}");
+        }
+        // 처리 방안이 없는 옛 결과도 그대로 저장된다
+        $job = $this->claimed('Rec1', 'pc:1', self::NOW + 60);
+        $this->done($job, ['analysis' => ['summary_md' => '- 요약'], 'similar' => []], self::NOW + 60);
+        $a = slackai_state($this->pdo, 'Rec1')['analysis'];
+        $this->assertSame([null, null, null, 0], [$a['cause_md'], $a['action_md'], $a['reply_md'], $a['can_answer']]);
+    }
+
+    public function test_먼저_만든_표에는_처리_방안_칸을_더한다(): void
+    {
+        $this->pdo->exec("ALTER TABLE slackai_analysis DROP COLUMN cause_md, DROP COLUMN can_answer");
+        slackai_migrate($this->pdo);
+        slackai_migrate($this->pdo);
+        $cols = $this->pdo->query("SHOW COLUMNS FROM slackai_analysis")->fetchAll(PDO::FETCH_COLUMN);
+        $this->assertSame([], array_diff(['cause_md', 'action_md', 'reply_md', 'can_answer', 'can_answer_reason'], $cols));
+    }
+
+    public function test_채널_설정이_없으면_올리지_않는다(): void
+    {
+        $c = slackai_cfg(['slackai_post_channel' => ' C1 ', 'slackai_post_token' => 'xoxb-1']);
+        $this->assertSame(['C1', 'xoxb-1'], [$c['post_channel'], $c['post_token']]);
+        $this->assertSame(['', ''], [slackai_cfg([])['post_channel'], slackai_cfg([])['post_token']]);
+
+        $jobId = $this->analyzed();
+        $never = function () { $this->fail('설정이 없는데 슬랙을 불렀다'); };
+        foreach ([[], ['post_channel' => 'C0TEST'], ['post_token' => 'xoxb-test']] as $cfg) {
+            $this->assertSame(['posted' => false, 'reason' => 'off'], slackai_notify_job($this->pdo, self::NOW, $cfg, $jobId, self::LIST_URL, $never));
+            $this->assertSame('off', slackai_notify_reply($this->pdo, self::NOW, $cfg, 'Rec1', '답변', self::LIST_URL, 'a@example.com', [], $never)['reason']);
+        }
+    }
+
+    public function test_바로_답변할_수_있는_문의만_봇이_답변을_단다(): void
+    {
+        $jobId = $this->analyzed();
+        $calls = [];
+        $r = slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, $jobId, self::LIST_URL, $this->slack($calls));
+
+        $this->assertSame(['posted' => true, 'mode' => 'channel', 'channel' => 'C0TEST', 'thread_ts' => '1796000000.000001', 'ts' => '1796000000.000002'], $r);
+        $this->assertCount(2, $calls);
+        $this->assertSame(['chat.postMessage', 'xoxb-test', 'C0TEST'], [$calls[0][0], $calls[0][1], $calls[0][2]['channel']]);
+
+        // 새 글: 티켓 제목(<>& 는 풀어 쓴다)과 그 티켓의 리스트로 가는 주소뿐이다. 본문은 싣지 않는다. 스레드가 아니다
+        $this->assertArrayNotHasKey('thread_ts', $calls[0][2]);
+        $this->assertSame(":ticket: *[가나대] 과제 &lt;제출&gt; 오류 &amp; 문의*\nhttps://example.slack.com/lists/T1/" . self::BOARD . '?record_id=Rec1', $calls[0][2]['text']);
+
+        // 댓글: 봇의 답변. AI 가 썼다는 꼬리말이 붙고 내부 분석은 들어가지 않는다
+        $reply = $calls[1][2]['text'];
+        $this->assertSame('1796000000.000001', $calls[1][2]['thread_ts']);
+        $this->assertSame("안녕하세요. *설정*에서 바꾸시면 됩니다.\n• &lt;강좌&gt; 설정\n\n" . SLACKAI_AI_FOOTER, $reply);
+        $posted = slackai_state($this->pdo, 'Rec1')['reply_posted'];
+        $this->assertSame(['bot', 1, 0], [$posted['by'], $posted['auto'], $posted['edited']]);
+    }
+
+    public function test_바로_답변할_수_없으면_초안으로만_남는다(): void
+    {
+        $jobId = $this->analyzed(['can_answer' => false]);
+        $never = function () { $this->fail('초안인데 슬랙에 올렸다'); };
+        $this->assertSame(['posted' => false, 'reason' => 'draft'], slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, $jobId, self::LIST_URL, $never));
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type LIKE 'notify.%' OR type = 'reply.posted'"));
+
+        // 끝나지 않은 일감, 없는 일감도 올리지 않는다
+        $this->ticket('Rec2');
+        $running = $this->claimed('Rec2', 'pc:1', self::NOW + 60);
+        $this->assertSame('not_done', slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, (int)$running['id'], '', $never)['reason']);
+        $this->assertSame('not_done', slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, 99999, '', $never)['reason']);
+    }
+
+    public function test_개발자가_등록한_답변은_같은_스레드에_꼬리말_없이_달린다(): void
+    {
+        $jobId = $this->analyzed();
+        $calls = [];
+        slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, $jobId, self::LIST_URL, $this->slack($calls));
+
+        $r = slackai_notify_reply($this->pdo, self::NOW + 60, self::POST_CFG, 'Rec1', "고쳐 쓴 답변\n- 하나", self::LIST_URL, 'dev@example.com',
+                                  ['edited' => true], $this->slack($calls));
+        $this->assertCount(3, $calls);                                                        // 새 글 없이 댓글 하나만
+        $this->assertSame(['1796000000.000001', "고쳐 쓴 답변\n• 하나"], [$calls[2][2]['thread_ts'], $calls[2][2]['text']]);
+        $this->assertSame('1796000000.000001', $r['thread_ts']);
+        $posted = slackai_state($this->pdo, 'Rec1')['reply_posted'];
+        $this->assertSame(['dev@example.com', 0, 1], [$posted['by'], $posted['auto'], $posted['edited']]);
+
+        // 다른 채널로 바꾸면 그 채널에 새 글부터
+        $other = [];
+        slackai_notify_reply($this->pdo, self::NOW + 60, ['post_channel' => 'C0OTHER'] + self::POST_CFG, 'Rec1', '답변', self::LIST_URL, 'dev@example.com', [], $this->slack($other));
+        $this->assertCount(2, $other);
+        $this->assertArrayNotHasKey('thread_ts', $other[0][2]);
+
+        // 전에 올린 글이 지워졌으면 새 글을 올리고 거기에 단다
+        $gone = [];
+        $r = slackai_notify_reply($this->pdo, self::NOW + 120, self::POST_CFG, 'Rec1', '답변', self::LIST_URL, 'dev@example.com', [], $this->slack($gone, [1 => 'thread_not_found']));
+        $this->assertCount(3, $gone);
+        $this->assertArrayNotHasKey('thread_ts', $gone[1][2]);
+        $this->assertSame(['1796000000.000002', '1796000000.000003'], [$r['thread_ts'], $r['ts']]);
+
+        // 빈 답변과 없는 티켓은 슬랙을 부르지 않는다
+        $never = function () { $this->fail('올릴 것이 없는데 슬랙을 불렀다'); };
+        $this->assertSame('empty', slackai_notify_reply($this->pdo, self::NOW, self::POST_CFG, 'Rec1', "  \n", '', 'dev@example.com', [], $never)['reason']);
+        $this->assertSame('no_ticket', slackai_notify_reply($this->pdo, self::NOW, self::POST_CFG, 'RecNone', '답변', '', 'dev@example.com', [], $never)['reason']);
+    }
+
+    public function test_올리지_못해도_예외_없이_이유를_남긴다(): void
+    {
+        $jobId = $this->analyzed();
+        $r = slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, $jobId, '', fn() => ['ok' => false, 'error' => 'not_in_channel']);
+        $this->assertSame(['posted' => false, 'reason' => 'not_in_channel'], $r);
+        $r = slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, $jobId, '', fn() => null);
+        $this->assertSame('no_response', $r['reason']);
+        $r = slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, $jobId, '', function () { throw new \RuntimeException('끊김'); });
+        $this->assertSame('exception: 끊김', $r['reason']);
+        $this->assertSame(3, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'notify.failed'"));
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type IN ('notify.posted', 'reply.posted')"));
+        $this->assertStringNotContainsString('xoxb', (string)$this->one("SELECT GROUP_CONCAT(detail) FROM slackai_events WHERE type = 'notify.failed'"));
+        $this->assertNull(slackai_state($this->pdo, 'Rec1')['reply_posted']);
+
+        // 새 글은 올라갔는데 답변이 실패하면, 다음에는 그 글의 스레드에 단다
+        $calls = [];
+        $r = slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, $jobId, '', $this->slack($calls, [2 => 'ratelimited']));
+        $this->assertSame(['posted' => false, 'reason' => 'ratelimited'], $r);
+        $r = slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, $jobId, '', $this->slack($calls));
+        $this->assertCount(3, $calls);
+        $this->assertSame('1796000000.000001', $calls[2][2]['thread_ts']);
+        $this->assertTrue($r['posted']);
+    }
+
+    // ---------- 대학 찾기 (EnvHub) ----------
+
+    /** EnvHub 표를 AI 쪽이 읽는 칸만 만들어 채운다 */
+    private function envhub(): void
+    {
+        $this->pdo->exec("CREATE TABLE schools (id INT PRIMARY KEY, name VARCHAR(100), ver VARCHAR(20), dev VARCHAR(300), ops VARCHAR(300),
+                          log VARCHAR(300), active TINYINT NOT NULL DEFAULT 1) DEFAULT CHARSET=utf8mb4");
+        $this->pdo->exec("CREATE TABLE school_access (id INT PRIMARY KEY, school_id INT, repo TEXT, vpn VARCHAR(100)) DEFAULT CHARSET=utf8mb4");
+        $this->pdo->exec("INSERT INTO schools (id, name, ver, dev, ops, active) VALUES
+            (1, '가나대학교', '3.9', 'https://dev.gana.example', 'https://lms.gana.example', 1),
+            (2, '다라대', '4.5', '', 'https://lms.dara.example', 1),
+            (3, '다라대', '3.9', '', 'https://old.dara.example, https://old2.dara.example', 1),
+            (4, '마바대', '3.9', '', 'https://lms.maba.example', 0)");
+        $this->pdo->exec("INSERT INTO school_access (id, school_id, repo, vpn) VALUES
+            (1, 1, 'svn://user:pw@10.0.0.1/gana/moodle', 'Arcon'),
+            (2, 2, 'git clone https://git.example/dara/lxp.git lxp', ''),
+            (3, 3, '담당자에게 문의', ''),
+            (4, 4, 'svn://10.0.0.4/maba', '')");
+    }
+
+    public function test_저장소_칸에서_주소만_꺼낸다(): void
+    {
+        $this->assertSame('가나대', slackai_school_norm(' 가나 대학교 '));
+        $this->assertSame('가나대', slackai_title_customer(' [가나대] 과제 문의 [긴급]'));
+        $this->assertSame('', slackai_title_customer('과제 [가나대] 문의'));
+        $this->assertSame(['url' => 'svn://10.0.0.1/gana/moodle', 'vcs' => 'svn'], slackai_repo_parse('svn://user:pw@10.0.0.1/gana/moodle'));
+        $this->assertSame(['url' => 'https://git.example/dara/lxp.git', 'vcs' => 'git'], slackai_repo_parse('git clone https://tok@git.example/dara/lxp.git lxp'));
+        $this->assertSame('svn', slackai_repo_parse('http://10.0.0.2/svn/abc')['vcs']);
+        $this->assertSame(['url' => '', 'vcs' => ''], slackai_repo_parse('담당자에게 문의'));
+    }
+
+    public function test_티켓의_대학은_제목_다음_LMS_주소로_찾는다(): void
+    {
+        $this->assertSame('none', slackai_school_resolve($this->pdo, '[가나대] 문의')['status']);   // EnvHub 표가 없는 DB
+        $this->envhub();
+
+        $s = slackai_school_resolve($this->pdo, '[가나대] 과제 문의', '');
+        $this->assertSame(['confirmed', 'title', '가나대학교', '3.9', 'svn://10.0.0.1/gana/moodle', 'svn', 'Arcon'],
+                          [$s['status'], $s['by'], $s['name'], $s['ver'], $s['repo'], $s['vcs'], $s['vpn']]);
+
+        $s = slackai_school_resolve($this->pdo, '[다라대] 문의', 'https://old.dara.example/');
+        $this->assertSame(['ambiguous', ['다라대 4.5', '다라대 3.9']], [$s['status'], $s['candidates']]);   // 이름이 겹치면 고르지 않는다
+
+        $s = slackai_school_resolve($this->pdo, '로그인 오류', 'old2.dara.example/course/view.php?id=3');
+        $this->assertSame(['confirmed', 'lms', '3.9', ''], [$s['status'], $s['by'], $s['ver'], $s['repo']]);
+
+        // LMS 칸이 비어 있으면 본문의 주소로. 슬랙 링크 표기(<주소|글>)와 다른 사이트 주소가 섞여 있어도 된다
+        $s = slackai_school_resolve($this->pdo, '[유니] 문의', '', "관련 <https://coursemos.slack.com/x|티켓>\nhttps://lms.gana.example/\n확인 부탁");
+        $this->assertSame(['confirmed', 'lms', '가나대학교'], [$s['status'], $s['by'], $s['name']]);
+        $this->assertSame('none', slackai_school_resolve($this->pdo, '문의', 'https://nowhere.example', 'https://lms.gana.example/')['status']);   // LMS 칸이 있으면 그것만
+        $this->assertSame('none', slackai_school_resolve($this->pdo, '[없는대] 문의', 'https://nowhere.example')['status']);
+        $this->assertSame('none', slackai_school_resolve($this->pdo, '[마바대] 문의', 'https://lms.maba.example')['status']);   // 쓰지 않는 대학
+    }
+
+    // ---------- 플레이북 ----------
+
+    private function playbook(array $o = []): int
+    {
+        return slackai_playbook_save($this->pdo, self::NOW, $o + [
+            'kind' => 'reply', 'name' => '강좌 안내', 'match_hint' => '강좌 번호를 주고 안내를 요청하는 문의',
+            'reply_tpl' => '안녕하세요. {course} 강좌는 설정에서 바꾸실 수 있습니다.',
+            'args' => [['name' => 'course', 'regex' => '\d{1,6}', 'desc' => '강좌 번호']], 'auto' => 1,
+        ], 'dev@example.com');
+    }
+
+    public function test_플레이북은_값을_확인하고_저장한다(): void
+    {
+        $bad = [
+            ['kind' => 'shell'],
+            ['name' => ' '],
+            ['reply_tpl' => ''],
+            ['reply_tpl' => '{course} {other}'],
+            ['args' => [['name' => 'Course', 'regex' => '\d+']]],
+            ['args' => [['name' => 'course', 'regex' => '(']]],
+            ['args' => [['name' => 'course', 'regex' => '\d+'], ['name' => 'course', 'regex' => '\d+']]],
+            ['kind' => 'action', 'script' => ''],
+            ['kind' => 'action', 'script' => 'cli/run.php; rm -rf /'],
+            ['kind' => 'action', 'script' => 'cli/run.php --all'],
+            ['kind' => 'fix', 'guide' => ''],
+            ['id' => 999],
+        ];
+        foreach ($bad as $i => $o) {
+            try {
+                $this->playbook($o);
+                $this->fail("잘못된 플레이북이 저장됐다: {$i}");
+            } catch (SlackAiError $e) {
+                $this->addToAssertionCount(1);
+            }
+        }
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_playbooks"));
+
+        $id = $this->playbook();
+        $fix = $this->playbook(['kind' => 'fix', 'name' => '문구 수정', 'guide' => 'lang 파일만 고친다', 'reply_tpl' => '', 'args' => []]);
+        $this->assertSame(0, slackai_playbook($this->pdo, $fix)['auto']);                       // 수정은 항상 검토 뒤
+        $this->playbook(['id' => $id, 'name' => '강좌 안내 2', 'enabled' => 0]);
+        $this->assertSame(['강좌 안내 2', 0], [slackai_playbook($this->pdo, $id)['name'], slackai_playbook($this->pdo, $id)['enabled']]);
+
+        // 워커에게는 고를 때 필요한 것만 간다(꺼진 것, 답변 틀, 스크립트, 정규식은 보내지 않는다)
+        $w = slackai_playbooks_for_worker($this->pdo);
+        $this->assertSame([$fix], array_column($w, 'id'));
+        $this->assertSame(['id', 'kind', 'name', 'match_hint', 'guide', 'args'], array_keys($w[0]));
+        $this->assertSame('lang 파일만 고친다', $w[0]['guide']);
+
+        slackai_playbook_delete($this->pdo, self::NOW, $fix, 'dev@example.com');
+        $this->assertNull(slackai_playbook($this->pdo, $fix));
+    }
+
+    public function test_플레이북_인자는_정규식으로_다시_확인한다(): void
+    {
+        $pb = slackai_playbook($this->pdo, $this->playbook());
+        $ok = slackai_playbook_apply($pb, ['course' => ' 123 ', 'extra' => 'x']);
+        $this->assertSame([true, ['course' => '123'], '안녕하세요. 123 강좌는 설정에서 바꾸실 수 있습니다.', ''], [$ok['ok'], $ok['args'], $ok['reply'], $ok['command']]);
+        foreach ([[], ['course' => ''], ['course' => '12a'], ['course' => "1\n2"], ['course' => ['1']]] as $v) {
+            $r = slackai_playbook_apply($pb, $v);
+            $this->assertSame([false, '', ''], [$r['ok'], $r['reply'], $r['command']]);
+            $this->assertCount(1, $r['errors']);
+        }
+
+        // 스크립트: 등록된 경로에 확인된 인자만 붙는다. 값은 따옴표로 감싼다
+        $act = slackai_playbook($this->pdo, $this->playbook(['kind' => 'action', 'name' => '링크 생성', 'script' => 'local/ubion/cli/make_link.php',
+            'reply_tpl' => '링크입니다: {result}', 'args' => [['name' => 'course', 'regex' => '\d+'], ['name' => 'title', 'regex' => '[^\n]{1,50}']]]));
+        $r = slackai_playbook_apply($act, ['course' => '7', 'title' => 'a b; echo x']);
+        $this->assertTrue($r['ok']);
+        $this->assertSame('local/ubion/cli/make_link.php --course=' . escapeshellarg('7') . ' --title=' . escapeshellarg('a b; echo x'), $r['command']);
+        $this->assertSame('', slackai_playbook_apply($act, ['course' => '7'])['command']);
+    }
+
+    public function test_맞은_플레이북이_답변과_자동_여부를_정한다(): void
+    {
+        $id = $this->playbook();
+        $cases = [
+            // [모델이 보낸 값, 바로 답변, 답변 시작]
+            [['playbook_args' => ['course' => '123'], 'playbook_conf' => 0.9, 'can_answer' => false], 1, '안녕하세요. 123 강좌는'],
+            [['playbook_args' => ['course' => '123'], 'playbook_conf' => 0.5], 0, '안녕하세요. 123 강좌는'],     // 신뢰도 낮음
+            [['playbook_args' => ['course' => '12; x'], 'playbook_conf' => 0.9], 0, '안녕하세요. **설정**'],     // 인자 확인 실패: 모델의 초안이 남고 자동은 아니다
+            [['playbook_args' => 'course=1', 'playbook_conf' => 0.9], 0, '안녕하세요. **설정**'],
+        ];
+        foreach ($cases as $i => [$resolve, $can, $starts]) {
+            $this->pdo->exec("DELETE FROM requests");
+            $this->analyzed($resolve + ['playbook_id' => $id]);
+            $a = slackai_state($this->pdo, 'Rec1')['analysis'];
+            $this->assertSame([$id, $can], [(int)$a['playbook_id'], $a['can_answer']], "경우 {$i}");
+            $this->assertStringStartsWith($starts, $a['reply_md'], "경우 {$i}");
+        }
+        $v = slackai_playbook_for_analysis($this->pdo, $a);
+        $this->assertSame([false, false, ['인자 확인 실패', '실행 결과가 들어가야 하는 답변']], [$v['ok'], $v['auto_ready'], $v['auto_blockers']]);
+
+        // 자동이 꺼진 플레이북: 답변 틀은 쓰지만 봇이 스스로 달지는 않는다(모델이 바로 답변할 수 있다고 해도)
+        $this->playbook(['id' => $id, 'auto' => 0]);
+        $this->pdo->exec("DELETE FROM requests");
+        $this->analyzed(['playbook_id' => $id, 'playbook_args' => ['course' => '5'], 'playbook_conf' => 1, 'can_answer' => true]);
+        $s = slackai_state($this->pdo, 'Rec1');
+        $this->assertSame(0, $s['analysis']['can_answer']);
+        $this->assertSame(['자동이 꺼져 있음'], slackai_playbook_for_analysis($this->pdo, $s['analysis'])['auto_blockers']);
+
+        // 없는·꺼진 플레이북 번호는 버린다
+        $this->playbook(['id' => $id, 'enabled' => 0]);
+        foreach ([$id, 9999, 'x'] as $pid) {
+            $this->pdo->exec("DELETE FROM requests");
+            $this->analyzed(['playbook_id' => $pid, 'playbook_args' => ['course' => '5'], 'playbook_conf' => 1]);
+            $a = slackai_state($this->pdo, 'Rec1')['analysis'];
+            $this->assertSame([null, null, 1], [$a['playbook_id'], $a['playbook_args'], $a['can_answer']]);
+        }
+    }
+
+    public function test_스크립트_플레이북은_명령만_보여_주고_실행하지_않는다(): void
+    {
+        $this->envhub();
+        $id = $this->playbook(['kind' => 'action', 'name' => '링크 생성', 'script' => 'cli/make_link.php', 'reply_tpl' => '링크입니다: {result}']);
+        $this->analyzed(['playbook_id' => $id, 'playbook_args' => ['course' => '77'], 'playbook_conf' => 0.95, 'can_answer' => true]);
+        $s = slackai_state($this->pdo, 'Rec1');
+        $this->assertSame(0, $s['analysis']['can_answer']);
+        $v = slackai_playbook_for_analysis($this->pdo, $s['analysis'], slackai_school_resolve($this->pdo, '[가나대] 문의'));
+        $this->assertSame('cli/make_link.php --course=' . escapeshellarg('77'), $v['command']);
+        $this->assertSame([false, ['조치를 실행한 뒤에 답변한다', '실행 결과가 들어가야 하는 답변']], [$v['auto_ready'], $v['auto_blockers']]);
+        $this->assertContains('대학이 하나로 정해지지 않음', slackai_playbook_for_analysis($this->pdo, $s['analysis'], ['status' => 'ambiguous'])['auto_blockers']);
+    }
+
+    public function test_채택_기록은_고치지_않고_등록한_연속_횟수다(): void
+    {
+        $id = $this->playbook(['auto' => 0]);
+        $this->analyzed(['playbook_id' => $id, 'playbook_args' => ['course' => '5'], 'playbook_conf' => 1]);
+        $calls = [];
+        $post = fn(array $meta) => slackai_notify_reply($this->pdo, self::NOW, self::POST_CFG, 'Rec1', '답변', self::LIST_URL, 'dev@example.com',
+                                                        $meta + ['playbook_id' => $id], $this->slack($calls));
+        $post(['edited' => false]);
+        $post(['edited' => true]);
+        $post(['edited' => false]);
+        $post(['edited' => false]);
+        $post(['edited' => false, 'auto' => true]);                                             // 봇이 스스로 단 것은 세지 않는다
+        slackai_notify_reply($this->pdo, self::NOW, self::POST_CFG, 'Rec1', '답변', self::LIST_URL, 'dev@example.com', [], $this->slack($calls));
+        $this->assertSame([$id => ['posted' => 4, 'unedited_streak' => 2]], slackai_playbook_adoption($this->pdo));
+    }
+
+    // ---------- 대학·저장소 ----------
+
+    public function test_커밋과_적용은_대학과_저장소가_정해져야_한다(): void
+    {
+        $this->ticket('Rec1');
+        $msg = function (string $rid) {
+            try {
+                slackai_school_input($this->pdo, $rid);
+            } catch (SlackAiError $e) {
+                return $e->getMessage();
+            }
+            return '';
+        };
+        $this->assertStringContainsString('찾지 못했습니다', $msg('Rec1'));
+        $this->envhub();
+        $this->ticket('Rec2', ['title' => '[다라대] 문의']);
+        $this->ticket('Rec3', ['title' => '주소로 찾는 문의']);
+        $this->pdo->exec("UPDATE requests SET lms = 'https://old.dara.example/x' WHERE id = 'Rec3'");
+        $this->assertStringContainsString('하나로 정해지지', $msg('Rec2'));
+        $this->assertStringContainsString('저장소 주소가 없습니다', $msg('Rec3'));
+        $this->assertStringContainsString('티켓이 없습니다', $msg('RecNone'));
+
+        $in = slackai_school_input($this->pdo, 'Rec1', fn() => '댓글');
+        $this->assertSame(['id' => 1, 'name' => '가나대학교', 'ver' => '3.9', 'repo' => 'svn://10.0.0.1/gana/moodle', 'vcs' => 'svn', 'vpn' => 'Arcon'], $in['school']);
+        $this->assertSame(['request', 'school'], array_keys($in));
+        $this->assertSame('', $in['request']['comments']);   // 댓글이 없는 티켓은 읽지 않는다
+    }
+
+    // ---------- 반려 ----------
+
+    public function test_반려는_다시_분석하면_풀린다(): void
+    {
+        $this->ticket('Rec1');
+        try {
+            slackai_reject($this->pdo, self::NOW, 'Rec1', 'dev@example.com', '');
+            $this->fail('분석이 없는데 반려됐다');
+        } catch (SlackAiError $e) {
+            $this->addToAssertionCount(1);
+        }
+        $this->pdo->exec("DELETE FROM requests");
+        $this->analyzed();
+        slackai_reject($this->pdo, self::NOW + 10, 'Rec1', 'dev@example.com', '원인이 다름');
+        $a = slackai_state($this->pdo, 'Rec1')['analysis'];
+        $this->assertSame(['dev@example.com', '원인이 다름'], [$a['rejected_by'], $a['reject_reason']]);
+        $this->assertSame(1, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'analysis.rejected'"));
+
+        $job = $this->claimed('Rec1', 'pc:1', self::NOW + 60);
+        $this->done($job, ['analysis' => ['summary_md' => '- 새 요약'], 'similar' => []], self::NOW + 60);
+        $this->assertNull(slackai_state($this->pdo, 'Rec1')['analysis']['rejected_at']);
+    }
+
+    // ---------- 실제 티켓 스레드 ----------
+
+    public function test_허용한_리스트만_실제_티켓_스레드에_단다(): void
+    {
+        $c = slackai_cfg(['slackai_post_boards' => [self::BOARD, ''], 'slackai_promote_after' => '3', 'slackai_ask_info' => 1, 'slackai_code_auto' => 'yes']);
+        $this->assertSame([[self::BOARD], 3], [$c['post_boards'], $c['promote_after']]);
+        $this->assertArrayNotHasKey('ask_info', $c);   // 뺀 기능의 설정은 읽지 않는다
+        $this->assertArrayNotHasKey('code_auto', $c);
+        $this->assertSame([], slackai_cfg([])['post_boards']);
+
+        $cfg = ['post_token' => 'xoxb-test', 'post_boards' => [self::BOARD], 'board_channels' => [self::BOARD => 'C0REAL']];
+        $this->assertSame(['mode' => 'ticket', 'channel' => 'C0REAL'], slackai_notify_target($cfg, ['list_id' => self::BOARD]));
+        $this->assertSame('off', slackai_notify_target($cfg, ['list_id' => 'F0OTHER'])['mode']);                       // 목록에 없고 시험 채널도 없다
+        $this->assertSame('channel', slackai_notify_target($cfg + self::POST_CFG, ['list_id' => 'F0OTHER'])['mode']);
+        $this->assertSame('off', slackai_notify_target(['post_token' => ''] + $cfg, ['list_id' => self::BOARD])['mode']);
+
+        $jobId = $this->analyzed();
+        $calls = []; $asked = [];
+        $find = function ($token, $channel, $created, $rid) use (&$asked) {
+            $asked[] = [$token, $channel, $created, $rid];
+            return '1795990000.000100';
+        };
+        $r = slackai_notify_job($this->pdo, self::NOW, $cfg, $jobId, self::LIST_URL, $this->slack($calls), $find);
+        $this->assertSame(['posted' => true, 'mode' => 'ticket', 'channel' => 'C0REAL', 'thread_ts' => '1795990000.000100', 'ts' => '1796000000.000001'], $r);
+        $this->assertSame([['xoxb-test', 'C0REAL', self::NOW - 3600, 'Rec1']], $asked);
+        $this->assertCount(1, $calls);                                                          // 티켓 글을 새로 올리지 않는다
+        $this->assertSame(['C0REAL', '1795990000.000100'], [$calls[0][2]['channel'], $calls[0][2]['thread_ts']]);
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'notify.posted'"));
+
+        // 댓글 스레드가 없거나 채널을 모르면 올리지 않는다
+        $never = function () { $this->fail('스레드가 없는데 슬랙에 올렸다'); };
+        $this->assertSame('no_thread', slackai_notify_reply($this->pdo, self::NOW, $cfg, 'Rec1', '답변', '', 'dev@example.com', [], $never, fn() => null)['reason']);
+        $this->assertSame('no_thread', slackai_notify_reply($this->pdo, self::NOW, $cfg, 'Rec1', '답변', '', 'dev@example.com', [], $never)['reason']);
+        $this->assertSame('no_board_channel', slackai_notify_reply($this->pdo, self::NOW, ['board_channels' => []] + $cfg, 'Rec1', '답변', '', 'dev@example.com', [], $never, $find)['reason']);
+    }
+
+    // ---------- 지표·화면 ----------
+
+    public function test_지표(): void
+    {
+        $empty = slackai_stats($this->pdo, self::CFG, self::NOW);
+        $this->assertSame([0, null, null, null, []], [$empty['tickets'], $empty['cost_per_ticket'], $empty['replies']['adoption_rate'], $empty['first_reply_median_sec'], $empty['types']]);
+
+        $jobId = $this->analyzed();
+        $calls = [];
+        slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, $jobId, self::LIST_URL, $this->slack($calls));
+        slackai_notify_reply($this->pdo, self::NOW + 60, self::POST_CFG, 'Rec1', '답변', self::LIST_URL, 'dev@example.com', [], $this->slack($calls));
+        slackai_notify_reply($this->pdo, self::NOW + 60, self::POST_CFG, 'Rec1', '답변', self::LIST_URL, 'dev@example.com', ['edited' => true], $this->slack($calls));
+        slackai_reject($this->pdo, self::NOW + 90, 'Rec1', 'dev@example.com', '');
+
+        $s = slackai_stats($this->pdo, self::CFG, self::NOW + 100);
+        $this->assertSame(['done' => 1, 'failed' => 0], $s['jobs']['triage']);
+        $this->assertSame([1, 0.05, 0.05, 10.0], [$s['tickets'], $s['cost_usd'], $s['cost_per_ticket'], $s['daily_usd']]);
+        $this->assertSame(['auto' => 1, 'manual' => 2, 'unedited' => 1, 'adoption_rate' => 0.5], $s['replies']);
+        $this->assertSame([1, 3600], [$s['rejected'], $s['first_reply_median_sec']]);
+        $this->assertSame([['type' => 'question', 'count' => 1, 'can_answer' => 1, 'needs_dev' => 0, 'playbook' => 0]], $s['types']);
+        $this->assertSame(0, slackai_stats($this->pdo, self::CFG, self::NOW + 40 * 86400)['tickets']);   // 기간 밖
+    }
+
+    public function test_패널이_받는_상태(): void
+    {
+        require_once __DIR__ . '/../lib/view.php';
+        $v = slackai_view($this->pdo, [], 'RecNone');
+        $this->assertSame([null, null, null, null, 'none', 'off', false], [$v['analysis'], $v['proposal'], $v['commit_job'], $v['playbook'], $v['school']['status'], $v['post']['mode'], $v['can_post']]);
+        foreach (['code', 'code_job', 'fix_job', 'qna', 'qna_job', 'ask'] as $gone) $this->assertArrayNotHasKey($gone, $v);
+
+        $this->envhub();
+        $id = $this->playbook();
+        $this->analyzed(['playbook_id' => $id, 'playbook_args' => ['course' => '5'], 'playbook_conf' => 1]);
+        slackai_enqueue($this->pdo, self::NOW, 'reply', 'Rec1', [], 'dev@example.com');
+        slackai_enqueue($this->pdo, self::NOW + 1, 'reply', 'Rec1', [], 'dev@example.com');   // 열린 일감은 하나
+        $v = slackai_view($this->pdo, self::POST_CFG, 'Rec1');
+        $this->assertSame(['channel', true, 'queued', null, true], [$v['post']['mode'], $v['can_post'], $v['reply_job']['status'], $v['deploy_job'], $v['playbook']['auto_ready']]);
+        $this->assertArrayNotHasKey('kind', $v['reply_job']);
+        $this->assertSame(['confirmed', '가나대학교', 'svn', true, 'Arcon'], [$v['school']['status'], $v['school']['name'], $v['school']['vcs'], $v['school']['has_repo'], $v['school']['vpn']]);
+        $this->assertStringNotContainsString('10.0.0.1', json_encode($v));                      // 저장소 주소는 화면으로 보내지 않는다
+        $this->assertSame('triage', $v['job']['kind']);
+
+        // 사람이 ai-coach 로 처리한 기록은 그 티켓에 바로 실린다(이름표와 패치 포함, 다른 티켓의 기록은 빼고)
+        $this->assertSame([], $v['coach']);
+        $rec = fn($ticket, $over = []) => slackai_coach_record($this->pdo, ['ticket_id' => $ticket] + slackai_coach_clean($over + [
+            'ticket_url' => 'https://x.slack.com/lists/T1/F1?record_id=RecAAAAAA1', 'summary' => '요약', 'cause' => '원인', 'handling' => 'code_common',
+            'topic_key' => 'api-param', 'topic_label' => 'API 매개 변수 오류', 'source_dep' => 'common', 'auto_level' => 'approve', 'route' => 'B',
+            'diff' => "--- a/x.php\n+++ b/x.php\n@@ -1 +1 @@\n-a\n+b\n"]), ['id' => 7, 'name' => '홍길동'], '2026-12-12 10:00:00');
+        $rec('Rec1');
+        $rec('Rec2', ['summary' => '다른 티켓']);
+        $c = slackai_view($this->pdo, self::POST_CFG, 'Rec1')['coach'];
+        $this->assertCount(1, $c);
+        $this->assertSame(['요약', '홍길동', '공통 소스 수정', '공통 소스', '승인 뒤 자동', '코드 확인', 'API 매개 변수 오류', true, false],
+                          [$c[0]['summary'], $c[0]['user_name'], $c[0]['handling_label'], $c[0]['source_label'], $c[0]['auto_label'], $c[0]['route_label'],
+                           $c[0]['topic_label'], str_contains($c[0]['diff'], '+b'), $c[0]['diff_cut']]);
+    }
+
+    // ------------------------------------------------------------------ 운영 조치
+    private const ACT = ['action_mode' => 'apply', 'action_target' => 'ops', 'action_auto' => true,
+                         'post_channel' => 'C0TEST', 'post_token' => 'xoxb-test'];
+
+    private function cronTicket(array $pb = []): int
+    {
+        $this->envhub();
+        $id = $this->playbook($pb + ['kind' => 'action', 'name' => '크론 되살리기', 'match_hint' => '크론이 돌지 않는다는 문의',
+                                     'script' => 'builtin:cronfix', 'reply_tpl' => '', 'args' => [], 'auto' => 1]);
+        $this->analyzed(['playbook_id' => $id, 'playbook_args' => [], 'playbook_conf' => 0.95]);
+        return $id;
+    }
+
+    private function actionJob(int $now = self::NOW): ?array
+    {
+        return slackai_claim($this->pdo, self::CFG, $now, 'pc:1') ?: null;
+    }
+
+    public function test_크론_조치는_미리_보기_실행_확인을_거쳐_완료_답변을_단다(): void
+    {
+        $cfg = self::CFG + self::ACT;
+        $this->cronTicket();
+        $triage = (int)$this->one("SELECT id FROM slackai_jobs WHERE kind = 'triage'");
+        $this->assertSame(0, slackai_state($this->pdo, 'Rec1')['analysis']['can_answer']);   // 조치 전에는 답변하지 않는다
+        $calls = [];
+        $this->assertSame('preview', slackai_action_after($this->pdo, self::NOW, $cfg, $triage, '', $this->slack($calls)));
+
+        $job = $this->actionJob();
+        $this->assertSame(['action', 'preview'], [$job['kind'], json_decode($job['params'], true)['step']]);
+        $in = slackai_action_input($this->pdo, $cfg, 'Rec1', json_decode($job['params'], true));
+        $this->assertSame(['preview', 'ops', ['builtin' => 'cronfix'], 1], [$in['step'], $in['target'], $in['spec'], $in['school']['id']]);
+        $hash = str_repeat('a', 64);
+        $this->done($job, ['action' => ['ok' => true, 'changed' => true, 'hash' => $hash, 'server' => '운영서버 1 10.0.0.1', 'summary' => '줄 1개를 되살립니다',
+                                        'lines' => [['no' => 2, 'target' => 'cron', 'active' => false, 'restore' => true, 'text' => '#*/15 * * * * …']]]]);
+        $a = slackai_action_get($this->pdo, 'Rec1');
+        $this->assertSame(['previewed', true, $hash], [$a['state'], $a['preview']['changed'], $a['preview']['hash']]);
+
+        // 자동 조건(자동 실행 켜짐 · 플레이북 자동 · 신뢰도 · 운영 허용)을 채웠으므로 실행으로 잇는다
+        $this->assertSame('apply', slackai_action_after($this->pdo, self::NOW, $cfg, (int)$job['id'], '', $this->slack($calls)));
+        $job = $this->actionJob();
+        $in = slackai_action_input($this->pdo, $cfg, 'Rec1', json_decode($job['params'], true));
+        $this->assertSame(['apply', $hash], [$in['step'], $in['previous']['hash']]);
+        $this->done($job, ['action' => ['ok' => true, 'changed' => true, 'backup' => '/root/crontab.slackai.x.bak', 'restored' => ['cron', 'evil'],
+                                        'baseline' => ['cron' => 5, 'haksa' => 9], 'summary' => '되살렸습니다']]);
+        $this->assertSame('verify_wait', slackai_action_get($this->pdo, 'Rec1')['state']);
+        $this->assertSame('verify', slackai_action_after($this->pdo, self::NOW, $cfg, (int)$job['id'], '', $this->slack($calls)));
+        $this->assertNull($this->actionJob());   // 확인은 15분 뒤에야 가져갈 수 있다
+
+        $later = self::NOW + SLACKAI_ACTION_VERIFY_WAIT + 1;
+        $job = $this->actionJob($later);
+        $in = slackai_action_input($this->pdo, $cfg, 'Rec1', json_decode($job['params'], true));
+        $this->assertSame(['verify', ['cron' => 5, 'haksa' => 9]], [$in['step'], $in['previous']['baseline']]);
+        $this->done($job, ['action' => ['ok' => false, 'pending' => true, 'summary' => '아직 실행 기록이 없습니다']], $later);
+        $this->assertSame(['verify_wait', 1], [slackai_action_get($this->pdo, 'Rec1')['state'], slackai_action_get($this->pdo, 'Rec1')['verify_tries']]);
+        $this->assertSame('verify', slackai_action_after($this->pdo, $later, $cfg, (int)$job['id'], '', $this->slack($calls)));
+
+        $later2 = $later + SLACKAI_ACTION_VERIFY_WAIT + 1;
+        $job = $this->actionJob($later2);
+        $this->done($job, ['action' => ['ok' => true, 'summary' => '실행 기록 확인']], $later2);
+        $a = slackai_action_get($this->pdo, 'Rec1');
+        $this->assertSame(['done', '/root/crontab.slackai.x.bak', true], [$a['state'], $a['result']['backup'], $a['result']['verify_ok']]);
+        $this->assertStringContainsString('다시 활성화', $a['reply_md']);
+        $this->assertSame($a['reply_md'], slackai_state($this->pdo, 'Rec1')['analysis']['reply_md']);   // 답변 초안 자리에도 들어간다
+        $this->assertSame([], $calls);
+
+        $this->assertSame('replied', slackai_action_after($this->pdo, $later2, $cfg, (int)$job['id'], '', $this->slack($calls)));
+        $this->assertCount(2, $calls);   // 티켓 글 + 완료 답변
+        $this->assertStringContainsString('다시 활성화', $calls[1][2]['text']);
+        $this->assertSame('posted_before', slackai_action_after($this->pdo, $later2, $cfg, (int)$job['id'], '', $this->slack($calls)));
+        $this->assertSame(1, slackai_stats($this->pdo, $cfg, $later2)['replies']['auto']);
+    }
+
+    public function test_조치는_설정과_미리_보기_없이는_실행되지_않는다(): void
+    {
+        $this->cronTicket(['auto' => 0]);
+        $by = 'dev@example.com';
+        $fails = function (array $cfg, string $step, string $msg) use ($by) {
+            try {
+                slackai_action_request($this->pdo, self::NOW, self::CFG + $cfg, 'Rec1', $step, $by);
+                $this->fail("거절돼야 한다: {$msg}");
+            } catch (SlackAiError $e) {
+                $this->assertStringContainsString($msg, $e->getMessage());
+            }
+        };
+        $fails([], 'preview', '꺼져');                                                        // 기본은 꺼짐
+        $fails(['action_mode' => 'preview'], 'apply', '미리 보기만');
+        $fails(['action_mode' => 'apply', 'action_target' => 'test'], 'apply', '운영 서버');   // cronfix 는 운영 허용이 있어야 실행된다
+        $fails(self::ACT, 'apply', '미리 보기를 먼저');
+        $fails(self::ACT, 'rm', '모르는 단계');
+
+        $cfg = self::CFG + self::ACT;
+        $r = slackai_action_request($this->pdo, self::NOW, $cfg, 'Rec1', 'preview', $by);
+        $this->assertTrue($r['created']);
+        $job = $this->actionJob();
+        // 판단이 갈리는 경우(주석 줄이 여러 개): 바꿀 것이 없다고 나오면 실행을 받지 않는다
+        $this->done($job, ['action' => ['ok' => true, 'changed' => false, 'hash' => str_repeat('b', 64), 'notes' => ['cron: 주석 처리된 줄이 2개']]]);
+        $fails(self::ACT, 'apply', '바꿀 것이 없다');
+        $this->assertSame('wait_human', slackai_action_after($this->pdo, self::NOW, $cfg, (int)$job['id'], '', fn() => null));
+
+        // 바꿀 것이 있어도 플레이북의 자동이 꺼져 있으면 사람이 [실행] 을 눌러야 한다
+        slackai_action_request($this->pdo, self::NOW, $cfg, 'Rec1', 'preview', $by);
+        $job = $this->actionJob();
+        $this->done($job, ['action' => ['ok' => true, 'changed' => true, 'hash' => str_repeat('c', 64)]]);
+        $this->assertSame('wait_human', slackai_action_after($this->pdo, self::NOW, $cfg, (int)$job['id'], '', fn() => null));
+        $this->pdo->exec("UPDATE slackai_actions SET updated_at = '" . slackai_dt(self::NOW - 3700) . "'");
+        $fails(self::ACT, 'apply', '1시간');
+        $this->pdo->exec("UPDATE slackai_actions SET updated_at = '" . slackai_dt(self::NOW) . "'");
+        $this->assertTrue(slackai_action_request($this->pdo, self::NOW, $cfg, 'Rec1', 'apply', $by)['created']);
+        $fails(self::ACT, 'preview', '실행 중');
+
+        // 워커가 실패로 끝내면 조치도 실패로 남는다
+        $job = $this->actionJob();
+        slackai_report($this->pdo, self::NOW, ['job_id' => $job['id'], 'worker' => 'pc:1', 'event' => 'failed', 'error' => '미리 보기 뒤에 crontab 이 바뀌었습니다']);
+        $a = slackai_action_get($this->pdo, 'Rec1');
+        $this->assertSame(['failed', false], [$a['state'], $a['result']['ok']]);
+        $v = slackai_view($this->pdo, $cfg + ['post_boards' => []], 'Rec1');
+        $this->assertSame(['failed', 'apply'], [$v['action']['state'], $v['action_mode']]);
+    }
+
+    public function test_스크립트_조치는_등록된_경로와_확인한_인자만_워커에_간다(): void
+    {
+        $this->envhub();
+        $cfg = self::CFG + ['action_mode' => 'apply', 'action_target' => 'test', 'action_auto' => false];
+        $id = $this->playbook(['kind' => 'action', 'name' => '링크 생성', 'script' => 'local/tools/make_link.php', 'reply_tpl' => '{course} 강좌 링크입니다: {result}']);
+        $this->analyzed(['playbook_id' => $id, 'playbook_args' => ['course' => '77', 'extra' => 'x'], 'playbook_conf' => 0.95]);
+        slackai_action_request($this->pdo, self::NOW, $cfg, 'Rec1', 'preview', 'dev@example.com');
+        $job = $this->actionJob();
+        $in = slackai_action_input($this->pdo, $cfg, 'Rec1', json_decode($job['params'], true));
+        $this->assertSame(['test', ['script' => 'local/tools/make_link.php', 'args' => [['name' => 'course', 'value' => '77']]]], [$in['target'], $in['spec']]);
+        $this->done($job, ['action' => ['ok' => true, 'changed' => true, 'hash' => str_repeat('d', 64), 'command' => 'cd /m && php local/tools/make_link.php --course=77']]);
+        slackai_action_request($this->pdo, self::NOW, $cfg, 'Rec1', 'apply', 'dev@example.com');
+        $job = $this->actionJob();
+        $this->done($job, ['action' => ['ok' => true, 'changed' => true, 'value' => 'https://lms/x/1', 'output' => "ok\nhttps://lms/x/1"]]);
+        $a = slackai_action_get($this->pdo, 'Rec1');
+        $this->assertSame(['done', '77 강좌 링크입니다: https://lms/x/1'], [$a['state'], $a['reply_md']]);
+        $calls = [];
+        // 자동 실행이 꺼져 있으면 봇이 답변을 달지 않는다(초안으로 남는다)
+        $this->assertSame('none', slackai_action_after($this->pdo, self::NOW, $cfg + ['post_channel' => 'C0TEST', 'post_token' => 'x'], (int)$job['id'], '', $this->slack($calls)));
+        $this->assertSame([], $calls);
+
+        foreach (['builtin:rm', '../x.sh', 'a b.sh'] as $bad) {
+            try {
+                $this->playbook(['kind' => 'action', 'script' => $bad]);
+                $this->fail("거절돼야 한다: {$bad}");
+            } catch (SlackAiError $e) {
+                $this->addToAssertionCount(1);
+            }
+        }
+        // 대학이 하나로 정해지지 않는 티켓은 조치하지 않는다
+        $this->ticket('Rec2', ['title' => '[다라대] 링크 문의']);
+        $this->pdo->exec("INSERT INTO slackai_analysis (request_id, playbook_id, playbook_args, playbook_conf, created_at, updated_at)
+                          VALUES ('Rec2', {$id}, '{\"course\":\"5\"}', 0.9, NOW(), NOW())");
+        $this->expectException(SlackAiError::class);
+        slackai_action_request($this->pdo, self::NOW, $cfg, 'Rec2', 'preview', 'dev@example.com');
+    }
+
+    public function test_반복_유형은_주_1회_알리고_반응은_봇_답변만_센다(): void
+    {
+        $cfg = self::CFG + ['post_channel' => 'C0TEST', 'post_token' => 'xoxb-test', 'repeats_weekly' => true, 'reactions' => true];
+        $calls = [];
+        $this->assertSame('off', slackai_repeats_notify($this->pdo, self::NOW, self::CFG, $this->slack($calls)));
+        $this->assertSame('none', slackai_repeats_notify($this->pdo, self::NOW, $cfg, $this->slack($calls)));
+        $this->assertSame('wait', slackai_repeats_notify($this->pdo, self::NOW + 3600, $cfg, $this->slack($calls)));
+        foreach (['RecA', 'RecB'] as $rid) {
+            $this->pdo->prepare("INSERT INTO slackai_analysis (request_id, problem_type, affected_area, created_at, updated_at) VALUES (?, 'question', '과제 제출', ?, ?)")
+                ->execute([$rid, slackai_dt(self::NOW), slackai_dt(self::NOW)]);
+        }
+        $week = self::NOW + SLACKAI_REPEATS_EVERY_SEC + 1;
+        $this->assertSame('posted', slackai_repeats_notify($this->pdo, $week, $cfg, $this->slack($calls)));
+        $this->assertCount(1, $calls);
+        $this->assertSame('C0TEST', $calls[0][2]['channel']);
+        $this->assertStringContainsString('과제 제출 (question) — 2건', $calls[0][2]['text']);
+
+        slackai_event($this->pdo, self::NOW, 'bot', 'reply.posted', 'RecA', null, ['channel' => 'C0TEST', 'ts' => '1.1', 'auto' => 1]);
+        slackai_event($this->pdo, self::NOW, 'dev@example.com', 'reply.posted', 'RecB', null, ['channel' => 'C0TEST', 'ts' => '2.2', 'auto' => 0]);
+        $asked = [];
+        $get = function ($method, $token, $params) use (&$asked) {
+            $asked[] = $params['timestamp'];
+            return ['ok' => true, 'message' => ['reactions' => [['name' => '+1::skin-tone-2', 'count' => 2], ['name' => 'thumbsdown', 'count' => 1], ['name' => 'eyes', 'count' => 5]]]];
+        };
+        $this->assertSame(0, slackai_reactions_check($this->pdo, self::NOW, self::CFG + ['post_token' => 'x'], $get));
+        $this->assertSame(1, slackai_reactions_check($this->pdo, self::NOW + 60, $cfg, $get));
+        $this->assertSame(0, slackai_reactions_check($this->pdo, self::NOW + 120, $cfg, $get));   // 6시간 안에는 다시 세지 않는다
+        $this->assertSame(['1.1'], $asked);
+        $s = slackai_stats($this->pdo, $cfg, self::NOW + 120);
+        $this->assertSame(['up' => 2, 'down' => 1], $s['reactions']);
+
+        // 봇이 답변한 뒤 사람이 다시 답변을 등록한 티켓
+        slackai_event($this->pdo, self::NOW + 200, 'dev@example.com', 'reply.posted', 'RecA', null, ['channel' => 'C0TEST', 'ts' => '3.3', 'auto' => 0]);
+        $this->assertSame(1, slackai_stats($this->pdo, $cfg, self::NOW + 300)['followups']);
+    }
+
+    // ------------------------------------------------------------------ 수정안 · 긴급 배포(2차)
+    private function proposed(array $proposal = [], string $vcs = 'git'): array
+    {
+        $this->envhub();
+        $rid = $vcs === 'git' ? 'Rec2' : 'Rec1';
+        $this->ticket($rid, ['title' => $vcs === 'git' ? '[다라대 4.5] 오타' : '[가나대] 오타', 'body' => $vcs === 'git' ? 'https://lms.dara.example/x' : '본문']);
+        if ($vcs === 'git') $this->pdo->exec("UPDATE requests SET lms = 'https://lms.dara.example' WHERE id = 'Rec2'");
+        // 수정안을 만드는 일감은 없다. 패치를 바로 저장한다(처리 기록의 패치가 올라오는 길과 같다)
+        slackai_save_fix($this->pdo, self::NOW, ['request_id' => $rid], ['proposal' => $proposal + ['summary_md' => '- 오타를 고쳤다', 'commit_msg' => "인사말 오타 수정 #bugfix\nCo-Authored-By: x <x@example.com>", 'diff' => "--- a/lib/greet.php\n+++ b/lib/greet.php\n-Helo\n+Hello\n", 'base' => 'csms45',
+                                                       'files' => [['file' => 'lib/greet.php', 'csms45' => 'same'], ['file' => '../etc/passwd', 'csms45' => 'x']]],
+                           'basis' => ['school' => 'x', 'vcs' => $vcs, 'revision' => 'abc1234']], [null, 0, 0, 0.0]);
+        return [$rid, slackai_fix_get($this->pdo, $rid)];
+    }
+
+    private function refuses(callable $fn, string $msg): void
+    {
+        try { $fn(); $this->fail("거절돼야 한다: {$msg}"); } catch (SlackAiError $e) { $this->assertStringContainsString($msg, $e->getMessage()); }
+    }
+
+    public function test_승인하면_워커가_커밋하고_커밋_아이디가_자동으로_기록된다(): void
+    {
+        [$rid, $p] = $this->proposed();
+        $this->assertSame(['proposed', 'csms45', [['file' => 'lib/greet.php', 'csms45' => 'same']]], [$p['status'], $p['base'], $p['files']]);
+        $this->assertSame('인사말 오타 수정 #bugfix', $p['commit_msg']);   // 공동 작성자 줄은 뺀다
+        $by = 'dev@example.com';
+        $on = self::CFG + ['fix_enabled' => true, 'commit_enabled' => true];
+        // 접수 분석이 있는 티켓이어야 답변 초안이 들어간다
+        $this->pdo->prepare("INSERT INTO slackai_analysis (request_id, summary_md, reply_md, created_at, updated_at) VALUES (?, '- x', '옛 초안', NOW(), NOW())")->execute([$rid]);
+
+        $this->refuses(fn() => slackai_fix_decide($this->pdo, self::NOW, $on, $rid, 'approve', '', $by), '커밋 메시지를');
+        $this->refuses(fn() => slackai_fix_decide($this->pdo, self::NOW, $on, $rid, 'approve', '오타 수정', $by), '#bugfix');
+        $this->assertSame('옛 초안', $this->one("SELECT reply_md FROM slackai_analysis WHERE request_id = ?", [$rid]));
+        $job = slackai_fix_decide($this->pdo, self::NOW, $on, $rid, 'approve', "인사말 오타 수정 #bugfix", $by);
+        $this->assertTrue($job['created']);
+        $p = slackai_fix_get($this->pdo, $rid);
+        $this->assertSame(['committing', 'wait', 'csms45', $by], [$p['status'], $p['commit_info']['state'], $p['commit_info']['target'], $p['decided_by']]);
+        // 승인만으로는 답변 초안을 바꾸지 않는다(코드 적용이 끝난 뒤에 만든다)
+        $this->assertSame('옛 초안', $this->one("SELECT reply_md FROM slackai_analysis WHERE request_id = ?", [$rid]));
+        $this->refuses(fn() => slackai_reply_request($this->pdo, self::NOW, $rid, $by), '반영(커밋)된 뒤');
+        $this->refuses(fn() => slackai_fix_decide($this->pdo, self::NOW, $on, $rid, 'reject', '', $by), '바꿀 수 없습니다');
+        $this->refuses(fn() => slackai_deploy_request($this->pdo, self::NOW, $on + ['deploy_enabled' => true], $rid, 'preview', 'one', $by), '커밋이 기록된');
+
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        $this->assertSame('commit', $job['kind']);
+        $in = slackai_commit_input($this->pdo, $rid);
+        $this->assertSame(['csms45', ['lib/greet.php'], '인사말 오타 수정 #bugfix', 'git'], [$in['proposal']['base'], $in['proposal']['files'], $in['proposal']['message'], $in['school']['vcs']]);
+        $this->assertStringContainsString('+Hello', $in['proposal']['diff']);
+
+        // push 실패: 검토 대기로 돌아가고 사유가 보인다
+        $this->done($job, ['commit' => ['ok' => false, 'target' => 'csms45', 'summary' => 'push 가 되지 않아 커밋을 지웠습니다', 'output' => 'rejected']]);
+        $p = slackai_fix_get($this->pdo, $rid);
+        $this->assertSame(['proposed', 'failed', null], [$p['status'], $p['commit_info']['state'], $p['commit_id']]);
+
+        // 다시 승인 → 일감이 실패로 끝나도 검토 대기로 돌아간다
+        slackai_fix_decide($this->pdo, self::NOW, $on, $rid, 'approve', "인사말 오타 수정 #bugfix", $by);
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        slackai_report($this->pdo, self::NOW, ['job_id' => $job['id'], 'worker' => 'pc:1', 'event' => 'failed', 'error' => '패치가 지금 소스에 그대로 들어가지 않습니다']);
+        $p = slackai_fix_get($this->pdo, $rid);
+        $this->assertSame(['proposed', 'failed'], [$p['status'], $p['commit_info']['state']]);
+        $this->assertStringContainsString('패치가', $p['commit_info']['summary']);
+
+        // 성공: 커밋 아이디가 자동으로 기록된다
+        slackai_fix_decide($this->pdo, self::NOW, $on, $rid, 'approve', "인사말 오타 수정 #bugfix", $by);
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        $this->done($job, ['commit' => ['ok' => true, 'commit_id' => 'ABC1234DEF0', 'target' => 'csms45', 'branch' => 'main', 'summary' => '커밋하고 push 했습니다']]);
+        $p = slackai_fix_get($this->pdo, $rid);
+        $this->assertSame(['committed', 'abc1234def0', 'ok', 'main'], [$p['status'], $p['commit_id'], $p['commit_info']['state'], $p['commit_info']['branch']]);
+        $this->assertSame('bot', json_decode($this->one("SELECT detail FROM slackai_events WHERE type = 'fix.committed'"), true)['by']);
+
+        // 화면: 저장소 주소는 보내지 않는다
+        $v = slackai_view($this->pdo, $on, $rid);
+        $this->assertSame([true, true, 'committed', false], [$v['fix_enabled'], $v['commit_enabled'], $v['proposal']['status'], array_key_exists('repo', $v['proposal'])]);
+        $this->assertSame('done', $v['commit_job']['status']);
+    }
+
+    public function test_완료_답변_초안은_코드_적용이_끝난_뒤에_만든다(): void
+    {
+        [$rid] = $this->proposed();
+        $by = 'dev@example.com';
+        $on = self::CFG + ['fix_enabled' => true, 'commit_enabled' => true, 'deploy_enabled' => true];
+        $this->pdo->prepare("INSERT INTO slackai_analysis (request_id, summary_md, reply_md, created_at, updated_at) VALUES (?, '- x', '옛 초안', NOW(), NOW())")->execute([$rid]);
+        $replyJobs = fn() => (int)$this->one("SELECT COUNT(*) FROM slackai_jobs WHERE kind = 'reply'");
+        $after = function (string $kind) use ($on, $rid) { slackai_reply_after($this->pdo, self::NOW, $on, ['kind' => $kind, 'request_id' => $rid]); };
+
+        slackai_fix_decide($this->pdo, self::NOW, $on, $rid, 'approve', '오타 수정 #bugfix', $by);
+        $this->done(slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1'), ['commit' => ['ok' => true, 'commit_id' => 'abc1234', 'target' => 'csms45', 'branch' => 'main']]);
+        $after('commit');                                  // 적용 버튼을 쓰는 설정이면 커밋만으로는 만들지 않는다
+        slackai_deploy_request($this->pdo, self::NOW, $on, $rid, 'preview', 'one', $by);
+        $this->done(slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1'), ['deploy' => ['ok' => true, 'run_id' => 'r1', 'summary' => '미리 보기 끝']]);
+        $after('deploy');                                  // 미리 보기는 적용이 아니다
+        $this->assertSame(0, $replyJobs());
+
+        slackai_deploy_request($this->pdo, self::NOW, $on, $rid, 'deploy', 'one', $by);
+        $this->done(slackai_claim($this->pdo, self::CFG, self::NOW + 600, 'pc:1'), ['deploy' => ['ok' => true, 'run_id' => 'r1', 'summary' => '다라대: 병합·배포를 실행했습니다']]);
+        $after('deploy');
+        $after('deploy');                                  // 열린 일감은 하나뿐
+        $this->assertSame(1, $replyJobs());
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        $this->assertSame(['reply', 'auto'], [$job['kind'], json_decode($job['params'], true)['source']]);
+        $in = slackai_reply_input($this->pdo, $rid);
+        $this->assertSame('이 대학 운영 서버에 적용 실행', $in['applied']['운영 반영']);
+        $this->assertNotSame('', $in['applied']['운영 반영 시각']);
+        $this->assertSame(['- 오타를 고쳤다', '공통 소스(모든 대학 공통)', ''], [$in['fix']['summary_md'], $in['applied']['소스 반영한 곳'], $in['applied']['참고']]);
+        $this->assertStringContainsString('+Hello', $in['fix']['diff']);
+        $this->done($job, ['reply' => ['reply_md' => '안녕하세요. 인사말 오타를 수정해 12월 11일에 반영했습니다.']]);
+        $this->assertSame('안녕하세요. 인사말 오타를 수정해 12월 11일에 반영했습니다.', $this->one("SELECT reply_md FROM slackai_analysis WHERE request_id = ?", [$rid]));
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'reply.posted'"));   // 슬랙에는 올리지 않는다
+        $v = slackai_view($this->pdo, $on, $rid);
+        $this->assertSame(['done', true], [$v['reply_job']['status'], $v['proposal']['reply_md'] !== null]);
+
+        // 적용 버튼을 쓰지 않는 설정이면 커밋이 곧 완료다. 아직 운영에 안 나갔다는 것을 알려 준다
+        $this->pdo->exec("UPDATE slackai_proposals SET deploy = NULL");
+        slackai_reply_after($this->pdo, self::NOW, self::CFG, ['kind' => 'commit', 'request_id' => $rid]);
+        $this->assertSame(2, $replyJobs());
+        $this->assertStringContainsString('아직 운영 서버에는', slackai_reply_input($this->pdo, $rid)['applied']['참고']);
+        // 직접 누를 수도 있다(열린 일감이 있으면 새로 만들지 않는다)
+        $this->assertFalse(slackai_reply_request($this->pdo, self::NOW, $rid, $by)['created']);
+    }
+
+    public function test_봇_커밋이_꺼져_있으면_승인만_하고_직접_커밋을_기록한다(): void
+    {
+        [$rid] = $this->proposed();
+        $by = 'dev@example.com';
+        $this->refuses(fn() => slackai_fix_commit($this->pdo, self::NOW, $rid, 'abc1234', $by), '수정 허용한');
+        $this->assertNull(slackai_fix_decide($this->pdo, self::NOW, self::CFG, $rid, 'approve', '', $by));
+        $this->assertSame('approved', slackai_fix_get($this->pdo, $rid)['status']);
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_jobs WHERE kind = 'commit'"));
+        $this->refuses(fn() => slackai_fix_commit($this->pdo, self::NOW, $rid, 'r12', $by), '커밋 아이디');
+        slackai_fix_commit($this->pdo, self::NOW, $rid, 'abc1234def', $by);
+        $p = slackai_fix_get($this->pdo, $rid);
+        $this->assertSame(['committed', 'abc1234def', true], [$p['status'], $p['commit_id'], $p['commit_info']['manual']]);
+    }
+
+    public function test_사람이_요청한_분석은_그_사람의_개인_키로_돌린다(): void
+    {
+        $keys = ['dev@example.com' => 'sk-ant-dev'];
+        $lookup = fn(string $email) => $keys[$email] ?? '';
+        $user = ['kind' => 'triage', 'requested_by' => 'dev@example.com', 'params' => json_encode(['source' => 'user'])];
+        $this->assertSame(['key' => 'sk-ant-dev', 'owner' => 'dev@example.com', 'error' => ''], slackai_job_key(['user_key' => 'prefer'], $user, $lookup));
+        $this->assertSame('', slackai_job_key(['user_key' => 'off'], $user, $lookup)['key']);
+        // 봇이 스스로 만든 일감, 모델을 쓰지 않는 일감은 워커 계정 그대로
+        $this->assertSame('', slackai_job_key(['user_key' => 'prefer'], ['params' => json_encode(['source' => 'auto'])] + $user, $lookup)['key']);
+        $this->assertSame('', slackai_job_key(['user_key' => 'prefer'], ['kind' => 'deploy'] + $user, $lookup)['key']);
+        $this->assertSame('', slackai_job_key(['user_key' => 'prefer'], ['requested_by' => 'auto'] + $user, $lookup)['key']);
+        // 키가 없는 사람: prefer 는 워커 계정으로, require 는 거절
+        $other = ['requested_by' => 'new@example.com'] + $user;
+        $this->assertSame(['key' => '', 'owner' => '', 'error' => ''], slackai_job_key(['user_key' => 'prefer'], $other, $lookup));
+        $this->assertStringContainsString('개인 Anthropic', slackai_job_key(['user_key' => 'require'], $other, $lookup)['error']);
+        // 키는 일감에 저장하지 않는다
+        slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec1', ['source' => 'user'], 'dev@example.com');
+        $this->assertStringNotContainsString('sk-ant', json_encode($this->pdo->query("SELECT * FROM slackai_jobs")->fetchAll()));
+    }
+
+    public function test_타_업체_플러그인_수정안과_svn_대학(): void
+    {
+        [$rid, $p] = $this->proposed(['blocked' => ['local/csmsibt/lib.php'], 'diff' => 'x'], 'svn');
+        $this->assertSame(['blocked', '', 'school', ['타 업체 플러그인: local/csmsibt/lib.php']], [$p['status'], $p['diff'], $p['base'], $p['lint']]);
+        $on = self::CFG + ['commit_enabled' => true, 'deploy_enabled' => true];
+        $this->refuses(fn() => slackai_fix_decide($this->pdo, self::NOW, $on, $rid, 'approve', 'x #bugfix', 'dev@example.com'), '바꿀 수 없습니다');
+        // 문법 오류가 있는 수정안은 승인할 수 없다
+        $this->pdo->exec("UPDATE slackai_proposals SET status = 'proposed'");
+        $this->refuses(fn() => slackai_fix_decide($this->pdo, self::NOW, $on, $rid, 'approve', 'x #bugfix', 'dev@example.com'), '문법 오류');
+        // svn 대학은 봇이 커밋하지 않는다: 승인만 하고 리비전을 직접 기록한다
+        $this->pdo->exec("UPDATE slackai_proposals SET lint = '[]'");
+        $this->assertNull(slackai_fix_decide($this->pdo, self::NOW, $on, $rid, 'approve', '', 'dev@example.com'));
+        slackai_fix_commit($this->pdo, self::NOW, $rid, '1234', 'dev@example.com');
+        $p = slackai_fix_get($this->pdo, $rid);
+        $this->assertSame(['committed', 'r1234'], [$p['status'], $p['commit_id']]);
+        // 그 대학 저장소에만 해당하는 수정안은 모든 대학에 낼 수 없다
+        $this->refuses(fn() => slackai_deploy_request($this->pdo, self::NOW, $on, $rid, 'preview', 'all', 'dev@example.com'), '모든 대학 긴급 패치는');
+    }
+
+    public function test_적용과_긴급_패치는_커밋된_뒤_미리_보기와_확인_두_번으로(): void
+    {
+        [$rid] = $this->proposed();
+        $by = 'dev@example.com';
+        $on = self::CFG + ['deploy_enabled' => true];
+        slackai_fix_decide($this->pdo, self::NOW, self::CFG, $rid, 'approve', '', $by);
+        slackai_fix_commit($this->pdo, self::NOW, $rid, 'abc1234', $by);
+        $throws = function (array $cfg, string $step, string $msg, string $target = 'one') use ($rid, $by) {
+            $this->refuses(fn() => slackai_deploy_request($this->pdo, self::NOW, $cfg, $rid, $step, $target, $by), $msg);
+        };
+        $throws(self::CFG, 'preview', '꺼져');
+        $throws($on, 'deploy', '미리 보기를 먼저');
+        $throws($on, 'preview', '모르는 대상', 'everyone');
+
+        // 적용(해당 대학에만)
+        $this->assertTrue(slackai_deploy_request($this->pdo, self::NOW, $on, $rid, 'preview', 'one', $by)['created']);
+        $throws($on, 'preview', '진행 중');
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        $in = slackai_deploy_input($this->pdo, $rid, json_decode($job['params'], true));
+        $this->assertSame(['preview', 'one', '다라대', 'git', 'abc1234', ['lib/greet.php']],
+                          [$in['step'], $in['target'], $in['school']['name'], $in['school']['vcs'], $in['commit'], $in['files']]);
+        $this->done($job, ['deploy' => ['ok' => false, 'summary' => '미리 보기가 통과하지 않았습니다', 'output' => '서버 일괄 배포가 허용되지 않았습니다']]);
+        $throws($on, 'deploy', '통과하지');
+
+        slackai_deploy_request($this->pdo, self::NOW, $on, $rid, 'preview', 'one', $by);
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        $this->done($job, ['deploy' => ['ok' => true, 'run_id' => '20261211-1', 'summary' => '미리 보기 끝', 'output' => '{}']]);
+        $d = slackai_fix_get($this->pdo, $rid)['deploy'];
+        $this->assertSame(['previewed', '20261211-1', 'one'], [$d['state'], $d['run_id'], $d['target']]);
+
+        // 커밋 기록이 바뀌면 미리 보기부터 다시 한다
+        slackai_fix_commit($this->pdo, self::NOW, $rid, 'fff0000', $by);
+        $throws($on, 'deploy', '미리 보기를 먼저');
+
+        // 모든 대학에 긴급 패치: 미리 본 대상 그대로만 실행된다(실행 단계에서 대상을 바꿔 보내도 무시)
+        slackai_deploy_request($this->pdo, self::NOW, $on, $rid, 'preview', 'all', $by);
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        $this->assertSame('all', slackai_deploy_input($this->pdo, $rid, json_decode($job['params'], true))['target']);
+        $this->done($job, ['deploy' => ['ok' => true, 'run_id' => 'run2', 'summary' => 's']]);
+        $this->assertSame('all', slackai_fix_get($this->pdo, $rid)['deploy']['target']);
+
+        $this->assertTrue(slackai_deploy_request($this->pdo, self::NOW, $on, $rid, 'deploy', 'one', $by)['created']);
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        $params = json_decode($job['params'], true);
+        $in = slackai_deploy_input($this->pdo, $rid, $params);
+        $this->assertSame(['deploy', 'all', 'all', 'run2'], [$params['step'], $params['target'], $in['target'], $in['run_id']]);
+        slackai_report($this->pdo, self::NOW, ['job_id' => $job['id'], 'worker' => 'pc:1', 'event' => 'failed', 'error' => 'deploy.py 를 찾지 못했습니다']);
+        $d = slackai_fix_get($this->pdo, $rid)['deploy'];
+        $this->assertSame(['failed', false, 'all'], [$d['state'], $d['ok'], $d['target']]);
+        $this->assertSame(3, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'deploy.preview.requested' AND request_id = ?", [$rid]));
+    }
+
+    public function test_목록의_AI_처리중은_지금_할_일로_나눈다(): void
+    {
+        require_once __DIR__ . '/../lib/inbox.php';
+        $on = self::CFG + ['fix_enabled' => true, 'deploy_enabled' => true];
+        [$rid] = $this->proposed();                                   // Rec2: 수정안 검토 대기
+        $this->ticket('Rec5', ['title' => '답변만 남은 티켓']);
+        $this->ticket('Rec6', ['title' => 'AI 가 다루지 않은 티켓']);
+        $this->pdo->exec("INSERT INTO slackai_analysis (request_id, summary_md, reply_md, customer, created_at, updated_at) VALUES ('Rec5', '- x', '답변 초안', '가나대', NOW(), NOW())");
+        $stage = function (string $filter = 'all', string $q = '') use ($on) {
+            $r = slackai_inbox($this->pdo, $on, $filter, $q);
+            return [array_column($r['items'], 'stage', 'id'), $r['counts']];
+        };
+        [$items, $counts] = $stage();
+        $this->assertSame(['review', 'reply'], [$items[$rid], $items['Rec5']]);
+        $this->assertSame('new', $items['Rec6']);                      // 전체에는 AI 가 다루지 않은 티켓도 나온다
+        $this->assertSame([2, (int)$this->one('SELECT COUNT(*) FROM requests')], [$counts['todo'], $counts['all']]);
+        $this->assertArrayNotHasKey('Rec6', $stage('todo')[0]);
+        $this->assertSame(['Rec5'], array_keys($stage('all', '가나대')[0]));
+        // 기능이 꺼져 있으면 수정안 검토는 할 일이 아니다
+        $this->assertSame(1, slackai_inbox($this->pdo, self::CFG, 'todo')['counts']['todo']);
+
+        // 승인 → 워커가 커밋하는 동안은 진행 중, 커밋되면 적용 대기, 답변을 등록하면 완료
+        slackai_fix_decide($this->pdo, self::NOW, $on + ['commit_enabled' => true], $rid, 'approve', '오타 수정 #bugfix', 'dev@example.com');
+        $this->assertSame('working', $stage('todo')[0][$rid]);          // 워커가 처리 중인 것도 할 일 탭에 보인다
+        $this->done(slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1'), ['commit' => ['ok' => true, 'commit_id' => 'abc1234', 'target' => 'csms45']]);
+        $this->assertSame('apply', $stage()[0][$rid]);
+        slackai_event($this->pdo, self::NOW, 'dev@example.com', 'reply.posted', $rid, null, ['channel' => 'C0TEST', 'ts' => '1.1']);
+        [$items, $counts] = $stage();
+        $this->assertSame('done', $items[$rid]);                       // 답변을 등록한 티켓은 할 일에서 빠진다
+        $this->assertSame(1, $counts['todo']);
+        $this->assertArrayNotHasKey($rid, $stage('todo')[0]);
+        // 등록한 뒤에 완료 답변 초안이 새로 만들어지면 다시 할 일(답변 등록)이다
+        slackai_event($this->pdo, self::NOW + 60, 'auto', 'reply.drafted', $rid, null, ['from' => 'applied']);
+        $this->pdo->exec("INSERT INTO slackai_analysis (request_id, summary_md, reply_md, created_at, updated_at) VALUES ('{$rid}', '- x', '새 초안', NOW(), NOW()) ON DUPLICATE KEY UPDATE reply_md = '새 초안'");
+        $this->pdo->exec("UPDATE slackai_proposals SET deploy = '{\"state\":\"deployed\"}' WHERE request_id = '{$rid}'");
+        $this->assertSame('reply', $stage('todo')[0][$rid]);
+        $this->assertTrue(slackai_state($this->pdo, $rid)['reply_redraft']);
+    }
+
+    public function test_목록_필터(): void
+    {
+        require_once __DIR__ . '/../lib/inbox.php';
+        $this->ticket('Rec1', ['board' => '블루소프트']);
+        $this->ticket('Rec2', ['board' => '블루소프트']);
+        $this->ticket('Rec3', ['board' => '와이오즈']);
+        $this->ticket('Rec4', ['board' => '블루소프트', 'archived' => 1]);
+        $this->pdo->exec("UPDATE requests SET status = '등록', priority = '긴급', asg = '김가, 이나' WHERE id = 'Rec1'");
+        $this->pdo->exec("UPDATE requests SET status = '완료', priority = '일반', asg = '이나' WHERE id = 'Rec2'");
+        $this->pdo->exec("UPDATE requests SET status = '진행중', asg = '—' WHERE id = 'Rec3'");
+        $ids = function (array $raw) {
+            $r = slackai_inbox($this->pdo, self::CFG, 'all', '', slackai_inbox_filters($raw));
+            $got = array_column($r['items'], 'id');
+            sort($got);
+            $this->assertSame(count($got), $r['counts']['all']);
+            return $got;
+        };
+        $this->assertSame(['Rec1', 'Rec2', 'Rec3'], $ids([]));                              // 보관된 것은 기본으로 빠진다
+        $this->assertSame(['Rec1', 'Rec2', 'Rec3', 'Rec4'], $ids(['arch' => true]));
+        $this->assertSame(['Rec1', 'Rec2'], $ids(['board' => '블루소프트']));
+        $this->assertSame(['Rec1', 'Rec3'], $ids(['status' => ['등록', '진행중']]));
+        $this->assertSame(['Rec1'], $ids(['priority' => ['긴급'], 'asg' => ['이나']]));
+        $this->assertSame(['Rec1', 'Rec2'], $ids(['asg' => ['이나']]));                     // 여러 담당자 중 하나여도 맞는다
+        $this->assertSame(['Rec3'], $ids(['asg' => ['—']]));                                // 미지정
+        $this->assertSame(['Rec1', 'Rec2', 'Rec3'], $ids(['status' => "x' OR 1=1", 'board' => ['x']]));   // 모양이 틀린 값은 버린다
+        $f = slackai_inbox($this->pdo, self::CFG, 'all', '', slackai_inbox_filters(['board' => '블루소프트', 'status' => ['등록']]))['facets'];
+        $this->assertSame(['블루소프트', '와이오즈'], $f['board']);
+        $this->assertEqualsCanonicalizing(['등록', '완료'], $f['status']);                  // 고른 보드의 값 전부(자기 선택으로 줄지 않는다)
+        $this->assertSame(['—', '이나', '김가'], $f['asg']);
+        // 미지정 탭: 담당자가 없고 처리 전인 것만. 담당자·진행상태 필터와 상관없고 보드 필터는 따른다
+        $this->pdo->exec("UPDATE requests SET status = '시작 전' WHERE id = 'Rec3'");
+        $this->ticket('Rec7', ['board' => '블루소프트']);
+        $this->pdo->exec("UPDATE requests SET status = '완료', asg = '—' WHERE id = 'Rec7'");
+        $un = slackai_inbox($this->pdo, self::CFG, 'unasg', '', slackai_inbox_filters(['asg' => ['이나'], 'status' => ['완료']]));
+        $this->assertSame([['Rec3'], 1], [array_column($un['items'], 'id'), $un['counts']['unasg']]);
+        // 진행 중·완료 탭은 티켓의 진행상태 기준이다(분석 여부와 상관없다)
+        $tab = fn(string $t) => array_column(slackai_inbox($this->pdo, self::CFG, $t, '', slackai_inbox_filters([]))['items'], 'id');
+        $this->assertEqualsCanonicalizing(['Rec2', 'Rec7'], $tab('done'));
+        $this->assertSame(['Rec1'], $tab('open'));
+        $this->assertSame(['unasg' => 1, 'open' => 1, 'done' => 2, 'all' => 4], array_diff_key(slackai_inbox($this->pdo, self::CFG, 'all', '', slackai_inbox_filters([]))['counts'], ['todo' => 1]));
+        $this->assertSame(0, slackai_inbox($this->pdo, self::CFG, 'unasg', '', slackai_inbox_filters(['board' => '블루소프트']))['counts']['unasg']);
+        // 할 일 수도 필터를 따른다
+        $this->pdo->exec("INSERT INTO slackai_analysis (request_id, summary_md, reply_md, created_at, updated_at) VALUES ('Rec1', '- x', '초안', NOW(), NOW())");
+        $this->assertSame(1, slackai_inbox($this->pdo, self::CFG, 'todo', '', slackai_inbox_filters([]))['counts']['todo']);
+        $this->assertSame(0, slackai_inbox($this->pdo, self::CFG, 'todo', '', slackai_inbox_filters(['board' => '와이오즈']))['counts']['todo']);
+    }
+
+    public function test_연습_모드는_화면만_진행하고_워커에_패치와_저장소를_주지_않는다(): void
+    {
+        [$rid] = $this->proposed();
+        $by = 'dev@example.com';
+        $cfg = slackai_cfg(['slackai_enabled' => true, 'slackai_fix_enabled' => true, 'slackai_practice' => true]) + self::CFG;
+        $this->assertSame([true, true, true], [$cfg['practice'], $cfg['commit_enabled'], $cfg['deploy_enabled']]);
+        $this->assertFalse(slackai_cfg([])['practice']);
+        $this->pdo->prepare("INSERT INTO slackai_analysis (request_id, summary_md, reply_md, created_at, updated_at) VALUES (?, '- x', '옛 초안', NOW(), NOW())")->execute([$rid]);
+
+        slackai_fix_decide($this->pdo, self::NOW, $cfg, $rid, 'approve', '오타 수정 #bugfix', $by);
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+        $in = slackai_commit_input($this->pdo, $rid);
+        $this->assertTrue($in['practice']);
+        $this->assertStringNotContainsString('+Hello', json_encode($in));                 // 패치를 주지 않는다
+        $this->assertArrayNotHasKey('repo', $in['school']);                                 // 저장소 주소도 주지 않는다
+        // 연습 요청에 실제 커밋 결과가 오면 받지 않는다
+        try {
+            $this->done($job, ['commit' => ['ok' => true, 'commit_id' => 'abc1234', 'target' => 'csms45']]);
+            $this->fail('거절돼야 한다');
+        } catch (SlackAiError $e) { $this->assertStringContainsString('연습 여부', $e->getMessage()); }
+        $this->done($job, ['commit' => ['ok' => true, 'practice' => true, 'commit_id' => '0000000abc123', 'target' => 'csms45', 'record' => ['state' => 'off', 'summary' => '연습']]]);
+        $v = slackai_view($this->pdo, $cfg, $rid);
+        $this->assertSame(['committed', true, true], [$v['proposal']['status'], $v['proposal']['commit_info']['practice'], $v['practice']]);
+
+        // 가짜 커밋은 연습 모드에서만 적용 단계로 간다
+        $real = self::CFG + ['fix_enabled' => true, 'commit_enabled' => true, 'deploy_enabled' => true];
+        $this->refuses(fn() => slackai_deploy_request($this->pdo, self::NOW, $real, $rid, 'preview', 'one', $by), '가짜 커밋');
+        foreach (['preview', 'deploy'] as $step) {
+            slackai_deploy_request($this->pdo, self::NOW, $cfg, $rid, $step, 'all', $by);
+            $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1');
+            $in = slackai_deploy_input($this->pdo, $rid, ['step' => $step]);
+            $this->assertSame([true, $step, 'all'], [$in['practice'], $in['step'], $in['target']]);
+            $this->assertArrayNotHasKey('commit', $in);
+            $this->done($job, ['deploy' => ['ok' => true, 'practice' => true, 'run_id' => 'practice', 'summary' => '(연습)']]);
+        }
+        $this->assertSame('deployed', slackai_view($this->pdo, $cfg, $rid)['proposal']['deploy']['state']);
+        slackai_reply_after($this->pdo, self::NOW, $cfg, ['kind' => 'deploy', 'request_id' => $rid]);
+        $this->assertSame(1, (int)$this->one("SELECT COUNT(*) FROM slackai_jobs WHERE kind = 'reply'"));   // 답변 초안까지 이어진다
+
+        // 되돌리기: 진행 중인 일감이 끝난 뒤, 연습 모드에서만
+        $this->refuses(fn() => slackai_practice_reset($this->pdo, self::NOW, $cfg, $rid, $by), '진행 중인 일감');
+        $this->pdo->exec("UPDATE slackai_jobs SET status = 'cancelled', open_key = NULL WHERE kind = 'reply'");
+        $this->refuses(fn() => slackai_practice_reset($this->pdo, self::NOW, $real, $rid, $by), '연습 모드가 아닙니다');
+        slackai_practice_reset($this->pdo, self::NOW, $cfg, $rid, $by);
+        $p = slackai_view($this->pdo, $cfg, $rid)['proposal'];
+        $this->assertSame(['proposed', null, null, null], [$p['status'], $p['commit_id'], $p['commit_info'], $p['deploy']]);
+
+        // 실제 커밋은 연습 모드에서 적용하지 않는다
+        slackai_fix_decide($this->pdo, self::NOW, $real, $rid, 'approve', '오타 수정 #bugfix', $by);
+        $this->done(slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1'), ['commit' => ['ok' => true, 'commit_id' => 'abc1234', 'target' => 'csms45']]);
+        $this->refuses(fn() => slackai_deploy_request($this->pdo, self::NOW, $cfg, $rid, 'preview', 'one', $by), '실제 커밋을 적용하지 않습니다');
+    }
+
+    public function test_설정_화면의_모델과_상한은_config_와_워커_env_보다_우선한다(): void
+    {
+        $by = 'dev@example.com';
+        $base = self::CFG + ['daily_usd' => 10.0];
+        $this->assertSame([[], 10.0], [slackai_settings_get($this->pdo), slackai_settings_apply($this->pdo, $base)['daily_usd']]);
+        // 하나라도 틀리면 아무것도 저장하지 않는다
+        foreach ([['model_rerank' => 'opus; rm -rf'], ['budget_rerank_usd' => '99'], ['model_code' => 'opus'], ['budget_fix_usd' => '1'], ['daily_usd' => 'abc'], ['fix_enabled' => '1'], ['iworks_token' => 'x']] as $bad) {
+            try { slackai_settings_save($this->pdo, self::NOW, ['model_triage' => 'haiku'] + $bad, $by); $this->fail('거절돼야 한다'); } catch (SlackAiError $e) { $this->addToAssertionCount(1); }
+        }
+        $this->assertSame([], slackai_settings_get($this->pdo));
+
+        $changed = slackai_settings_save($this->pdo, self::NOW, ['daily_usd' => '25', 'model_rerank' => 'claude-opus-5-5', 'budget_triage_usd' => '1.5', 'model_triage' => ''], $by);
+        $this->assertEqualsCanonicalizing(['daily_usd', 'model_rerank', 'budget_triage_usd'], $changed);
+        $this->assertSame(25.0, slackai_settings_apply($this->pdo, $base)['daily_usd']);
+        $this->assertEquals(['model_rerank' => 'claude-opus-5-5', 'budget_triage_usd' => 1.5], slackai_settings_worker($this->pdo));   // 하루 상한은 워커에 주지 않는다
+        $this->assertSame(1, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'settings.saved'"));
+
+        // 상한을 낮추면 바로 일감을 주지 않는다
+        $this->ticket('Rec1');
+        slackai_enqueue($this->pdo, self::NOW, 'triage', 'Rec1', [], $by);
+        $this->pdo->exec("UPDATE slackai_jobs SET cost_usd = 3, finished_at = '" . slackai_dt(self::NOW) . "'");
+        slackai_settings_save($this->pdo, self::NOW, ['daily_usd' => '2'], $by);
+        $this->assertTrue(slackai_over_budget($this->pdo, slackai_settings_apply($this->pdo, $base), self::NOW));
+        // 비우면 원래 값으로
+        slackai_settings_save($this->pdo, self::NOW, ['daily_usd' => '', 'model_rerank' => ''], $by);
+        $this->assertSame([10.0, ['budget_triage_usd' => 1.5]], [slackai_settings_apply($this->pdo, $base)['daily_usd'], slackai_settings_worker($this->pdo)]);
+        $v = slackai_settings_view($this->pdo, $base, self::NOW);
+        $this->assertSame([5, 10.0, 1.5], [count($v['spec']), $v['fallback']['daily_usd'], $v['values']['budget_triage_usd']]);
+        // config.php 값은 보기 전용으로 주고, 토큰은 값 대신 있는지만 알린다
+        $rows = array_column(slackai_settings_config(slackai_cfg(['slackai_enabled' => true, 'slackai_post_token' => 'xoxb-secret', 'slackai_practice' => true, 'slackai_boards' => ['F1', 'F2']]),
+                                                     ['slackai_practice' => true]), 'value', 'key');
+        $this->assertSame(['켜짐', '설정됨 (값은 보이지 않음)', '없음', 'F1, F2', '꺼짐', '켜짐'],
+                          [$rows['slackai_enabled'], $rows['slackai_post_token'], $rows['slackai_slack_token'], $rows['slackai_boards'], $rows['slackai_commit_enabled'], $rows['slackai_practice']]);
+        $this->assertStringNotContainsString('xoxb-secret', json_encode($rows));
+    }
+}

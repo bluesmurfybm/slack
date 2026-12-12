@@ -23,6 +23,9 @@
         <testsuite name="access">
             <directory suffix="_test.php">access/tests</directory>
         </testsuite>
+        <testsuite name="slackai">
+            <directory suffix="_test.php">slackai/tests</directory>
+        </testsuite>
         <testsuite name="bluecluster">
             <directory suffix="_test.php">bluecluster/tests</directory>
         </testsuite>
@@ -40,6 +43,9 @@
             <directory>csmspwcycle/lib</directory>
             <directory>csmspwcycle/routes</directory>
             <file>csmspwcycle/db.php</file>
+            <directory>slackai/lib</directory>
+            <file>slackai/db.php</file>
+            <file>slackai/enabled.php</file>
             <file>core/api_token.php</file>
             <file>core/bot.php</file>
             <file>core/crypto.php</file>
