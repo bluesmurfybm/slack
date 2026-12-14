@@ -20,7 +20,7 @@
  *   'slackai_action_auto'  => false          자동 조건을 채운 조치를 사람 없이 실행하고 완료 답변까지 단다
  *   'slackai_repeats_weekly' => false        처리 지침에 없는데 자주 들어오는 유형을 주 1회 slackai_post_channel 에 알린다
  *   'slackai_reactions'    => false          봇 답변에 달린 👍/👎 반응을 세어 지표에 넣는다(봇 토큰에 reactions:read 필요)
- *   'slackai_fix_enabled'  => false          수정안: ai-coach 처리 기록의 패치를 화면에 올리고 승인·커밋·적용으로 잇는다(자동으로 고칠 수 있다고 판단된 티켓에만 보인다)
+ *   'slackai_fix_enabled'  => false          수정안: ai-coach 처리 기록의 패치를 이 대학 소스에 맞춰 옮겨(패치 옮기기, lib/port.php) 화면에 올리고 승인·커밋·적용으로 잇는다. 수정 지침을 이어 둔 주제의 티켓에만 생긴다
  *   'slackai_commit_enabled' => false        [승인하고 코드 반영]: 개발자가 승인하면 워커가 커밋·push 한다(git 만). 꺼져 있으면 개발자가 직접 커밋
  *   'slackai_user_key'     => 'off'          사람이 버튼으로 요청한 분석(다시 분석·완료 답변)에 쓸 계정. 기본 off(항상 워커 계정) —
  *                                             개인 API 키는 쓴 만큼 비용이 나가므로 기본으로 쓰지 않는다.

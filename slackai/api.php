@@ -11,6 +11,7 @@
  *   POST ?r=action  {id, action:'reject', reason}    이 분석을 쓰지 않는다고 표시
  *   POST ?r=action  {id, action:'act_preview'}       조치 지침 미리 보기(서버를 읽기만 한다)
  *   POST ?r=action  {id, action:'act_apply'}         미리 본 조치를 실행
+ *   POST ?r=action  {id, action:'fix_port'}          수정안 만들기: 처리 기록의 패치를 이 대학 소스에 맞춰 옮긴다(작업기)
  *   POST ?r=action  {id, action:'fix_approve', message}  승인하고 코드 반영(워커가 커밋·push) · 'fix_reject' · 'fix_commit' {commit}(직접 커밋한 경우)
  *   GET  ?r=settings                                 설정 화면: 모델·비용 상한의 지금 값과 선택지
  *   POST ?r=settings {values:{key:값}}               저장. 빈 값이면 원래 값(config.php · 워커 .env)으로
@@ -41,6 +42,8 @@
  *   POST ?r=worker/poll    {worker}                  살아 있음 알림. 새 티켓을 찾아 일감으로 쌓는다
  *   POST ?r=worker/claim   {worker}                  대기 일감 하나 + 그 일감의 입력
  *   POST ?r=worker/report  {job_id, worker, event…}  진행·완료·실패
+ *   POST ?r=worker/port_llm {job_id, worker, files:[{file, content}], apply_error}   패치 옮기기: 현재 소스로 모델에게 묻는다(답은 나중에)
+ *   POST ?r=worker/port_llm_poll {job_id, worker}                                  그 답: {state: wait|ready|error, data}
  *   POST ?r=worker/preview {id}                      일감 없이 접수 분석 입력만(워커 --dry-run 용). 아무것도 저장하지 않는다
  *
  * slackai_enabled 가 꺼져 있으면 모든 경로가 404 다. POST 는 JSON 본문만 받는다(CSRF 방지).
@@ -197,9 +200,9 @@ try {
         if ($route === 'playbooks') {
             slackai_out(['playbooks' => slackai_playbooks($pdo), 'adoption' => (object)slackai_playbook_adoption($pdo),
                          'promote_after' => $cfg['promote_after'], 'min_conf' => SLACKAI_PLAYBOOK_MIN_CONF,
-                         // 조치 지침을 이을 수 있는 처리 기록 주제(서버 조치로 처리한 것. '제외' 판정은 뺀다)
-                         'topics' => array_values(array_map(fn($t) => ['key' => $t['key'], 'label' => (string)$t['label'], 'decision' => $t['decision'], 'tickets' => (int)$t['tickets']],
-                                                            array_filter(slackai_coach_topics($pdo), fn($t) => $t['handling'] === 'server' && $t['decision'] !== 'rejected')))]);
+                         // 지침을 이을 수 있는 처리 기록 주제('제외' 판정은 뺀다). 조치 지침은 서버 조치 주제에, 수정 지침은 소스·문구 수정 주제에 잇는다(화면이 고른다)
+                         'topics' => array_values(array_map(fn($t) => ['key' => $t['key'], 'label' => (string)$t['label'], 'decision' => $t['decision'], 'tickets' => (int)$t['tickets'], 'handling' => (string)$t['handling']],
+                                                            array_filter(slackai_coach_topics($pdo), fn($t) => in_array($t['handling'], ['server', 'code_common', 'code_school', 'text'], true) && $t['decision'] !== 'rejected')))]);
         }
         throw new SlackAiError('없는 API 입니다', 404);
     }
@@ -229,7 +232,7 @@ try {
             $id = $ticketId($body['id'] ?? '');
             $act = (string)($body['action'] ?? '');
             if (!in_array($act, ['reanalyze', 'reply', 'reject', 'act_preview', 'act_apply',
-                                 'fix_approve', 'fix_reject', 'fix_commit', 'deploy_preview', 'deploy_run', 'reply_make', 'practice_reset'], true)) throw new SlackAiError('모르는 동작입니다');
+                                 'fix_approve', 'fix_reject', 'fix_commit', 'fix_port', 'deploy_preview', 'deploy_run', 'reply_make', 'practice_reset'], true)) throw new SlackAiError('모르는 동작입니다');
             $st = $pdo->prepare("SELECT 1 FROM requests WHERE id = ?");
             $st->execute([$id]);
             if (!$st->fetchColumn()) throw new SlackAiError('없는 티켓입니다', 404);
@@ -272,7 +275,8 @@ try {
 
             if (strncmp($act, 'fix_', 4) === 0 || strncmp($act, 'deploy_', 7) === 0) {
                 if (!$cfg['fix_enabled']) throw new SlackAiError('수정안 기능이 꺼져 있습니다(slackai_fix_enabled)');
-                if ($act === 'fix_approve') slackai_fix_decide($pdo, $now, $cfg, $id, 'approve', (string)($body['message'] ?? ''), $user['email']);
+                if ($act === 'fix_port') slackai_port_request($pdo, $now, $cfg, $id, $user['email']);
+                elseif ($act === 'fix_approve') slackai_fix_decide($pdo, $now, $cfg, $id, 'approve', (string)($body['message'] ?? ''), $user['email']);
                 elseif ($act === 'fix_reject') slackai_fix_decide($pdo, $now, $cfg, $id, 'reject', '', $user['email']);
                 elseif ($act === 'fix_commit') {
                     slackai_fix_commit($pdo, $now, $id, (string)($body['commit'] ?? ''), $user['email']);
@@ -394,6 +398,7 @@ try {
                 if ($job['kind'] === 'commit') $input = slackai_commit_input($pdo, $rid);
                 elseif ($job['kind'] === 'reply') $input = slackai_reply_input($pdo, $rid, $comments);
                 elseif ($job['kind'] === 'deploy') $input = slackai_deploy_input($pdo, $rid, json_decode((string)$job['params'], true) ?: []);
+                elseif ($job['kind'] === 'port') $input = slackai_port_input($pdo, $cfg, $rid);
                 elseif ($job['kind'] === 'action') $input = slackai_action_input($pdo, $cfg, $rid, json_decode((string)$job['params'], true) ?: []);
                 else $input = slackai_triage_input($pdo, $rid, $comments);
                 if (!$input) throw new SlackAiError('티켓이 없습니다');
@@ -421,6 +426,15 @@ try {
                 slackai_job_done_after($pdo, $now, $cfg, (int)($body['job_id'] ?? 0), $listUrl);
             }
             slackai_out($out);
+
+        case 'worker/port_llm':
+            // 패치 옮기기: 작업기가 받은 현재 소스로 모델에게 묻는다. 오래 걸리므로 받았다는 응답을 먼저 보내고 이어서 부른다(답은 port_llm_poll 로 받아 간다)
+            $slackaiAfter = slackai_port_llm_begin($pdo, $now, $cfg, $body);
+            set_time_limit(900);
+            slackai_out(['ok' => true, 'state' => 'wait']);
+
+        case 'worker/port_llm_poll':
+            slackai_out(['ok' => true] + slackai_port_llm_poll($pdo, $now, $body));
 
         case 'worker/preview':
             $rid = $ticketId($body['id'] ?? '');

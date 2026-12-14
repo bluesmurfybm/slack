@@ -1,4 +1,4 @@
-"""조치 작업기 설정. slackai/worker/.env (git 에 올리지 않는다) 와 환경변수에서 읽는다. 환경변수가 우선한다."""
+"""작업기 설정. slackai/worker/.env (git 에 올리지 않는다) 와 환경변수에서 읽는다. 환경변수가 우선한다."""
 
 from __future__ import annotations
 
@@ -45,6 +45,17 @@ class Settings:
     poll_sec: int
     http_timeout_sec: int
     work_dir: Path           # 로그가 놓이는 곳
+    port_allow: bool = False     # 패치 옮기기(수정안 만들기)를 받는다. 저장소를 읽기만 한다
+    git_bin: str = "git"
+    svn_bin: str = "svn"
+    php_bin: str = ""            # 문법 검사에 쓸 php. 비우면 PATH 에서 찾는다
+    repo_timeout_sec: int = 600  # 저장소에서 받는 데 기다리는 시간
+    repo_keep_days: int = 30     # 이 일수 동안 쓰지 않은 git 사본은 지운다
+
+    @property
+    def repos_path(self) -> Path:
+        """패치 옮기기가 쓰는 git 저장소의 작업기 전용 사본이 놓이는 곳."""
+        return self.work_dir / "repos"
 
     @property
     def api_url(self) -> str:
@@ -67,4 +78,10 @@ def load(env_file: Path | None = None, environ: dict | None = None) -> Settings:
         poll_sec=max(5, int(get("SLACKAI_POLL_SEC", "15"))),
         http_timeout_sec=int(get("SLACKAI_HTTP_TIMEOUT_SEC", "120")),
         work_dir=Path(get("SLACKAI_WORK_DIR") or ROOT / "var"),
+        port_allow=get("SLACKAI_PORT_ALLOW").lower() in ("1", "true", "yes", "on"),
+        git_bin=get("SLACKAI_GIT_BIN") or "git",
+        svn_bin=get("SLACKAI_SVN_BIN") or "svn",
+        php_bin=get("SLACKAI_PHP_BIN"),
+        repo_timeout_sec=max(30, int(get("SLACKAI_REPO_TIMEOUT_SEC", "600"))),
+        repo_keep_days=max(0, int(get("SLACKAI_REPO_KEEP_DAYS", "30"))),
     )

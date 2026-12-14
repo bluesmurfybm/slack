@@ -19,7 +19,7 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
     $target = slackai_notify_target($cfg, $req);
     $proposal = slackai_fix_get($pdo, $rid);
     $fixVisible = slackai_fix_visible($proposal, $school, $cfg);
-    $jobs = slackai_view_jobs($pdo, $rid, ['commit', 'deploy', 'reply']);
+    $jobs = slackai_view_jobs($pdo, $rid, ['port', 'commit', 'deploy', 'reply']);
 
     return $state + [
         // 목록 화면이 문의 원문을 보여 줄 때 쓴다
@@ -44,6 +44,9 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
         'action' => slackai_action_get($pdo, $rid),
         // 보이지 않는 수정안은 패치를 화면으로 보내지 않는다
         'proposal' => $fixVisible['show'] ? slackai_view_proposal($proposal) : null,
+        // 패치 옮기기(수정안 만들기): 가장 최근 일감과, 지금 [수정안 만들기] 를 누를 수 있는지
+        'port_job' => $jobs['port'],
+        'port' => $req ? slackai_port_can($pdo, $cfg, $rid) : ['can' => false, 'why' => ''],
         'commit_job' => $jobs['commit'],
         'deploy_job' => $jobs['deploy'],
         'reply_job' => $jobs['reply'],

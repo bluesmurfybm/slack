@@ -368,3 +368,181 @@ def test_worker_starts_only_when_env_allows_it(tmp_path, monkeypatch):
     t = slackai_worker.start_in_thread(said.append)
     t.join(5)
     assert started == ["preview"] and "같이 돌립니다" in said[-1]
+
+
+# ── 패치 옮기기(port) ─────────────────────────────────────────────────────────
+from wk import port  # noqa: E402
+from wk.port import PortError  # noqa: E402
+
+OLD_VIEW = "<?php\n$a = 1;\necho start_url();\n$b = 2;\n"
+BASE_DIFF = ("diff --git a/mod/quiz/view.php b/mod/quiz/view.php\n--- a/mod/quiz/view.php\n+++ b/mod/quiz/view.php\n"
+             "@@ -1,4 +1,4 @@\n <?php\n $a = 1;\n-echo start_url();\n+echo checked_url();\n $b = 2;\n")
+
+
+class FakeSource:
+    prefix = ""
+
+    def __init__(self, files, revision="r77"):
+        self.files, self.revision = files, revision
+
+    def open(self):
+        return self.revision
+
+    def read(self, file):
+        v = self.files.get(file)
+        return v.encode("utf-8") if isinstance(v, str) else v
+
+
+class PortApi:
+    """모델의 답을 한 번 기다리게 한 뒤 돌려준다."""
+
+    def __init__(self, answer=None, error=None):
+        self.answer, self.error, self.calls = answer, error, []
+
+    def post(self, route, body):
+        self.calls.append((route, body))
+        if route == "worker/port_llm":
+            return {"ok": True, "state": "wait"}
+        if sum(1 for r, _ in self.calls if r == "worker/port_llm_poll") < 2:
+            return {"state": "wait"}
+        return {"state": "error", "error": self.error} if self.error else {"state": "ready", "data": self.answer}
+
+
+def port_settings(tmp_path, **over):
+    base = dict(port_allow=True, git_bin="git", svn_bin="svn", php_bin="", repo_timeout_sec=30, repo_keep_days=30,
+                repos_path=tmp_path / "repos")
+    return SimpleNamespace(**{**base, **over})
+
+
+def port_job(diff=BASE_DIFF, vcs="svn", repo="svn://10.0.0.1/gana"):
+    return {"id": 9, "kind": "port", "input": {
+        "school": {"id": 1, "name": "가나대", "ver": "3.5", "repo": repo, "vcs": vcs, "vpn": ""},
+        "baseline": {"run_id": 2, "school": "다라대", "ver": "3.2", "diff": diff}}}
+
+
+def port_run(tmp_path, files, api=None, job=None, lint=lambda tools, changed: [], **settings):
+    orig = port.lint_php
+    port.lint_php = lint
+    try:
+        return port.run(job or port_job(), port_settings(tmp_path, **settings), api or PortApi(), "pc:1",
+                        source=FakeSource(files), sleep=lambda sec: None)["port"]
+    finally:
+        port.lint_php = orig
+
+
+def test_port_diff_helpers():
+    svn = ("Index: mod/quiz/view.php\n===\n--- mod/quiz/view.php\t(revision 10)\n+++ mod/quiz/view.php\t(working copy)\n"
+           "@@ -1 +1 @@\n-a\n+b\n")
+    assert port.diff_files(BASE_DIFF) == ["mod/quiz/view.php"] and port.strip_level(BASE_DIFF) == 1
+    assert port.diff_files(svn) == ["mod/quiz/view.php"] and port.strip_level(svn) == 0
+    assert port.diff_files("--- /dev/null\n+++ b/lib/new.php\n@@ -0,0 +1 @@\n+x\n") == ["lib/new.php"]
+    assert port.ok_path("mod/quiz/view.php") and not port.ok_path("../etc/passwd")
+    assert not port.ok_path("-rf") and not port.ok_path("a b.php")
+    assert port.third_party("local/csmsibt/classes/Ibt.php", ("csmsibt",)) and not port.third_party("mod/quiz/view.php", ("csmsibt",))
+    d = port.unified("a.php", "x\ny", "x\nz")
+    assert d.startswith("diff --git a/a.php b/a.php\n--- a/a.php\n+++ b/a.php\n") and d.count("\\ No newline at end of file") == 2
+    assert port.unified("a.php", "x\n", "x\n") == ""
+
+
+def test_port_edits_must_match_exactly_once():
+    assert port.apply_edits({"a.php": "one\ntwo\n"}, [{"file": "a.php", "old_text": "two", "new_text": "2"}]) == {"a.php": "one\n2\n"}
+    for edit in ({"file": "a.php", "old_text": "zzz", "new_text": "x"},      # 없는 글
+                 {"file": "a.php", "old_text": "o", "new_text": "x"},        # 여러 번 나오는 글
+                 {"file": "a.php", "old_text": "", "new_text": "x"},
+                 {"file": "b.php", "old_text": "one", "new_text": "x"}):     # 받지 않은 파일
+        with pytest.raises(PortError):
+            port.apply_edits({"a.php": "one\ntwo\n"}, [edit])
+
+
+def test_port_uses_baseline_patch_as_is_when_it_applies(tmp_path):
+    api = PortApi()
+    out = port_run(tmp_path, {"mod/quiz/view.php": OLD_VIEW.replace("\n", "\r\n")}, api)      # 줄 끝이 달라도 넣어 본다
+    assert out["state"] == "same" and out["revision"] == "r77" and out["files"] == [{"file": "mod/quiz/view.php"}]
+    assert "-echo start_url();\n+echo checked_url();\n" in out["diff"] and out["lint"] == [] and out["blocked"] == []
+    assert api.calls == []                                                                   # 그대로 들어가면 모델에게 묻지 않는다
+
+
+def test_port_skips_source_that_is_already_fixed_or_has_no_target_file(tmp_path):
+    api = PortApi()
+    out = port_run(tmp_path, {"mod/quiz/view.php": OLD_VIEW.replace("start_url", "checked_url")}, api)
+    assert out["state"] == "applied_already" and "diff" not in out and api.calls == []
+    out = port_run(tmp_path, {}, api)
+    assert out["state"] == "not_applicable" and "mod/quiz/view.php" in out["reason"] and api.calls == []
+
+
+def test_port_asks_server_when_patch_does_not_apply_and_uses_exact_edits(tmp_path):
+    other = "<?php\n$a = 1;\n\n// 다른 대학\necho \\ibt\\url();\n$b = 2;\n"
+    api = PortApi({"applicable": True, "reason": "B형", "form": "B형", "summary_md": "- 옮김", "title": "검증 추가",
+                   "edits": [{"file": "mod/quiz/view.php", "old_text": "echo \\ibt\\url();", "new_text": "echo \\ibt\\checked();"}]})
+    out = port_run(tmp_path, {"mod/quiz/view.php": other}, api, lint=lambda tools, changed: ["mod/quiz/view.php: Parse error"])
+    assert out["state"] == "ported" and out["form"] == "B형" and out["title"] == "검증 추가"
+    assert "-echo \\ibt\\url();\n+echo \\ibt\\checked();\n" in out["diff"]
+    assert out["lint"] == ["mod/quiz/view.php: Parse error"]
+    sent = api.calls[0]
+    assert sent[0] == "worker/port_llm" and sent[1]["job_id"] == 9
+    assert sent[1]["files"] == [{"file": "mod/quiz/view.php", "content": other}]
+    assert sent[1]["apply_error"] != "" and [r for r, _ in api.calls[1:]] == ["worker/port_llm_poll", "worker/port_llm_poll"]
+
+    api = PortApi({"applicable": False, "reason": "대상 코드가 없음", "edits": []})
+    out = port_run(tmp_path, {"mod/quiz/view.php": other}, api)
+    assert out["state"] == "not_applicable" and out["reason"] == "대상 코드가 없음"
+
+    with pytest.raises(PortError, match="소스와 맞지 않습니다"):                                # 모델이 준 글이 소스에 없으면 넣지 않는다
+        port_run(tmp_path, {"mod/quiz/view.php": other},
+                 PortApi({"applicable": True, "edits": [{"file": "mod/quiz/view.php", "old_text": "없는 줄", "new_text": "x"}]}))
+    with pytest.raises(PortError, match="혼잡"):
+        port_run(tmp_path, {"mod/quiz/view.php": other}, PortApi(error="Claude API 가 혼잡합니다"))
+
+
+def test_port_sends_reference_files_from_the_playbook_for_reading_only(tmp_path):
+    other = "<?php\n$other = 1;\n"
+    job = port_job()
+    job["input"]["extra_files"] = ["local/csmsibt/classes/Ibt.php", "../etc/passwd", "local/none.php", "mod/quiz/view.php"]
+    api = PortApi({"applicable": False, "reason": "조건 불일치", "edits": []})
+    out = port_run(tmp_path, {"mod/quiz/view.php": other, "local/csmsibt/classes/Ibt.php": "<?php class Ibt {}\n"}, api, job=job)
+    assert [f["file"] for f in api.calls[0][1]["files"]] == ["mod/quiz/view.php", "local/csmsibt/classes/Ibt.php"]
+    assert out["state"] == "not_applicable"
+
+
+def test_port_refuses_bad_input_and_disabled_worker(tmp_path):
+    files = {"mod/quiz/view.php": OLD_VIEW}
+    with pytest.raises(PortError, match="SLACKAI_PORT_ALLOW"):
+        port_run(tmp_path, files, port_allow=False)
+    with pytest.raises(PortError, match="타 업체"):
+        port_run(tmp_path, files, job=port_job(BASE_DIFF.replace("mod/quiz/view.php", "local/csmsibt/x.php")))
+    with pytest.raises(PortError, match="파일 목록"):
+        port_run(tmp_path, files, job=port_job(BASE_DIFF.replace("mod/quiz/view.php", "../../etc/x.php")))
+    with pytest.raises(PortError, match="저장소 주소"):
+        port_run(tmp_path, files, job=port_job(repo="svn://x/y; rm -rf /"))
+    with pytest.raises(PortError, match="UTF-8"):
+        port_run(tmp_path, {"mod/quiz/view.php": "한글".encode("cp949")})
+
+
+def test_port_lint_reports_php_errors(tmp_path):
+    php = shutil_which_php()
+    if not php:
+        pytest.skip("php 가 없다")
+    tools = port.Tools(port_settings(tmp_path, php_bin=php))
+    assert port.lint_php(tools, {"a.php": "<?php echo 1;\n", "b.txt": "<?php ("}) == []
+    out = port.lint_php(tools, {"mod/x.php": "<?php echo (;\n"})
+    assert len(out) == 1 and out[0].startswith("mod/x.php: ")
+    with pytest.raises(PortError, match="php"):
+        port.lint_php(port.Tools(port_settings(tmp_path, php_bin=str(tmp_path / "nope.exe"))), {"a.php": "<?php\n"})
+
+
+def shutil_which_php():
+    import shutil
+    for cand in (shutil.which("php"), r"D:\wamp64\bin\php\php8.3.28\php.exe"):
+        if cand and Path(cand).is_file():
+            return cand
+    return ""
+
+
+def test_worker_takes_port_jobs_only_when_allowed():
+    on = SimpleNamespace(action_allow="", coach_dir="", port_allow=True, iworks_token="iwk_x")
+    assert slackai_worker.kinds(on) == ["port"] and slackai_worker.check_settings(on) == []
+    both = SimpleNamespace(action_allow="apply", coach_dir="", port_allow=True, iworks_token="iwk_x")
+    assert slackai_worker.kinds(both) == ["action", "port"] and "SLACKAI_COACH_DIR" in slackai_worker.check_settings(both)[0]
+    api = FakeApi(make_job("port"))
+    slackai_worker.step(api, SimpleNamespace(action_allow="apply", coach_dir="x", port_allow=False), "pc:1")
+    assert api.kinds == ["action"] and api.log[-1][0] == "failed" and "SLACKAI_PORT_ALLOW" in api.log[-1][1]

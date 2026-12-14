@@ -1529,12 +1529,199 @@ final class ai_jobs_test extends TestCase
         slackai_settings_save($this->pdo, self::NOW, ['daily_usd' => '', 'model_rerank' => ''], $by);
         $this->assertSame([10.0, ['budget_triage_usd' => 1.5]], [slackai_settings_apply($this->pdo, $base)['daily_usd'], slackai_settings_worker($this->pdo)]);
         $v = slackai_settings_view($this->pdo, $base, self::NOW);
-        $this->assertSame([5, 10.0, 1.5], [count($v['spec']), $v['fallback']['daily_usd'], $v['values']['budget_triage_usd']]);
+        $this->assertSame([6, 10.0, 1.5], [count($v['spec']), $v['fallback']['daily_usd'], $v['values']['budget_triage_usd']]);
         // config.php 값은 보기 전용으로 주고, 토큰은 값 대신 있는지만 알린다
         $rows = array_column(slackai_settings_config(slackai_cfg(['slackai_enabled' => true, 'slackai_post_token' => 'xoxb-secret', 'slackai_practice' => true, 'slackai_boards' => ['F1', 'F2']]),
                                                      ['slackai_practice' => true]), 'value', 'key');
         $this->assertSame(['켜짐', '설정됨 (값은 보이지 않음)', '없음', 'F1, F2', '꺼짐', '켜짐'],
                           [$rows['slackai_enabled'], $rows['slackai_post_token'], $rows['slackai_slack_token'], $rows['slackai_boards'], $rows['slackai_commit_enabled'], $rows['slackai_practice']]);
         $this->assertStringNotContainsString('xoxb-secret', json_encode($rows));
+    }
+
+    // ------------------------------------------------------------------ 패치 옮기기(port)
+    private const PORT_DIFF = "--- a/mod/quiz/startattempt.php\n+++ b/mod/quiz/startattempt.php\n@@ -1,3 +1,4 @@\n <?php\n \$a = 1;\n+\$accessmanager->validate();\n \$b = 2;\n";
+    private const PORT_ON = self::CFG + ['fix_enabled' => true, 'api_key' => 'sk-test'];
+
+    /** 가나대(3.9, svn) 티켓 Rec1 이 코드 수정 기록(다라대 3.2)과 같은 건으로 잡힌 상태. @return array{0:int,1:int} [기록 id, 수정 지침 id] */
+    private function portTicket(array $run = [], bool $withPlaybook = true): array
+    {
+        $this->envhub();
+        $this->ticket('Rec1', ['title' => '[가나대] 시험 비밀번호 검증 오류']);
+        $runId = $this->coachRun($run + ['handling' => 'code_school', 'topic_key' => 'ibt-quiz-password-bypass', 'topic_label' => 'IBT 시험 비밀번호',
+                                         'moodle_ver' => '3.2', 'auto_level' => 'manual', 'diff' => self::PORT_DIFF]);
+        $pb = $withPlaybook ? $this->playbook(['kind' => 'fix', 'name' => 'IBT 비밀번호 검증', 'guide' => 'startattempt.php 에 검증을 넣는다', 'doc_md' => '## 형태 A / B',
+                                               'reply_tpl' => '', 'args' => [], 'topic_key' => 'ibt-quiz-password-bypass']) : 0;
+        $this->pdo->exec("INSERT INTO slackai_analysis (request_id, match_run_id, match_route, created_at, updated_at) VALUES ('Rec1', {$runId}, 'code', NOW(), NOW())");
+        return [$runId, $pb];
+    }
+
+    private function portJob(): array
+    {
+        $this->assertTrue(slackai_port_request($this->pdo, self::NOW, self::PORT_ON, 'Rec1', 'dev@example.com')['created']);
+        return slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1', ['port']);
+    }
+
+    public function test_패치_옮기기는_수정_지침을_이어_둔_주제의_티켓에만_건다(): void
+    {
+        [$runId] = $this->portTicket([], false);
+        $this->refuses(fn() => slackai_port_resolve($this->pdo, self::CFG, 'Rec1'), 'slackai_fix_enabled');
+        $this->refuses(fn() => slackai_port_resolve($this->pdo, self::PORT_ON, 'Rec1'), '수정 지침이 없습니다');
+        $this->assertSame(['can' => false, 'why' => ''], slackai_port_can($this->pdo, self::CFG, 'Rec1'));
+
+        // 수정 지침에도 처리 기록 주제를 이어 둘 수 있다(답변 지침에는 남지 않는다)
+        $pb = $this->playbook(['kind' => 'fix', 'name' => 'IBT 비밀번호 검증', 'guide' => '검증을 넣는다', 'reply_tpl' => '', 'args' => [], 'topic_key' => ' IBT quiz_password-bypass ']);
+        $this->assertSame('ibt-quiz-password-bypass', slackai_playbook($this->pdo, $pb)['topic_key']);
+        $this->assertSame('', (string)slackai_playbook($this->pdo, $this->playbook(['name' => '안내', 'topic_key' => 'x']))['topic_key']);
+
+        $r = slackai_port_resolve($this->pdo, self::PORT_ON, 'Rec1');
+        $this->assertSame([$pb, 'ibt-quiz-password-bypass', $runId, false, ['mod/quiz/startattempt.php'], 'svn'],
+                          [(int)$r['playbook']['id'], $r['topic'], $r['baseline']['id'], $r['baseline']['same_ver'], $r['files'], $r['school']['vcs']]);
+        $can = slackai_port_can($this->pdo, self::PORT_ON, 'Rec1');
+        $this->assertSame([true, 'IBT 비밀번호 검증', '다라대 3.2'], [$can['can'], $can['playbook'], $can['baseline']]);
+
+        // 같은 무들 버전의 기록이 있으면 그것을, 실제 커밋이 붙어 있으면 커밋의 변경 내용을 기준으로 쓴다
+        $same = $this->coachRun(['ticket_id' => 'RecPAST002', 'handling' => 'code_school', 'topic_key' => 'ibt-quiz-password-bypass', 'moodle_ver' => 'Moodle 3.9.2',
+                                 'school_name' => '마바대', 'diff' => str_replace('validate()', 'check()', self::PORT_DIFF)]);
+        $this->pdo->prepare("UPDATE slackai_coach_runs SET commit_diff = ? WHERE id = ?")->execute([str_replace('validate()', 'committed()', self::PORT_DIFF), $same]);
+        $b = slackai_port_resolve($this->pdo, self::PORT_ON, 'Rec1')['baseline'];
+        $this->assertSame([$same, true], [$b['id'], $b['same_ver']]);
+        $this->assertStringContainsString('committed()', $b['diff']);
+        // 틀림으로 표시한 기록, 이 티켓 자신의 기록은 쓰지 않는다
+        $this->pdo->exec("UPDATE slackai_coach_runs SET wrong = 1 WHERE id = {$same}");
+        $this->assertSame($runId, slackai_port_resolve($this->pdo, self::PORT_ON, 'Rec1')['baseline']['id']);
+        $this->assertNull(slackai_port_baseline($this->pdo, 'ibt-quiz-password-bypass', '3.9', 0, 'RecPAST001'));
+
+        // 타 업체 플러그인을 고치는 패치, 자동 처리를 끈 주제, 꺼 둔 지침은 걸지 않는다
+        $this->pdo->prepare("UPDATE slackai_coach_runs SET diff = ? WHERE id = ?")->execute([str_replace('mod/quiz/', 'local/csmsibt/', self::PORT_DIFF), $runId]);
+        $this->refuses(fn() => slackai_port_resolve($this->pdo, self::PORT_ON, 'Rec1'), '타 업체 플러그인');
+        $this->pdo->prepare("UPDATE slackai_coach_runs SET diff = ? WHERE id = ?")->execute([self::PORT_DIFF, $runId]);
+        $this->pdo->exec("UPDATE slackai_coach_topics SET auto_off = 1 WHERE topic_key = 'ibt-quiz-password-bypass'");
+        $this->refuses(fn() => slackai_port_resolve($this->pdo, self::PORT_ON, 'Rec1'), '자동 처리가 꺼져');
+        $this->pdo->exec("UPDATE slackai_coach_topics SET auto_off = 0");
+        $this->pdo->exec("UPDATE slackai_playbooks SET enabled = 0 WHERE id = {$pb}");
+        $this->refuses(fn() => slackai_port_resolve($this->pdo, self::PORT_ON, 'Rec1'), '수정 지침이 없습니다');
+    }
+
+    public function test_접수_대조가_끝나면_패치_옮기기_일감이_생기고_작업기는_패치와_저장소만_받는다(): void
+    {
+        [$runId, $pb] = $this->portTicket();
+        $this->pdo->exec("INSERT INTO slackai_jobs (kind, request_id, status, priority, created_at, finished_at) VALUES ('triage', 'Rec1', 'done', 5, NOW(), NOW())");
+        $tid = (int)$this->pdo->lastInsertId();
+        $this->assertSame('off', slackai_port_after($this->pdo, self::NOW, self::CFG, $tid));
+        $this->assertSame('queued', slackai_port_after($this->pdo, self::NOW, self::PORT_ON, $tid));
+        $this->assertSame('open', slackai_port_after($this->pdo, self::NOW, self::PORT_ON, $tid));     // 이미 걸려 있다
+        $this->assertSame(1, (int)$this->one("SELECT COUNT(*) FROM slackai_jobs WHERE kind = 'port' AND request_id = 'Rec1'"));
+        $ev = json_decode((string)$this->one("SELECT detail FROM slackai_events WHERE type = 'port.requested'"), true);
+        $this->assertSame(['ibt-quiz-password-bypass', $pb, $runId], [$ev['topic'], (int)$ev['playbook_id'], (int)$ev['baseline']]);
+
+        $in = slackai_port_input($this->pdo, self::PORT_ON, 'Rec1');
+        $this->assertSame(['Rec1', 'svn', $runId, ['mod/quiz/startattempt.php']], [$in['request']['id'], $in['school']['vcs'], $in['baseline']['run_id'], $in['baseline']['files']]);
+        $this->assertStringNotContainsString('형태 A', json_encode($in, JSON_UNESCAPED_UNICODE));   // 절차(md)는 서버에만 둔다
+
+        // 수정안이 이미 있는 티켓에는 자동으로 다시 걸지 않는다
+        $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1', ['port']);
+        $this->assertSame('port', $job['kind']);
+        $this->done($job, ['port' => ['state' => 'same', 'diff' => self::PORT_DIFF, 'files' => ['mod/quiz/startattempt.php'], 'baseline' => ['run_id' => $runId, 'school' => '다라대', 'ver' => '3.2']]]);
+        $this->assertSame('kept', slackai_port_after($this->pdo, self::NOW, self::PORT_ON, $tid));
+    }
+
+    public function test_서버가_모델에게_물어_옮길_곳을_받고_작업기는_답을_기다렸다_받는다(): void
+    {
+        $this->portTicket();
+        $job = $this->portJob();
+        $src = "<?php\n\$a = 1;\n\$c = 3;\n\$b = 2;\n";
+        $body = ['job_id' => $job['id'], 'worker' => 'pc:1', 'apply_error' => 'patch does not apply',
+                 'files' => [['file' => 'mod/quiz/startattempt.php', 'content' => $src], ['file' => 'config.php', 'content' => 'secret']]];
+        $this->refuses(fn() => slackai_port_llm_begin($this->pdo, self::NOW, self::CFG + ['fix_enabled' => true], $body), 'API 키');
+        $this->refuses(fn() => slackai_port_llm_begin($this->pdo, self::NOW, self::PORT_ON, ['worker' => 'pc:2'] + $body), '실행 중인 일감이 아닙니다');
+        $this->refuses(fn() => slackai_port_llm_begin($this->pdo, self::NOW, self::PORT_ON, ['files' => [['file' => 'config.php', 'content' => 'x']]] + $body), '보낸 소스가 없습니다');
+        $this->assertSame(['state' => 'none'], slackai_port_llm_poll($this->pdo, self::NOW, $body));
+
+        $asked = null;
+        $run = slackai_port_llm_begin($this->pdo, self::NOW, self::PORT_ON, $body, function (string $key, array $o) use (&$asked) {
+            $asked = $o;
+            return ['data' => ['applicable' => true, 'reason' => '조건이 맞음', 'form' => 'A형', 'summary_md' => '- 옮김', 'title' => "IBT  비밀번호\n검증",
+                               'edits' => [['file' => 'mod/quiz/startattempt.php', 'old_text' => "\$a = 1;\r\n", 'new_text' => "\$a = 1;\n\$accessmanager->validate();\n"],
+                                           ['file' => 'config.php', 'old_text' => 'a', 'new_text' => 'b'],                     // 준 파일이 아니다
+                                           ['file' => 'mod/quiz/startattempt.php', 'old_text' => 'x', 'new_text' => 'x']]],   // 바뀌는 것이 없다
+                    'model' => 'claude-opus', 'tokens_in' => 1000, 'tokens_out' => 200, 'cost_usd' => 0.12];
+        }, fn() => self::NOW + 60);
+        $this->assertSame('wait', slackai_port_llm_poll($this->pdo, self::NOW, $body)['state']);
+        $run();
+        // 모델에게는 절차·기준 패치·현재 소스를 주고, 작업기가 보낸 다른 파일은 주지 않는다
+        $this->assertSame(['opus', 'high'], [$asked['model'], $asked['effort']]);
+        foreach (['## 형태 A / B', 'startattempt.php 에 검증을 넣는다', '+$accessmanager->validate();', '$c = 3;', 'patch does not apply', '가나대학교'] as $needle) {
+            $this->assertStringContainsString($needle, $asked['user']);
+        }
+        $this->assertStringNotContainsString('secret', $asked['user']);
+        $got = slackai_port_llm_poll($this->pdo, self::NOW + 61, $body);
+        $this->assertSame(['ready', true, 'A형', 'IBT 비밀번호 검증', [['file' => 'mod/quiz/startattempt.php', 'old_text' => "\$a = 1;\n", 'new_text' => "\$a = 1;\n\$accessmanager->validate();\n"]]],
+                          [$got['state'], $got['data']['applicable'], $got['data']['form'], $got['data']['title'], $got['data']['edits']]);
+        $j = $this->job((int)$job['id']);
+        $this->assertSame(['running', 'claude-opus', 1000, 0.12], [$j['status'], $j['model'], (int)$j['tokens_in'], (float)$j['cost_usd']]);
+
+        // 모델 호출이 실패하면 이유를 돌려준다. 옮길 수 있다면서 쓸 수정이 없으면 못 옮긴 것으로 본다
+        slackai_port_llm_begin($this->pdo, self::NOW, self::PORT_ON, $body, function () { throw new RuntimeException('boom'); })();
+        $this->assertSame(['error', false], array_values(array_intersect_key(slackai_port_llm_poll($this->pdo, self::NOW, $body), ['state' => 1, 'retryable' => 1])));
+        $c = slackai_port_clean(['applicable' => true, 'reason' => 'r', 'edits' => [['file' => 'local/csmsibt/x.php', 'old_text' => 'a', 'new_text' => 'b']]], ['local/csmsibt/x.php']);
+        $this->assertSame([false, []], [$c['applicable'], $c['edits']]);
+        $this->assertStringContainsString('쓸 수 있는 수정 내용이 없습니다', $c['reason']);
+    }
+
+    public function test_수정_지침의_같이_볼_파일은_읽기만_하고_고치지_않는다(): void
+    {
+        [, $pb] = $this->portTicket();
+        $this->playbook(['id' => $pb, 'kind' => 'fix', 'name' => 'IBT 비밀번호 검증', 'guide' => 'startattempt.php 에 검증을 넣는다', 'reply_tpl' => '', 'args' => [],
+                         'topic_key' => 'ibt-quiz-password-bypass',
+                         'doc_md' => "## 대상 확인\n- mod/quiz/other.php 는 목록이 아니다\n\n## 같이 볼 파일\n- `local/csmsibt/classes/Ibt.php` IBT 주소\n* mod/quiz/view.php\n- mod/quiz/startattempt.php\n- ../../etc/passwd\n- 그냥 글\n\n## 형태\n- mod/quiz/lib.php"]);
+        $refs = ['local/csmsibt/classes/Ibt.php', 'mod/quiz/view.php'];   // 고칠 파일과 겹치는 것, 저장소 밖 경로, 다른 절의 목록은 뺀다
+        $this->assertSame($refs, slackai_port_resolve($this->pdo, self::PORT_ON, 'Rec1')['refs']);
+        $this->assertSame($refs, slackai_port_input($this->pdo, self::PORT_ON, 'Rec1')['extra_files']);
+
+        $job = $this->portJob();
+        $body = ['job_id' => $job['id'], 'worker' => 'pc:1',
+                 'files' => [['file' => 'mod/quiz/startattempt.php', 'content' => "<?php\n\$a = 1;\n"], ['file' => 'local/csmsibt/classes/Ibt.php', 'content' => "<?php class Ibt {}\n"]]];
+        // 참고 파일만 보내면 받지 않는다
+        $this->refuses(fn() => slackai_port_llm_begin($this->pdo, self::NOW, self::PORT_ON, ['files' => [$body['files'][1]]] + $body), '보낸 소스가 없습니다');
+        $asked = null;
+        slackai_port_llm_begin($this->pdo, self::NOW, self::PORT_ON, $body, function (string $key, array $o) use (&$asked) {
+            $asked = $o;
+            return ['data' => ['applicable' => true, 'reason' => 'r', 'form' => '', 'summary_md' => '', 'title' => 't',
+                               'edits' => [['file' => 'local/csmsibt/classes/Ibt.php', 'old_text' => 'class Ibt', 'new_text' => 'class X'],
+                                           ['file' => 'mod/quiz/startattempt.php', 'old_text' => "\$a = 1;", 'new_text' => "\$a = 2;"]]]];
+        })();
+        foreach (['참고 파일(절차가 같이 보라고 한 것', 'class Ibt {}', '이 대학 소스에 없는 참고 파일: mod/quiz/view.php'] as $needle) $this->assertStringContainsString($needle, $asked['user']);
+        $this->assertSame(['mod/quiz/startattempt.php'], array_column(slackai_port_llm_poll($this->pdo, self::NOW, $body)['data']['edits'], 'file'));
+    }
+
+    public function test_옮긴_패치는_검토_대기_수정안이_되고_못_옮기면_이유만_남는다(): void
+    {
+        [$runId] = $this->portTicket();
+        $base = ['run_id' => $runId, 'school' => '다라대', 'ver' => '3.2'];
+        $job = $this->portJob();
+        $out = $this->done($job, ['port' => ['state' => 'ported', 'diff' => self::PORT_DIFF, 'files' => ['mod/quiz/startattempt.php'], 'lint' => [], 'form' => 'B형',
+                                             'reason' => '조건이 맞음', 'summary_md' => '- 검증 호출을 넣음', 'title' => 'IBT 시험 비밀번호 검증', 'revision' => '1234', 'baseline' => $base]]);
+        $this->assertSame('done', $this->job((int)$job['id'])['status']);
+        $p = slackai_fix_get($this->pdo, 'Rec1');
+        $this->assertSame(['proposed', 'school', 'svn', '1234', 'IBT 시험 비밀번호 검증 Rec1 #bugfix', [['file' => 'mod/quiz/startattempt.php', 'csms45' => '']]],
+                          [$p['status'], $p['base'], $p['vcs'], $p['revision'], $p['commit_msg'], $p['files']]);
+        foreach (['다라대 3.2', '형태: B형', '- 검증 호출을 넣음', '판단: 조건이 맞음'] as $needle) $this->assertStringContainsString($needle, $p['summary_md']);
+        $this->assertStringContainsString('+$accessmanager->validate();', $p['diff']);
+
+        // 다시 만들었는데 옮길 수 없으면 패치 없이 이유만 남는다
+        foreach ([['not_applicable', '자동으로 옮길 수 없음: IBT 코드가 없음'], ['applied_already', '이미 같은 수정이 들어가 있음']] as [$state, $why]) {
+            $job = $this->portJob();
+            $this->done($job, ['port' => ['state' => $state, 'diff' => self::PORT_DIFF, 'reason' => 'IBT 코드가 없음', 'baseline' => $base]]);
+            $p = slackai_fix_get($this->pdo, 'Rec1');
+            $this->assertSame(['blocked', '', [$why]], [$p['status'], (string)$p['diff'], $p['lint']]);
+        }
+        // 결과가 없거나 패치가 빈 보고는 받지 않는다(수정안은 그대로다)
+        $job = $this->portJob();
+        $this->refuses(fn() => $this->done($job, ['port' => ['state' => 'weird']]), '결과가 없습니다');
+        $this->refuses(fn() => $this->done($job, ['port' => ['state' => 'same', 'diff' => ' ']]), '패치가 비어');
+        $this->assertSame('blocked', slackai_fix_get($this->pdo, 'Rec1')['status']);
+        // 승인·반영에 들어간 수정안이 있으면 다시 만들지 않는다
+        $this->pdo->exec("UPDATE slackai_proposals SET status = 'committed' WHERE request_id = 'Rec1'");
+        $this->refuses(fn() => slackai_port_request($this->pdo, self::NOW, self::PORT_ON, 'Rec1', 'dev@example.com'), '이미 승인·반영');
     }
 }

@@ -2,7 +2,7 @@
 /**
  * 수정안 → 코드 반영(commit) → 적용·긴급 패치(deploy).
  *
- * 수정안: 패치(diff) 한 건. 봇이 소스를 읽고 쓰던 기능은 뺐고, ai-coach 처리 기록의 패치가 여기로 올라온다(slackai_save_fix).
+ * 수정안: 패치(diff) 한 건. 봇이 소스를 읽고 처음부터 쓰던 기능은 뺐고, ai-coach 처리 기록의 패치를 이 대학 소스에 맞춰 옮긴 것(lib/port.php)이 여기로 올라온다(slackai_save_fix).
  *   화면에는 개발자 PC 까지 가지 않고 고칠 수 있다고 판단된 것만 보인다(slackai_fix_visible).
  *   proposed(검토 대기) → [승인하고 코드 반영] → committing(워커가 커밋·push 하는 중) → committed(커밋 아이디가 자동으로 기록됨)
  *                       → [반려] rejected

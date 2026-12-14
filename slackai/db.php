@@ -66,6 +66,15 @@ function slackai_migrate(PDO $pdo) {
         ) $E
     ");
 
+    // 작업기와 주고받는 중간 값(패치 옮기기: 모델의 답을 작업기가 받아 갈 때까지 둔다)
+    if (!in_array('aux', $pdo->query("SHOW COLUMNS FROM `slackai_jobs`")->fetchAll(PDO::FETCH_COLUMN), true)) {
+        try {
+            $pdo->exec("ALTER TABLE `slackai_jobs` ADD COLUMN `aux` MEDIUMTEXT NULL COMMENT 'JSON 작업기와 주고받는 중간 값' AFTER `result`");
+        } catch (PDOException $e) {
+            if ($e->getCode() !== '42S21') throw $e;
+        }
+    }
+
     // 접수 분석 결과 (티켓당 1행, 다시 분석하면 덮어쓰고 version+1)
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `slackai_analysis` (

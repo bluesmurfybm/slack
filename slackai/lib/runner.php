@@ -18,7 +18,7 @@ require_once __DIR__ . '/stats.php';
 const SLACKAI_RUNNER_KINDS = ['triage'];
 const SLACKAI_RUNNER_NAME  = 'server';
 
-/** 일감이 끝난(done) 뒤 잇는 일: 시험 채널 알림 → 조치 지침 → 완료 답변 초안. 어느 것이 실패해도 일감은 끝난 것이다 */
+/** 일감이 끝난(done) 뒤 잇는 일: 시험 채널 알림 → 조치 지침 → 패치 옮기기 → 완료 답변 초안. 어느 것이 실패해도 일감은 끝난 것이다 */
 function slackai_job_done_after(PDO $pdo, int $now, array $cfg, int $jobId, string $listUrl, $post = 'slackPost', $find = 'slackFindRecordThread', $log = 'error_log'): void {
     // 바로 답변할 수 있는 문의면 봇이 답변을 단다(기본은 시험 채널)
     try {
@@ -32,6 +32,12 @@ function slackai_job_done_after(PDO $pdo, int $now, array $cfg, int $jobId, stri
         slackai_action_after($pdo, $now, $cfg, $jobId, $listUrl, $post, $find);
     } catch (Throwable $e) {
         $log('slackai action: ' . $e->getMessage());
+    }
+    // 수정 지침을 이어 둔 주제로 잡힌 티켓이면 패치 옮기기(수정안 만들기)를 건다
+    try {
+        slackai_port_after($pdo, $now, $cfg, $jobId);
+    } catch (Throwable $e) {
+        $log('slackai port: ' . $e->getMessage());
     }
     // 코드 적용이 끝났으면 완료 답변 초안을 만든다
     try {

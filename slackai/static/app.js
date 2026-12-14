@@ -31,7 +31,7 @@
   const FTIP = { todo: "AI 로 처리하고 있는 티켓: 내 확인을 기다리는 것(수정안 검토 · 적용 대기 · 답변 등록)과 워커가 실행 중인 것", unasg: "담당자가 없고 아직 처리 전인 티켓(담당자·진행상태 필터와 상관없이)", open: "담당자가 있거나 처리가 시작된, 아직 끝나지 않은 티켓", done: "진행상태가 완료·처리불가인 티켓", all: "모든 티켓" };
   const AISTAGE = { review: "수정안 검토", apply: "적용 대기", reply: "답변 등록", working: "AI 실행 중", done: "답변함" };
   const stCls = t => /완료|처리불가/.test(t.status) && !/확인요청/.test(t.status) ? "done" : /진행|확인요청|배포/.test(t.status) ? "open" : "init";
-  const JOBTXT = { triage: "접수 분석", commit: "코드 반영", deploy: "적용", reply: "완료 답변 작성" };
+  const JOBTXT = { triage: "접수 분석", port: "수정안 만들기", commit: "코드 반영", deploy: "적용", reply: "완료 답변 작성" };
   const CSMS = { same: "csms45 와 같음", differs: "csms45 와 다름", missing: "csms45 에 없음", new: "새 파일" };
   const DEP_STATE = { preview_wait: "미리 보기 중…", previewed: "미리 보기 끝", deploy_wait: "실행 중…", deployed: "실행함", failed: "실패" };
   const DEP_TARGET = { one: "적용(해당 대학에만)", all: "모든 대학에 긴급 패치" };
@@ -264,7 +264,7 @@
   }
   function working(st) {
     const p = st.proposal, d = p && p.deploy, a = st.action;
-    return busy(st.job) || busy(st.commit_job) || busy(st.deploy_job) || busy(st.reply_job)
+    return busy(st.job) || busy(st.port_job) || busy(st.commit_job) || busy(st.deploy_job) || busy(st.reply_job)
       || (p && p.status === "committing") || (d && (d.state === "preview_wait" || d.state === "deploy_wait"))
       || (a && ["preview_wait", "apply_wait", "verify_wait"].includes(a.state));
   }
@@ -289,7 +289,9 @@
     out.push({ key: "analysis", label: "분석", cls: busy(st.job) ? "run" : a ? "done" : "now",
                text: busy(st.job) ? "분석 중" : a ? "원인 정리됨" : "분석 요청 필요" });
     let f = { key: "fix", label: "수정안", cls: "skip", text: "해당 없음", hidden: true };
-    if (st.fix_show && p) {
+    // 수정안을 만드는 중(작업기가 그 대학 소스에 패치를 옮기는 중)이면 수정안이 아직 없어도 단계를 보여 준다
+    if (busy(st.port_job)) f = { key: "fix", label: "수정안", cls: "run", text: "수정안 만드는 중" };
+    else if (st.fix_show && p) {
       f = p.status === "proposed" ? { key: "fix", label: "수정안", cls: "now", text: "diff 검토 대기" }
                                   : { key: "fix", label: "수정안", cls: "done", text: "승인 · " + who(p.decided_by) };
     }
@@ -304,6 +306,7 @@
       else r = { key: "apply", label: "반영", cls: st.deploy_enabled && !posted ? "now" : "done", text: "커밋됨 " + String(p.commit_id).slice(0, 8) };
     }
     if (!st.fix_show) r = { key: "apply", label: "반영", cls: "skip", text: "해당 없음", hidden: true };
+    else if (busy(st.port_job)) r = { key: "apply", label: "반영", cls: "wait", text: "수정안 뒤" };
     out.push(r);
     const blockedByFlow = f.cls === "now" || f.cls === "run" || r.cls === "run";
     out.push({ key: "reply", label: "답변", cls: posted ? "done" : busy(st.reply_job) ? "run" : a && a.reply_md && !blockedByFlow ? "now" : "wait",
@@ -349,7 +352,7 @@
   function nextLine(st, ss) {
     const run = ss.find(s => s.cls === "run");
     if (run) {
-      const j = [st.job, st.commit_job, st.deploy_job, st.reply_job].find(x => x && x.status === "running" && x.progress);
+      const j = [st.job, st.port_job, st.commit_job, st.deploy_job, st.reply_job].find(x => x && x.status === "running" && x.progress);
       return `<div class="sa-next run"><span class="sa-spin"></span><div class="sa-next-txt"><b>진행 중</b>${h(run.label)} — ${h(j ? j.progress : run.text)}</div></div>`;
     }
     const now = ["fix", "apply"].map(k => ss.find(s => s.key === k)).find(s => s && s.cls === "now");
@@ -473,15 +476,25 @@
 
   // 수정안: diff 를 보고 승인·반려
   function fixCard(st) {
-    if (!st.fix_show) return st.fix_why ? `<p class="sa-footnote">수정안 없음 — ${h(st.fix_why)}</p>` : "";
+    // 수정안 만들기: 처리 기록의 패치를 이 대학 소스에 맞춰 옮긴다(작업기). 걸 수 있는 티켓에만 버튼이 나온다
+    const pt = st.port || {}, pj = st.port_job;
+    const portBtn = label => pt.can && !busy(pj) ? `<button type="button" class="sa-btn sm" data-do="fix-port"
+        title="${h("처리 기록(" + (pt.baseline || "-") + ")의 패치를 이 대학 소스에 맞춰 옮겨 수정안으로 올립니다. 커밋은 하지 않습니다")}">${label}</button>` : "";
+    const portLine = pj && pj.status !== "done" ? jobLine(pj, "port") : "";
+    if (!st.fix_show) {
+      const why = st.fix_why ? `<p class="sa-footnote">수정안 없음 — ${h(st.fix_why)}</p>` : "";
+      if (!portLine && !pt.can) return why;
+      return card("fix", "수정안", pt.can ? `<span class="sa-note">수정 지침: ${h(pt.playbook || "")} · 기준 ${h(pt.baseline || "-")}${pt.same_ver ? " (같은 무들 버전)" : ""}</span><span class="sa-push">${portBtn(st.fix_why ? "다시 만들기" : "수정안 만들기")}</span>` : "",
+                  portLine + why + (!portLine && !why ? `<div class="sa-line sa-why">같은 건을 처리한 기록의 패치를 이 대학 소스에 맞춰 옮길 수 있습니다. 옮긴 결과는 수정안으로 올라오고, 승인하기 전에는 소스에 반영되지 않습니다.</div>` : ""));
+    }
     const p = st.proposal;
-    let b = "";
+    let b = portLine;
     let head = "";
     if (p) {
       const ci = p.commit_info || {};
       const where = p.base === "csms45" ? "csms45(공통 소스)" : (p.school || "이 대학") + " 저장소";
       const label = { proposed: ["검토 대기", "warn"], committing: ["코드 반영 중", ""], approved: ["승인(직접 커밋)", "ok"], rejected: ["반려", "bad"], committed: ["승인 · 반영됨", "ok"], blocked: ["수정안 없음", "bad"] }[p.status] || [p.status, ""];
-      head = `<span class="sa-chip ${label[1]}">${h(label[0])}</span><span class="sa-note sa-push">기준 ${h(p.revision || "-")} · 반영할 곳: ${h(where)}</span>`;
+      head = `<span class="sa-chip ${label[1]}">${h(label[0])}</span><span class="sa-note sa-push">기준 ${h(p.revision || "-")} · 반영할 곳: ${h(where)}</span>${p.status === "proposed" ? portBtn("다시 만들기") : ""}`;
       b += `<div class="sa-md">${bullets(p.summary_md)}</div>`;
       (p.lint || []).forEach(l => { b += `<div class="sa-line sa-err">${h(l)}</div>`; });
       if (p.diff) {
@@ -1326,6 +1339,7 @@
       act({ action: "fix_approve", message: m ? m.value : "" });
     },
     "practice-reset": () => { if (confirm("연습으로 진행한 내용을 지우고 수정안을 검토 대기로 돌릴까요?")) { delete tabs[S.sel]; act({ action: "practice_reset" }); } },
+    "fix-port": () => { delete tabs[S.sel]; act({ action: "fix_port" }, { fail: "수정안 만들기 실패" }); },
     "fix-reject": () => { if (confirm("이 수정안을 반려할까요?")) act({ action: "fix_reject" }); },
     "fix-commit": () => act({ action: "fix_commit", commit: val("commit-in") }),
     "dep-preview": b => act({ action: "deploy_preview", target: b.dataset.target }),

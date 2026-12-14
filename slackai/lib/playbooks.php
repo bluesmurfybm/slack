@@ -3,7 +3,7 @@
  * 처리 지침: 개발자가 미리 정해 둔 처리 방식.
  *   reply   정해진 안내 답변(틀에 인자를 넣어 만든다)
  *   action  등록된 스크립트 + 인자 규칙. 봇은 임의 명령을 만들지 않고, 등록된 경로에 검증된 인자만 붙인다
- *   fix     수정 지침. 분석 모델과 개발자에게 보여 주는 글이다
+ *   fix     수정 지침. 분석 모델과 개발자에게 보여 주는 글이다. 처리 기록 주제에 이어 두면 그 주제의 패치를 다른 대학 소스에 옮길 때 절차로 쓴다(lib/port.php)
  * 인자는 [{name, regex, desc}] 이고, 값은 문의에서 모델이 뽑은 뒤 여기서 정규식으로 다시 확인한다.
  */
 require_once __DIR__ . '/jobs.php';
@@ -78,8 +78,8 @@ function slackai_playbook_save(PDO $pdo, int $now, array $in, string $by) {
         }
     }
     if ($kind === 'fix' && $guide === '') throw new SlackAiError('수정 지침을 적어 주세요');
-    // 처리 기록의 주제에 잇는 것은 조치 지침뿐이다(주제 키는 영문 소문자·숫자·- 이다)
-    $topic = $kind === 'action' && is_string($in['topic_key'] ?? null) ? substr(trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower(trim($in['topic_key']))), '-'), 0, 60) : '';
+    // 처리 기록의 주제에 잇는 것은 조치 지침(서버 조치)과 수정 지침(패치 옮기기, lib/port.php)이다. 주제 키는 영문 소문자·숫자·- 이다
+    $topic = in_array($kind, ['action', 'fix'], true) && is_string($in['topic_key'] ?? null) ? substr(trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower(trim($in['topic_key']))), '-'), 0, 60) : '';
     $names = array_column($args, 'name');
     preg_match_all('/\{([a-z][a-z0-9_]*)\}/', $tpl, $m);
     $unknown = array_diff(array_unique($m[1]), $names, ['result']);

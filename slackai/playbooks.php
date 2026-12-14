@@ -38,7 +38,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       <div class="kinds">
         <div><b>정해진 안내</b><span>답변 틀에 인자를 넣어 답변 초안을 만듭니다.</span></div>
         <div><b>스크립트</b><span>등록한 경로에 확인된 인자만 붙여 실행할 명령을 보여 줍니다(봇이 실행하지는 않습니다).</span></div>
-        <div><b>수정 지침</b><span>개발자에게 보여 주는 글입니다.</span></div>
+        <div><b>수정 지침</b><span>개발자에게 보여 주는 글입니다. 처리 기록 주제에 이어 두면 그 주제의 패치를 문의한 대학 소스에 옮겨 수정안으로 올립니다.</span></div>
       </div>
       <p class="note kinds-note">"자동" 은 초안이 <span id="promote">…</span>건 연속으로 고치지 않고 등록된 뒤에만 켤 수 있습니다. 켜면 조건이 모두 맞는 문의에 봇이 스스로 답변합니다.</p>
     </div>
@@ -95,11 +95,14 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
             실행은 <code>slackai_action_mode</code> 설정과 워커의 <code>SLACKAI_ACTION_ALLOW</code> 가 모두 허용해야 됩니다.</div>
         </div>
 
-        <label for="topic" data-for="action">처리 기록 주제</label>
-        <div data-for="action">
+        <label for="topic" data-for="action fix">처리 기록 주제</label>
+        <div data-for="action fix">
           <select id="topic"></select>
-          <div class="note">새 티켓이 이 주제의 "서버 조치" 처리 기록과 같은 건으로 대조되면 이 지침이 그 티켓에 붙고, 인자를 문의에서 뽑아 미리 보기가 걸립니다.
+          <div class="note" data-for="action">새 티켓이 이 주제의 "서버 조치" 처리 기록과 같은 건으로 대조되면 이 지침이 그 티켓에 붙고, 인자를 문의에서 뽑아 미리 보기가 걸립니다.
             사람 없이 실행되려면 그 주제가 처리 기록 화면에서 "자동화하기로 함" 으로 판정돼 있고, 이 지침의 자동과 실행 설정이 모두 켜져 있어야 합니다.</div>
+          <div class="note" data-for="fix">새 티켓이 이 주제의 소스·문구 수정 처리 기록과 같은 건으로 대조되면, 그 기록의 패치를 문의한 대학의 소스에 맞춰 옮겨 <b>수정안</b>으로 올립니다
+            (무들 버전이 같은 기록의 패치를 먼저 씁니다). 아래 수정 지침과 자동화 문서가 옮길 때의 절차가 됩니다 — 대상 확인 조건과 소스 형태별 차이를 적어 두세요.
+            커밋·배포는 하지 않습니다. 수정안 화면에서 사람이 승인합니다. <code>slackai_fix_enabled</code> 와 작업기의 <code>SLACKAI_PORT_ALLOW</code> 가 켜져 있어야 합니다.</div>
         </div>
 
         <label for="tpl" data-for="reply action">답변 틀</label>
@@ -195,8 +198,18 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     $("args").appendChild(div);
   }
 
+  // 주제 목록: 조치 지침은 서버 조치로, 수정 지침은 소스·문구 수정으로 처리한 기록이 있는 주제. 이미 이어 둔 주제가 목록에 없어도(기록이 지워진 경우) 그대로 보인다
+  let topicKey = "";
+  function fillTopics(kind) {
+    const want = kind === "fix" ? ["code_common", "code_school", "text"] : ["server"];
+    const ts = (data.topics || []).filter(t => want.includes(t.handling) || t.key === topicKey);
+    if (topicKey && !ts.some(t => t.key === topicKey)) ts.unshift({ key: topicKey, label: topicKey, decision: "", tickets: 0 });
+    $("topic").innerHTML = '<option value="">잇지 않음</option>' + ts.map(t => `<option value="${h(t.key)}"${t.key === topicKey ? " selected" : ""}>${h(t.label || t.key)} (${t.tickets}건${t.decision === "adopted" || t.decision === "done" ? " · 자동화하기로 함" : ""})</option>`).join("");
+  }
+
   function showKind() {
     const kind = $("kind").value;
+    fillTopics(kind);
     document.querySelectorAll("#editor [data-for]").forEach(el => { el.hidden = !el.dataset.for.split(" ").includes(kind); });
     const p = data.playbooks.find(x => x.id === editing);
     const can = (p && p.auto) || data.promote_after === 0 || (editing && streak(editing) >= data.promote_after);
@@ -225,10 +238,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     $("name").value = p.name || "";
     $("hint").value = p.match_hint || "";
     $("script").value = p.script || "";
-    // 주제 목록: 서버 조치로 처리한 기록이 있는 주제. 이미 이어 둔 주제가 목록에 없어도(기록이 지워진 경우) 그대로 보인다
-    const tk = p.topic_key || "", ts = (data.topics || []).slice();
-    if (tk && !ts.some(t => t.key === tk)) ts.unshift({ key: tk, label: tk, decision: "", tickets: 0 });
-    $("topic").innerHTML = '<option value="">잇지 않음</option>' + ts.map(t => `<option value="${h(t.key)}"${t.key === tk ? " selected" : ""}>${h(t.label || t.key)} (${t.tickets}건${t.decision === "adopted" || t.decision === "done" ? " · 자동화하기로 함" : ""})</option>`).join("");
+    topicKey = p.topic_key || "";
     $("tpl").value = p.reply_tpl || "";
     $("guide").value = p.guide || "";
     $("doc").value = p.doc_md || ""; $("docView").hidden = true; docInfo();
@@ -282,7 +292,8 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   });
   $("docPrev").addEventListener("click", () => { const v = $("docView"); v.hidden = !v.hidden; if (!v.hidden) v.textContent = $("doc").value; });
 
-  $("kind").addEventListener("change", showKind);
+  $("topic").addEventListener("change", () => { topicKey = $("topic").value; });
+  $("kind").addEventListener("change", () => { topicKey = ""; showKind(); });
   document.querySelectorAll(".preset").forEach(b => b.addEventListener("click", () => open(0, PRESETS[b.dataset.preset])));
   $("addArg").addEventListener("click", () => argRow({}));
   $("new").addEventListener("click", () => open(0));
@@ -294,7 +305,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     })).filter(a => a.name || a.regex);
     const body = {
       id: editing || 0, kind, name: $("name").value, match_hint: $("hint").value, args,
-      reply_tpl: kind === "fix" ? "" : $("tpl").value, script: kind === "action" ? $("script").value.trim() : "", topic_key: kind === "action" ? $("topic").value : "",
+      reply_tpl: kind === "fix" ? "" : $("tpl").value, script: kind === "action" ? $("script").value.trim() : "", topic_key: kind === "action" || kind === "fix" ? $("topic").value : "",
       guide: kind === "fix" ? $("guide").value : "", doc_md: $("doc").value, enabled: $("enabled").checked ? 1 : 0, auto: kind !== "fix" && $("auto").checked ? 1 : 0,
     };
     $("save").disabled = true;

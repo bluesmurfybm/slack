@@ -12,6 +12,7 @@ const SLACKAI_SETTINGS = [
     'budget_rerank_usd' => ['usd', '유사 문의 비교 — 한 번에', '', 0.05, 20, 'limit'],
     'model_triage'      => ['model', '접수 분석 · 완료 답변', '문의 글만 보고 요약·분류·원인 추정·답변 초안을 쓴다', 0, 0, 'model'],
     'model_rerank'      => ['model', '유사 문의 비교', '과거 문의 후보 중 실제로 비슷한 것을 고른다(가벼운 모델로 충분)', 0, 0, 'model'],
+    'model_port'        => ['model', '패치 옮기기(수정안 만들기)', '처리 기록의 패치를 다른 대학 소스에 맞춰 옮긴다. 소스를 읽고 고치므로 좋은 모델을 쓴다(비워 두면 opus)', 0, 0, 'model'],
 ];
 // 모델 칸의 선택지: claude CLI 가 받는 별칭과 모델 ID. 목록에 없는 ID 도 직접 적을 수 있다
 const SLACKAI_MODEL_CHOICES = ['haiku', 'sonnet', 'opus', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2'];
