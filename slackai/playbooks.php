@@ -84,6 +84,13 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
           실행은 <code>slackai_action_mode</code> 설정과 워커의 <code>SLACKAI_ACTION_ALLOW</code> 가 모두 허용해야 됩니다.</div>
       </div>
 
+      <label for="topic" data-for="action">처리 기록 주제</label>
+      <div data-for="action">
+        <select id="topic"></select>
+        <div class="note">새 티켓이 이 주제의 "서버 조치" 처리 기록과 같은 건으로 대조되면 이 지침이 그 티켓에 붙고, 인자를 문의에서 뽑아 미리 보기가 걸립니다.
+          사람 없이 실행되려면 그 주제가 처리 기록 화면에서 "자동화하기로 함" 으로 판정돼 있고, 이 지침의 자동과 실행 설정이 모두 켜져 있어야 합니다.</div>
+      </div>
+
       <label for="tpl" data-for="reply action">답변 틀</label>
       <div data-for="reply action">
         <textarea id="tpl" rows="6" maxlength="3000" placeholder="안녕하세요. {course} 강좌의 …"></textarea>
@@ -129,7 +136,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   const API = "api.php";
   const KIND = { reply: "정해진 안내", action: "스크립트", fix: "수정 지침" };
   const $ = id => document.getElementById(id);
-  let data = { playbooks: [], adoption: {}, promote_after: 10 };
+  let data = { playbooks: [], adoption: {}, promote_after: 10, topics: [] };
   let editing = null;   // 고치는 처리 지침의 id. 새로 만들 때는 0, 닫혀 있으면 null
 
   function h(s) {
@@ -154,7 +161,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       return `<tr class="pick${editing === p.id ? " on" : ""}" data-id="${p.id}">
         <td><b>${h(p.name)}</b><div class="note">${h(String(p.match_hint).slice(0, 90))}</div></td>
         <td>${h(KIND[p.kind] || p.kind)}</td>
-        <td>${p.enabled ? '<span class="chip on">사용</span>' : '<span class="chip">꺼짐</span>'} ${p.auto ? '<span class="chip on">자동</span>' : ""} ${p.doc_md ? '<span class="chip on" title="자동화 문서(md)가 붙어 있음">md</span>' : ""}</td>
+        <td>${p.enabled ? '<span class="chip on">사용</span>' : '<span class="chip">꺼짐</span>'} ${p.auto ? '<span class="chip on">자동</span>' : ""} ${p.doc_md ? '<span class="chip on" title="자동화 문서(md)가 붙어 있음">md</span>' : ""} ${p.topic_key ? `<span class="chip on" title="처리 기록 주제 ${h(p.topic_key)} 에 이어져 있음">주제 연결</span>` : ""}</td>
         <td>등록 ${ad.posted}건 · 연속 그대로 ${ad.unedited_streak}건 ${ready ? '<span class="chip warn">자동으로 바꿀 수 있음</span>' : ""}</td>
         <td class="note">${h(String(p.updated_by || "").split("@")[0])}<br>${h(String(p.updated_at || "").slice(0, 16))}</td>
       </tr>`;
@@ -204,6 +211,10 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     $("name").value = p.name || "";
     $("hint").value = p.match_hint || "";
     $("script").value = p.script || "";
+    // 주제 목록: 서버 조치로 처리한 기록이 있는 주제. 이미 이어 둔 주제가 목록에 없어도(기록이 지워진 경우) 그대로 보인다
+    const tk = p.topic_key || "", ts = (data.topics || []).slice();
+    if (tk && !ts.some(t => t.key === tk)) ts.unshift({ key: tk, label: tk, decision: "", tickets: 0 });
+    $("topic").innerHTML = '<option value="">잇지 않음</option>' + ts.map(t => `<option value="${h(t.key)}"${t.key === tk ? " selected" : ""}>${h(t.label || t.key)} (${t.tickets}건${t.decision === "adopted" || t.decision === "done" ? " · 자동화하기로 함" : ""})</option>`).join("");
     $("tpl").value = p.reply_tpl || "";
     $("guide").value = p.guide || "";
     $("doc").value = p.doc_md || ""; $("docView").hidden = true; docInfo();
@@ -269,7 +280,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     })).filter(a => a.name || a.regex);
     const body = {
       id: editing || 0, kind, name: $("name").value, match_hint: $("hint").value, args,
-      reply_tpl: kind === "fix" ? "" : $("tpl").value, script: kind === "action" ? $("script").value.trim() : "",
+      reply_tpl: kind === "fix" ? "" : $("tpl").value, script: kind === "action" ? $("script").value.trim() : "", topic_key: kind === "action" ? $("topic").value : "",
       guide: kind === "fix" ? $("guide").value : "", doc_md: $("doc").value, enabled: $("enabled").checked ? 1 : 0, auto: kind !== "fix" && $("auto").checked ? 1 : 0,
     };
     $("save").disabled = true;

@@ -78,23 +78,25 @@ function slackai_playbook_save(PDO $pdo, int $now, array $in, string $by) {
         }
     }
     if ($kind === 'fix' && $guide === '') throw new SlackAiError('수정 지침을 적어 주세요');
+    // 처리 기록의 주제에 잇는 것은 조치 지침뿐이다(주제 키는 영문 소문자·숫자·- 이다)
+    $topic = $kind === 'action' && is_string($in['topic_key'] ?? null) ? substr(trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower(trim($in['topic_key']))), '-'), 0, 60) : '';
     $names = array_column($args, 'name');
     preg_match_all('/\{([a-z][a-z0-9_]*)\}/', $tpl, $m);
     $unknown = array_diff(array_unique($m[1]), $names, ['result']);
     if ($unknown) throw new SlackAiError('답변 틀에 인자 규칙에 없는 자리가 있습니다: {' . implode('}, {', $unknown) . '}');
     // fix 는 항상 검토 뒤에 쓴다
     $auto = $kind === 'fix' ? 0 : (int)!empty($in['auto']);
-    $vals = [$kind, $name, $hint, $tpl ?: null, $script ?: null, json_encode($args, JSON_UNESCAPED_UNICODE), $guide ?: null, $doc !== '' ? $doc : null,
+    $vals = [$kind, $name, $hint, $tpl ?: null, $script ?: null, $topic !== '' ? $topic : null, json_encode($args, JSON_UNESCAPED_UNICODE), $guide ?: null, $doc !== '' ? $doc : null,
              $auto, (int)(!isset($in['enabled']) || !empty($in['enabled'])), slackai_cut($by, 190), slackai_dt($now)];
 
     $id = (int)($in['id'] ?? 0);
     if ($id) {
         if (!slackai_playbook($pdo, $id)) throw new SlackAiError('없는 처리 지침입니다', 404);
-        $pdo->prepare("UPDATE slackai_playbooks SET kind=?, name=?, match_hint=?, reply_tpl=?, script=?, args=?, guide=?, doc_md=?, auto=?, enabled=?, updated_by=?, updated_at=? WHERE id=?")
+        $pdo->prepare("UPDATE slackai_playbooks SET kind=?, name=?, match_hint=?, reply_tpl=?, script=?, topic_key=?, args=?, guide=?, doc_md=?, auto=?, enabled=?, updated_by=?, updated_at=? WHERE id=?")
             ->execute([...$vals, $id]);
     } else {
-        $pdo->prepare("INSERT INTO slackai_playbooks (kind, name, match_hint, reply_tpl, script, args, guide, doc_md, auto, enabled, updated_by, updated_at, created_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")->execute([...$vals, slackai_dt($now)]);
+        $pdo->prepare("INSERT INTO slackai_playbooks (kind, name, match_hint, reply_tpl, script, topic_key, args, guide, doc_md, auto, enabled, updated_by, updated_at, created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")->execute([...$vals, slackai_dt($now)]);
         $id = (int)$pdo->lastInsertId();
     }
     slackai_event($pdo, $now, $by, 'playbook.saved', null, null, ['id' => $id, 'name' => $name, 'kind' => $kind, 'auto' => $auto]);
@@ -104,6 +106,21 @@ function slackai_playbook_save(PDO $pdo, int $now, array $in, string $by) {
 function slackai_playbook_delete(PDO $pdo, int $now, int $id, string $by) {
     $pdo->prepare("DELETE FROM slackai_playbooks WHERE id = ?")->execute([$id]);
     slackai_event($pdo, $now, $by, 'playbook.deleted', null, null, ['id' => $id]);
+}
+
+/**
+ * 처리 기록의 주제에 이어 둔 조치 지침(켜져 있는 것). 대조 모델에게 줄 것만 담는다 — 스크립트 경로는 보내지 않는다.
+ * 한 주제에 여럿이면 먼저 만든 것 하나만 쓴다.
+ * @return array<string, array{id:int, name:string, args:array}> 주제 키 → 지침
+ */
+function slackai_playbooks_by_topic(PDO $pdo): array {
+    $out = [];
+    foreach (slackai_playbooks($pdo, true) as $p) {
+        $k = (string)($p['topic_key'] ?? '');
+        if ($p['kind'] !== 'action' || $k === '' || isset($out[$k])) continue;
+        $out[$k] = ['id' => $p['id'], 'name' => $p['name'], 'args' => array_map(fn($a) => ['name' => $a['name'], 'desc' => $a['desc']], $p['args'])];
+    }
+    return $out;
 }
 
 /** 워커에게 줄 목록: 고를 때 필요한 것만(스크립트 경로와 답변 틀은 보내지 않는다) */
@@ -166,7 +183,7 @@ function slackai_playbook_for_analysis(PDO $pdo, ?array $analysis, ?array $schoo
     }
     if ($pb['kind'] === 'fix') $why[] = '수정은 항상 검토 뒤';
     if ($applied['reply'] === '' || strpos($applied['reply'], '{result}') !== false) $why[] = '실행 결과가 들어가야 하는 답변';
-    return ['id' => $pb['id'], 'kind' => $pb['kind'], 'name' => $pb['name'], 'auto' => $pb['auto'], 'guide' => (string)($pb['guide'] ?? ''), 'doc_md' => (string)($pb['doc_md'] ?? ''),
+    return ['id' => $pb['id'], 'kind' => $pb['kind'], 'name' => $pb['name'], 'auto' => $pb['auto'], 'topic_key' => (string)($pb['topic_key'] ?? ''), 'guide' => (string)($pb['guide'] ?? ''), 'doc_md' => (string)($pb['doc_md'] ?? ''),
             'conf' => $conf, 'ok' => $applied['ok'], 'errors' => $applied['errors'], 'args' => $applied['args'],
             'reply' => $applied['reply'], 'command' => $applied['command'],
             'auto_ready' => !$why, 'auto_blockers' => array_values(array_unique($why))];

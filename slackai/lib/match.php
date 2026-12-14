@@ -9,11 +9,14 @@
  *  3. 갈래는 서버가 정한다(모델의 말만으로 정하지 않는다): 맞은 기록의 처리 방식과 주제의 판정으로.
  *       answer  안내·설정 → 봇이 시험 채널에 답변
  *       action  서버 조치 · code 같은 코드 수정 · text 문구 수정 → 시험 채널에 "자동화 후보" 로만 알린다(실행하지 않는다)
+ *               단, 서버 조치는 그 주제에 사람이 조치 지침을 이어 두었으면(처리 지침 화면) 그 지침과 문의에서 뽑은 인자를 분석에 붙인다.
+ *               그 뒤는 지침이 직접 맞은 티켓과 같다: 설정이 허용하면 미리 보기 → (자동 조건을 모두 채우면) 실행. lib/actions.php
  *       manual  맞는 기록은 있으나 사람이 처리할 일 · none 맞는 기록 없음 → 화면에만 남는다
  *  사람이 화면에서 [분석 요청] 을 누른 티켓은 대조가 아니라 전체 분석(lib/triage.php)을 한다.
  */
 require_once __DIR__ . '/coach.php';
 require_once __DIR__ . '/triage.php';
+require_once __DIR__ . '/playbooks.php';
 
 const SLACKAI_MATCH_CONF = 0.8;       // 모델이 같은 문의라고 본 신뢰도가 이 이상일 때만 갈래를 정한다
 const SLACKAI_MATCH_MAX  = 5;         // 대조에 넣는 기록 수
@@ -89,7 +92,7 @@ function slackai_match_records(PDO $pdo, array $topicKeys, string $rid, string $
 function slackai_match_input(PDO $pdo, string $rid, ?callable $comments = null) {
     $in = slackai_triage_input($pdo, $rid, $comments, 0);
     if (!$in) return null;
-    return ['request' => $in['request'], 'topics' => slackai_match_topics($pdo, $rid),
+    return ['request' => $in['request'], 'topics' => slackai_match_topics($pdo, $rid), 'playbooks' => slackai_playbooks_by_topic($pdo),
             'auto_off' => $pdo->query("SELECT topic_key FROM slackai_coach_topics WHERE auto_off = 1")->fetchAll(PDO::FETCH_COLUMN)];
 }
 
@@ -142,9 +145,12 @@ const SLACKAI_MATCH_SCHEMA = [
         'cause_md' => ['type' => 'string', 'description' => '원인. 마크다운 불릿 1~4줄'],
         'action_md' => ['type' => 'string', 'description' => '조치. 마크다운 불릿 1~5줄'],
         'reply' => ['type' => 'string', 'description' => '요청자에게 다는 답변 초안. 쓸 근거가 없으면 빈 문자열'],
+        'args' => ['type' => 'array', 'maxItems' => 10, 'description' => '고른 기록에 "조치 인자" 가 적혀 있을 때만, 문의 글에서 찾은 값. 없으면 빈 배열',
+                   'items' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'value' => ['type' => 'string']],
+                               'required' => ['name', 'value'], 'additionalProperties' => false]],
     ],
     'required' => ['summary_md', 'customer', 'problem_type', 'urgency', 'affected_area', 'difficulty',
-                   'match_id', 'same_issue', 'confidence', 'match_reason', 'cause_md', 'action_md', 'reply'],
+                   'match_id', 'same_issue', 'confidence', 'match_reason', 'cause_md', 'action_md', 'reply', 'args'],
     'additionalProperties' => false,
 ];
 
@@ -167,16 +173,20 @@ function slackai_match_system(): string {
    - 존댓말(합니다체), 인사 한 줄 뒤 바로 본론, 3~8문장. 목록이 필요하면 줄 앞에 "- ". 제목·굵게 같은 꾸밈은 쓰지 않는다.
    - 다른 대학 이름, 기록의 id, 담당자 이름, 내부 분류는 쓰지 않는다. 서명이나 "AI 가 작성" 같은 문구도 붙이지 않는다.
    - 근거가 없으면 빈 문자열.
+5. args: 고른 기록의 머리에 "조치 인자" 가 적혀 있고 same_issue 가 true 일 때만, 그 인자의 값을 문의 글에서 **그대로** 찾아 {name, value} 로 넣는다.
+   문의에 없는 값은 넣지 않는다(추측하거나 기록의 값을 가져오지 않는다). 그 밖에는 빈 배열.
 
 
 TXT . SLACKAI_T_FENCE_RULE . "\n마지막 출력은 스키마에 맞는 JSON 하나다.";
 }
 
-function slackai_match_user(array $req, array $records, string $note = ''): string {
+function slackai_match_user(array $req, array $records, string $note = '', array $playbooks = []): string {
     $lines = [slackai_t_request_block($req), '## 처리 기록 후보 (비슷한 순)'];
     foreach ($records as $r) {
+        $pbArgs = $r['handling'] === 'server' ? (array)($playbooks[$r['topic_key']]['args'] ?? []) : [];
         $head = "### 기록 id {$r['id']} — 주제: " . slackai_t_ellipsis($r['topic'], 120) . " / 처리 방식: {$r['handling_label']}"
-              . ($r['same_school'] ? ' / 같은 대학' : '') . ($r['has_patch'] ? ' / 코드 수정 있음' : '');
+              . ($r['same_school'] ? ' / 같은 대학' : '') . ($r['has_patch'] ? ' / 코드 수정 있음' : '')
+              . ($pbArgs ? ' / 조치 인자: ' . implode(', ', array_map(fn($a) => $a['name'] . '(' . slackai_t_ellipsis($a['desc'], 80) . ')', $pbArgs)) : '');
         $text = "제목: {$r['title']}\n요약: {$r['summary']}\n원인: {$r['cause']}\n조치: {$r['resolution']}\n고객 답변 요지: {$r['reply']}";
         $lines[] = $head . "\n" . slackai_fence("record_{$r['id']}", $text, 4000);
     }
@@ -229,11 +239,12 @@ function slackai_match_run(array $input, array $params, callable $llm, array $mo
     $keys = array_slice(array_values(array_unique(array_filter((array)($p['data']['topic_keys'] ?? []), fn($k) => is_string($k) && in_array($k, $known, true)))), 0, SLACKAI_MATCH_PICK_MAX);
     if (!$keys) return $skip(slackai_t_ellipsis($p['data']['reason'] ?? '', 300) ?: '맞는 주제가 없습니다');
     $recs = array_values(array_filter($records($keys), 'is_array'));
+    $playbooks = array_filter((array)($input['playbooks'] ?? []), 'is_array');   // 주제 키 → 이어 둔 조치 지침
     if (!$recs) return $skip('고른 주제에 쓸 수 있는 기록이 없습니다');
 
     $progress('처리 기록 ' . count($recs) . '건과 대조');
     try {
-        $r = $llm(slackai_match_system(), slackai_match_user($req, $recs, (string)($params['note'] ?? '')), SLACKAI_MATCH_SCHEMA, (string)($models['triage'] ?? 'sonnet'), 'medium');
+        $r = $llm(slackai_match_system(), slackai_match_user($req, $recs, (string)($params['note'] ?? ''), $playbooks), SLACKAI_MATCH_SCHEMA, (string)($models['triage'] ?? 'sonnet'), 'medium');
     } catch (SlackAiLlmUsageError $e) {
         $add($e->usage);
         $e->usage = $usage;
@@ -265,6 +276,16 @@ function slackai_match_run(array $input, array $params, callable $llm, array $mo
         'needs_dev_reason' => SLACKAI_MATCH_ROUTES[$route],
         'match' => ['run_id' => $same ? $mid : 0, 'conf' => $conf, 'route' => $route, 'reason' => slackai_t_ellipsis($d['match_reason'] ?? '', 300)],
     ]);
+    // 서버 조치 갈래: 그 주제에 사람이 이어 둔 조치 지침이 있으면 붙인다. 인자는 그 지침의 이름만 받고, 값은 저장할 때 정규식으로 다시 확인한다
+    $pb = $route === 'action' ? ($playbooks[$record['topic_key']] ?? null) : null;
+    if ($pb) {
+        $names = array_column((array)$pb['args'], 'name');
+        $vals = [];
+        foreach ((array)($d['args'] ?? []) as $a) {
+            if (is_array($a) && in_array($a['name'] ?? null, $names, true) && is_string($a['value'] ?? null) && trim($a['value']) !== '') $vals[$a['name']] = trim($a['value']);
+        }
+        $analysis = array_merge($analysis, ['playbook_id' => (int)$pb['id'], 'playbook_args' => $vals ?: (object)[], 'playbook_conf' => $conf]);
+    }
     return ['result' => ['analysis' => $analysis, 'similar' => []], 'usage' => $usage, 'warnings' => []];
 }
 
@@ -284,6 +305,9 @@ function slackai_match_note_text(PDO $pdo, array $analysis): string {
     ];
     if (trim((string)($analysis['match_reason'] ?? '')) !== '') $lines[] = '- 판단: ' . $analysis['match_reason'];
     if (trim((string)($analysis['action_md'] ?? '')) !== '') $lines[] = "\n조치\n" . trim((string)$analysis['action_md']);
-    $lines[] = "\n아직 자동으로 실행하지 않습니다. 담당자가 확인해 처리하세요.";
+    $pb = $route === 'action' ? slackai_playbook($pdo, (int)($analysis['playbook_id'] ?? 0)) : null;
+    $lines[] = $pb && $pb['enabled']
+        ? "\n이 주제에 이어 둔 조치 지침: {$pb['name']}. 실행 여부는 설정과 지침의 자동 조건에 따릅니다 — 목록 화면에서 미리 보기를 확인하세요."
+        : "\n아직 자동으로 실행하지 않습니다. 담당자가 확인해 처리하세요.";
     return implode("\n", $lines);
 }

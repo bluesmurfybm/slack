@@ -61,8 +61,16 @@ function slackai_action_resolve(PDO $pdo, array $cfg, string $rid) {
     $builtin = slackai_action_builtin($pb['script']);
     // cronfix 는 운영 crontab 을 본다. 스크립트는 설정한 서버에서 돈다
     $target = $builtin === 'cronfix' ? 'ops' : (($cfg['action_target'] ?? 'test') === 'ops' ? 'ops' : 'test');
+    // 처리 기록의 주제에 이어 둔 지침이면 그 주제의 판정도 본다(사람 없이 실행해도 되는지)
+    $topic = null;
+    if ((string)($pb['topic_key'] ?? '') !== '') {
+        $st = $pdo->prepare("SELECT decision, auto_off FROM slackai_coach_topics WHERE topic_key = ?");
+        $st->execute([$pb['topic_key']]);
+        $t = $st->fetch();
+        $topic = ['key' => (string)$pb['topic_key'], 'decision' => $t ? (string)$t['decision'] : '', 'auto_off' => $t ? (int)$t['auto_off'] : 0];
+    }
     return ['playbook' => $pb, 'applied' => $applied, 'school' => $school, 'builtin' => $builtin, 'target' => $target,
-            'conf' => (float)$row['playbook_conf']];
+            'conf' => (float)$row['playbook_conf'], 'topic' => $topic];
 }
 
 /** 사람 없이 실행해도 되는가(플랜의 자동 실행 조건). @return string[] 안 되는 이유. 비어 있으면 된다 */
@@ -73,6 +81,11 @@ function slackai_action_auto_blockers(array $cfg, array $res) {
     if (!$res['playbook']['auto']) $why[] = '처리 지침의 자동이 꺼져 있음';
     if ($res['conf'] < SLACKAI_PLAYBOOK_MIN_CONF) $why[] = '매칭 신뢰도 낮음';
     if ($res['builtin'] === 'cronfix' && ($cfg['action_target'] ?? 'test') !== 'ops') $why[] = '운영 서버 실행이 허용되지 않음(slackai_action_target)';
+    // 주제에 이어 둔 지침은 사람이 그 주제를 "자동화하기로 함"(또는 완료)으로 판정했고, 자동 처리가 꺼지지 않았을 때만
+    if (!empty($res['topic'])) {
+        if (!in_array($res['topic']['decision'], ['adopted', 'done'], true)) $why[] = '주제가 자동화하기로 판정되지 않음(처리 기록 화면)';
+        if ($res['topic']['auto_off']) $why[] = '주제의 자동 처리가 꺼져 있음';
+    }
     return $why;
 }
 
@@ -209,6 +222,11 @@ function slackai_save_action(PDO $pdo, int $now, array $job, array $result, arra
         }
         $pdo->prepare("UPDATE slackai_actions SET state=?, result=?, reply_md=?, verify_tries=?, job_id=?, updated_at=? WHERE request_id=?")
             ->execute([$state, json_encode($c, JSON_UNESCAPED_UNICODE), $reply, $tries, (int)$job['id'], $at, $rid]);
+        // 사람 없이 실행한 조치가 실패했으면 그 주제의 자동 처리를 끈다. 사람이 처리 기록 화면에서 다시 켠다
+        if ($state === 'failed' && $cur['requested_by'] === 'scan') {
+            $pdo->prepare("UPDATE slackai_coach_topics t JOIN slackai_playbooks p ON p.topic_key = t.topic_key SET t.auto_off = 1, t.auto_off_reason = ? WHERE p.id = ?")
+                ->execute([slackai_cut('자동 조치 실패(' . $rid . '): ' . (string)($c['verify_summary'] ?? $c['summary'] ?? ''), 300), $cur['playbook_id']]);
+        }
     }
     return ['kind' => 'action', 'step' => $step, 'state' => $state, 'ok' => $ok ?? $c['ok'], 'changed' => !empty($c['changed'])];
 }

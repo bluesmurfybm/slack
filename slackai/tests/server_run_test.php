@@ -458,4 +458,73 @@ final class server_run_test extends TestCase
         $r = $this->pass(['generate' => function () { $this->fail('상한을 넘었는데 모델을 불렀다'); }]);
         $this->assertSame([0, 'over_budget'], [$r['ran'], $r['skipped']]);
     }
+
+    /** 서버 조치로 처리한 주제에 사람이 조치 지침을 이어 두면, 그 주제와 대조된 새 티켓에 지침과 인자가 붙고 미리 보기가 걸린다 */
+    public function test_서버_조치_갈래는_주제에_이어_둔_조치_지침으로_잇는다(): void
+    {
+        $this->pdo->exec("INSERT INTO slackai_seen (request_id, reason, created_at) VALUES ('" . SLACKAI_BASELINE_ID . "', 'baseline', NOW())");
+        $this->pdo->exec("CREATE TABLE schools (id INT PRIMARY KEY, name VARCHAR(100), ver VARCHAR(20), dev VARCHAR(300), ops VARCHAR(300),
+                          log VARCHAR(300), active TINYINT NOT NULL DEFAULT 1) DEFAULT CHARSET=utf8mb4");
+        $this->pdo->exec("CREATE TABLE school_access (id INT PRIMARY KEY, school_id INT, repo TEXT, vpn VARCHAR(100)) DEFAULT CHARSET=utf8mb4");
+        $this->pdo->exec("INSERT INTO schools (id, name, ver, dev, ops, active) VALUES (1, '가나대학교', '3.9', 'https://dev.gana.example', 'https://lms.gana.example', 1)");
+        $this->pdo->exec("INSERT INTO school_access (id, school_id, repo, vpn) VALUES (1, 1, 'svn://user:pw@10.0.0.1/gana/moodle', '')");
+        $srv = $this->coachRun(['ticket_id' => 'RecPAST003', 'title' => '대용량 과제 링크 요청', 'handling' => 'server', 'topic_key' => 'assign-biglink',
+                                'topic_label' => '대용량 과제 링크', 'resolution' => '서버에서 링크 생성 스크립트 실행']);
+        $pb = slackai_playbook_save($this->pdo, self::NOW, [
+            'kind' => 'action', 'name' => '대용량 과제 링크', 'match_hint' => '대용량 과제 제출 링크를 만들어 달라는 문의', 'script' => 'local/ubion/cli/make_upload_link.php',
+            'args' => [['name' => 'course', 'regex' => '\d{1,6}', 'desc' => '강좌 번호']], 'reply_tpl' => '링크: {result}', 'auto' => 1,
+            'topic_key' => ' Assign BigLink ',
+        ], 'dev@example.com');
+        $this->assertSame('assign-biglink', slackai_playbook($this->pdo, $pb)['topic_key']);
+        $this->assertSame([$pb, [['name' => 'course', 'desc' => '강좌 번호']]], [slackai_playbooks_by_topic($this->pdo)['assign-biglink']['id'], slackai_playbooks_by_topic($this->pdo)['assign-biglink']['args']]);
+        // 안내 지침에는 주제를 잇지 않는다
+        $reply = slackai_playbook_save($this->pdo, self::NOW, ['kind' => 'reply', 'name' => '안내', 'match_hint' => 'x', 'reply_tpl' => '안녕하세요.', 'topic_key' => 'assign-biglink'], 'dev@example.com');
+        $this->assertNull(slackai_playbook($this->pdo, $reply)['topic_key']);
+
+        $cfg = ['action_mode' => 'apply', 'action_target' => 'test', 'action_auto' => true] + self::CFG;
+        $run = function (string $rid, array $args) use ($srv, $cfg) {
+            $this->ticket($rid, ['title' => '[가나대] 대용량 과제 링크 요청', 'body' => '강좌 1234 과제에 대용량 링크를 만들어 주세요']);
+            $calls = []; $posts = [];
+            $this->pass(['generate' => $this->model($calls, ['pick' => ['topic_keys' => ['assign-biglink']], 'match' => ['match_id' => $srv, 'args' => $args]]), 'post' => $this->posts($posts)], $cfg);
+            return [slackai_view($this->pdo, $cfg, $rid), $posts, $calls];
+        };
+
+        // 지침에 없는 이름의 인자는 버린다. 지침과 인자가 분석에 붙고 미리 보기 일감이 걸린다(실행은 아직 아니다)
+        [$st, $posts, $calls] = $run('RecNEW010', [['name' => 'course', 'value' => ' 1234 '], ['name' => 'evil', 'value' => '; rm -rf /']]);
+        $this->assertStringContainsString('조치 인자: course(강좌 번호)', $calls[1][3]);
+        $this->assertSame(['action', $pb, ['course' => '1234'], 0], [$st['match']['route'], $st['playbook']['id'], $st['playbook']['args'], $st['analysis']['can_answer']]);
+        $this->assertStringContainsString('이 주제에 이어 둔 조치 지침: 대용량 과제 링크', $posts[1][2]['text']);
+        $this->assertSame(['step' => 'preview', 'source' => 'auto'], json_decode($this->one("SELECT params FROM slackai_jobs WHERE kind = 'action' AND request_id = 'RecNEW010'"), true));
+
+        // 사람 없이 실행하려면 그 주제가 자동화하기로 판정돼 있어야 한다
+        $blockers = fn() => slackai_action_auto_blockers($cfg, slackai_action_resolve($this->pdo, $cfg, 'RecNEW010'));
+        $this->assertSame(['주제가 자동화하기로 판정되지 않음(처리 기록 화면)'], $blockers());
+        slackai_coach_decide($this->pdo, 'assign-biglink', 'adopted', '', '', '김개발', slackai_dt(self::NOW));
+        $this->assertSame([], $blockers());
+
+        // 미리 보기 → 자동 실행 → 실패하면 그 주제의 자동 처리가 꺼진다
+        $never = function () { $this->fail('슬랙을 불렀다'); };
+        $report = function (array $action) use ($cfg, $never) {
+            $job = slackai_claim($this->pdo, $cfg, self::NOW, 'pc:1');
+            $this->assertSame('action', $job['kind']);
+            slackai_report($this->pdo, self::NOW, ['job_id' => $job['id'], 'worker' => 'pc:1', 'event' => 'done', 'result' => ['action' => $action], 'usage' => []]);
+            return slackai_action_after($this->pdo, self::NOW, $cfg, (int)$job['id'], '', $never, $never);
+        };
+        $this->assertSame('apply', $report(['ok' => true, 'changed' => true, 'summary' => '링크를 만듭니다', 'command' => "php make_upload_link.php --course='1234'"]));
+        $report(['ok' => false, 'summary' => '스크립트가 없습니다']);
+        $this->assertSame('failed', slackai_action_get($this->pdo, 'RecNEW010')['state']);
+        $this->assertSame(1, (int)$this->one("SELECT auto_off FROM slackai_coach_topics WHERE topic_key = 'assign-biglink'"));
+        $this->assertSame(['주제의 자동 처리가 꺼져 있음'], $blockers());
+
+        // 자동 처리가 꺼진 주제는 대조에서도 사람에게 넘긴다: 지침을 붙이지 않고 일감도 만들지 않는다
+        [$st] = $run('RecNEW011', [['name' => 'course', 'value' => '1234']]);
+        $this->assertSame(['manual', null], [$st['match']['route'], $st['playbook']]);
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_jobs WHERE kind = 'action' AND request_id = 'RecNEW011'"));
+
+        // 인자를 문의에서 찾지 못했으면 지침은 보이지만 미리 보기를 걸지 않는다
+        $this->pdo->exec("UPDATE slackai_coach_topics SET auto_off = 0 WHERE topic_key = 'assign-biglink'");
+        [$st] = $run('RecNEW012', []);
+        $this->assertSame(['action', false], [$st['match']['route'], $st['playbook']['ok']]);
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_jobs WHERE kind = 'action' AND request_id = 'RecNEW012'"));
+    }
 }

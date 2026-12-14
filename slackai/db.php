@@ -174,6 +174,10 @@ function slackai_migrate(PDO $pdo) {
     if (!in_array('doc_md', $pdo->query("SHOW COLUMNS FROM `slackai_playbooks`")->fetchAll(PDO::FETCH_COLUMN), true)) {
         $pdo->exec("ALTER TABLE `slackai_playbooks` ADD COLUMN `doc_md` MEDIUMTEXT NULL COMMENT '자동화 문서(md)' AFTER `guide`");
     }
+    // 조치 지침을 ai-coach 처리 기록의 주제에 잇는다: 새 티켓이 그 주제의 "서버 조치" 기록과 같은 건으로 대조되면 이 지침이 붙는다
+    if (!in_array('topic_key', $pdo->query("SHOW COLUMNS FROM `slackai_playbooks`")->fetchAll(PDO::FETCH_COLUMN), true)) {
+        $pdo->exec("ALTER TABLE `slackai_playbooks` ADD COLUMN `topic_key` VARCHAR(60) NULL COMMENT 'action: 이어 둔 처리 기록 주제(slackai_coach_topics.topic_key)' AFTER `script`");
+    }
 
     // 운영 조치(action 지침 실행). 티켓당 1행: 미리 보기 → 실행 → 확인
     $pdo->exec("

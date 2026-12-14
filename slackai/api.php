@@ -191,7 +191,10 @@ try {
         if ($route === 'stats') slackai_out(slackai_stats($pdo, $cfg, $now, (int)($_GET['days'] ?? 30)));
         if ($route === 'playbooks') {
             slackai_out(['playbooks' => slackai_playbooks($pdo), 'adoption' => (object)slackai_playbook_adoption($pdo),
-                         'promote_after' => $cfg['promote_after'], 'min_conf' => SLACKAI_PLAYBOOK_MIN_CONF]);
+                         'promote_after' => $cfg['promote_after'], 'min_conf' => SLACKAI_PLAYBOOK_MIN_CONF,
+                         // 조치 지침을 이을 수 있는 처리 기록 주제(서버 조치로 처리한 것. '제외' 판정은 뺀다)
+                         'topics' => array_values(array_map(fn($t) => ['key' => $t['key'], 'label' => (string)$t['label'], 'decision' => $t['decision'], 'tickets' => (int)$t['tickets']],
+                                                            array_filter(slackai_coach_topics($pdo), fn($t) => $t['handling'] === 'server' && $t['decision'] !== 'rejected')))]);
         }
         throw new SlackAiError('없는 API 입니다', 404);
     }
