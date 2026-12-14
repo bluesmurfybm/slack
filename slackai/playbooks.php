@@ -6,6 +6,7 @@ $__bwBase = '../slack/';   // 공통 상단바(slack/header.php)가 포털 루�
 $__bwCurrent = 'slackai';
 require_once __DIR__ . '/../slack/auth.php';
 require_once __DIR__ . '/enabled.php';
+require_once __DIR__ . '/lib/nav.php';
 require_login();
 session_release();
 if (!slackai_enabled()) { http_response_code(404); exit('없는 화면입니다'); }
@@ -18,117 +19,130 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>처리 지침 — Coursemos AI-WorkHub (Beta)</title>
 <link rel="icon" type="image/svg+xml" href="../styles/favicons/slackai.svg">
-<link rel="stylesheet" href="../slack/styles/header.css">
-<link rel="stylesheet" href="../slack/styles/common.css">
-<link rel="stylesheet" href="admin.css?v=<?= (int)@filemtime(__DIR__ . '/admin.css') ?>">
+<?= slackai_head_css('admin.css') ?>
 </head>
-<body>
+<body class="sa-body">
 <?php include __DIR__ . '/../slack/header.php'; ?>
+<?= slackai_nav('playbooks') ?>
 <div class="wrap">
-  <div class="head">
-    <a class="back" href="index.php" title="티켓 목록으로 돌아가기">← 티켓 목록으로</a>
-    <h1>🤖 티켓 AI 처리 지침</h1>
-    <div class="nav"><a href="index.php">📋 티켓 목록</a><a href="playbooks.php" class="on">📘 처리 지침</a><a href="coach.php">🧠 처리 기록</a><a href="stats.php">📊 지표</a><a href="settings.php">⚙ 설정</a></div>
-  </div>
-
-  <div class="panel">
-    <div class="note">
-      처리 지침은 자주 들어오는 문의의 처리 방식을 미리 정해 둔 것입니다. AI 가 새 문의를 분석할 때 맞는 처리 지침을 고르고 인자를 뽑습니다.<br>
-      <b>정해진 안내</b>: 답변 틀에 인자를 넣어 답변 초안을 만듭니다. <b>스크립트</b>: 등록한 경로에 확인된 인자만 붙여 실행할 명령을 보여 줍니다(봇이 실행하지는 않습니다).
-      <b>수정 지침</b>: 개발자에게 보여 주는 글입니다.<br>
-      "자동" 은 초안이 <span id="promote">…</span>건 연속으로 고치지 않고 등록된 뒤에만 켤 수 있습니다. 켜면 조건이 모두 맞는 문의에 봇이 스스로 답변합니다.
+  <header class="pagehead">
+    <div>
+      <h1>처리 지침</h1>
+      <p>자주 들어오는 문의의 처리 방식을 미리 정해 둔 것입니다. AI 가 새 문의를 분석할 때 맞는 처리 지침을 고르고 인자를 뽑습니다.</p>
     </div>
-  </div>
+  </header>
 
-  <div class="panel">
-    <table class="t" id="list">
-      <thead><tr><th>이름</th><th>종류</th><th>상태</th><th>채택 기록</th><th>고친 사람</th></tr></thead>
-      <tbody><tr><td colspan="5" class="note">불러오는 중…</td></tr></tbody>
-    </table>
-    <div class="bar"><button type="button" id="new">+ 새 처리 지침</button>
-      <span class="note">틀에서 시작:</span>
-      <button type="button" class="preset" data-preset="cron">크론 되살리기</button>
-      <button type="button" class="preset" data-preset="script">서버 스크립트 실행</button>
-      <button type="button" class="preset" data-preset="reply">정해진 안내</button>
+  <section class="panel">
+    <header class="panel-h"><h2>종류</h2></header>
+    <div class="panel-b">
+      <div class="kinds">
+        <div><b>정해진 안내</b><span>답변 틀에 인자를 넣어 답변 초안을 만듭니다.</span></div>
+        <div><b>스크립트</b><span>등록한 경로에 확인된 인자만 붙여 실행할 명령을 보여 줍니다(봇이 실행하지는 않습니다).</span></div>
+        <div><b>수정 지침</b><span>개발자에게 보여 주는 글입니다.</span></div>
+      </div>
+      <p class="note kinds-note">"자동" 은 초안이 <span id="promote">…</span>건 연속으로 고치지 않고 등록된 뒤에만 켤 수 있습니다. 켜면 조건이 모두 맞는 문의에 봇이 스스로 답변합니다.</p>
     </div>
-  </div>
+  </section>
 
-  <div class="panel" id="editor" hidden>
-    <h2 id="edTitle">새 처리 지침</h2>
-    <div class="form">
-      <label for="kind">종류</label>
-      <select id="kind">
-        <option value="reply">정해진 안내 — 답변만으로 끝나는 문의</option>
-        <option value="action">스크립트 — 등록된 스크립트를 실행해야 하는 문의</option>
-        <option value="fix">수정 지침 — 소스를 고쳐야 하는 문의</option>
-      </select>
-
-      <label for="name">이름</label>
-      <input type="text" id="name" maxlength="120" placeholder="예: 대용량 과제 제출 링크 생성">
-
-      <label for="hint">어떤 문의에 쓰는지</label>
-      <textarea id="hint" rows="3" maxlength="2000" placeholder="AI 가 읽고 이 처리 지침을 고릅니다. 맞는 문의와 맞지 않는 문의를 구체적으로 적습니다."></textarea>
-
-      <label data-for="reply action">인자</label>
-      <div data-for="reply action">
-        <div class="args" id="args"></div>
-        <div class="bar" style="margin-top:6px"><button type="button" id="addArg">+ 인자</button>
-          <span class="note">이름(영문 소문자) · 값이 맞아야 하는 정규식(전체 일치) · 설명. AI 가 문의에서 값을 뽑고, 정규식에 맞지 않으면 쓰지 않습니다.</span></div>
+  <section class="panel">
+    <header class="panel-h">
+      <h2>등록된 처리 지침</h2>
+      <div class="side">
+        <span class="note">틀에서 시작</span>
+        <button type="button" class="preset sm" data-preset="cron">크론 되살리기</button>
+        <button type="button" class="preset sm" data-preset="script">서버 스크립트 실행</button>
+        <button type="button" class="preset sm" data-preset="reply">정해진 안내</button>
+        <button type="button" class="primary" id="new">새 처리 지침</button>
       </div>
+    </header>
+    <div class="panel-b flush"><div class="tablewrap">
+      <table class="t" id="list">
+        <thead><tr><th>이름</th><th>종류</th><th>상태</th><th>채택 기록</th><th>고친 사람</th></tr></thead>
+        <tbody><tr><td colspan="5" class="note">불러오는 중…</td></tr></tbody>
+      </table>
+    </div></div>
+  </section>
 
-      <label for="script" data-for="action">스크립트 경로</label>
-      <div data-for="action">
-        <input type="text" id="script" maxlength="300" placeholder="예: local/ubion/cli/make_upload_link.php">
-        <div class="note">경로만 적습니다(공백·기호 불가). 무들 폴더 기준 상대 경로이고, 인자는 <code>--이름='값'</code> 으로 뒤에 붙습니다.
-          내장 조치는 <code>builtin:cronfix</code>(운영 1번 서버 root crontab 의 주석 처리된 무들 크론 줄 되살리기).
-          실행은 <code>slackai_action_mode</code> 설정과 워커의 <code>SLACKAI_ACTION_ALLOW</code> 가 모두 허용해야 됩니다.</div>
-      </div>
+  <section class="panel" id="editor" hidden>
+    <header class="panel-h"><h2 id="edTitle">새 처리 지침</h2></header>
+    <div class="panel-b">
+      <div class="form">
+        <label for="kind">종류</label>
+        <select id="kind">
+          <option value="reply">정해진 안내 — 답변만으로 끝나는 문의</option>
+          <option value="action">스크립트 — 등록된 스크립트를 실행해야 하는 문의</option>
+          <option value="fix">수정 지침 — 소스를 고쳐야 하는 문의</option>
+        </select>
 
-      <label for="topic" data-for="action">처리 기록 주제</label>
-      <div data-for="action">
-        <select id="topic"></select>
-        <div class="note">새 티켓이 이 주제의 "서버 조치" 처리 기록과 같은 건으로 대조되면 이 지침이 그 티켓에 붙고, 인자를 문의에서 뽑아 미리 보기가 걸립니다.
-          사람 없이 실행되려면 그 주제가 처리 기록 화면에서 "자동화하기로 함" 으로 판정돼 있고, 이 지침의 자동과 실행 설정이 모두 켜져 있어야 합니다.</div>
-      </div>
+        <label for="name">이름</label>
+        <input type="text" id="name" maxlength="120" placeholder="예: 대용량 과제 제출 링크 생성">
 
-      <label for="tpl" data-for="reply action">답변 틀</label>
-      <div data-for="reply action">
-        <textarea id="tpl" rows="6" maxlength="3000" placeholder="안녕하세요. {course} 강좌의 …"></textarea>
-        <div class="note"><code>{인자이름}</code> 자리에 값이 들어갑니다. 스크립트 결과가 들어갈 자리는 <code>{result}</code> 로 남깁니다(이 경우 자동 답변은 하지 않습니다).</div>
-      </div>
+        <label for="hint">어떤 문의에 쓰는지</label>
+        <textarea id="hint" rows="3" maxlength="2000" placeholder="AI 가 읽고 이 처리 지침을 고릅니다. 맞는 문의와 맞지 않는 문의를 구체적으로 적습니다."></textarea>
 
-      <label for="guide" data-for="fix">수정 지침</label>
-      <textarea id="guide" rows="6" maxlength="4000" data-for="fix" placeholder="대상 파일, 바꿀 방식, 적용 범위(그 대학만/전체), 주의할 점"></textarea>
-
-      <label for="doc">자동화 문서(md)</label>
-      <div>
-        <div class="bar" style="margin:0 0 6px">
-          <button type="button" id="docUp">📄 md 파일 올리기</button>
-          <input type="file" id="docFile" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden>
-          <button type="button" id="docDown">md 내려받기</button>
-          <button type="button" id="docPrev">원문 보기</button>
-          <span class="note" id="docInfo"></span>
+        <label data-for="reply action">인자</label>
+        <div data-for="reply action">
+          <div class="args" id="args"></div>
+          <div class="bar argbar"><button type="button" class="sm" id="addArg">인자 추가</button>
+            <span class="note">이름(영문 소문자) · 값이 맞아야 하는 정규식(전체 일치) · 설명. AI 가 문의에서 값을 뽑고, 정규식에 맞지 않으면 쓰지 않습니다.</span></div>
         </div>
-        <textarea id="doc" rows="10" style="font-family:ui-monospace,Consolas,monospace" placeholder="이 문의를 자동으로 처리하는 방법을 md 로 적거나, 파일을 올리거나 여기에 끌어다 놓습니다.&#10;예) 확인할 것, 처리 순서, 실행할 명령·조회, 답변에 넣을 내용, 하면 안 되는 것"></textarea>
-        <pre id="docView" hidden style="white-space:pre-wrap;max-height:320px;overflow:auto;border:1px solid var(--line,#ccc);border-radius:8px;padding:10px;margin:6px 0 0"></pre>
-        <div class="note">처리 지침마다 하나씩 붙입니다. AI 가 이 지침에 맞는 문의를 분석할 때 앞부분(약 4,000자)을 읽고, 티켓 화면에서 전체를 펼쳐 볼 수 있습니다.
-          접속 정보·비밀번호·개인정보는 적지 않습니다.</div>
-      </div>
 
-      <label>설정</label>      <div>
-        <label><input type="checkbox" id="enabled" checked> 사용</label>
-        &nbsp;&nbsp;
-        <label data-for="reply action"><input type="checkbox" id="auto"> 자동(조건이 맞으면 봇이 스스로 답변)</label>
-        <div class="note" id="autoNote"></div>
+        <label for="script" data-for="action">스크립트 경로</label>
+        <div data-for="action">
+          <input type="text" id="script" maxlength="300" placeholder="예: local/ubion/cli/make_upload_link.php">
+          <div class="note">경로만 적습니다(공백·기호 불가). 무들 폴더 기준 상대 경로이고, 인자는 <code>--이름='값'</code> 으로 뒤에 붙습니다.
+            내장 조치는 <code>builtin:cronfix</code>(운영 1번 서버 root crontab 의 주석 처리된 무들 크론 줄 되살리기).
+            실행은 <code>slackai_action_mode</code> 설정과 워커의 <code>SLACKAI_ACTION_ALLOW</code> 가 모두 허용해야 됩니다.</div>
+        </div>
+
+        <label for="topic" data-for="action">처리 기록 주제</label>
+        <div data-for="action">
+          <select id="topic"></select>
+          <div class="note">새 티켓이 이 주제의 "서버 조치" 처리 기록과 같은 건으로 대조되면 이 지침이 그 티켓에 붙고, 인자를 문의에서 뽑아 미리 보기가 걸립니다.
+            사람 없이 실행되려면 그 주제가 처리 기록 화면에서 "자동화하기로 함" 으로 판정돼 있고, 이 지침의 자동과 실행 설정이 모두 켜져 있어야 합니다.</div>
+        </div>
+
+        <label for="tpl" data-for="reply action">답변 틀</label>
+        <div data-for="reply action">
+          <textarea id="tpl" rows="6" maxlength="3000" placeholder="안녕하세요. {course} 강좌의 …"></textarea>
+          <div class="note"><code>{인자이름}</code> 자리에 값이 들어갑니다. 스크립트 결과가 들어갈 자리는 <code>{result}</code> 로 남깁니다(이 경우 자동 답변은 하지 않습니다).</div>
+        </div>
+
+        <label for="guide" data-for="fix">수정 지침</label>
+        <textarea id="guide" rows="6" maxlength="4000" data-for="fix" placeholder="대상 파일, 바꿀 방식, 적용 범위(그 대학만/전체), 주의할 점"></textarea>
+
+        <label for="doc">자동화 문서(md)</label>
+        <div>
+          <div class="bar docbar">
+            <button type="button" class="sm" id="docUp">md 파일 올리기</button>
+            <input type="file" id="docFile" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden>
+            <button type="button" class="sm" id="docDown">md 내려받기</button>
+            <button type="button" class="sm" id="docPrev">원문 보기</button>
+            <span class="note" id="docInfo"></span>
+          </div>
+          <textarea id="doc" class="mono" rows="10" placeholder="이 문의를 자동으로 처리하는 방법을 md 로 적거나, 파일을 올리거나 여기에 끌어다 놓습니다.&#10;예) 확인할 것, 처리 순서, 실행할 명령·조회, 답변에 넣을 내용, 하면 안 되는 것"></textarea>
+          <pre id="docView" class="mono" hidden></pre>
+          <div class="note">처리 지침마다 하나씩 붙입니다. AI 가 이 지침에 맞는 문의를 분석할 때 앞부분(약 4,000자)을 읽고, 티켓 화면에서 전체를 펼쳐 볼 수 있습니다.
+            접속 정보·비밀번호·개인정보는 적지 않습니다.</div>
+        </div>
+
+        <label>설정</label>
+        <div>
+          <div class="checks">
+            <label><input type="checkbox" id="enabled" checked>사용</label>
+            <label data-for="reply action"><input type="checkbox" id="auto">자동(조건이 맞으면 봇이 스스로 답변)</label>
+          </div>
+          <div class="note" id="autoNote"></div>
+        </div>
       </div>
     </div>
-    <div class="bar">
+    <footer class="panel-f">
       <button type="button" class="primary" id="save">저장</button>
       <button type="button" id="cancel">닫기</button>
       <span class="msg grow" id="msg"></span>
       <button type="button" class="danger" id="del" hidden>삭제</button>
-    </div>
-  </div>
+    </footer>
+  </section>
 </div>
 
 <script>
@@ -159,14 +173,14 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       const ad = data.adoption[p.id] || { posted: 0, unedited_streak: 0 };
       const ready = !p.auto && p.kind !== "fix" && ad.unedited_streak >= data.promote_after && data.promote_after > 0;
       return `<tr class="pick${editing === p.id ? " on" : ""}" data-id="${p.id}">
-        <td><b>${h(p.name)}</b><div class="note">${h(String(p.match_hint).slice(0, 90))}</div></td>
-        <td>${h(KIND[p.kind] || p.kind)}</td>
-        <td>${p.enabled ? '<span class="chip on">사용</span>' : '<span class="chip">꺼짐</span>'} ${p.auto ? '<span class="chip on">자동</span>' : ""} ${p.doc_md ? '<span class="chip on" title="자동화 문서(md)가 붙어 있음">md</span>' : ""} ${p.topic_key ? `<span class="chip on" title="처리 기록 주제 ${h(p.topic_key)} 에 이어져 있음">주제 연결</span>` : ""}</td>
+        <td class="main"><b>${h(p.name)}</b><div class="sub">${h(String(p.match_hint).slice(0, 90))}</div></td>
+        <td class="nw">${h(KIND[p.kind] || p.kind)}</td>
+        <td><div class="chips">${p.enabled ? '<span class="chip on">사용</span>' : '<span class="chip">꺼짐</span>'}${p.auto ? '<span class="chip ready">자동</span>' : ""}${p.doc_md ? '<span class="chip" title="자동화 문서(md)가 붙어 있음">md</span>' : ""}${p.topic_key ? `<span class="chip" title="처리 기록 주제 ${h(p.topic_key)} 에 이어져 있음">주제 연결</span>` : ""}</div></td>
         <td>등록 ${ad.posted}건 · 연속 그대로 ${ad.unedited_streak}건 ${ready ? '<span class="chip warn">자동으로 바꿀 수 있음</span>' : ""}</td>
-        <td class="note">${h(String(p.updated_by || "").split("@")[0])}<br>${h(String(p.updated_at || "").slice(0, 16))}</td>
+        <td class="nw">${h(String(p.updated_by || "").split("@")[0])}<div class="sub">${h(String(p.updated_at || "").slice(0, 16))}</div></td>
       </tr>`;
     }).join("");
-    $("list").querySelector("tbody").innerHTML = rows || '<tr><td colspan="5" class="note">아직 없습니다. [+ 새 처리 지침] 으로 만듭니다.</td></tr>';
+    $("list").querySelector("tbody").innerHTML = rows || '<tr><td colspan="5" class="note">아직 없습니다. [새 처리 지침] 으로 만듭니다.</td></tr>';
     $("list").querySelectorAll("tr.pick").forEach(tr => tr.addEventListener("click", () => open(Number(tr.dataset.id))));
   }
 
@@ -176,7 +190,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     div.innerHTML = `<input type="text" class="n" maxlength="30" placeholder="이름 (예: course)" value="${h(a.name || "")}">
       <input type="text" class="r" maxlength="200" placeholder="정규식 (예: \\d{1,8})" value="${h(a.regex || "")}">
       <input type="text" class="desc" maxlength="200" placeholder="설명 (예: 강좌 번호. 주소의 id= 값)" value="${h(a.desc || "")}">
-      <button type="button" title="이 인자 빼기">×</button>`;
+      <button type="button" title="이 인자 빼기" aria-label="이 인자 빼기">×</button>`;
     div.querySelector("button").addEventListener("click", () => div.remove());
     $("args").appendChild(div);
   }

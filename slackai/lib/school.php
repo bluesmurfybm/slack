@@ -40,12 +40,14 @@ function slackai_repo_parse($raw) {
 }
 
 /**
- * @return array{status:string, id?:int, name?:string, ver?:string, repo?:string, vcs?:string, vpn?:string, by?:string, candidates?:string[]}
+ * @return array{status:string, id?:int, name?:string, ver?:string, repo?:string, vcs?:string, vpn?:string, by?:string, candidates?:string[],
+ *               schools?: array<int, array{id:int, name:string}>}
  *         status: confirmed(하나로 정해짐) | ambiguous(여럿) | none(못 찾음)
+ *         schools: 찾은 대학들의 schools.id 와 이름(여럿이면 모두). 화면의 [접속정보] 가 쓴다
  */
 function slackai_school_resolve(PDO $pdo, $title, $lms = '', $body = '') {
     try {
-        $rows = $pdo->query("SELECT a.id, s.name, s.ver, s.dev, s.ops, a.repo, a.vpn
+        $rows = $pdo->query("SELECT a.id, s.id AS school_id, s.name, s.ver, s.dev, s.ops, a.repo, a.vpn
                              FROM school_access a JOIN schools s ON s.id = a.school_id WHERE s.active = 1")->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $e) {
         return ['status' => 'none'];   // EnvHub 표가 없는 DB
@@ -76,10 +78,42 @@ function slackai_school_resolve(PDO $pdo, $title, $lms = '', $body = '') {
         }
     }
     if (!$hit) return ['status' => 'none'];
-    if (count($hit) > 1) return ['status' => 'ambiguous', 'by' => $by, 'candidates' => array_map(fn($r) => $r['name'] . ' ' . $r['ver'], $hit)];
+    $schools = [];
+    foreach ($hit as $r) $schools[(int)$r['school_id']] = ['id' => (int)$r['school_id'], 'name' => trim($r['name'] . ' ' . $r['ver'])];
+    $schools = array_values($schools);
+    if (count($hit) > 1) {
+        return ['status' => 'ambiguous', 'by' => $by, 'candidates' => array_map(fn($r) => $r['name'] . ' ' . $r['ver'], $hit), 'schools' => $schools];
+    }
 
     $r = $hit[0];
     $repo = slackai_repo_parse($r['repo']);
     return ['status' => 'confirmed', 'by' => $by, 'id' => (int)$r['id'], 'name' => (string)$r['name'], 'ver' => (string)$r['ver'],
-            'repo' => $repo['url'], 'vcs' => $repo['vcs'], 'vpn' => trim((string)$r['vpn'])];
+            'repo' => $repo['url'], 'vcs' => $repo['vcs'], 'vpn' => trim((string)$r['vpn']), 'schools' => $schools];
+}
+
+/**
+ * 이 티켓에서 접속정보(EnvHub)를 열어 볼 대학들. 화면의 [접속정보] 버튼이 쓴다.
+ * 위에서 찾은 대학(여럿이면 모두)을 쓴다. 못 찾았으면 업무 화면의 [접속정보] 와 같은 규칙으로 한 번 더 찾는다:
+ * LMS 칸 주소의 호스트가 대학 운영 주소의 호스트와 같다(www. 는 무시, 접속 정보가 아직 등록되지 않은 대학도 포함).
+ * 번호와 이름만 준다. 접속 정보(계정·비밀번호)는 화면이 버튼을 누를 때 access/access_api.php 에서 그 대학 것만 받는다.
+ * @param array $school slackai_school_resolve() 의 결과
+ * @return array<int, array{id:int, name:string}>
+ */
+function slackai_access_schools(PDO $pdo, array $school, $lms = '') {
+    if (!empty($school['schools'])) return $school['schools'];
+    $bare = fn($u) => (string)preg_replace('/^www\./', '', slackai_url_host($u));
+    $host = $bare($lms);
+    if ($host === '') return [];
+    try {
+        $rows = $pdo->query("SELECT id, name, ver, ops FROM schools WHERE active = 1 AND ops <> ''")->fetchAll(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) {
+        return [];   // EnvHub 표가 없는 DB
+    }
+    $out = [];
+    foreach ($rows as $r) {
+        foreach (preg_split('/[\s,]+/', (string)$r['ops']) as $one) {
+            if ($one !== '' && $bare($one) === $host) { $out[] = ['id' => (int)$r['id'], 'name' => trim($r['name'] . ' ' . $r['ver'])]; break; }
+        }
+    }
+    return $out;
 }

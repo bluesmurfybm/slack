@@ -589,6 +589,51 @@ final class ai_jobs_test extends TestCase
         $this->assertSame('none', slackai_school_resolve($this->pdo, '[마바대] 문의', 'https://lms.maba.example')['status']);   // 쓰지 않는 대학
     }
 
+    public function test_댓글에서_멘션할_수_있는_사람들(): void
+    {
+        require_once __DIR__ . '/../lib/comments.php';
+        $this->assertSame([], slackai_people($this->pdo));   // 사용자 아이디 칸이 없는 DB
+        $this->pdo->exec("ALTER TABLE requests ADD COLUMN req_id VARCHAR(32) NULL, ADD COLUMN asg_id VARCHAR(255) NULL");
+        $add = function (string $id, string $reqId, string $req, string $asgId, string $asg): void {
+            $this->pdo->prepare("INSERT INTO requests (id, title, req_id, req, asg_id, asg) VALUES (?,?,?,?,?,?)")->execute([$id, '문의', $reqId, $req, $asgId, $asg]);
+        };
+        $add('RecP1', 'U0REQ1', '정요청', 'U0DEV1,U0DEV2', '김개발, 이지원');
+        $add('RecP2', 'U0REQ1', '정요청', 'U0DEV1', '김개발');
+        $add('RecP3', 'U0REQ2', '오학사', '', '—');
+        $add('RecP4', 'U0GONE', 'U0GONE', 'U0DEV1', '김개발');   // 이름을 못 찾은 사람은 뺀다
+        $add('RecP5', '', '—', 'bad id', '누군가');              // 슬랙 아이디가 아니면 뺀다
+
+        // 요청자와 담당자를 합쳐 한 사람은 한 번만. 티켓에 자주 나온 사람이 앞에 온다
+        $this->assertSame([['id' => 'U0DEV1', 'name' => '김개발'], ['id' => 'U0REQ1', 'name' => '정요청'],
+                           ['id' => 'U0REQ2', 'name' => '오학사'], ['id' => 'U0DEV2', 'name' => '이지원']], slackai_people($this->pdo));
+        $this->assertSame([['id' => 'U0DEV1', 'name' => '김개발']], slackai_people($this->pdo, 1));
+    }
+
+    public function test_접속정보를_열어_볼_대학(): void
+    {
+        $this->assertSame([], slackai_access_schools($this->pdo, ['status' => 'none'], 'https://lms.gana.example'));   // EnvHub 표가 없는 DB
+        $this->envhub();
+        $pick = fn($title, $lms = '', $body = '') => slackai_access_schools($this->pdo, slackai_school_resolve($this->pdo, $title, $lms, $body), $lms);
+
+        $this->assertSame([['id' => 1, 'name' => '가나대학교 3.9']], $pick('[가나대] 과제 문의'));   // 제목으로 찾은 대학
+        $this->assertSame([['id' => 2, 'name' => '다라대 4.5'], ['id' => 3, 'name' => '다라대 3.9']], $pick('[다라대] 문의'));   // 여럿이면 모두
+        $this->assertSame([['id' => 3, 'name' => '다라대 3.9']], $pick('로그인 오류', 'old2.dara.example/course/view.php?id=3'));
+        $this->assertSame([['id' => 1, 'name' => '가나대학교 3.9']], $pick('[유니] 문의', '', "https://lms.gana.example/\n확인 부탁"));   // 본문의 주소
+
+        // 대학을 못 찾은 티켓: 업무 화면과 같은 규칙(LMS 칸 주소의 호스트 = 운영 주소의 호스트, www. 는 무시, 접속 정보가 아직 없는 대학도)
+        $this->pdo->exec("INSERT INTO schools (id, name, ver, dev, ops, active) VALUES (5, '사아대', '4.5', '', 'https://www.lms.saa.example', 1)");
+        $this->assertSame([['id' => 5, 'name' => '사아대 4.5']], $pick('문의', 'https://lms.saa.example/login/index.php'));
+        $this->assertSame([['id' => 1, 'name' => '가나대학교 3.9']], $pick('문의', 'https://www.lms.gana.example/'));
+        $this->assertSame([], $pick('문의', 'https://nowhere.example'));
+        $this->assertSame([], $pick('[마바대] 문의', 'https://lms.maba.example'));   // 쓰지 않는 대학
+        $this->assertSame([], $pick('문의'));
+
+        // 화면이 받는 티켓 상태에는 번호와 이름만 실린다(접속 정보는 싣지 않는다)
+        $this->ticket('RecAcc', ['title' => '[가나대] 접속 문의']);
+        $v = slackai_view($this->pdo, self::CFG, 'RecAcc');
+        $this->assertSame([['id' => 1, 'name' => '가나대학교 3.9']], $v['access']);
+    }
+
     // ---------- 처리 지침 ----------
 
     private function playbook(array $o = []): int

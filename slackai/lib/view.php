@@ -5,6 +5,7 @@
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/notify.php';
 require_once __DIR__ . '/coach.php';
+require_once __DIR__ . '/files.php';
 
 /** @param array $cfg slackai_cfg() + board_channels + list_url */
 function slackai_view(PDO $pdo, array $cfg, string $rid) {
@@ -24,11 +25,15 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
         // 목록 화면이 문의 원문을 보여 줄 때 쓴다
         'request' => $req ? ['id' => $rid, 'title' => (string)$req['title'], 'body' => mb_strcut((string)($req['body'] ?? ''), 0, 12000, 'UTF-8'),
                              'lms' => (string)($req['lms'] ?? ''), 'board' => (string)($req['board'] ?? ''), 'status' => (string)($req['status'] ?? ''),
-                             'req' => (string)($req['req'] ?? ''), 'asg' => (string)($req['asg'] ?? ''), 'created' => (int)($req['created'] ?? 0)] : null,
+                             'req' => (string)($req['req'] ?? ''), 'asg' => (string)($req['asg'] ?? ''), 'created' => (int)($req['created'] ?? 0),
+                             // 문의에 붙은 파일(그림은 화면이 slack/file.php 로 받아 보여 준다)
+                             'files' => slackai_request_files((string)($req['attachments'] ?? ''))] : null,
         // 저장소 주소는 화면으로 보내지 않는다(이름과 버전, 받을 수 있는지만)
         'school' => ['status' => $school['status'], 'name' => $school['name'] ?? '', 'ver' => $school['ver'] ?? '',
                      'vcs' => $school['vcs'] ?? '', 'has_repo' => ($school['repo'] ?? '') !== '', 'vpn' => $school['vpn'] ?? '',
                      'candidates' => $school['candidates'] ?? []],
+        // [접속정보] 버튼이 열어 볼 대학(번호와 이름만). 접속 정보는 화면이 버튼을 누를 때 EnvHub 에서 그 대학 것만 받는다
+        'access' => $req ? slackai_access_schools($pdo, $school, (string)($req['lms'] ?? '')) : [],
         // 이 티켓을 사람이 ai-coach 로 처리한 기록(있으면 티켓 맨 위에 바로 보인다)
         'coach' => slackai_coach_for_ticket($pdo, $rid),
         // 티켓에 직접 붙인 커밋(ai-coach 없이 처리한 티켓용). 봇이 만든 수정안이 있으면 그것과 견준다

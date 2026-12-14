@@ -1,10 +1,10 @@
 /*
- * 티켓 AI 목록 화면. index.php 가 싣는다.
- *
- * 왼쪽 목록에서 티켓을 고르면 오른쪽에 한 건의 처리 흐름이 열린다:
- *   ① 분석(문의 요약·원인) → ② 수정안(diff 를 보고 승인·반려) → ③ 반영(커밋 → 해당 대학 적용 · 모든 대학 긴급 패치) → ④ 답변(고쳐서 슬랙에 등록)
- * 맨 위 "지금 할 일" 줄이 다음에 누를 것을 알려 준다. 워커가 일하는 동안에는 5초마다 다시 읽는다.
- * 입력 칸에 적는 중에는 화면을 다시 그리지 않는다(한글 조합이 끊기지 않게).
+ * 티켓 화면. index.php 가 싣는다. 화면은 세 영역이다:
+ *   왼쪽   목록 — 보기 탭(전체 · 미지정 · 진행 중 · 완료 · AI 확인 필요), 검색, 필터, 티켓 줄
+ *   가운데 본문 — 제목 아래 탭 세 개: 문의 · 댓글 / 분석(· 수정안 · 반영) / 처리 기록
+ *   오른쪽 티켓 정보 — 내 PC 에서 처리(/ai-coach 명령 복사), 진행 상황, 담당자·요청자 등, 처리한 커밋
+ * 화면이 좁으면 티켓 정보는 제목과 탭 사이로 들어간다(app.css).
+ * 워커가 일하는 동안에는 5초마다 다시 읽는다. 입력 칸에 적는 중에는 화면을 다시 그리지 않는다(한글 조합이 끊기지 않게).
  */
 (function () {
   const API = "api.php";
@@ -14,17 +14,19 @@
   const tabs = {};     // 티켓별로 직접 고른 탭
   let pollTimer = 0, listTimer = 0, stale = false, keyOpen = false;
   // 목록 필터(업무 화면과 같은 칸). 브라우저에 기억한다
-  const FKEY = "slackai_filters";
+  const FKEY = "slackai_filters", FOPEN = "slackai_filters_open";
   const FACETS = [["status", "진행상태"], ["asg", "담당자"], ["priority", "우선순위"], ["team", "담당팀"], ["kind", "종류"]];
   const emptyF = () => ({ board: "", status: [], asg: [], priority: [], team: [], kind: [], arch: false });
   let F = emptyF(), facets = null, facetSig = "";
   try { F = Object.assign(emptyF(), JSON.parse(localStorage.getItem(FKEY) || "{}")); } catch (e) { F = emptyF(); }
   const saveF = () => { try { localStorage.setItem(FKEY, JSON.stringify(F)); } catch (e) { /* 저장 못 해도 동작한다 */ } };
   const activeF = () => !!F.board || F.arch || FACETS.some(([k]) => (F[k] || []).length);
+  // 필터 줄은 접어 둘 수 있다. 접어도 걸린 필터 수는 [필터] 단추에 보인다. 처음에는 걸린 필터가 있을 때만 펼친다
+  let fOpen = activeF();
+  try { const o = localStorage.getItem(FOPEN); if (o !== null) fOpen = o === "1"; } catch (e) { /* 기본값을 쓴다 */ }
 
   const TYPE = { bug: "오류", feature: "기능 요청", question: "문의·안내", data: "데이터", ops: "운영·서버", other: "기타" };
   const URG = { low: "낮음", normal: "보통", high: "높음", critical: "긴급" };
-  const STAGE = { review: "수정안 검토", apply: "적용 대기", reply: "답변 등록", working: "진행 중", done: "완료", idle: "분석됨", new: "미분석" };
   const FILTERS = [["all", "전체"], ["unasg", "미지정"], ["open", "진행 중"], ["done", "완료"], ["todo", "AI 확인 필요"]];
   const FTIP = { todo: "AI 로 처리하고 있는 티켓: 내 확인을 기다리는 것(수정안 검토 · 적용 대기 · 답변 등록)과 워커가 실행 중인 것", unasg: "담당자가 없고 아직 처리 전인 티켓(담당자·진행상태 필터와 상관없이)", open: "담당자가 있거나 처리가 시작된, 아직 끝나지 않은 티켓", done: "진행상태가 완료·처리불가인 티켓", all: "모든 티켓" };
   const AISTAGE = { review: "수정안 검토", apply: "적용 대기", reply: "답변 등록", working: "AI 실행 중", done: "답변함" };
@@ -42,13 +44,42 @@
   const busy = j => !!j && (j.status === "queued" || j.status === "running");
   const hm = s => String(s || "").slice(5, 16);
 
+  // 작은 선 그림(24×24, 선 굵기는 CSS 의 .sa-ic)
+  const IC = {
+    chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    spark: '<path d="M11 3c.6 4.4 2.6 6.4 7 7-4.4.6-6.4 2.6-7 7-.6-4.4-2.6-6.4-7-7 4.4-.6 6.4-2.6 7-7z"/><path d="M19 16v5M16.5 18.5h5"/>',
+    record: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 13l2 2 4-4"/>',
+    ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    commit: '<circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/>',
+    term: '<rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9.5 3 2.5-3 2.5M13 15h4"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+    clip: '<path d="M21 11.5 12.4 20a5.5 5.5 0 0 1-7.8-7.8l8.6-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.9-7.8"/>',
+    play: '<path d="M8 5.5v13l11-6.5z"/>',
+    down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+    left: '<path d="m15 5-7 7 7 7"/>',
+    right: '<path d="m9 5 7 7-7 7"/>',
+    key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 20 3M16.5 6.5l3 3M13.5 9.5l2 2"/>',
+  };
+  const ic = name => `<svg class="sa-ic" viewBox="0 0 24 24" aria-hidden="true">${IC[name]}</svg>`;
+  const BLANK = `<div class="sa-blank">${ic("inbox")}<div>왼쪽 목록에서 티켓을 고르세요.</div></div>`;
+
+  // 이름의 첫 글자를 동그라미에. 색은 이름에서 정해져 같은 사람은 늘 같은 색이다
+  function avatar(name, small) {
+    const s = String(name || "?").trim() || "?";
+    let hue = 0;
+    for (const c of s) hue = (hue * 31 + c.codePointAt(0)) % 360;
+    return `<span class="sa-av${small ? " sm" : ""}" style="--h:${hue}" aria-hidden="true">${h([...s][0])}</span>`;
+  }
+
   // 마크다운을 그린다(굵게, `코드`, 목록·들여쓴 목록, 제목, 코드 블록). 글은 먼저 이스케이프하므로 HTML 은 들어오지 못한다
   function inlineMd(t, link) {
     return (link ? linkify(t) : h(t)).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
   }
   // 글 안의 주소(http·https 만)를 누를 수 있는 링크로. 슬랙의 <주소|이름> 표기도 읽는다. 나머지 글은 이스케이프한다
   function linkify(text) {
-    const t = String(text == null ? "" : text), re = /<(https?:\/\/[^\s|<>]+)(?:\|([^<>\n]*))?>|https?:\/\/[^\s<>"'`\u0080-\uffff]+/g;
+    const t = String(text == null ? "" : text), re = /<(https?:\/\/[^\s|<>]+)(?:\|([^<>\n]*))?>|https?:\/\/[^\s<>"'`\u0080-￿]+/g;
     let out = "", last = 0, m;
     while ((m = re.exec(t))) {
       let url = m[1] || m[0], end = m.index + m[0].length;
@@ -79,28 +110,30 @@
   }
   function md(text, link) {
     const out = [];
-    let list = false, code = null;
+    let list = false, code = null, blank = false;   // blank: 바로 앞이 빈 줄이었다 → 다음 문단·목록을 띄운다
     const close = () => { if (list) { out.push("</ul>"); list = false; } };
+    const gap = () => { const g = blank && out.length ? " gap" : ""; blank = false; return g; };
     for (const raw of String(text || "").replace(/\r/g, "").split("\n")) {
       if (code !== null) {
         if (/^\s*```/.test(raw)) { out.push(`<pre class="sa-pre sa-mono">${h(code.join("\n"))}</pre>`); code = null; } else code.push(raw);
         continue;
       }
-      if (/^\s*```/.test(raw)) { close(); code = []; continue; }
+      if (/^\s*```/.test(raw)) { close(); code = []; blank = false; continue; }
       const li = raw.match(/^(\s*)(?:[-*•]|(\d+)[.)])\s+(.*)$/);
       if (li) {
-        if (!list) { out.push('<ul class="sa-md-ul">'); list = true; }
+        if (!list) { out.push(`<ul class="sa-md-ul${gap()}">`); list = true; }
+        blank = false;
         const depth = Math.min(3, Math.floor(li[1].replace(/\t/g, "  ").length / 2));
         const body = inlineMd(li[3], link).replace(/^<b>([^<]{1,40})<\/b>(\s*[:：])/, '<b class="sa-md-k">$1</b>$2');
         out.push(`<li${depth ? ` class="d${depth}"` : ""}>${li[2] ? `<span class="sa-md-n">${li[2]}.</span> ` : ""}${body}</li>`);
         continue;
       }
-      if (!raw.trim()) { close(); continue; }
+      if (!raw.trim()) { close(); blank = true; continue; }
       const hd = raw.match(/^\s*#{1,6}\s+(.*)$/);
-      if (hd) { close(); out.push(`<div class="sa-md-h">${inlineMd(hd[1], link)}</div>`); continue; }
+      if (hd) { close(); blank = false; out.push(`<div class="sa-md-h">${inlineMd(hd[1], link)}</div>`); continue; }
       if (list && /^\s{2,}\S/.test(raw)) { out.push(`<li class="cont">${inlineMd(raw.trim(), link)}</li>`); continue; }   // 목록 항목의 이어지는 줄
       close();
-      out.push(`<p class="sa-md-p">${inlineMd(raw.trim(), link)}</p>`);
+      out.push(`<p class="sa-md-p${gap()}">${inlineMd(raw.trim(), link)}</p>`);
     }
     if (code !== null) out.push(`<pre class="sa-pre sa-mono">${h(code.join("\n"))}</pre>`);
     close();
@@ -122,6 +155,11 @@
     if (d < 86400 * 14) return Math.floor(d / 86400) + "일 전";
     const t = new Date(unix * 1000);
     return (t.getMonth() + 1) + "/" + t.getDate();
+  }
+  function stamp(unix) {
+    if (!unix) return "";
+    const t = new Date(unix * 1000), p = n => String(n).padStart(2, "0");
+    return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
   }
   function copyText(text, btn) {
     const done = () => { if (!btn) return; const was = btn.dataset.label || btn.textContent; btn.dataset.label = was; btn.textContent = "복사됨"; setTimeout(() => { btn.textContent = was; }, 1200); };
@@ -155,7 +193,15 @@
       .finally(() => { listTimer = setTimeout(loadList, LIST_MS); });
   }
   function paintFacets() {
-    const el = $("facets");
+    const el = $("facets"), btn = $("f-toggle");
+    if (btn) {   // [필터] 단추: 걸린 필터 수와 펼침 상태
+      const n = (F.board ? 1 : 0) + (F.arch ? 1 : 0) + FACETS.filter(([k]) => (F[k] || []).length).length;
+      const badge = btn.querySelector("b");
+      btn.classList.toggle("on", n > 0);
+      btn.setAttribute("aria-expanded", String(fOpen));
+      if (badge) { badge.hidden = !n; badge.textContent = n; }
+    }
+    if (el) el.hidden = !fOpen;
     if (!el || !facets) return;
     const sig = JSON.stringify([facets, F]);
     if (sig === facetSig) return;          // 바뀐 것이 없으면 열어 둔 선택 상자를 닫지 않는다
@@ -165,31 +211,36 @@
       const sel = F[k] || [], vals = [...new Set([...(facets[k] || []), ...sel])];
       if (!vals.length) return "";
       return `<details class="sa-ms${sel.length ? " on" : ""}" data-k="${k}"${openKey && openKey.k === k ? " open" : ""}>
-        <summary>${label}${sel.length ? ` <b>${sel.length}</b>` : ""}</summary>
+        <summary>${label}${sel.length ? `<b>${sel.length}</b>` : ""}</summary>
         <div class="sa-ms-menu">${vals.map(v => `<label><input type="checkbox" data-fk="${k}" value="${h(v)}"${sel.includes(v) ? " checked" : ""}> ${h(v === "—" ? "미지정" : v)}</label>`).join("")}</div></details>`;
     };
-    el.innerHTML = `<select class="sa-ms-sel${F.board ? " on" : ""}" id="f-board" title="보드"><option value="">보드 전체</option>${(facets.board || []).map(b => `<option${F.board === b ? " selected" : ""}>${h(b)}</option>`).join("")}</select>
+    el.innerHTML = `<select class="sa-ms-sel${F.board ? " on" : ""}" id="f-board" title="보드" aria-label="보드"><option value="">보드 전체</option>${(facets.board || []).map(b => `<option${F.board === b ? " selected" : ""}>${h(b)}</option>`).join("")}</select>
       ${FACETS.map(ms).join("")}
       <label class="sa-ms-chk" title="보관된 티켓도 함께 봅니다"><input type="checkbox" id="f-arch"${F.arch ? " checked" : ""}> 보관 포함</label>
       ${activeF() ? '<button type="button" class="sa-ms-reset" id="f-reset">필터 초기화</button>' : ""}`;
   }
   function paintList() {
     $("filters").innerHTML = FILTERS.map(([k, label]) =>
-      `<button type="button" class="sa-filter${S.filter === k ? " on" : ""}${k === "unasg" && S.counts.unasg ? " warn" : ""}" data-f="${k}" title="${h(FTIP[k])}">${label}<b>${S.counts[k] != null ? Number(S.counts[k]).toLocaleString("ko-KR") : ""}</b></button>`).join("");
-    $("list").innerHTML = S.items.length ? S.items.map(t => `
-      <button type="button" class="sa-item${t.id === S.sel ? " on" : ""}" data-id="${h(t.id)}">
-        <div class="sa-item-top"><span class="sa-tst sa-tst-${stCls(t)}">${h(t.status || "상태 없음")}</span>
-          ${!t.asg || t.asg === "—" ? '<span class="sa-chip warn">미지정</span>' : `<span class="sa-asg">${h(t.asg)}</span>`}
-          ${t.priority === "긴급" || t.urgency === "critical" || t.urgency === "high" ? '<span class="sa-chip bad">긴급</span>' : ""}
-          ${AISTAGE[t.stage] ? `<span class="sa-stage sa-stage-${h(t.stage)}">${h(AISTAGE[t.stage])}</span>` : ""}
-          <span class="sa-who">${h(t.customer || t.board || "")}</span><span class="sa-when">${h(ago(t.created))}</span></div>
-        <div class="sa-item-title">${h(t.title || t.id)}</div>
-      </button>`).join("") + (S.more ? '<div class="sa-empty">최근 300건까지 보입니다. 더 오래된 티켓은 필터나 검색으로 좁혀 보세요.</div>' : "")
+      `<button type="button" role="tab" aria-selected="${S.filter === k}" class="sa-view${S.filter === k ? " on" : ""}${k === "unasg" && S.counts.unasg ? " warn" : ""}" data-f="${k}" title="${h(FTIP[k])}"><b>${S.counts[k] != null ? Number(S.counts[k]).toLocaleString("ko-KR") : "–"}</b><span>${label}</span></button>`).join("");
+    const row = t => {
+      const urgent = t.priority === "긴급" || t.urgency === "critical" || t.urgency === "high";
+      const none = !t.asg || t.asg === "—", cls = stCls(t), from = t.customer || t.board || "";
+      return `<button type="button" class="sa-item${t.id === S.sel ? " on" : ""}" data-id="${h(t.id)}"${t.id === S.sel ? ' aria-current="true"' : ""}>
+        <span class="sa-item-top"><span class="sa-st sa-st-${cls}">${h(t.status || "상태 없음")}</span>
+          ${urgent ? '<span class="sa-chip sm bad">긴급</span>' : ""}
+          ${AISTAGE[t.stage] ? `<span class="sa-ai sa-ai-${h(t.stage)}" title="AI 처리 단계">${ic("spark")}${h(AISTAGE[t.stage])}</span>` : ""}
+          <span class="sa-when">${h(ago(t.created))}</span></span>
+        <span class="sa-item-title">${h(t.title || t.id)}</span>
+        <span class="sa-item-sub">${from ? `<span class="sa-who">${h(from)}</span><span class="sa-sep">·</span>` : ""}<span class="sa-asg${none && cls !== "done" ? " none" : ""}">${none ? "담당자 미지정" : h(t.asg)}</span></span>
+      </button>`;
+    };
+    $("list").innerHTML = S.items.length ? S.items.map(row).join("") + (S.more ? '<div class="sa-empty">최근 300건까지 보입니다. 더 오래된 티켓은 필터나 검색으로 좁혀 보세요.</div>' : "")
       : `<div class="sa-empty">${activeF() || S.q ? "필터·검색에 맞는 티켓이 없습니다." : S.filter === "todo" ? "AI 결과 중 확인할 것이 없습니다." : S.filter === "unasg" ? "담당자를 기다리는 티켓이 없습니다." : "해당하는 티켓이 없습니다."}</div>`;
   }
 
   // ───────────────────────────────────────────── 티켓 한 건
   function select(id, keepScroll) {
+    if (id !== S.sel) closeAccess();   // 접속정보 창은 보던 티켓의 대학 것이다
     S.sel = id;
     if (location.hash.slice(1) !== id) history.replaceState(null, "", "#" + id);
     paintList();
@@ -227,8 +278,9 @@
       S.st = st; paintTicket(true); schedule(); loadList(); return st; })
       .catch(e => { alert((opt && opt.fail || "요청 실패") + ": " + e.message); });
   }
+  const ticketUrl = () => S.st.ticket_url || (SA_LIST_URL ? SA_LIST_URL + "?record_id=" + encodeURIComponent(S.sel) : "");
 
-  // 단계 줄: [{key, label, cls(done|now|run|skip|wait), text, hidden}]
+  // 단계: [{key, label, cls(done|now|run|skip|wait), text, hidden}]
   // 수정안·반영은 서버가 "개발자 PC 까지 가지 않고 고칠 수 있다"고 본 티켓(st.fix_show)에만 보인다. 그 밖에는 hidden 이다
   function steps(st) {
     const a = st.analysis, p = st.proposal, d = (p && p.deploy) || {};
@@ -260,7 +312,7 @@
     return out;
   }
 
-  // 탭: work(분석·수정안·소스 반영) / reply(답변). 직접 고른 탭이 없으면 지금 할 일이 있는 쪽
+  // 소스 작업(분석·수정안·반영)이 끝나 답변 차례가 됐는지 가르는 데 쓴다(loadState · act)
   function autoTab(st) {
     const ss = steps(st), w = ss.slice(0, 3), r = ss[3];
     if (w.some(s => s.cls === "run")) return "work";
@@ -268,7 +320,7 @@
     if (w.some(s => s.cls === "now")) return "work";
     return r.cls === "now" || r.cls === "done" ? "reply" : "work";
   }
-  // 탭 세 개: origin(문의 원문 · 슬랙 댓글 · 댓글 남기기) / work(분석 · 수정안 · 반영) / coach(ai-coach 처리 기록)
+  // 탭 세 개: origin(문의 원문 · 슬랙 댓글 · 댓글 남기기) / work(분석 · 수정안 · 반영) / coach(ai-coach 처리 기록 · 커밋)
   // 직접 고른 탭이 없으면 상황에 맞는 탭이 열린다:
   //   분석 쪽에서 지금 일이 돌고 있거나 사람이 눌러야 할 것(수정안 검토 · 반영)이 있으면 분석,
   //   사람이 처리한 기록이 있으면 처리 기록, 그 밖에는(아직 분석 전이거나 분석만 끝난 티켓) 문의 · 댓글
@@ -282,85 +334,91 @@
   function tabsHtml(st, ss) {
     const w = ss.slice(0, 3), cur = curTab(st);
     const lead = w.find(s => s.cls === "run") || w.find(s => s.cls === "now");
+    const fresh = lead && lead.key === "analysis" && lead.cls === "now";   // 아직 분석하지 않은 티켓: 흔한 상태라 눈에 띄는 색을 쓰지 않는다
     const co = st.coach || [], th = threads[S.sel] || { loading: true, comments: [] };
     const tab = (key, icon, label, badge, cls) => `<button type="button" role="tab" aria-selected="${cur === key}" class="sa-tab${cur === key ? " on" : ""}" data-tab="${key}">
-        <span class="sa-tab-i">${icon}</span><span class="sa-tab-l">${label}</span>${badge ? `<span class="sa-tab-b ${cls || ""}">${h(badge)}</span>` : ""}</button>`;
+        ${ic(icon)}<span class="sa-tab-l">${label}</span>${badge ? `<span class="sa-tab-b ${cls || ""}">${h(badge)}</span>` : ""}</button>`;
     return `<div class="sa-tabs" role="tablist">
-      ${tab("origin", "💬", "문의 · 댓글", th.loading && !th.comments.length ? "…" : String(th.comments.length), "")}
-      ${tab("work", "🔎", st.fix_show ? "분석 · 수정안" : "분석", lead ? lead.text : w[0].cls === "done" ? "✓" : "", lead ? lead.cls : "ok")}
-      ${tab("coach", "🧠", "처리 기록", co.length ? (co[0].user_name || "?") + (co.length > 1 ? ` 외 ${co.length - 1}` : "") : (st.commits || []).length ? "커밋 " + st.commits.length : "없음", co.length || (st.commits || []).length ? "ok" : "")}
+      ${tab("origin", "chat", "문의 · 댓글", th.loading && !th.comments.length ? "…" : String(th.comments.length), "")}
+      ${tab("work", "spark", st.fix_show ? "분석 · 수정안" : "분석", fresh ? "분석 전" : lead ? lead.text : w[0].cls === "done" ? "✓" : "", fresh ? "" : lead ? lead.cls : "ok")}
+      ${tab("coach", "record", "처리 기록", co.length ? (co[0].user_name || "?") + (co.length > 1 ? ` 외 ${co.length - 1}` : "") : (st.commits || []).length ? "커밋 " + st.commits.length : "없음", co.length || (st.commits || []).length ? "ok" : "")}
     </div>`;
   }
 
+  // 분석 탭 맨 위의 "지금 할 일". 아직 분석하지 않은 티켓은 분석 카드가 직접 안내하므로 여기에는 내지 않는다
   function nextLine(st, ss) {
     const run = ss.find(s => s.cls === "run");
     if (run) {
       const j = [st.job, st.commit_job, st.deploy_job, st.reply_job].find(x => x && x.status === "running" && x.progress);
-      return `<div class="sa-next run"><div class="sa-next-txt"><b>진행 중</b>${h(run.label)} — ${h(j ? j.progress : run.text)}</div></div>`;
+      return `<div class="sa-next run"><span class="sa-spin"></span><div class="sa-next-txt"><b>진행 중</b>${h(run.label)} — ${h(j ? j.progress : run.text)}</div></div>`;
     }
-    const now = ["fix", "apply", "analysis"].map(k => ss.find(s => s.key === k)).find(s => s && s.cls === "now");
+    const now = ["fix", "apply"].map(k => ss.find(s => s.key === k)).find(s => s && s.cls === "now");
     if (!now) {
       return st.reply_posted && !st.reply_redraft ? `<div class="sa-next ok"><div class="sa-next-txt"><b>완료</b>답변을 등록한 티켓입니다.</div></div>` : "";
     }
-    const msg = { fix: "수정안(diff)을 확인하고 승인하거나 반려하세요.", apply: st.proposal && st.proposal.status === "approved" ? "직접 커밋한 뒤 커밋 아이디를 기록하세요." : "커밋됐습니다. 적용 범위를 고르세요. 적용이 끝나면 완료 답변이 자동으로 만들어집니다.",
-                  reply: st.reply_redraft ? "코드 적용 뒤 완료 답변 초안이 새로 만들어졌습니다. 확인·수정하고 다시 등록하세요." : "답변 초안을 확인·수정하고 등록하세요.", analysis: "아직 분석하지 않은 티켓입니다. ① 분석에서 [분석 요청] 을 누르거나, 위의 명령을 복사해 내 PC 에서 처리하세요." }[now.key];
+    const msg = { fix: "수정안(diff)을 확인하고 승인하거나 반려하세요.",
+                  apply: st.proposal && st.proposal.status === "approved" ? "직접 커밋한 뒤 커밋 아이디를 기록하세요." : "커밋됐습니다. 적용 범위를 고르세요. 적용이 끝나면 완료 답변이 자동으로 만들어집니다." }[now.key];
     return `<div class="sa-next"><div class="sa-next-txt"><b>지금 할 일</b>${h(msg)}</div>
-      ${now.key === "apply" ? `<button type="button" class="sa-btn primary" data-goto="${now.key}">${h(now.label)}(으)로 이동</button>` : ""}</div>`;
+      <button type="button" class="sa-btn primary" data-goto="${now.key}">${h(now.label)} 보기</button></div>`;
   }
 
-  function card(key, title, badge, body) {
-    return `<section class="sa-card" id="card-${key}"><header class="sa-card-head"><h3>${title}</h3>${badge || ""}</header><div class="sa-card-body">${body}</div></section>`;
+  function card(key, title, head, body, cls) {
+    return `<section class="sa-card${cls ? " " + cls : ""}" id="card-${key}"><header class="sa-card-head"><h3>${title}</h3>${head || ""}</header>${body ? `<div class="sa-card-body">${body}</div>` : ""}</section>`;
   }
   function fold(key, title, inner, open) {
     const o = (opened[S.sel] && opened[S.sel][key] != null) ? opened[S.sel][key] : !!open;
-    return `<details class="sa-fold" data-key="${key}"${o ? " open" : ""}><summary>${title}</summary>${inner}</details>`;
+    return `<details class="sa-fold" data-key="${key}"${o ? " open" : ""}><summary>${title}</summary><div class="sa-fold-b">${inner}</div></details>`;
   }
   function jobLine(job, kind) {
     if (!job || job.status === "done") return "";
     const t = JOBTXT[kind];
     const label = { queued: t + " 대기 중", running: t + " 중", failed: t + " 실패", cancelled: t + " 취소됨" }[job.status] || job.status;
     const extra = job.status === "running" && job.progress ? " — " + job.progress : job.status === "failed" && job.error ? " — " + job.error : "";
-    return `<div class="sa-job${job.status === "failed" ? " failed" : ""}">${h(label + extra)}</div>`;
+    return `<div class="sa-job${job.status === "failed" ? " failed" : ""}">${busy(job) ? '<span class="sa-spin"></span>' : ""}${h(label + extra)}</div>`;
+  }
+  // 이름표와 내용이 나란한 줄. kind: sum(요약) · cause(원인) · fixd(조치) · reply(고객 답변 요지)
+  function fieldRow(title, html, kind) {
+    return html ? `<div class="sa-row${kind ? " " + kind : ""}"><h4>${h(title)}</h4><div class="sa-md">${html}</div></div>` : "";
   }
 
-  // ① 분석: 요약과 원인은 짧게. 자세한 것은 접어 둔다
   // 새 티켓을 ai-coach 처리 기록과 대조한 결과: 갈래와 근거가 된 기록
-  function matchBox(st) {
+  function matchCard(st) {
     const m = st.match;
     if (!m) return "";
     const r = m.run, hit = m.route !== "none";
     const auto = ["answer", "action", "code", "text"].includes(m.route);
-    return `<div class="sa-match ${auto ? "auto" : hit ? "hit" : "none"}">
-      <div class="sa-match-h"><b>처리 기록 대조</b><span class="sa-chip">${h(m.label)}</span>${hit ? `<span class="sa-why">신뢰도 ${Number(m.conf).toFixed(2)}</span>` : ""}</div>
-      ${r ? `<div class="sa-line">근거 기록: <b>${h((r.school ? "[" + r.school + "] " : "") + r.title)}</b> <span class="sa-why">${h([r.handling, r.topic, r.by, r.at].filter(Boolean).join(" · "))}</span> <a href="coach.php">처리 기록 보기 →</a></div>` : ""}
-      ${m.reason ? `<div class="sa-line sa-why">${h(m.reason)}</div>` : ""}
+    const conf = Number(m.conf) || 0;
+    const body = `${r ? `<div class="sa-ref"><div class="sa-ref-h">근거 기록</div>
+        <div class="sa-ref-t">${r.school ? `<span class="sa-chip">${h(r.school)}</span>` : ""}<b>${h(r.title)}</b></div>
+        <div class="sa-why">${h([r.handling, r.topic, r.by, r.at].filter(Boolean).join(" · "))}</div></div>` : ""}
+      ${m.reason ? `<div class="sa-line">${h(m.reason)}</div>` : ""}
       ${auto && m.route !== "answer" ? `<div class="sa-line sa-why">자동화 후보로 시험 채널에 알렸습니다. 아직 자동으로 실행하지 않습니다.</div>` : ""}
-      ${!hit ? `<div class="sa-line sa-why">같은 처리 기록이 없습니다. [문의 · 댓글] 탭의 "내 PC 에서 처리" 로 처리하면 기록이 쌓여 다음부터 대조됩니다.</div>` : ""}
-    </div>`;
+      ${!hit ? `<div class="sa-line sa-why">같은 처리 기록이 없습니다. "내 PC 에서 처리" 의 명령으로 처리하면 기록이 쌓여 다음부터 대조됩니다.</div>` : ""}`;
+    return card("match", "처리 기록 대조", `<span class="sa-chip ${auto ? "ok" : hit ? "warn" : ""}">${h(m.label)}</span>
+      ${hit ? `<span class="sa-conf" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, Math.round(conf * 100)))}%"></i></span><span class="sa-note">신뢰도 ${conf.toFixed(2)}</span>` : ""}
+      ${r ? '<a class="sa-more sa-push" href="coach.php">처리 기록 보기 →</a>' : ""}`, body.trim(), "sa-match " + (auto ? "auto" : hit ? "hit" : "none"));
   }
 
+  // AI 분석: 요약과 원인은 짧게. 자세한 것은 접어 둔다
   function analysisCard(st) {
-    const a = st.analysis, rq = st.request || {};
+    const a = st.analysis;
     let b = jobLine(st.job, "triage");
     if (a && a.rejected_at) b += `<div class="sa-job failed">반려된 분석입니다 — ${h(who(a.rejected_by))}${a.reject_reason ? ": " + h(a.reject_reason) : ""}</div>`;
     if (!busy(st.job) && (!a || a.rejected_at)) b += requestRow(st);
-    if (a) b += matchBox(st);
     if (a) {
       // 화면에는 요약 세 줄과 원인 한 줄만. 나머지는 "분석 자세히" 에 접어 둔다
       const sum = String(a.summary_md || "").split(/\r?\n/).filter(x => x.trim());
-      b += bullets(sum.slice(0, 3).join("\n"));
-      b += `<div class="sa-sub">원인</div>`;
-      b += `<div class="sa-line sa-brief">${h(brief(a.cause_md, 170) || "아직 없습니다.")}</div>
-        <div class="sa-line sa-why">문의 글과 과거 사례 기준입니다(소스는 보지 않습니다).</div>`;
+      b += `<div class="sa-rows"${a.rejected_at ? ' style="margin-top:16px"' : ""}>${fieldRow("요약", bullets(sum.slice(0, 3).join("\n")), "sum")}
+        ${fieldRow("원인", `<div class="sa-brief">${h(brief(a.cause_md, 170) || "아직 없습니다.")}</div>`, "cause")}</div>`;
       let full = sum.length > 3 ? `<div class="sa-sub">요약 전체</div>${bullets(a.summary_md)}` : "";
       if (String(a.cause_md || "").split(/\r?\n/).filter(x => x.trim()).length > 1) full += `<div class="sa-sub">원인 추정</div>${bullets(a.cause_md)}`;
       if (a.action_md) full += `<div class="sa-sub">조치(담당자가 할 일)</div>${bullets(a.action_md)}`;
-      if (full) b += fold("more", "분석 자세히", full, !st.fix_show);
+      if (full) b += fold("more", "분석 자세히", `<div class="sa-md">${full}</div>`, !st.fix_show);
     }
     if (a && a.questions && a.questions.length) b += fold("q", `문의에 없어 확인이 필요한 정보 (${a.questions.length})`, `<ul>${a.questions.map(q => `<li>${h(q)}</li>`).join("")}</ul>`);
     if (a && a.ask_md) {
       b += fold("ask", "요청자에게 물을 내용", `<div class="sa-pre">${h(a.ask_md)}</div>
-        <div class="sa-bar"><button type="button" class="sa-btn" data-do="ask-use">답변 칸에 넣기</button></div>`);
+        <div class="sa-bar"><button type="button" class="sa-btn" data-do="ask-use">댓글 칸에 넣기</button></div>`);
     }
     const sim = (st.similar || []).filter(s => Number(s.rank) > 0);
     const shown = sim.length ? sim : (st.similar || []).slice(0, 5);
@@ -372,8 +430,8 @@
           ${s.why_similar ? `<div class="m">${h(s.why_similar)}</div>` : ""}${s.resolution ? `<div>처리 내용: ${h(s.resolution)}</div>` : ""}</li>`;
       }).join("")}</ol>`);
     }
-    const reject = a && !a.rejected_at ? '<button type="button" class="sa-btn sm" data-do="reject" title="이 분석을 쓰지 않는다고 표시합니다(지표에 남습니다)">분석 반려</button>' : "";
-    return card("analysis", "① 분석", reject, b);
+    const head = a ? `<span class="sa-note">문의 글과 과거 사례 기준 · 소스는 보지 않습니다</span>${a.rejected_at ? "" : '<button type="button" class="sa-btn sm sa-push" data-do="reject" title="이 분석을 쓰지 않는다고 표시합니다(지표에 남습니다)">분석 반려</button>'}` : "";
+    return card("analysis", "AI 분석", head, b);
   }
 
   // 패치를 파일별로 나누고 줄 번호를 붙인다
@@ -413,18 +471,18 @@
         : `<tr class="${r.t}"><td class="n">${r.o || ""}</td><td class="n">${r.n || ""}</td><td class="c">${r.t === "a" ? "+" : r.t === "d" ? "-" : " "}${h(r.text)}</td></tr>`).join("")}</table></div></details>`).join("");
   }
 
-  // ② 수정안: diff 를 보고 승인·반려
+  // 수정안: diff 를 보고 승인·반려
   function fixCard(st) {
-    if (!st.fix_show) return st.fix_why ? `<div class="sa-line sa-why">수정안 없음 — ${h(st.fix_why)}</div>` : "";
+    if (!st.fix_show) return st.fix_why ? `<p class="sa-footnote">수정안 없음 — ${h(st.fix_why)}</p>` : "";
     const p = st.proposal;
     let b = "";
-    let badge = "";
+    let head = "";
     if (p) {
       const ci = p.commit_info || {};
       const where = p.base === "csms45" ? "csms45(공통 소스)" : (p.school || "이 대학") + " 저장소";
       const label = { proposed: ["검토 대기", "warn"], committing: ["코드 반영 중", ""], approved: ["승인(직접 커밋)", "ok"], rejected: ["반려", "bad"], committed: ["승인 · 반영됨", "ok"], blocked: ["수정안 없음", "bad"] }[p.status] || [p.status, ""];
-      badge = `<span class="sa-chip ${label[1]}">${h(label[0])}</span><span class="sa-note">기준 ${h(p.revision || "-")} · 반영할 곳: ${h(where)}</span>`;
-      b += bullets(p.summary_md);
+      head = `<span class="sa-chip ${label[1]}">${h(label[0])}</span><span class="sa-note sa-push">기준 ${h(p.revision || "-")} · 반영할 곳: ${h(where)}</span>`;
+      b += `<div class="sa-md">${bullets(p.summary_md)}</div>`;
       (p.lint || []).forEach(l => { b += `<div class="sa-line sa-err">${h(l)}</div>`; });
       if (p.diff) {
         b += diffHtml(p) + `<div class="sa-line sa-why"><a href="${API}?r=patch&id=${encodeURIComponent(p.request_id)}">패치 파일 받기</a>${p.diff_cut ? " · 화면에는 앞부분만 보입니다" : ""}</div>`;
@@ -434,7 +492,7 @@
         const bot = st.commit_enabled && p.vcs === "git";
         const msg = fixMsgs[S.sel] != null ? fixMsgs[S.sel] : (p.commit_msg || "");
         b += `<div class="sa-approve">
-          ${bot ? `<label>커밋 메시지 (끝에 #bugfix · #improve · #security)</label>
+          ${bot ? `<label for="fix-msg">커밋 메시지 (끝에 #bugfix · #improve · #security)</label>
             <input type="text" class="sa-in wide" id="fix-msg" maxlength="300" value="${h(msg)}">` : `<div class="sa-line sa-why">${p.vcs === "svn" ? "svn 대학이라" : "봇 커밋이 꺼져 있어"} 승인한 뒤 패치를 받아 직접 커밋합니다.</div>`}
           <div class="sa-bar">
             <button type="button" class="sa-btn primary big" data-do="fix-approve" ${(p.lint || []).length ? "disabled" : ""}
@@ -443,24 +501,24 @@
           </div></div>`;
       }
     }
-    return card("fix", "② 수정안", badge, b);
+    return card("fix", "수정안", head, b);
   }
 
-  // ③ 반영: 커밋 → 해당 대학 적용 · 모든 대학 긴급 패치
+  // 반영: 커밋 → 해당 대학 적용 · 모든 대학 긴급 패치
   function applyCard(st) {
     const p = st.proposal;
     if (!st.fix_show || !p || !["committing", "approved", "committed"].includes(p.status)) return "";
     const ci = p.commit_info || {}, d = p.deploy || {};
     let b = "";
     if (p.status === "committing") {
-      b += `<div class="sa-job">워커가 커밋·push 하는 중${st.commit_job && st.commit_job.progress ? " — " + h(st.commit_job.progress) : ""}</div>`;
+      b += `<div class="sa-job"><span class="sa-spin"></span>워커가 커밋·push 하는 중${st.commit_job && st.commit_job.progress ? " — " + h(st.commit_job.progress) : ""}</div>`;
     } else if (p.status === "approved") {
       b += `<div class="sa-line">승인했습니다(${h(who(p.decided_by))}). 패치를 받아 직접 커밋한 뒤 기록하세요.</div>
         <div class="sa-bar"><input type="text" class="sa-in" id="commit-in" maxlength="40" placeholder="${p.vcs === "svn" ? "커밋한 리비전 (예: r1234)" : "커밋 아이디"}">
           <button type="button" class="sa-btn primary" data-do="fix-commit">커밋 기록</button></div>`;
     } else {
       const repo = ci.target === "school" || p.base !== "csms45" ? (p.school || "대학") + " 저장소" : "csms45";
-      b += `<div class="sa-line">${ci.practice ? '<span class="sa-chip warn">연습 — 가짜 커밋</span>' : ""}<span class="sa-chip ok">커밋됨</span>
+      b += `<div class="sa-line">${ci.practice ? '<span class="sa-chip warn">연습 — 가짜 커밋</span> ' : ""}<span class="sa-chip ok">커밋됨</span>
         <button type="button" class="sa-loc" data-copy="${h(p.commit_id)}" title="눌러서 복사">${h(String(p.commit_id).slice(0, 10))}</button>
         ${h(repo)}${ci.branch ? " · " + h(ci.branch) : ""} · ${h(who(p.decided_by))}${ci.manual ? " (직접 커밋)" : ""}</div>`;
       const rec = ci.record;
@@ -485,7 +543,7 @@
               title="${h(canAll ? "등록된 모든 LXP 대학(deploy-lxp-projects): 병합할 수 있는지와 올라갈 파일을 먼저 봅니다" : "이 대학 저장소에만 해당하는 수정이라 모든 대학에는 낼 수 없습니다")}">모든 대학에 긴급 패치</button>
           </div>`;
         if (d.state) {
-          b += `<div class="sa-line" style="margin-top:12px"><span class="sa-chip ${d.state === "deployed" ? "ok" : d.state === "failed" || (d.state === "previewed" && !d.ok) ? "bad" : ""}">${h(DEP_TARGET[d.target] || DEP_TARGET.one)} · ${h(DEP_STATE[d.state] || d.state)}</span> ${h(d.summary || "")}</div>`;
+          b += `<div class="sa-line" style="margin-top:14px"><span class="sa-chip ${d.state === "deployed" ? "ok" : d.state === "failed" || (d.state === "previewed" && !d.ok) ? "bad" : ""}">${h(DEP_TARGET[d.target] || DEP_TARGET.one)} · ${h(DEP_STATE[d.state] || d.state)}</span> ${h(d.summary || "")}</div>`;
           if (d.output) b += fold("depout", "실행 결과", `<pre class="sa-pre sa-mono">${h(d.output)}</pre>`, d.state === "previewed" || d.state === "failed");
           if (canRun) b += `<div class="sa-bar"><button type="button" class="sa-btn primary big" data-do="dep-run" data-target="${h(d.target || "one")}">확인하고 실행 — ${h(DEP_TARGET[d.target] || DEP_TARGET.one)}</button></div>`;
         }
@@ -494,16 +552,15 @@
     if (st.practice && (ci.practice || p.status === "approved") && p.status !== "committing") {
       b += `<div class="sa-bar"><span class="sa-grow"></span><button type="button" class="sa-btn" data-do="practice-reset" title="연습으로 진행한 승인·가짜 커밋·가짜 적용을 지우고 수정안을 다시 검토 대기로 돌립니다">연습 되돌리기</button></div>`;
     }
-    return card("apply", "③ 반영", "", b);
+    return card("apply", "반영", "", b);
   }
 
-  // 처리 지침·서버 조치(해당하는 티켓만)
-  function playbookBox(st) {
+  // 처리 지침·서버 조치(해당하는 티켓만). 조치 결과를 댓글에 옮겨 적기 쉽게 댓글 남기기 바로 위에 둔다
+  function playbookCard(st) {
     const p = st.playbook;
     if (!p) return "";
     const args = Object.keys(p.args || {}).map(k => `${h(k)}=${h(p.args[k])}`).join(", ");
-    let o = `<div class="sa-approve" style="margin:0 0 10px"><div class="sa-line">처리 지침 <b>${h(p.name)}</b> <span class="sa-chip">${h(PB_KIND[p.kind] || p.kind)}</span>
-      <span class="sa-chip">맞는 정도 ${Math.round((Number(p.conf) || 0) * 100)}%</span>${p.auto_ready ? ' <span class="sa-chip ok">봇이 스스로 답변</span>' : ""}</div>`;
+    let o = "";
     if (args) o += `<div class="sa-line sa-why">인자: ${args}</div>`;
     if (p.errors && p.errors.length) o += `<div class="sa-line sa-err">인자 확인 실패 — ${p.errors.map(h).join(" / ")}</div>`;
     if (p.kind === "action" && st.action_mode && st.action_mode !== "off") {
@@ -533,28 +590,8 @@
     }
     if (p.kind === "fix" && p.guide) o += `<div class="sa-line sa-why">${h(p.guide)}</div>`;
     if (p.doc_md) o += fold("pb-doc-" + p.id, "자동화 문서(md)", `<div class="sa-md">${md(p.doc_md)}</div>`, false);
-    return o + "</div>";
-  }
-
-  // 티켓 머리 바로 아래: 개발자 PC 의 Claude Code 에 붙여 넣을 명령. 처리하면 그 기록이 "처리 기록" 에 쌓인다
-  function coachBar(st) {
-    const url = st.ticket_url || (SA_LIST_URL ? SA_LIST_URL + "?record_id=" + encodeURIComponent(S.sel) : S.sel);
-    return `<div class="sa-coach">
-      <span class="sa-coach-h">내 PC 에서 처리</span>
-      <code class="sa-loc sa-grow">/ai-coach ${h(url)}</code>
-      <button type="button" class="sa-btn primary" data-do="coach" title="내 PC 의 Claude Code 에 붙여 넣으면 이 티켓을 분석합니다. 처리한 내용은 처리 기록에 쌓입니다">명령 복사</button>
-    </div>`;
-  }
-
-  // 문의 탭: 이 티켓에 붙은 커밋(있을 때만). 누르면 변경 내용 화면이 열린다. 커밋을 붙이는 칸은 [처리 기록] 탭에 있다
-  function commitBar(st) {
-    const list = commitList(st);
-    if (!list.length) return "";
-    return `<div class="sa-coach sa-cbar">
-      <span class="sa-coach-h">🔗 처리한 커밋</span>
-      ${list.map(c => commitChip(c, 10)).join("")}
-      <span class="sa-why sa-grow">누르면 변경 내용을 봅니다</span>
-    </div>`;
+    return card("playbook", `처리 지침 <small>${h(p.name)}</small>`, `<span class="sa-chip">${h(PB_KIND[p.kind] || p.kind)}</span>
+      <span class="sa-chip">맞는 정도 ${Math.round((Number(p.conf) || 0) * 100)}%</span>${p.auto_ready ? '<span class="sa-chip ok">봇이 스스로 답변</span>' : ""}`, o);
   }
 
   // 이 티켓의 커밋 전부: 티켓에 직접 붙인 것 + ai-coach 처리 기록에만 붙어 있는 것
@@ -565,10 +602,11 @@
     return tc.concat(runs);
   }
   function commitChip(c, len) {
-    return `<button type="button" class="sa-chip ${c.diff ? "ok" : ""} sa-mono sa-cid" data-diff="${h(c.key)}" title="${h(c.diff ? "변경 내용 보기" : "아이디만 있고 변경 내용(diff)은 저장되지 않았습니다")}">${h(len ? String(c.commit_id).slice(0, len) : c.commit_id)}</button>`;
+    return `<button type="button" class="sa-chip ${c.diff ? "ok" : ""} sa-cid" data-diff="${h(c.key)}" title="${h(c.diff ? "변경 내용 보기" : "아이디만 있고 변경 내용(diff)은 저장되지 않았습니다")}">${h(len ? String(c.commit_id).slice(0, len) : c.commit_id)}</button>`;
   }
+  const repoName = repo => String(repo || "").replace(/^.*[\/]/, "").replace(/\.git$/, "");
 
-  // 커밋 변경 내용 화면. 서버는 저장소에 닿지 않으므로, 커밋을 붙일 때 함께 저장된 diff 를 보여 준다
+  // 커밋 변경 내용 창. 서버는 저장소에 닿지 않으므로, 커밋을 붙일 때 함께 저장된 diff 를 보여 준다
   function showCommit(key) {
     const c = S.st && commitList(S.st).find(x => x.key === key);
     if (!c) return;
@@ -583,7 +621,7 @@
     const sum = files.length ? `파일 ${files.length}개 · <span class="sa-add">+${files.reduce((n, f) => n + f.a, 0)}</span> <span class="sa-del">-${files.reduce((n, f) => n + f.d, 0)}</span>` : "";
     dlg.innerHTML = `<header class="sa-dlg-h">
         <b class="sa-mono">${h(c.commit_id)}</b>
-        ${c.repo ? `<span class="sa-chip" title="${h(c.repo)}">${h(String(c.repo).replace(/^.*[\/]/, "").replace(/\.git$/, ""))}</span>` : ""}
+        ${c.repo ? `<span class="sa-chip" title="${h(c.repo)}">${h(repoName(c.repo))}</span>` : ""}
         <span class="sa-why">${h([c.by, hm(c.at)].filter(Boolean).join(" · "))}${sum ? " · " + sum : ""}</span>
         <span class="sa-grow"></span>
         <button type="button" class="sa-btn sm" data-copy="${h(c.commit_id)}">아이디 복사</button>
@@ -604,6 +642,99 @@
 
   // 슬랙 티켓 스레드의 실제 댓글. 티켓을 고를 때 한 번 읽어 두고(읽기만) [새로 고침] 으로 다시 읽는다
   const threads = {};
+
+  // ───────────────────────────────────────────── 첨부 파일(문의 원문의 첨부 · 댓글에 붙은 파일)
+  // 슬랙 파일은 로그인한 사람의 슬랙 토큰이 있어야 받을 수 있어, 업무 화면의 파일 창구(slack/file.php)를 거쳐 받는다
+  const fileUrl = (u, name) => "../slack/file.php?u=" + encodeURIComponent(u) + (name ? "&dl=1&name=" + encodeURIComponent(name) : "");
+  const fileSize = n => !n ? "" : n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const fileExt = name => { const m = /\.([A-Za-z0-9]{1,5})$/.exec(name || ""); return m ? m[1].toUpperCase() : "파일"; };
+  const canView = f => (f.kind === "image" && !!f.view) || (f.kind === "video" && !!f.play);
+  const failed = new Set();   // 받지 못한 그림 주소 — 다시 그릴 때 깨진 그림 대신 이름표로 보여 준다
+  // group: 어느 목록인지("rq" 문의 원문, "c3" 네 번째 댓글). 그림·동영상을 누르면 그 목록 안에서 넘겨 본다
+  function filesHtml(files, group) {
+    if (!files || !files.length) return "";
+    return `<div class="sa-atts">${files.map((f, i) => {
+      const tip = h(f.name + (f.size ? " · " + fileSize(f.size) : ""));
+      const pic = f.thumb && !failed.has(fileUrl(f.thumb)) ? `<img src="${h(fileUrl(f.thumb))}" alt="${h(f.name)}" loading="lazy">` : "";
+      if (canView(f) && (pic || f.kind === "video")) {
+        return `<a class="sa-att pic" href="${h(fileUrl(f.view || f.play))}" data-att="${group}:${i}" title="${tip} — 눌러서 크게 보기" target="_blank" rel="noopener">
+          ${pic}${f.kind === "video" ? `<span class="sa-att-play">${ic("play")}</span>` : ""}</a>`;
+      }
+      const open = f.kind === "pdf" && f.view;   // pdf 는 새 탭에서 바로 본다. 그 밖은 내려받는다
+      const href = open ? fileUrl(f.view) : f.url ? fileUrl(f.url, f.name) : f.link;
+      const label = `${ic(f.url ? "clip" : "ext")}<span class="nm">${h(f.name)}</span>${f.size ? `<span class="sz">${fileSize(f.size)}</span>` : ""}`;
+      if (!href) return `<span class="sa-att none" title="슬랙에서 받을 수 없는 파일입니다">${label}</span>`;
+      const attrs = `href="${h(href)}" title="${tip} — ${open ? "새 탭에서 보기" : f.url ? "내려받기" : "슬랙에서 열기"}"${open || !f.url ? ' target="_blank" rel="noopener"' : ""}`;
+      return pic && !canView(f) ? `<a class="sa-att pic" ${attrs}>${pic}<span class="sa-att-tag">${h(fileExt(f.name))}</span></a>` : `<a class="sa-att" ${attrs}>${label}</a>`;
+    }).join("")}</div>`;
+  }
+  function groupFiles(group) {
+    if (group === "rq") return ((S.st || {}).request || {}).files || [];
+    const c = ((threads[S.sel] || {}).comments || [])[+group.slice(1)];
+    return (c && c.files) || [];
+  }
+  // 그림 · 동영상 크게 보기. 같은 목록에 여러 개면 ← → 로 넘긴다. 그림을 누르면 원래 크기와 창 맞춤을 오간다
+  let viewer = null;   // { list: 볼 수 있는 파일들, i: 지금 보는 것 }
+  function showFile(group, i) {
+    const all = groupFiles(group), list = all.filter(canView), at = list.indexOf(all[i]);
+    if (at < 0) return;
+    viewer = { list, i: at };
+    paintViewer();
+  }
+  function moveViewer(step) {
+    if (!viewer || viewer.list.length < 2) return;
+    viewer.i = (viewer.i + step + viewer.list.length) % viewer.list.length;
+    paintViewer();
+  }
+  function paintViewer() {
+    let dlg = $("sa-view");
+    if (!dlg) {
+      dlg = document.createElement("dialog");
+      dlg.id = "sa-view"; dlg.className = "sa-dlg sa-viewer"; dlg.tabIndex = -1;
+      (document.querySelector(".sa-body") || document.body).appendChild(dlg);
+      dlg.addEventListener("click", e => {
+        if (e.target === dlg || e.target.closest("[data-close]")) { dlg.close(); return; }
+        const mv = e.target.closest("[data-move]");
+        if (mv) moveViewer(+mv.dataset.move);
+        else if (e.target.matches(".sa-viewer-b img")) dlg.classList.toggle("zoom");
+      });
+      dlg.addEventListener("keydown", e => { if (e.key === "ArrowLeft") moveViewer(-1); else if (e.key === "ArrowRight") moveViewer(1); });
+      dlg.addEventListener("close", () => { dlg.innerHTML = ""; viewer = null; });   // 닫으면 동영상도 멈춘다
+    }
+    const f = viewer.list[viewer.i], n = viewer.list.length;
+    dlg.classList.remove("zoom");
+    dlg.innerHTML = `<header class="sa-dlg-h">
+        <b class="sa-viewer-n">${h(f.name)}</b>
+        <span class="sa-why">${h([fileSize(f.size), n > 1 ? `${viewer.i + 1} / ${n}` : ""].filter(Boolean).join(" · "))}</span>
+        <span class="sa-grow"></span>
+        ${f.link ? `<a class="sa-btn sm" href="${h(f.link)}" target="_blank" rel="noopener">슬랙에서 열기${ic("ext")}</a>` : ""}
+        ${f.url ? `<a class="sa-btn sm" href="${h(fileUrl(f.url, f.name))}">${ic("down")}내려받기</a>` : ""}
+        <button type="button" class="sa-btn sm" data-close="1">닫기</button>
+      </header>
+      <div class="sa-dlg-b sa-viewer-b">
+        ${f.kind === "video" ? `<video src="${h(fileUrl(f.play))}" controls preload="metadata" playsinline${f.thumb ? ` poster="${h(fileUrl(f.thumb))}"` : ""}></video>`
+          : `<img src="${h(fileUrl(f.view))}" alt="${h(f.name)}" title="누르면 원래 크기로 봅니다">`}
+        ${n > 1 ? `<button type="button" class="sa-viewer-mv prev" data-move="-1" aria-label="이전 파일" title="이전 (←)">${ic("left")}</button>
+          <button type="button" class="sa-viewer-mv next" data-move="1" aria-label="다음 파일" title="다음 (→)">${ic("right")}</button>` : ""}
+      </div>`;
+    if (!dlg.open) dlg.showModal();
+    dlg.focus();   // 다시 그려도 ← → · Esc 가 창에서 먹게 한다
+  }
+  // 그림을 받지 못하면(슬랙 로그인이 풀렸거나 파일이 지워짐) 깨진 그림 대신 이름표·안내로 바꾼다
+  let failTimer = 0;
+  document.addEventListener("error", e => {
+    const img = e.target;
+    if (!img || img.tagName !== "IMG") return;
+    if (img.closest(".sa-att")) {
+      failed.add(img.getAttribute("src"));
+      clearTimeout(failTimer); failTimer = setTimeout(() => paintTicket(false), 50);
+    } else if (img.closest(".sa-viewer-b")) {
+      const note = document.createElement("div");
+      note.className = "sa-blank";
+      note.textContent = "그림을 받지 못했습니다. 슬랙 로그인이 풀렸거나 파일이 지워졌을 수 있습니다.";
+      img.replaceWith(note);
+    }
+  }, true);
   function loadComments(id, force) {
     if (!id || (threads[id] && !force)) return;
     threads[id] = { loading: true, comments: (threads[id] || {}).comments || [] };
@@ -618,33 +749,178 @@
   function rich(text, cls) {
     const t = String(text || "");
     return /```|`[^`\n]+`|\*\*[^*\n]+\*\*|^\s*(?:[-*•]|\d+[.)])\s+\S|^\s*#{1,6}\s+\S/m.test(t)
-      ? `<div class="sa-md ${cls || ""}">${md(t, true)}</div>` : `<div class="sa-pre ${cls || ""}">${linkify(t)}</div>`;
+      ? `<div class="sa-md ${cls || ""}">${md(t, true)}</div>` : `<div class="sa-plain ${cls || ""}">${linkify(t)}</div>`;
   }
 
-  // 문의 탭: 원문과 슬랙에서 실제로 주고받은 댓글
-  function originCard(st) {
+  // 문의 · 댓글 탭: 문의 원문 → 슬랙에서 실제로 주고받은 댓글 → (처리 지침) → 댓글 남기기
+  function originPanel(st) {
     const rq = st.request || {}, t = threads[S.sel] || { loading: true, comments: [] };
     const n = t.comments.length;
-    const list = n ? `<ol class="sa-thread">${t.comments.map(c => `<li><div class="sa-thread-h"><b>${h(c.who)}</b><span>${h(c.at)}</span></div>
-        ${rich(c.text, "sa-thread-t")}</li>`).join("")}</ol>`
-      : `<div class="sa-line sa-why">${t.loading ? "슬랙에서 댓글을 읽는 중…" : t.ok ? "아직 댓글이 없습니다." : h(t.why || "댓글을 읽지 못했습니다.")}</div>`;
+    const list = n ? `<ol class="sa-thread">${t.comments.map((c, i) => `<li class="sa-cm">${avatar(c.who)}
+        <div><div class="sa-cm-h"><b>${h(c.who)}</b><time>${h(c.at)}</time></div>${c.text ? rich(c.text, "sa-cm-t") : ""}${filesHtml(c.files, "c" + i)}</div></li>`).join("")}</ol>`
+      : `<div class="sa-why">${t.loading ? "슬랙에서 댓글을 읽는 중…" : t.ok ? "아직 댓글이 없습니다." : h(t.why || "댓글을 읽지 못했습니다.")}</div>`;
     const id = S.sel, a = st.analysis || {}, co = (st.coach || [])[0] || {};
     const text = drafts[id] != null ? drafts[id] : "";
-    const write = `<div class="sa-cm-write">${jobLine(st.reply_job, "reply")}${playbookBox(st)}
+    const fills = [
+      co.reply ? `<button type="button" class="sa-btn sm" data-do="cm-coach" title="ai-coach 처리 기록의 '고객 답변 요지'를 입력 칸에 넣습니다">처리 기록의 답변 요지</button>` : "",
+      a.reply_md ? `<button type="button" class="sa-btn sm" data-do="cm-ai" title="AI 가 만든 답변 초안을 입력 칸에 넣습니다">AI 초안</button>` : "",
+      st.proposal && st.proposal.status === "committed" ? `<button type="button" class="sa-btn sm" data-do="reply-make" ${busy(st.reply_job) ? "disabled" : ""}
+        title="반영된 내용(커밋·적용 시각과 범위)으로 완료 답변 초안을 다시 만듭니다">반영 내용으로 초안 만들기</button>` : "",
+    ].filter(Boolean).join("");
+    const write = `${jobLine(st.reply_job, "reply")}
+      ${fills ? `<div class="sa-fill"><span>입력 칸 채우기</span>${fills}</div>` : ""}
       <textarea class="sa-reply" id="reply" maxlength="${REPLY_MAX}" rows="${Math.min(14, Math.max(4, text.split("\n").length + 1))}" placeholder="이 티켓에 남길 댓글을 적으세요. 슬랙 티켓 스레드에 내 이름으로 달립니다.">${h(text)}</textarea>
+      <div class="sa-mnline" id="reply-mn"${mentionNames(id, text).length ? "" : " hidden"}>${mentionLine(id, text)}</div>
       <div class="sa-bar">
-        ${co.reply ? `<button type="button" class="sa-btn" data-do="cm-coach" title="ai-coach 처리 기록의 '고객 답변 요지'를 입력 칸에 넣습니다">처리 기록의 답변 요지 넣기</button>` : ""}
-        ${a.reply_md ? `<button type="button" class="sa-btn" data-do="cm-ai" title="AI 가 만든 답변 초안을 입력 칸에 넣습니다">AI 초안 넣기</button>` : ""}
-        ${st.proposal && st.proposal.status === "committed" ? `<button type="button" class="sa-btn" data-do="reply-make" ${busy(st.reply_job) ? "disabled" : ""}
-          title="반영된 내용(커밋·적용 시각과 범위)으로 완료 답변 초안을 다시 만듭니다">반영 내용으로 초안 만들기</button>` : ""}
-        <span class="sa-grow"></span>
-        <button type="button" class="sa-btn primary big" data-do="cm-post" ${posting[id] ? "disabled" : ""}>${posting[id] ? "남기는 중…" : "댓글 남기기"}</button></div>
-      <div class="sa-line sa-why">업무 화면의 댓글과 같습니다. 실제 슬랙 티켓에 내 이름으로 달리고, 남긴 뒤에는 슬랙에서 고치거나 지울 수 있습니다.</div></div>`;
-    return card("origin", "문의 원문", "", rq.body ? rich(rq.body, "sa-origin") : '<div class="sa-line sa-why">원문이 없습니다.</div>')
-      + coachBar(st) + commitBar(st)
-      + card("thread", `슬랙 댓글 ${t.loading && !n ? "" : `(${n})`}`, `<span class="sa-grow"></span>
-        <button type="button" class="sa-btn sm" data-do="thread-reload" ${t.loading ? "disabled" : ""} title="슬랙에서 댓글을 다시 읽습니다">${t.loading ? "읽는 중…" : "새로 고침"}</button>`, list + write);
+        <span class="sa-why sa-grow"><kbd>@</kbd> 를 치면 멘션할 사람을 고릅니다. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> 로도 남길 수 있고, 남긴 뒤에는 슬랙에서 고치거나 지울 수 있습니다.</span>
+        <span class="sa-count"><span id="reply-n">${text.length.toLocaleString("ko-KR")}</span> / ${REPLY_MAX.toLocaleString("ko-KR")}</span>
+        <button type="button" class="sa-btn primary big" data-do="cm-post" ${posting[id] ? "disabled" : ""}>${posting[id] ? "남기는 중…" : "댓글 남기기"}</button></div>`;
+    const atts = rq.files || [];
+    return card("origin", "문의 원문", atts.length ? `<span class="sa-note">${ic("clip")}첨부 ${atts.length}개</span>` : "",
+          (rq.body ? rich(rq.body, "sa-prose") : '<div class="sa-why">원문이 없습니다.</div>') + filesHtml(atts, "rq"))
+      + card("thread", `슬랙 댓글${t.loading && !n ? "" : ` <small>${n}</small>`}`,
+          `<button type="button" class="sa-btn sm sa-push" data-do="thread-reload" ${t.loading ? "disabled" : ""} title="슬랙에서 댓글을 다시 읽습니다">${t.loading ? "읽는 중…" : "새로 고침"}</button>`, list)
+      + playbookCard(st)
+      + card("reply", "댓글 남기기", '<span class="sa-note">실제 슬랙 티켓에 내 이름으로 달립니다</span>', write);
   }
+
+  // ───────────────────────────────────────────── 댓글의 @멘션
+  // 댓글 칸에 @ 를 치면 사람 목록이 뜬다(업무 화면과 같은 후보: 티켓의 요청자·담당자로 나온 적이 있는 사람. 이 티켓에 나온 사람이 앞에 온다).
+  // 고르면 칸에는 "@이름" 이 들어가고, 남길 때 슬랙이 알아보는 <@사용자 아이디> 로 바꿔 보낸다. 목록에서 고른 것만 멘션이 된다(손으로 적은 @이름 은 글자 그대로 간다).
+  let people = null, peopleWait = null;   // [{id, name}] — 화면을 열 때 한 번 읽는다
+  const picked = {};                      // 티켓별로 고른 멘션: { 이름: 슬랙 사용자 아이디 }
+  const mn = { open: false, list: [], i: 0, start: 0, defer: false, navAt: 0, pickAt: -1e9 };
+  function loadPeople() {
+    if (!peopleWait) peopleWait = get("r=people").then(d => { people = d.people || []; }, () => { peopleWait = null; });
+    return peopleWait;
+  }
+  // 지금 글에 남아 있는, 목록에서 고른 멘션의 이름들(긴 이름부터 — 이름이 겹쳐도 맞는 사람으로 바뀌게)
+  function mentionNames(id, text) {
+    return Object.keys(picked[id] || {}).filter(n => String(text || "").includes("@" + n)).sort((a, b) => b.length - a.length);
+  }
+  function mentionLine(id, text) {
+    const names = mentionNames(id, text);
+    return names.length ? `<span>멘션 ${names.length}명</span>${names.map(n => `<b>@${h(n)}</b>`).join("")}<span>남기면 슬랙에서 알림이 갑니다</span>` : "";
+  }
+  // 고른 멘션을 슬랙 표기로: "@이름" → "<@U…>"
+  function withMentions(id, text) {
+    const names = mentionNames(id, text);
+    if (!names.length) return text;
+    const re = new RegExp("@(" + names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "g");
+    return text.replace(re, (m, n) => "<@" + picked[id][n] + ">");
+  }
+  // 글상자 안 커서의 화면 좌표. 글상자와 같은 모양의 숨은 상자에 커서 앞까지의 글을 넣어 잰다
+  function caretXY(ta, pos) {
+    const cs = getComputedStyle(ta), box = document.createElement("div"), mark = document.createElement("span");
+    ["fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "wordSpacing", "tabSize", "textIndent",
+     "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"].forEach(k => { box.style[k] = cs[k]; });
+    Object.assign(box.style, { position: "absolute", left: "-9999px", top: "0", visibility: "hidden", boxSizing: "content-box", borderStyle: "solid", whiteSpace: "pre-wrap", overflowWrap: "break-word",
+      width: ta.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + "px" });
+    box.textContent = ta.value.slice(0, pos);
+    mark.textContent = "\u200b";
+    box.appendChild(mark);
+    document.body.appendChild(box);
+    const r = ta.getBoundingClientRect(), at = { x: r.left + mark.offsetLeft - ta.scrollLeft, y: r.top + mark.offsetTop - ta.scrollTop, lh: mark.offsetHeight };
+    box.remove();
+    return at;
+  }
+  function mentionHide() {
+    mn.open = false; mn.defer = false; mn.list = [];
+    const el = $("sa-mn");
+    if (el) el.hidden = true;
+  }
+  function mentionPlace() {
+    const el = $("sa-mn"), ta = $("reply");
+    if (!el || !ta || !mn.open) return;
+    const c = caretXY(ta, mn.start), below = c.y + c.lh + 6;
+    el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, c.x)) + "px";
+    el.style.top = (below + el.offsetHeight > innerHeight - 8 ? Math.max(8, c.y - el.offsetHeight - 6) : below) + "px";
+  }
+  function mentionPaint() {
+    let el = $("sa-mn");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "sa-mn"; el.className = "sa-mn"; el.setAttribute("role", "listbox"); el.setAttribute("aria-label", "멘션할 사람");
+      (document.querySelector(".sa-body") || document.body).appendChild(el);
+      el.addEventListener("mousedown", e => {   // 누르는 동안 글상자의 커서를 잃지 않게 한다
+        e.preventDefault();
+        const b = e.target.closest("[data-mn]");
+        if (b) mentionPick(+b.dataset.mn);
+      });
+    }
+    el.innerHTML = mn.list.map((u, i) => `<div class="sa-mn-i${i === mn.i ? " on" : ""}" data-mn="${i}" role="option" aria-selected="${i === mn.i}">${avatar(u.name, true)}<span>${h(u.name)}</span>${u.near ? "<small>이 티켓</small>" : ""}</div>`).join("");
+    el.hidden = false;
+    mentionPlace();
+    const on = el.querySelector(".on");
+    if (on) on.scrollIntoView({ block: "nearest" });
+  }
+  // 커서 바로 앞이 "@글자" 이면 목록을 띄운다. 메일 주소(영문·숫자 뒤의 @)는 멘션으로 보지 않는다
+  function mentionUpdate(ta) {
+    const m = ta && ta.selectionStart === ta.selectionEnd ? /(?:^|[^\w@.])@([^\s@]{0,20})$/.exec(ta.value.slice(0, ta.selectionStart)) : null;
+    if (!m) return mentionHide();
+    if (!people) { loadPeople().then(() => { if (people && document.activeElement === ta) mentionUpdate(ta); }); return; }
+    const q = m[1].toLowerCase(), rq = (S.st && S.st.request) || {};
+    const near = new Set(String(rq.asg || "").split(/,\s*/).concat(rq.req || "", ((threads[S.sel] || {}).comments || []).map(c => c.who)));
+    const hit = people.filter(u => u.name.toLowerCase().includes(q)).map(u => ({ id: u.id, name: u.name, near: near.has(u.name) }));
+    const list = hit.filter(u => u.near).concat(hit.filter(u => !u.near)).slice(0, 8);
+    if (!list.length) return mentionHide();
+    Object.assign(mn, { open: true, list, i: 0, start: ta.selectionStart - m[1].length - 1 });
+    mentionPaint();
+  }
+  function mentionPick(i) {
+    const ta = $("reply"), u = mn.list[i];
+    if (!ta || !u || !mn.open) return mentionHide();
+    const end = ta.selectionStart;
+    if (!/^@[^\s@]*$/.test(ta.value.slice(mn.start, end))) return mentionHide();   // 그사이 커서가 다른 곳으로 갔다
+    ta.setRangeText("@" + u.name + " ", mn.start, end, "end");
+    (picked[S.sel] = picked[S.sel] || {})[u.name] = u.id;
+    mn.pickAt = performance.now();
+    mentionHide();
+    replyChanged(ta);
+  }
+  // 댓글 칸의 글이 바뀌었다: 적던 글을 기억하고 글자 수 · 멘션 줄을 고친다
+  function replyChanged(ta) {
+    drafts[S.sel] = ta.value;
+    const n = $("reply-n"), line = $("reply-mn");
+    if (n) n.textContent = ta.value.length.toLocaleString("ko-KR");
+    if (line) { line.innerHTML = mentionLine(S.sel, ta.value); line.hidden = !line.innerHTML; }
+  }
+  // 목록이 떠 있을 때: ↑ ↓ 로 고르고 Enter · Tab 으로 넣고 Esc 로 닫는다. 한글을 조합하는 중에는 브라우저가 같은 키를 두 번 알리거나(조합 중 한 번, 끝난 뒤 한 번)
+  // 키 이름을 Process 로 알리기도 해서, 조합 중의 Enter · Tab 은 조합이 끝난 뒤에 넣고(mn.defer) 연달아 온 같은 키는 한 번만 센다
+  document.addEventListener("keydown", e => {
+    if (e.target.id !== "reply") return;
+    const key = e.key === "Process" || e.key === "Unidentified" ? e.code.replace(/^Numpad/, "") : e.key;
+    if (key === "Enter" && e.timeStamp - mn.pickAt < 120) { e.preventDefault(); return; }   // 방금 멘션을 넣은 그 Enter 가 한 번 더 왔다
+    if (mn.open) {
+      if (key === "ArrowDown" || key === "ArrowUp") {
+        e.preventDefault();
+        if (e.timeStamp - mn.navAt < 40) return;
+        mn.navAt = e.timeStamp;
+        mn.i = (mn.i + (key === "ArrowDown" ? 1 : mn.list.length - 1)) % mn.list.length;
+        mentionPaint();
+        return;
+      }
+      if (key === "Enter" || key === "Tab") {
+        e.preventDefault();
+        if (e.isComposing || e.keyCode === 229) mn.defer = true; else mentionPick(mn.i);
+        return;
+      }
+      if (key === "Escape") { e.preventDefault(); e.stopPropagation(); mentionHide(); return; }
+    }
+    if (key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing && S.st) { e.preventDefault(); DO["cm-post"](); }
+  }, true);
+  const mentionDeferred = e => { if (e.target.id === "reply" && mn.defer) { mn.defer = false; setTimeout(() => mentionPick(mn.i), 0); } };
+  document.addEventListener("compositionend", mentionDeferred);
+  document.addEventListener("keyup", e => {
+    mentionDeferred(e);
+    if (e.target.id === "reply" && /^(Arrow(Left|Right)|Home|End)$/.test(e.key)) mentionUpdate(e.target);   // 커서를 옮겼다
+  });
+  document.addEventListener("beforeinput", e => {   // 멘션을 넣는 Enter 가 줄바꿈까지 넣지 않게 한다
+    if (e.target.id === "reply" && e.inputType === "insertLineBreak" && (mn.defer || e.timeStamp - mn.pickAt < 120)) e.preventDefault();
+  });
+  document.addEventListener("mousedown", e => { if (mn.open && !e.target.closest("#sa-mn")) setTimeout(() => { const ta = $("reply"); if (ta && document.activeElement === ta) mentionUpdate(ta); else mentionHide(); }, 0); });
+  document.addEventListener("scroll", () => { if (mn.open) mentionPlace(); }, true);
+  window.addEventListener("resize", () => { if (mn.open) mentionPlace(); });
 
   // AI 가 제안한 수정과 실제 커밋의 비교(둘 다 있을 때만 서버가 계산해 준다)
   const CMP = { same: ["같음", "ok"], partial: ["일부 다름", "warn"], different: ["다름", "bad"], ai_only: ["AI 만 고침", "warn"], commit_only: ["커밋에만 있음", "warn"] };
@@ -681,8 +957,9 @@
   // 티켓에 직접 붙인 커밋. ai-coach 없이 사람이 고쳐 커밋한 티켓에도 커밋 아이디·리비전을 남긴다(여러 개 가능)
   function ticketCommits(st) {
     const list = st.commits || [];
-    const one = c => `<div class="sa-co-one">
-        <div class="sa-co-who">${commitChip({ key: "tc-" + c.id, commit_id: c.commit_id, diff: c.diff }, 0)}${c.commit_repo ? ` <span class="sa-why">${h(String(c.commit_repo).replace(/^.*[\/]/, "").replace(/\.git$/, ""))}</span>` : ""} <b>${h(c.user_name || "?")}</b> <span class="sa-why">${h(hm(c.updated_at))}</span></div>
+    const one = c => `<div class="sa-tc">
+        <div class="sa-tc-h">${commitChip({ key: "tc-" + c.id, commit_id: c.commit_id, diff: c.diff }, 0)}${c.commit_repo ? `<span class="sa-why">${h(repoName(c.commit_repo))}</span>` : ""}
+          <b>${h(c.user_name || "?")}</b><span class="sa-why">${h(hm(c.updated_at))}</span></div>
         ${c.note ? `<div class="sa-line">${h(c.note)}</div>` : ""}
         ${compareBox({ compare: c.compare })}
         ${c.diff ? fold("tc-diff-" + c.id, `커밋 내용(diff)${c.diff_cut ? " — 앞부분만" : ""}`, diffHtml({ diff: c.diff }), false) : ""}
@@ -691,20 +968,26 @@
           <button type="button" class="sa-btn sm danger" data-do="tc-del" data-row="${c.id}">지우기</button></div>
       </div>`;
     const form = `<div class="sa-commit">
+        <div class="sa-sub">커밋 붙이기</div>
         <input type="text" class="sa-in sa-mono" id="tc-id" maxlength="41" placeholder="git 커밋 아이디(7자 이상) 또는 svn 리비전(r1234)">
         <input type="text" class="sa-in" id="tc-note" maxlength="300" placeholder="(선택) 메모 — 어떻게 처리했는지 한 줄">
         <textarea class="sa-reply sa-mono" id="tc-diff" rows="5" placeholder="(선택) 그 커밋의 diff — git show <커밋> 또는 svn diff -c <리비전> 의 출력"></textarea>
         <div class="sa-bar"><span class="sa-why sa-grow">ai-coach 를 쓰지 않고 처리했어도 남길 수 있습니다. 커밋이 여러 개면 하나씩 저장합니다.</span>
           <button type="button" class="sa-btn primary" data-do="tc-save">커밋 저장</button></div>
       </div>`;
-    return card("tcommits", "🔗 이 티켓의 커밋", list.length ? `<span class="sa-chip ok">${list.length}개</span>` : "", list.map(one).join("") + form);
+    return card("tcommits", "이 티켓의 커밋", list.length ? `<span class="sa-chip ok">${list.length}개</span>` : '<span class="sa-note">아직 없습니다</span>', list.map(one).join("") + form);
   }
 
-  // 이 티켓을 사람이 ai-coach 로 처리한 기록. 있으면 티켓 맨 위에 바로 보인다(여러 사람이 처리했으면 최신 것이 펼쳐진다)
+  // 이 티켓을 사람이 ai-coach 로 처리한 기록(여러 사람이 처리했으면 최신 것이 펼쳐진다)
   function coachCard(st) {
     const runs = st.coach || [];
-    if (!runs.length) return `<div class="sa-blank sa-co-none">아직 이 티켓을 ai-coach 로 처리한 기록이 없습니다.<br>[문의 · 댓글] 탭의 "내 PC 에서 처리" 명령을 복사해 내 PC 의 Claude Code 에 붙여 넣으면, 처리한 내용이 여기에 쌓입니다.</div>`;
-    const sec = (title, text, kind) => text ? `<div class="sa-co-sec${kind ? " " + kind : ""}"><h4>${h(title)}</h4><div class="sa-md">${techify(md(kind && kind !== "reply" ? sentences(text) : text))}</div></div>` : "";
+    if (!runs.length) {
+      return card("coach", "ai-coach 처리 기록", '<span class="sa-note">아직 없습니다</span>', `<div class="sa-emptyrow">
+        <div class="sa-emptyrow-t"><b>이 티켓을 ai-coach 로 처리한 기록이 없습니다</b>
+          <span>"내 PC 에서 처리" 명령을 복사해 내 PC 의 Claude Code 에 붙여 넣으면, 처리한 내용(요약 · 원인 · 조치 · 고친 내용)이 여기에 쌓입니다.</span></div>
+        <button type="button" class="sa-btn" data-do="coach">명령 복사</button></div>`);
+    }
+    const sec = (title, text, kind) => text ? fieldRow(title, techify(md(kind && kind !== "reply" ? sentences(text) : text)), kind) : "";
     const nfiles = d => { const n = parseDiff(d).length; return n ? ` — 파일 ${n}개` : ""; };
     const one = (r, i) => {
       const chips = [
@@ -717,29 +1000,29 @@
         r.wrong ? `<span class="sa-chip bad" title="${h(r.wrong_note || "")}">틀림 표시됨${r.wrong_by ? " · " + h(r.wrong_by) : ""}</span>` : "",
       ].join("");
       const how = [r.route_label, r.db_queries ? `DB 조회 ${r.db_queries}회` : "", r.used_logs ? "로그 확인" : "", r.moodle_ver ? "무들 " + r.moodle_ver : ""].filter(Boolean).join(" · ");
-      const inner = `<div class="sa-co-meta">${chips}</div>
-        <div class="sa-line sa-why">주제: <b>${h(r.topic_label)}</b>${how ? " · " + h(how) : ""}</div>
+      const inner = `<div class="sa-run-meta">${chips}</div>
+        <div class="sa-why sa-run-topic">주제: <b>${h(r.topic_label)}</b>${how ? " · " + h(how) : ""}</div>
         ${r.wrong && r.wrong_note ? `<div class="sa-line sa-co-wrong">틀린 점: ${h(r.wrong_note)}</div>` : ""}
-        <div class="sa-co-secs">${sec("요약", r.summary, "sum")}${sec("원인", r.cause, "cause")}${sec("조치", r.resolution, "fixd")}${sec("고객 답변 요지", r.reply, "reply")}</div>
+        <div class="sa-rows">${sec("요약", r.summary, "sum")}${sec("원인", r.cause, "cause")}${sec("조치", r.resolution, "fixd")}${sec("고객 답변 요지", r.reply, "reply")}</div>
         ${compareBox(r)}
         ${r.diff ? fold("co-diff-" + r.id, `AI 가 제안한 수정(diff)${nfiles(r.diff)}${r.diff_cut ? " · 앞부분만" : ""}`, diffHtml({ diff: r.diff }), i === 0 && !r.commit_diff) : ""}
         ${r.commit_diff ? fold("co-cdiff-" + r.id, `실제 커밋 ${String(r.commit_id).slice(0, 8)}(diff)${nfiles(r.commit_diff)}${r.commit_diff_cut ? " · 앞부분만" : ""}`, diffHtml({ diff: r.commit_diff }), false) : ""}
         ${commitBox(r)}
         ${r.auto_steps || r.auto_reason ? fold("co-auto-" + r.id, "같은 문의가 다시 오면(자동화 판단 · 절차)",
-            sec("자동화 판단", r.auto_reason) + sec("다시 쓸 수 있는 절차", r.auto_steps) + sec("티켓마다 달라지는 값", r.auto_params), false) : ""}
+            `<div class="sa-rows">${sec("자동화 판단", r.auto_reason)}${sec("다시 쓸 수 있는 절차", r.auto_steps)}${sec("티켓마다 달라지는 값", r.auto_params)}</div>`, false) : ""}
         ${(r.files || []).length || (r.queries || []).length ? fold("co-src-" + r.id, `본 파일 ${(r.files || []).length}개${(r.queries || []).length ? ` · 조회 ${r.queries.length}건` : ""}`,
             ((r.files || []).length ? `<pre class="sa-pre sa-mono">${h(r.files.join("\n"))}</pre>` : "") + (r.queries || []).map(q => `<pre class="sa-pre sa-mono">${h(q)}</pre>`).join(""), false) : ""}
         <div class="sa-bar"><span class="sa-why sa-grow">틀림으로 표시한 기록은 새 문의와 대조할 때 쓰지 않습니다.</span>
           <button type="button" class="sa-btn sm${r.wrong ? "" : " danger"}" data-do="coach-wrong" data-run="${r.id}" data-to="${r.wrong ? 0 : 1}">${r.wrong ? "틀림 표시 풀기" : "틀림으로 표시"}</button></div>`;
-      const head = `<b>${h(r.user_name || "?")}</b> <span class="sa-why">${h(hm(r.updated_at))} 처리</span>`;
-      return runs.length === 1 ? `<div class="sa-co-one"><div class="sa-co-who">${head}</div>${inner}</div>`
-                               : `<details class="sa-co-one"${i === 0 ? " open" : ""}><summary class="sa-co-who">${head} <span class="sa-chip">${h(r.handling_label)}</span></summary>${inner}</details>`;
+      const head = `${avatar(r.user_name, true)}<b>${h(r.user_name || "?")}</b><span class="sa-why">${h(hm(r.updated_at))} 처리</span>`;
+      return runs.length === 1 ? `<div class="sa-run"><div class="sa-run-h">${head}</div>${inner}</div>`
+                               : `<details class="sa-run"${i === 0 ? " open" : ""}><summary class="sa-run-h">${head}<span class="sa-chip">${h(r.handling_label)}</span></summary>${inner}</details>`;
     };
-    return card("coach", "🧠 ai-coach 처리 기록", `<span class="sa-chip ok">${runs.length === 1 ? "처리됨" : runs.length + "명이 처리"}</span>
-      <a class="sa-co-all" href="coach.php" title="주제별 집계와 다른 티켓의 기록">전체 처리 기록 →</a>`, runs.map(one).join(""));
+    return card("coach", "ai-coach 처리 기록", `<span class="sa-chip ok">${runs.length === 1 ? "처리됨" : runs.length + "명이 처리"}</span>
+      <a class="sa-more sa-push" href="coach.php" title="주제별 집계와 다른 티켓의 기록">전체 처리 기록 →</a>`, runs.map(one).join(""));
   }
 
-  // ① 분석 카드 안의 [분석 요청]: 분석이 없거나 반려한 티켓에만 나온다(분석된 티켓을 다시 분석하는 칸은 없앴다)
+  // AI 분석 카드 안의 [분석 요청]: 분석이 없거나 반려한 티켓에만 나온다(분석된 티켓을 다시 분석하는 칸은 없다)
   function requestRow(st) {
     const a = st.analysis;
     const off = !st.user_key || st.user_key === "off";
@@ -753,57 +1036,241 @@
           <button type="button" class="sa-btn" data-do="key-open">닫기</button></div>
         <div class="sa-line sa-why">키는 암호화해 서버에만 저장되고 화면에 다시 나오지 않습니다. EnvLog 의 AI 상자에 등록하는 키와 같은 것입니다.</div>`
       : ` <button type="button" class="sa-btn sm" data-do="key-open">${st.my_key ? "내 API 키 바꾸기" : "내 API 키 등록"}</button>`;
-    return `<div class="sa-bar">
-        <span class="sa-why sa-grow">${a ? "반려한 분석입니다. 다시 분석할 수 있습니다." : "아직 분석하지 않은 티켓입니다(새 티켓은 처리 기록과 맞는 것만 자동으로 대조합니다). 요청하면 AI 가 문의 글과 과거 사례로 요약·원인·답변 초안을 만듭니다."}</span>
+    return `<div class="sa-emptyrow">
+        <div class="sa-emptyrow-t"><b>${a ? "반려한 분석입니다" : "아직 분석하지 않은 티켓입니다"}</b>
+          <span>${a ? "다시 분석할 수 있습니다." : "새 티켓은 처리 기록과 맞는 것만 자동으로 대조합니다. 요청하면 AI 가 문의 글과 과거 사례로 요약·원인·답변 초안을 만듭니다."}</span></div>
         <button type="button" class="sa-btn primary" data-do="reanalyze" ${busy(st.job) ? "disabled" : ""}>${a ? "다시 분석" : "분석 요청"}</button>
       </div>${off ? "" : `<div class="sa-line sa-why">${h(key)}${keyOpen ? "" : keyUi}</div>${keyOpen ? keyUi : ""}`}`;
   }
 
+  // 티켓 정보의 LMS 값: 주소면 새 탭으로 여는 링크로(앞의 https:// 는 빼고 보여 준다). 글 속에 주소가 섞여 있으면 그 주소만 링크로
+  function lmsHtml(v) {
+    const t = String(v || "").trim();
+    if (!t) return "";
+    const m = /^<?(https?:\/\/[^\s|<>]+)(?:\|[^<>]*)?>?$/.exec(t);
+    const url = m ? m[1] : /^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+(?:[\/?#]\S*)?$/i.test(t) ? "https://" + t : "";
+    if (!url) return linkify(t);
+    return `<a class="sa-link sa-lms" href="${h(url)}" target="_blank" rel="noopener noreferrer" title="${h(url)} — 새 탭에서 엽니다">${h(url.replace(/^https?:\/\//, "").replace(/\/$/, ""))}${ic("ext")}</a>`;
+  }
+
+  // ───────────────────────────────────────────── 접속정보(EnvHub)
+  // 티켓의 대학이 EnvHub 에 있으면(st.access) 티켓 정보에 [접속정보] 가 붙는다. 누르면 그 대학의 접속 정보를 업무 화면과 같은 창구
+  // (access/access_api.php)에서 받아, 티켓을 가리지 않는 떠 있는 창에 보여 준다(머리글을 끌어 옮기고 모서리로 크기를 바꾼다).
+  // 비밀번호는 버튼을 누를 때 그 대학 것만 받아 가린 채로 둔다. 값은 이 창에만 있고, 서버로 보내거나 브라우저에 저장하지 않는다.
+  const ACCESS_API = "../access/access_api.php", ACCESS_PAGE = "../access/access.php", ACC_MASK = "••••••••";
+  let accSeq = 0, accVals = [];   // accVals: [복사]·[보기] 가 가리키는 값. 비밀번호를 HTML 속성에 적어 두지 않으려고 따로 둔다
+  // EnvHub 의 서식 칸(Editor.js JSON) → 평문. 태그는 스크립트가 돌지 않는 문서로 읽어 글만 꺼낸다
+  function accText(v) {
+    v = String(v || "").trim();
+    if (v[0] !== "{") return v;
+    let d;
+    try { d = JSON.parse(v); } catch (e) { return v; }
+    if (!d || !Array.isArray(d.blocks)) return v;
+    const strip = s => (new DOMParser().parseFromString(String(s == null ? "" : s), "text/html").body.textContent || "").replace(/\u00a0/g, " ");
+    const item = it => typeof it === "string" ? strip(it) : [strip(it && it.content)].concat(((it && it.items) || []).map(item)).filter(Boolean).join("\n");
+    return d.blocks.map(b => { const t = (b && b.data) || {}; return b && b.type === "list" ? (t.items || []).map(it => "• " + item(it)).join("\n") : strip(t.text); })
+      .join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  // 한 대학(접속 정보 한 벌). groups 는 EnvHub 화면과 같은 칸 묶음(공통 정보 · 테스트 서버 · 운영 서버)
+  function accBlock(row, groups, withName) {
+    const head = withName ? `<div class="sa-acc-nm">${h(row.name)}${row.ver ? `<span class="sa-chip sm">${h(row.ver)}</span>` : ""}</div>` : "";
+    if (!row.access_id) return `<section class="sa-acc-blk">${head}<div class="sa-why">아직 접속정보가 등록되지 않았습니다. EnvHub 에서 등록할 수 있습니다.</div></section>`;
+    const cell = f => {
+      if (f.type === "check" || f.key === "name") return "";
+      const raw = f.type === "rich" ? accText(row[f.key]) : String(row[f.key] || "").trim();
+      if (!raw) return "";
+      const pw = f.type === "pw", i = accVals.push(raw) - 1;
+      const copy = pw || f.copy || f.type === "url" || /_id$/.test(f.key);
+      return `<div class="sa-acc-row"><span class="k">${h(f.label)}</span>
+        <span class="v">${pw ? `<span class="sa-acc-pw" data-acc-v="${i}">${ACC_MASK}</span>` : f.type === "url" ? linkify(raw) : h(raw)}</span>
+        <span class="b">${pw ? `<button type="button" class="sa-btn sm" data-acc-eye="${i}">보기</button>` : ""}${copy ? `<button type="button" class="sa-btn sm" data-acc-copy="${i}">복사</button>` : ""}</span></div>`;
+    };
+    // 묶음 제목은 내려 읽는 동안 위에 붙어 있다 — 아이디·비밀번호가 테스트 서버 것인지 운영 서버 것인지 늘 보이게
+    const secs = groups.map(g => { const rows = (g.fields || []).map(cell).join(""); return rows ? `<h4 class="sa-acc-sec">${h(g.title)}${withName ? `<span>${h(row.name)} ${h(row.ver || "")}</span>` : ""}</h4>${rows}` : ""; }).join("");
+    return `<section class="sa-acc-blk">${head}${secs || '<div class="sa-why">적힌 내용이 없습니다.</div>'}</section>`;
+  }
+  function accPop() {
+    let p = $("sa-acc");
+    if (p) return p;
+    p = document.createElement("div");
+    p.id = "sa-acc"; p.className = "sa-pop"; p.hidden = true;
+    p.setAttribute("role", "dialog"); p.setAttribute("aria-label", "접속정보");
+    p.innerHTML = `<header class="sa-pop-h" title="끌어서 옮길 수 있습니다">${ic("key")}<b>접속정보</b><span class="sa-pop-t"></span>
+        <a class="sa-btn sm sa-pop-hub" href="${ACCESS_PAGE}" target="_blank" rel="noopener" title="EnvHub 에서 엽니다(고치는 것은 거기서 합니다)" aria-label="EnvHub 에서 열기"><span>EnvHub</span>${ic("ext")}</a>
+        <button type="button" class="sa-btn sm" data-acc-close="1" title="닫기 (Esc)">닫기</button></header>
+      <div class="sa-pop-b"></div>`;
+    (document.querySelector(".sa-body") || document.body).appendChild(p);
+    // 머리글을 끌어 옮긴다(버튼·링크 위에서는 끌지 않는다). 머리글 한쪽은 늘 화면 안에 남긴다
+    const head = p.querySelector(".sa-pop-h");
+    let sx = 0, sy = 0, ox = 0, oy = 0;
+    head.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || e.target.closest("button, a")) return;
+      const b = p.getBoundingClientRect();
+      sx = e.clientX; sy = e.clientY; ox = b.left; oy = b.top;
+      p.style.width = b.width + "px";
+      head.setPointerCapture(e.pointerId);
+    });
+    head.addEventListener("pointermove", e => {
+      if (!head.hasPointerCapture(e.pointerId)) return;
+      p.dataset.moved = "1";
+      p.style.right = "auto";
+      p.style.left = Math.max(80 - p.offsetWidth, Math.min(innerWidth - 80, ox + e.clientX - sx)) + "px";
+      p.style.top = Math.max(0, Math.min(innerHeight - 44, oy + e.clientY - sy)) + "px";
+      p.style.maxHeight = Math.max(160, innerHeight - p.getBoundingClientRect().top - 8) + "px";
+    });
+    p.addEventListener("click", e => {
+      if (e.target.closest("[data-acc-close]")) { closeAccess(); return; }
+      const cp = e.target.closest("[data-acc-copy]");
+      if (cp) { copyText(accVals[+cp.dataset.accCopy] || "", cp); return; }
+      const eye = e.target.closest("[data-acc-eye]");
+      if (!eye) return;
+      const v = p.querySelector(`[data-acc-v="${eye.dataset.accEye}"]`), show = !v.classList.contains("on");
+      v.classList.toggle("on", show);
+      v.textContent = show ? accVals[+eye.dataset.accEye] : ACC_MASK;
+      eye.textContent = show ? "숨기기" : "보기";
+    });
+    return p;
+  }
+  // 처음 자리: 화면이 넓으면 오른쪽 티켓 정보 영역 안, [내 PC 에서 처리] 바로 아래에 맞춰 놓는다(본문과 명령 복사를 가리지 않게).
+  // 좁은 화면에서는 CSS 가 정한 자리(오른쪽 위)에 둔다. 끌어 옮긴 뒤에는 그 자리를 지킨다
+  function placeAccess(p) {
+    if (p.dataset.moved) return;
+    const doc = document.querySelector(".sa-doc"), rail = document.querySelector(".sa-rail");
+    const box = doc && rail && getComputedStyle(doc).display !== "contents" ? rail.getBoundingClientRect() : null;
+    ["left", "top", "right", "width", "height", "maxHeight"].forEach(k => { p.style[k] = ""; });
+    if (!box || box.width < 300) return;
+    const coach = rail.querySelector(".sa-coach"), under = coach ? coach.getBoundingClientRect().bottom + 8 : 0;
+    const top = under > box.top && box.bottom - under > 360 ? under : box.top + 8;
+    Object.assign(p.style, { left: box.left + 8 + "px", top: top + "px", right: "auto", width: box.width - 16 + "px", maxHeight: box.bottom - top - 8 + "px" });
+  }
+  window.addEventListener("resize", () => { const p = $("sa-acc"); if (p && !p.hidden) placeAccess(p); });
+  function closeAccess() {
+    accSeq++; accVals = [];
+    const p = $("sa-acc");
+    if (p) { p.hidden = true; p.querySelector(".sa-pop-b").innerHTML = ""; }
+  }
+  function openAccess() {
+    const schools = (S.st && S.st.access) || [];
+    if (!schools.length) return;
+    const p = accPop(), seq = ++accSeq, body = p.querySelector(".sa-pop-b");
+    accVals = [];
+    p.querySelector(".sa-pop-t").textContent = schools.map(s => s.name).join(", ");
+    body.innerHTML = '<div class="sa-why">불러오는 중…</div>';
+    p.hidden = false;
+    placeAccess(p);
+    Promise.all(schools.map(s =>
+      fetch(ACCESS_API + "?school_id=" + encodeURIComponent(s.id), { credentials: "same-origin", cache: "no-store" })
+        .then(r => r.json()).then(j => { if (!j || !j.ok) throw new Error((j && j.error) || "실패"); return { s, j }; })
+        .catch(e => ({ s, e }))
+    )).then(list => {
+      if (seq !== accSeq) return;   // 그사이 닫았거나 다른 티켓으로 갔다
+      const many = schools.length > 1;
+      body.innerHTML = list.map(({ s, j, e }) => e ? `<section class="sa-acc-blk sa-err">${h(s.name)}: 접속정보를 불러오지 못했습니다 (${h(e.message)})</section>`
+        : (j.rows || []).map(row => accBlock(row, j.groups || [], many || j.rows.length > 1)).join("")).join("")
+        || '<div class="sa-why">등록된 접속정보가 없습니다.</div>';
+      body.scrollTop = 0;
+    });
+  }
+  document.addEventListener("keydown", e => {   // Esc 로 닫는다. 다른 창(커밋 · 첨부 보기)이 열려 있거나 글을 적는 중이면 그쪽이 먼저다
+    const p = $("sa-acc"), t = e.target;
+    if (e.key !== "Escape" || !p || p.hidden || document.querySelector("dialog[open]")) return;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""))) return;
+    closeAccess();
+  });
+
+  // 오른쪽 티켓 정보: 내 PC 에서 처리 → (수정안이 있는 티켓만) 진행 상황 → 담당자 등 → 처리한 커밋
+  function railHtml(st, ss) {
+    const rq = st.request || {}, sc = st.school || {}, acc = st.access || [];
+    const flow = ss.slice(0, 3).filter(s => !s.hidden);
+    const info = [
+      ["담당자", rq.asg && rq.asg !== "—" ? h(rq.asg) : '<span class="sa-chip sm warn">미지정</span>'],
+      ["요청자", rq.req && rq.req !== "—" ? h(rq.req) : ""],
+      ["보드", h(rq.board || "")],
+      ["LMS", lmsHtml(rq.lms)],
+      ["대학", sc.status === "confirmed" ? `${h(sc.name)}${sc.ver || sc.vcs ? ` <span class="sa-why">${h([sc.ver, sc.vcs].filter(Boolean).join(" · "))}</span>` : ""}` : ""],
+      ["접속정보", acc.length ? `<button type="button" class="sa-btn sm" data-do="access" title="${h(acc.map(s => s.name).join(", "))} — EnvHub 에 등록된 서버·계정 정보를 봅니다">${ic("key")}보기${acc.length > 1 ? ` · ${acc.length}곳` : ""}</button>` : ""],
+      ["접수", rq.created ? `${h(stamp(rq.created))} <span class="sa-why">${h(ago(rq.created))}</span>` : ""],
+      ["티켓 ID", `<button type="button" class="sa-loc" data-copy="${h(S.sel)}" title="눌러서 복사">${h(S.sel)}</button>`],
+    ].filter(([, v]) => v);
+    const commits = commitList(st);
+    return `<aside class="sa-rail" aria-label="티켓 정보">
+      <section class="sa-rsec sa-coach">
+        <h3 class="sa-rh">${ic("term")}내 PC 에서 처리</h3>
+        <code class="sa-cmdline">/ai-coach ${h(ticketUrl() || S.sel)}</code>
+        <button type="button" class="sa-btn primary wide" data-do="coach" title="내 PC 의 Claude Code 에 붙여 넣으면 이 티켓을 분석합니다. 처리한 내용은 처리 기록에 쌓입니다">명령 복사</button>
+        <p class="sa-why">내 PC 의 Claude Code 에 붙여 넣으면 이 티켓을 분석합니다. 처리한 내용은 처리 기록에 쌓입니다.</p>
+      </section>
+      ${flow.length > 1 ? `<section class="sa-rsec"><h3 class="sa-rh">${ic("spark")}진행 상황</h3>
+        <ol class="sa-steps">${flow.map(s => `<li><button type="button" class="sa-step ${s.cls}" data-goto="${s.key}" title="${h(s.label)} 보기">
+          <span class="sa-step-dot">${s.cls === "done" ? ic("check") : ""}</span><span class="sa-step-txt"><b>${h(s.label)}</b><span>${h(s.text)}</span></span></button></li>`).join("")}</ol></section>` : ""}
+      <section class="sa-rsec"><h3 class="sa-rh">티켓 정보</h3>
+        <dl class="sa-info">${info.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></section>
+      ${commits.length ? `<section class="sa-rsec"><h3 class="sa-rh">${ic("commit")}처리한 커밋<span class="sa-count">${commits.length}개</span></h3>
+        <ul class="sa-clist">${commits.map(c => `<li>${commitChip(c, 10)}<span class="m">${h([c.by, hm(c.at)].filter(Boolean).join(" · "))}</span></li>`).join("")}</ul>
+        <p class="sa-why">누르면 변경 내용을 봅니다.</p></section>` : ""}
+    </aside>`;
+  }
+
   function ticketHtml(st) {
-    const a = st.analysis, rq = st.request || {}, sc = st.school || {};
-    const url = st.ticket_url || (SA_LIST_URL ? SA_LIST_URL + "?record_id=" + encodeURIComponent(S.sel) : "");
+    const a = st.analysis, rq = st.request || {};
+    const url = ticketUrl();
     const ss = steps(st), cur = curTab(st);
-    const stars = a ? "★".repeat(a.difficulty || 0) + "☆".repeat(Math.max(0, 5 - (a.difficulty || 0))) : "";
+    const stars = a && a.difficulty ? "★".repeat(a.difficulty) + "☆".repeat(Math.max(0, 5 - a.difficulty)) : "";
+    const type = a ? TYPE[a.problem_type] || a.problem_type || "" : "", urg = a ? URG[a.urgency] || a.urgency || "" : "";
+    // AI 가 문의를 읽고 붙인 분류. 분석 전인 티켓에는 없다
+    const tags = a ? [
+      a.customer ? `<button type="button" class="sa-chip sa-chip-btn${S.q === a.customer ? " on" : ""}" data-cust="${h(a.customer)}" title="${S.q === a.customer ? "다시 누르면 대학 검색을 풉니다" : "이 대학의 티켓만 목록에 보기"}">${h(a.customer)}${ic("search")}</button>` : "",
+      type ? `<span class="sa-chip">${h(type)}</span>` : "",
+      urg ? `<span class="sa-chip ${a.urgency === "critical" || a.urgency === "high" ? "bad" : ""}">긴급도 ${h(urg)}</span>` : "",
+      stars ? `<span class="sa-chip" title="${h(a.difficulty_reason || "")}">난이도 ${stars}</span>` : "",
+      a.needs_dev === 1 ? `<span class="sa-chip warn" title="${h(a.needs_dev_reason || "")}">개발자 작업 필요</span>` : "",
+      a.needs_dev === 0 ? `<span class="sa-chip ok" title="${h(a.needs_dev_reason || "")}">소스 수정 없이 처리 가능</span>` : "",
+    ].filter(Boolean).join("") : "";
     return `<div class="sa-ticket">
-      <div class="sa-head">
-        <h2>${url ? `<a href="${h(url)}" target="_blank" rel="noopener" title="슬랙에서 열기">${h(rq.title || S.sel)} ↗</a>` : h(rq.title || S.sel)}</h2>
-        <div class="sa-meta">
-          ${a && a.customer ? `<button type="button" class="sa-chip sa-chip-btn${S.q === a.customer ? " on" : ""}" data-cust="${h(a.customer)}" title="${S.q === a.customer ? "다시 누르면 대학 검색을 풉니다" : "이 대학의 티켓만 목록에 보기"}">${h(a.customer)}</button>` : ""}
-          ${a ? `<span class="sa-chip">${h(TYPE[a.problem_type] || a.problem_type || "")}</span>
-                 <span class="sa-chip ${a.urgency === "critical" || a.urgency === "high" ? "bad" : ""}">긴급도 ${h(URG[a.urgency] || a.urgency || "")}</span>
-                 <span class="sa-chip" title="${h(a.difficulty_reason || "")}">난이도 ${stars}</span>` : ""}
-          ${a && a.needs_dev === 1 ? `<span class="sa-chip warn" title="${h(a.needs_dev_reason || "")}">개발자 작업 필요</span>` : ""}
-          ${a && a.needs_dev === 0 ? `<span class="sa-chip ok" title="${h(a.needs_dev_reason || "")}">소스 수정 없이 처리 가능</span>` : ""}
-          ${sc.status === "confirmed" ? `<span class="sa-chip">${h(sc.name)} ${h(sc.ver)}${sc.vcs ? " · " + h(sc.vcs) : ""}</span>` : ""}
-          <span>${h([rq.board, rq.status, rq.req && rq.req !== "—" ? "요청 " + rq.req : "", rq.asg && rq.asg !== "—" ? "담당 " + rq.asg : "", ago(rq.created)].filter(Boolean).join(" · "))}</span>
-        </div>
+      <div class="sa-doc">
+        <header class="sa-thead">
+          <div class="sa-crumb">
+            ${rq.status ? `<span class="sa-st sa-st-${stCls(rq)}" title="티켓 진행상태">${h(rq.status)}</span>` : ""}
+            <span>${h([rq.board, rq.created ? ago(rq.created) + " 접수" : ""].filter(Boolean).join(" · "))}</span>
+            ${url ? `<a class="sa-btn sm sa-push" href="${h(url)}" target="_blank" rel="noopener" title="슬랙 리스트에서 이 티켓을 엽니다">슬랙에서 열기${ic("ext")}</a>` : ""}
+          </div>
+          <h2 class="sa-title">${h(rq.title || S.sel)}</h2>
+          ${tags ? `<div class="sa-tags"><span class="sa-tags-h">AI 분류</span>${tags}</div>` : ""}
+        </header>
+        ${st.practice ? `<div class="sa-practice"><b>연습 모드</b>승인·적용·긴급 패치를 눌러도 실제 저장소와 서버에는 아무것도 하지 않습니다. 커밋 아이디와 적용 결과는 가짜입니다. ([댓글 남기기] 는 연습이 아닙니다 — 실제 슬랙 티켓에 달립니다.)</div>` : ""}
+        ${tabsHtml(st, ss)}
+        <div class="sa-panel" role="tabpanel">${cur === "origin" ? originPanel(st)
+          : cur === "coach" ? coachCard(st) + ticketCommits(st)
+          : nextLine(st, ss) + (a ? matchCard(st) : "") + analysisCard(st) + fixCard(st) + applyCard(st)}</div>
       </div>
-      ${st.practice ? `<div class="sa-practice"><b>연습 모드</b> 승인·적용·긴급 패치를 눌러도 실제 저장소와 서버에는 아무것도 하지 않습니다. 커밋 아이디와 적용 결과는 가짜입니다. ([댓글 남기기] 는 연습이 아닙니다 — 실제 슬랙 티켓에 달립니다.)</div>` : ""}
-      ${tabsHtml(st, ss)}
-      ${cur === "origin" ? originCard(st)
-        : cur === "coach" ? coachCard(st) + ticketCommits(st)
-        : `${nextLine(st, ss)}<div class="sa-steps">${ss.slice(0, 3).filter(s => !s.hidden).map(s => `<button type="button" class="sa-step ${s.cls}" data-goto="${s.key}">
-        <span class="sa-step-dot">${s.cls === "done" ? "✓" : ""}</span>
-        <span class="sa-step-txt"><b>${h(s.label)}</b><span>${h(s.text)}</span></span></button>`).join("")}</div>
-      ${analysisCard(st)}${fixCard(st)}${applyCard(st)}`}
+      ${railHtml(st, ss)}
     </div>`;
   }
 
+  // 본문·티켓 정보는 화면 폭에 따라 스크롤하는 상자가 다르다(넓으면 .sa-doc 과 .sa-rail 이 따로, 좁으면 #main 이 통째로)
+  const scrollers = () => { const m = $("main"); return [m, m.querySelector(".sa-doc"), m.querySelector(".sa-rail")]; };
+  function scrollBox() {
+    const d = document.querySelector(".sa-doc");
+    return d && getComputedStyle(d).display !== "contents" ? d : $("main");
+  }
+  function toTop() { scrollers().forEach((el, i) => { if (el && i < 2) el.scrollTop = 0; }); }
   function paintTicket(force) {
     const main = $("main");
     const active = document.activeElement;
     if (!force && active && main.contains(active) && active.matches("textarea, input")) { stale = true; return; }
     stale = false;
-    const top = main.scrollTop;
-    main.innerHTML = S.st ? ticketHtml(S.st) : '<div class="sa-blank">왼쪽에서 티켓을 고르세요.</div>';
-    main.scrollTop = top;
+    mentionHide();
+    const keep = scrollers().map(el => el ? el.scrollTop : 0);
+    main.innerHTML = S.st ? ticketHtml(S.st) : BLANK;
+    scrollers().forEach((el, i) => { if (el) el.scrollTop = keep[i]; });
   }
 
   // ───────────────────────────────────────────── 동작
   function val(id) { const x = $(id); return x ? x.value : ""; }
   const DO = {
     reanalyze: () => act({ action: "reanalyze" }, { fail: "분석 요청 실패" }),
-    coach: b => copyText("/ai-coach " + (S.st.ticket_url || (SA_LIST_URL ? SA_LIST_URL + "?record_id=" + encodeURIComponent(S.sel) : S.sel)), b),
+    coach: b => copyText("/ai-coach " + (ticketUrl() || S.sel), b),
+    access: () => openAccess(),
     "cm-coach": () => { drafts[S.sel] = ((S.st.coach || [])[0] || {}).reply || ""; paintTicket(true); if ($("reply")) $("reply").focus(); },
     "cm-ai": () => { drafts[S.sel] = (S.st.analysis || {}).reply_md || ""; paintTicket(true); if ($("reply")) $("reply").focus(); },
     "cm-post": () => {
@@ -811,8 +1278,8 @@
       if (!text) return alert("댓글 내용을 적어 주세요.");
       if (!confirm("실제 슬랙 티켓에 내 이름으로 댓글을 남깁니다. 계속할까요?")) return;
       posting[id] = true; paintTicket(true);
-      fetch("../slack/comments.php", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: id, text }) })
-        .then(r => r.json()).then(d => { if (!d.ok) throw new Error(d.error || "실패"); delete drafts[id]; loadComments(id, true); })
+      fetch("../slack/comments.php", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id: id, text: withMentions(id, text) }) })
+        .then(r => r.json()).then(d => { if (!d.ok) throw new Error(d.error || "실패"); delete drafts[id]; delete picked[id]; loadComments(id, true); })
         .catch(e => alert("댓글을 남기지 못했습니다: " + e.message))
         .then(() => { delete posting[id]; if (S.sel === id) paintTicket(true); });
     },
@@ -891,19 +1358,25 @@
       .then(() => { keyOpen = false; return loadState(true); })
       .catch(e => alert("저장 실패: " + e.message));
   }
+  // 카드로 간다: reply 는 문의 · 댓글 탭의 댓글 남기기, 나머지(analysis · fix · apply)는 분석 탭
   function goto(key) {
     const tab = key === "reply" ? "origin" : "work";
-    if (S.st && curTab(S.st) !== tab) { tabs[S.sel] = tab; paintTicket(true); if (key === "reply" || key === "analysis") { $("main").scrollTop = 0; return; } }
+    if (S.st && curTab(S.st) !== tab) { tabs[S.sel] = tab; paintTicket(true); toTop(); if (key === "analysis") return; }
     const el = $("card-" + key);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   document.addEventListener("click", e => {
     if (e.target.id === "f-reset") { F = emptyF(); saveF(); loadList(); return; }
+    if (e.target.closest("#f-toggle")) {
+      fOpen = !fOpen;
+      try { localStorage.setItem(FOPEN, fOpen ? "1" : "0"); } catch (err) { /* 저장 못 해도 동작한다 */ }
+      paintFacets(); return;
+    }
 
     const openMs = document.querySelector(".sa-ms[open]");
     if (openMs && !openMs.contains(e.target)) openMs.open = false;   // 바깥을 누르면 선택 상자를 닫는다
-    const f = e.target.closest(".sa-filter");
+    const f = e.target.closest(".sa-view");
     if (f) { S.filter = f.dataset.f; loadList(); return; }
     const item = e.target.closest(".sa-item");
     if (item) { select(item.dataset.id); return; }
@@ -916,9 +1389,25 @@
       return;
     }
     const tb = e.target.closest("[data-tab]");
-    if (tb) { tabs[S.sel] = tb.dataset.tab; paintTicket(true); $("main").scrollTop = 0; return; }
+    if (tb) {
+      // 탭 줄이 위에 붙어 있을 만큼 내려 읽던 중이면 새 탭의 첫머리를 탭 줄 바로 아래에 맞춘다(탭 줄이 손 밑에서 움직이지 않게)
+      const box = scrollBox(), bar = document.querySelector(".sa-tabs");
+      const stuck = !!bar && box.scrollTop > 0 && bar.getBoundingClientRect().top - box.getBoundingClientRect().top < 1;
+      tabs[S.sel] = tb.dataset.tab; paintTicket(true);
+      const panel = document.querySelector(".sa-panel");
+      if (stuck && panel) panel.scrollIntoView({ block: "start" });
+      return;
+    }
     const g = e.target.closest("[data-goto]");
     if (g) { goto(g.dataset.goto); return; }
+    const at = e.target.closest("[data-att]");
+    if (at) {   // 첨부 그림 · 동영상: 크게 보기 창. Ctrl·Shift 를 누른 채면 브라우저가 새 탭으로 연다
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      const [group, i] = at.dataset.att.split(":");
+      showFile(group, +i);
+      return;
+    }
     const df = e.target.closest("[data-diff]");
     if (df) { showCommit(df.dataset.diff); return; }
     const c = e.target.closest("[data-copy]");
@@ -928,7 +1417,7 @@
   });
   document.addEventListener("input", e => {
     const t = e.target;
-    if (t.id === "reply") drafts[S.sel] = t.value;
+    if (t.id === "reply") { replyChanged(t); mentionUpdate(t); }
     else if (t.id === "fix-msg") fixMsgs[S.sel] = t.value;
     else if (t.id === "q") { clearTimeout(t._t); t._t = setTimeout(() => { S.q = t.value; loadList(); }, 250); }
   });
@@ -943,13 +1432,18 @@
     } else return;
     saveF(); loadList();
   });
-  document.addEventListener("focusout", () => setTimeout(() => { if (stale) paintTicket(false); }, 0));
+  document.addEventListener("focusout", e => {
+    if (e.target.id === "reply") mentionHide();
+    setTimeout(() => { if (stale) paintTicket(false); }, 0);
+  });
   document.addEventListener("toggle", e => {
     const d = e.target;
     if (d.classList && d.classList.contains("sa-fold") && d.dataset.key && S.sel) (opened[S.sel] = opened[S.sel] || {})[d.dataset.key] = d.open;
   }, true);
   window.addEventListener("hashchange", () => { const id = location.hash.slice(1); if (id && id !== S.sel) select(id); });
 
+  paintFacets();
+  loadPeople();
   loadList().then(() => {
     const id = location.hash.slice(1);
     if (/^Rec[0-9A-Z]{6,}$/.test(id)) select(id);

@@ -19,6 +19,7 @@
  *   POST ?r=action  {id, action:'deploy_preview', target:'one'|'all'} · 'deploy_run'   적용(해당 대학에만)·모든 대학 긴급 패치: 미리 보기 → 확인
  *   GET  ?r=patch&id=Rec…            수정안 패치 파일
  *   GET  ?r=comments&id=Rec…         슬랙 티켓 스레드의 실제 댓글(읽기만. 보는 사람의 슬랙 토큰, 없으면 slackai_slack_token)
+ *   GET  ?r=people                   댓글에서 @멘션할 수 있는 사람들(티켓의 요청자·담당자로 나온 적이 있는 슬랙 사용자)
  *   POST ?r=playbook/save   {id?, kind, name, …}     처리 지침 등록·수정
  *   POST ?r=playbook/delete {id}
  * ai-coach 처리 기록 (화면 slackai/coach.php 와 ai-coach 스킬. 스킬은 Authorization: Bearer <개인 API 토큰>)
@@ -173,6 +174,10 @@ try {
             } catch (Throwable $e) {
                 slackai_out(['ok' => false, 'why' => '슬랙에서 댓글을 읽지 못했습니다', 'comments' => []]);
             }
+        }
+        if ($route === 'people') {
+            require_once __DIR__ . '/lib/comments.php';
+            slackai_out(['people' => slackai_people($pdo)]);
         }
         if ($route === 'coach' || $route === 'coach/topics') {
             $out = ['ok' => true, 'topics' => slackai_coach_topics($pdo), 'handlings' => SLACKAI_COACH_HANDLINGS];

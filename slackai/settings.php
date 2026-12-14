@@ -7,6 +7,7 @@ $__bwBase = '../slack/';   // 공통 상단바(slack/header.php)가 포털 루�
 $__bwCurrent = 'slackai';
 require_once __DIR__ . '/../slack/auth.php';
 require_once __DIR__ . '/enabled.php';
+require_once __DIR__ . '/lib/nav.php';
 require_login();
 session_release();
 if (!slackai_enabled()) { http_response_code(404); exit('없는 화면입니다'); }
@@ -19,48 +20,55 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>설정 — Coursemos AI-WorkHub (Beta)</title>
 <link rel="icon" type="image/svg+xml" href="../styles/favicons/slackai.svg">
-<link rel="stylesheet" href="../slack/styles/header.css">
-<link rel="stylesheet" href="../slack/styles/common.css">
-<link rel="stylesheet" href="admin.css?v=<?= (int)@filemtime(__DIR__ . '/admin.css') ?>">
+<?= slackai_head_css('admin.css') ?>
 </head>
-<body>
+<body class="sa-body">
 <?php include __DIR__ . '/../slack/header.php'; ?>
+<?= slackai_nav('settings') ?>
 <div class="wrap">
-  <div class="head">
-    <a class="back" href="index.php" title="티켓 목록으로 돌아가기">← 티켓 목록으로</a>
-    <h1>🤖 티켓 AI 설정</h1>
-    <div class="nav"><a href="index.php">📋 티켓 목록</a><a href="playbooks.php">📘 처리 지침</a><a href="coach.php">🧠 처리 기록</a><a href="stats.php">📊 지표</a><a href="settings.php" class="on">⚙ 설정</a></div>
-  </div>
-
-  <div class="panel">
-    <h2>비용 상한</h2>
-    <div class="note" id="today">불러오는 중…</div>
-    <div class="form set" id="g-limit"></div>
-  </div>
-
-  <div class="panel">
-    <h2>모델</h2>
-    <div class="note">단계마다 쓸 모델입니다. 목록에서 고르거나 모델 ID 를 직접 적을 수 있습니다. 바꾼 값은 다음 일감부터 적용됩니다(워커를 다시 띄울 필요 없음).</div>
-    <div class="form set" id="g-model"></div>
-    <datalist id="models"></datalist>
-  </div>
-
-  <div class="panel">
-    <div class="bar" style="margin-top:0">
-      <button type="button" class="primary" id="save">저장</button>
-      <button type="button" id="reset" title="저장하지 않은 변경을 버립니다">되돌리기</button>
-      <span class="note" id="msg"></span>
+  <header class="pagehead">
+    <div>
+      <h1>설정</h1>
+      <p>모델과 비용 상한을 바꿉니다. 켜고 끄는 것과 토큰은 config.php 에서 바꾸고, 여기서는 지금 값만 봅니다.</p>
     </div>
-    <div class="note" style="margin-top:8px">칸을 비우면 원래 값을 씁니다 — 하루 상한은 config.php, 모델과 한 번당 상한은 워커의 .env. 서버가 직접 분석할 때(slackai_api_key)는 접수 분석 sonnet · 유사 문의 비교 haiku 이고, 한 번당 상한은 적용되지 않습니다.</div>
+  </header>
+
+  <section class="panel">
+    <header class="panel-h"><h2>비용 상한</h2><div class="side"><span class="chip" id="today">불러오는 중…</span></div></header>
+    <div class="panel-b">
+      <p class="note lead">칸을 비우면 원래 값을 씁니다 — 하루 상한은 config.php, 한 번당 상한은 워커의 .env.</p>
+      <div class="form set" id="g-limit"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <header class="panel-h"><h2>모델</h2></header>
+    <div class="panel-b">
+      <p class="note lead">단계마다 쓸 모델입니다. 목록에서 고르거나 모델 ID 를 직접 적을 수 있습니다. 바꾼 값은 다음 일감부터 적용됩니다(워커를 다시 띄울 필요 없음).
+        칸을 비우면 워커의 .env 값을 씁니다. 서버가 직접 분석할 때(slackai_api_key)는 접수 분석 sonnet · 유사 문의 비교 haiku 이고, 한 번당 상한은 적용되지 않습니다.</p>
+      <div class="form set" id="g-model"></div>
+      <datalist id="models"></datalist>
+    </div>
+  </section>
+
+  <div class="savebar">
+    <button type="button" class="primary" id="save">저장</button>
+    <button type="button" id="reset" title="저장하지 않은 변경을 버립니다">되돌리기</button>
+    <span class="msg" id="msg"></span>
+    <span class="note">비용 상한과 모델을 함께 저장합니다.</span>
   </div>
 
-  <div class="panel">
-    <h2>config.php 에 설정된 값 (보기 전용)</h2>
-    <div class="note">켜고 끄는 것과 토큰은 실제 저장소·서버·슬랙에 영향을 주므로 화면에서 바꾸지 않습니다. config.php 에서 바꿉니다. 토큰은 있는지만 표시합니다.
-      워커 PC 의 .env 값(모델 기본값, 허용 스위치)은 서버가 알 수 없어 여기에 나오지 않습니다.</div>
-    <div class="bar" id="switches"></div>
-    <table class="t" id="config" style="margin-top:10px"><thead><tr><th>항목</th><th>값</th><th>config.php 키</th></tr></thead><tbody></tbody></table>
-  </div>
+  <section class="panel">
+    <header class="panel-h"><h2>config.php 에 설정된 값</h2><span class="chip">보기 전용</span></header>
+    <div class="panel-b">
+      <p class="note lead">켜고 끄는 것과 토큰은 실제 저장소·서버·슬랙에 영향을 주므로 화면에서 바꾸지 않습니다. config.php 에서 바꿉니다. 토큰은 있는지만 표시합니다.
+        워커 PC 의 .env 값(모델 기본값, 허용 스위치)은 서버가 알 수 없어 여기에 나오지 않습니다.</p>
+      <div class="sws" id="switches"></div>
+    </div>
+    <div class="panel-b flush"><div class="tablewrap">
+      <table class="t" id="config"><thead><tr><th>항목</th><th>값</th><th>config.php 키</th></tr></thead><tbody></tbody></table>
+    </div></div>
+  </section>
 </div>
 <script>
 (function () {
@@ -82,26 +90,29 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
           <div class="note">${h(s.help)}${w ? ` · ${h(String(w.by || "").split("@")[0])} ${h(String(w.at).slice(5, 16))} 저장` : ""}</div></div>`;
       }).join("");
     }
-    const lim = Number(d.daily_usd);
-    $("today").textContent = `오늘 쓴 비용 $${Number(d.today_cost).toFixed(2)}` + (lim > 0 ? ` / 상한 $${lim.toFixed(2)}` + (d.today_cost >= lim ? " — 상한에 도달해 워커가 쉬는 중입니다" : "") : " (상한 없음)");
+    const lim = Number(d.daily_usd), over = lim > 0 && d.today_cost >= lim;
+    $("today").className = "chip" + (over ? " off" : "");
+    $("today").textContent = `오늘 쓴 비용 $${Number(d.today_cost).toFixed(2)}` + (lim > 0 ? ` / 상한 $${lim.toFixed(2)}` + (over ? " — 상한에 도달해 워커가 쉬는 중입니다" : "") : " (상한 없음)");
     $("config").querySelector("tbody").innerHTML = d.config.map(c =>
-      `<tr><td>${h(c.label)}</td><td>${c.on == null ? h(c.value) : `<span class="sw ${c.on ? "on" : ""}">${h(c.value)}</span>`}</td><td class="note"><code>${h(c.key)}</code></td></tr>`).join("");
+      `<tr><td>${h(c.label)}</td><td>${c.on == null ? h(c.value) : `<span class="sw ${c.on ? "on" : ""}">${h(c.value)}</span>`}</td><td class="nw"><code>${h(c.key)}</code></td></tr>`).join("");
     $("switches").innerHTML = Object.entries(d.switches).map(([k, on]) => `<span class="sw ${on ? "on" : ""}">${h(k)} ${on ? "켜짐" : "꺼짐"}</span>`).join("");
   }
+  function say(text, err) { $("msg").textContent = text; $("msg").className = "msg" + (err ? " err" : ""); }
   function call(body) {
     return fetch("api.php?r=settings", body ? { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
                                            : { credentials: "same-origin", cache: "no-store" })
       .then(r => r.json().then(d => r.ok ? d : Promise.reject(new Error(d.detail || "요청 실패"))));
   }
   $("save").addEventListener("click", () => {
+    if (!D) return;
     const values = {};
     D.spec.forEach(s => { values[s.key] = $("f-" + s.key).value.trim(); });
-    $("msg").textContent = "저장 중…";
-    call({ values }).then(d => { paint(d); $("msg").textContent = "저장했습니다. 다음 일감부터 적용됩니다."; })
-      .catch(e => { $("msg").textContent = "저장 실패: " + e.message; });
+    say("저장 중…");
+    call({ values }).then(d => { paint(d); say("저장했습니다. 다음 일감부터 적용됩니다."); })
+      .catch(e => say("저장 실패: " + e.message, true));
   });
-  $("reset").addEventListener("click", () => { if (D) { paint(D); $("msg").textContent = ""; } });
-  call().then(paint).catch(e => { $("today").textContent = "불러오지 못했습니다: " + e.message; });
+  $("reset").addEventListener("click", () => { if (D) { paint(D); say(""); } });
+  call().then(paint).catch(e => { $("today").className = "chip off"; $("today").textContent = "불러오지 못했습니다: " + e.message; });
 })();
 </script>
 </body>
