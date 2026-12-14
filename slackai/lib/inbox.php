@@ -1,7 +1,7 @@
 <?php
 /**
  * 목록 화면(slackai/index.php)의 티켓 목록. 전체·미지정·진행 중·완료는 티켓의 담당자·진행상태 기준이고(업무 화면의 티켓 전부),
- * AI 처리중은 AI 가 다룬 티켓 중 사람 확인을 기다리거나 워커가 실행 중인 것이다.
+ * AI 확인 필요는 AI 가 다룬 티켓 중 사람 확인을 기다리거나 워커가 실행 중인 것이다. 진행상태가 완료·처리불가로 바뀐 티켓은 빠진다.
  *
  * 단계(stage) — 사람이 지금 무엇을 해야 하는지로 나눈다:
  *   review   수정안 검토      수정안(diff)이 검토 대기
@@ -74,6 +74,7 @@ function slackai_inbox_where(array $f, string $q, array $skip = []) {
     $tab = (string)($f['tab'] ?? '');
     if ($tab === 'unasg') $where[] = $unasg;
     elseif ($tab === 'done') $where[] = $done;
+    elseif ($tab === 'todo') $where[] = "NOT {$done}";                     // 끝난 티켓은 AI 쪽에 할 일이 남아 있어도 처리중이 아니다
     elseif ($tab === 'open') $where[] = "NOT {$done} AND NOT {$unasg}";   // 담당자가 있거나 처리가 시작된, 아직 안 끝난 티켓
     if ($q !== '') {
         $where[] = "(r.title LIKE ? OR r.id = ? OR a.customer LIKE ? OR r.req LIKE ? OR r.asg LIKE ?)";
@@ -132,7 +133,7 @@ function slackai_inbox_rows(PDO $pdo, bool $aiOnly, string $q, array $f = ['arch
 
 /**
  * @param array|null $f slackai_inbox_filters() 로 다듬은 필터(보드·진행상태·우선순위·담당팀·종류·담당자·보관 포함)
- * @param string $filter todo(AI 가 다룬 티켓 중 할 일·처리 중) | unasg(담당자 없는 처리 전) | open(진행 중) | done(완료·처리불가) | all (업무 화면의 티켓 전부, 최근 것부터)
+ * @param string $filter todo(AI 가 다룬 티켓 중 할 일·처리 중, 끝난 티켓 제외) | unasg(담당자 없는 처리 전) | open(진행 중) | done(완료·처리불가) | all (업무 화면의 티켓 전부, 최근 것부터)
  * @return array{items: array, counts: array, more: bool} more: 전체 목록이 한도(SLACKAI_INBOX_MAX)에서 잘렸다
  */
 function slackai_inbox(PDO $pdo, array $cfg, string $filter = 'todo', string $q = '', ?array $f = null) {
@@ -145,10 +146,10 @@ function slackai_inbox(PDO $pdo, array $cfg, string $filter = 'todo', string $q 
                 'needs_dev' => $r['needs_dev'] === null ? null : (int)$r['needs_dev'], 'stage' => $stage, 'fix_status' => $r['fix_status'],
                 'posted_at' => $r['posted_at']];
     };
-    // 할 일: AI 가 다룬 티켓 중 사람이 봐야 하는 것(수정안 검토·적용·답변)과 워커가 처리 중인 것
+    // 할 일: AI 가 다룬 티켓 중 사람이 봐야 하는 것(수정안 검토·적용·답변)과 워커가 처리 중인 것. 진행상태가 완료·처리불가인 티켓은 뺀다
     $counts = ['todo' => 0, 'unasg' => 0, 'open' => 0, 'done' => 0, 'all' => 0];
     $items = [];
-    foreach (slackai_inbox_rows($pdo, true, $q, $f) as $r) {
+    foreach (slackai_inbox_rows($pdo, true, $q, ['tab' => 'todo'] + $f) as $r) {
         $stage = slackai_inbox_stage($r, $cfg);
         if (!in_array($stage, SLACKAI_INBOX_TODO, true) && $stage !== 'working') continue;
         $counts['todo']++;

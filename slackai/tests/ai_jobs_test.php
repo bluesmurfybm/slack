@@ -1329,6 +1329,15 @@ final class ai_jobs_test extends TestCase
         $this->assertSame(['Rec5'], array_keys($stage('all', '가나대')[0]));
         // 기능이 꺼져 있으면 수정안 검토는 할 일이 아니다
         $this->assertSame(1, slackai_inbox($this->pdo, self::CFG, 'todo')['counts']['todo']);
+        // 진행상태가 완료·처리불가로 바뀐 티켓은 AI 쪽에 할 일이 남아 있어도 처리중에서 빠진다(전체에는 그대로 나온다)
+        foreach (['완료', '처리불가'] as $end) {
+            $this->pdo->prepare("UPDATE requests SET status = ? WHERE id = 'Rec5'")->execute([$end]);
+            [$items, $counts] = $stage('todo');
+            $this->assertSame([[$rid], 1], [array_keys($items), $counts['todo']]);
+        }
+        $this->assertSame('reply', $stage()[0]['Rec5']);
+        $this->pdo->exec("UPDATE requests SET status = '진행중' WHERE id = 'Rec5'");
+        $this->assertSame(2, $stage('todo')[1]['todo']);
 
         // 승인 → 워커가 커밋하는 동안은 진행 중, 커밋되면 적용 대기, 답변을 등록하면 완료
         slackai_fix_decide($this->pdo, self::NOW, $on + ['commit_enabled' => true], $rid, 'approve', '오타 수정 #bugfix', 'dev@example.com');

@@ -25,7 +25,7 @@
   const TYPE = { bug: "오류", feature: "기능 요청", question: "문의·안내", data: "데이터", ops: "운영·서버", other: "기타" };
   const URG = { low: "낮음", normal: "보통", high: "높음", critical: "긴급" };
   const STAGE = { review: "수정안 검토", apply: "적용 대기", reply: "답변 등록", working: "진행 중", done: "완료", idle: "분석됨", new: "미분석" };
-  const FILTERS = [["all", "전체"], ["unasg", "미지정"], ["open", "진행 중"], ["done", "완료"], ["todo", "AI 처리중"]];
+  const FILTERS = [["all", "전체"], ["unasg", "미지정"], ["open", "진행 중"], ["done", "완료"], ["todo", "AI 확인 필요"]];
   const FTIP = { todo: "AI 로 처리하고 있는 티켓: 내 확인을 기다리는 것(수정안 검토 · 적용 대기 · 답변 등록)과 워커가 실행 중인 것", unasg: "담당자가 없고 아직 처리 전인 티켓(담당자·진행상태 필터와 상관없이)", open: "담당자가 있거나 처리가 시작된, 아직 끝나지 않은 티켓", done: "진행상태가 완료·처리불가인 티켓", all: "모든 티켓" };
   const AISTAGE = { review: "수정안 검토", apply: "적용 대기", reply: "답변 등록", working: "AI 실행 중", done: "답변함" };
   const stCls = t => /완료|처리불가/.test(t.status) && !/확인요청/.test(t.status) ? "done" : /진행|확인요청|배포/.test(t.status) ? "open" : "init";
@@ -169,7 +169,7 @@
           <span class="sa-who">${h(t.customer || t.board || "")}</span><span class="sa-when">${h(ago(t.created))}</span></div>
         <div class="sa-item-title">${h(t.title || t.id)}</div>
       </button>`).join("") + (S.more ? '<div class="sa-empty">최근 300건까지 보입니다. 더 오래된 티켓은 필터나 검색으로 좁혀 보세요.</div>' : "")
-      : `<div class="sa-empty">${activeF() || S.q ? "필터·검색에 맞는 티켓이 없습니다." : S.filter === "todo" ? "AI 로 처리 중인 티켓이 없습니다." : S.filter === "unasg" ? "담당자를 기다리는 티켓이 없습니다." : "해당하는 티켓이 없습니다."}</div>`;
+      : `<div class="sa-empty">${activeF() || S.q ? "필터·검색에 맞는 티켓이 없습니다." : S.filter === "todo" ? "AI 결과 중 확인할 것이 없습니다." : S.filter === "unasg" ? "담당자를 기다리는 티켓이 없습니다." : "해당하는 티켓이 없습니다."}</div>`;
   }
 
   // ───────────────────────────────────────────── 티켓 한 건
