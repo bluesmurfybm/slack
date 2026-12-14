@@ -96,7 +96,9 @@ return <<<'JSON'
           "key": {"type": "string", "example": "test_srv", "description": "`save_field` 에서 고칠 칸 이름입니다. `name`·`ver`·`dev`·`ops`·`active` 면 `schools` 를 고칩니다."},
           "value": {"type": "string", "description": "`save_field` 에서 저장할 값입니다. 비밀번호 칸은 암호화해서 저장합니다."},
           "name": {"type": "string"}, "ver": {"type": "string"}, "dev": {"type": "string"}, "ops": {"type": "string"},
-          "test_srv": {"type": "string", "example": "10.0.0.12:22\nubion / 비밀번호", "description": "1줄 `아이피[:포트]`, 2줄 `아이디 / 비밀번호`, 3줄 프로젝트 폴더 위치(생략 가능) 순서로 적습니다. `--` 로 시작하는 줄은 메모입니다."}
+          "test_srv": {"type": "string", "example": "10.0.0.12:22\nubion / 비밀번호", "description": "1줄 `아이피[:포트]`, 2줄 `아이디 / 비밀번호`, 3줄 프로젝트 폴더 위치(생략 가능) 순서로 적습니다. `--` 로 시작하는 줄은 메모입니다."},
+          "ops_db_srv": {"type": "string", "example": "10.0.0.20:22\nubion / 비밀번호", "description": "운영 DB 서버 SSH 접속 정보입니다. 1줄 `아이피[:포트]`, 2줄 `아이디 / 비밀번호` 순서로 적습니다. `--` 로 시작하는 줄은 메모입니다."},
+          "cache_srv": {"type": "string", "example": "10.0.0.21:22\nubion / 비밀번호", "description": "캐시(redis) 서버 SSH 접속 정보입니다. 형식은 `ops_db_srv` 와 같습니다."}
         }, "additionalProperties": {"type": "string", "description": "`create`·`save` 에서는 AccessRow 의 다른 칸(`repo`, `vpn`, `deploy`, `note` 등)도 같은 이름으로 보냅니다."}}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {
@@ -574,6 +576,8 @@ return <<<'JSON'
           "repo": {"type": "string"},
           "vpn": {"type": "string"},
           "test_srv": {"type": "string", "description": "`아이피:포트`, `아이디 / 비밀번호`, 프로젝트 폴더"},
+          "ops_db_srv": {"type": "string", "description": "운영 DB 서버 SSH 접속 정보. `아이피:포트`, `아이디 / 비밀번호`"},
+          "cache_srv": {"type": "string", "description": "캐시(redis) 서버 SSH 접속 정보. `아이피:포트`, `아이디 / 비밀번호`"},
           "login_dev_id": {"type": "string"},
           "login_dev": {"type": "string"},
           "login_ops_id": {"type": "string"},
@@ -581,6 +585,16 @@ return <<<'JSON'
           "dev_db": {"type": "string"},
           "ops_db": {"type": "string"},
           "haksa_db": {"type": "string"}
+        }
+      },
+      "SshServer": {
+        "type": "object",
+        "description": "서버 SSH 접속 정보입니다. 비어 있으면 각 칸이 빈 문자열이고 port 는 null 입니다.",
+        "properties": {
+          "ip": {"type": "string"},
+          "port": {"type": "integer", "nullable": true},
+          "username": {"type": "string"},
+          "password": {"type": "string"}
         }
       },
       "SchoolApiRow": {
@@ -598,7 +612,9 @@ return <<<'JSON'
               "password": {"type": "string"},
               "project_root": {"type": "string"}
             }
-          }
+          },
+          "ops_db_server": {"$ref": "#/components/schemas/SshServer"},
+          "cache_server": {"$ref": "#/components/schemas/SshServer"}
         }
       },
       "Stages": {

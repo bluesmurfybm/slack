@@ -51,7 +51,7 @@
 - **비밀번호와 서버·DB 정보는 DB에 암호화해 둔다.** 복사 버튼이 있어야 하니 되돌릴 수 있어야
   해서, 포털이 슬랙 토큰에 쓰는 것과 같은 AES-256-GCM + `config.php` 의 `key` 를 쓴다
   (`access_enc()`/`access_dec()`). 대상은 `access_secret_cols()` 한 곳에서 정한다 —
-  `login_ops`·`login_dev`·`dev_db`·`ops_db`·`haksa_db`·`note`·`deploy`·`test_srv`. 저장 형태는
+  `login_ops`·`login_dev`·`dev_db`·`ops_db`·`haksa_db`·`note`·`deploy`·`test_srv`·`ops_db_srv`·`cache_srv`. 저장 형태는
   `enc:v1:<base64(iv|tag|cipher)>` 이고, 접두사가 없으면 아직 안 옮긴 평문으로 보고 그대로
   돌려주므로 마이그레이션을 여러 번 돌려도 안전하다. API가 내려줄 때 풀어서 보내므로
   **응답 본문에는 평문이 실린다** — 운영에서는 HTTPS 로 서비스해야 한다.
@@ -197,6 +197,11 @@
   링크를 바로 누르면 되기 때문.
 - 엑셀의 `plink` 전용 칸은 거의 비어 있고 실제 터널링 명령은 **학사 DB · 운영 DB 설명 안에**
   섞여 있다. 그래서 목록의 plink 복사 버튼은 그 칸들까지 훑어서 명령 줄만 뽑아 준다.
+- **운영 DB 서버(`ops_db_srv`)·캐시 서버(`cache_srv`)는 SSH 접속 정보 두 줄이다** — `아이피[:포트]` ⏎
+  `아이디 / 비밀번호`. 테스트 서버 정보에서 셋째 줄(프로젝트 폴더)만 뺀 형식이고, `--` 주석 줄·빈 값·
+  비밀번호의 `/` 처리도 같다. 서버의 `access_norm_ssh_srv()` 가 칸 저장·추가·수정 모든 경로에서 DB 를
+  건드리기 전에 검사하며, 오류 문구에 칸 이름('운영 DB 서버'·'캐시 서버')이 들어간다. 암호화 칸이고
+  기존 값은 채우지 않아 빈 칸으로 시작한다. 엑셀 가져오기에는 없는 칸이다.
 - 엑셀의 나머지 시트(표절 · 보안취약점조치 · 참고 사이트)는 아직 안 가져온다.
 
 ## 외부 조회 API (`access/api_schools.php`)
@@ -210,10 +215,11 @@ curl -H "Authorization: Bearer <개인 API 토큰>" https://<포털>/access/api_
 - **인증**: 포털 공통 개인 API 토큰(마이페이지 → API 토큰, 루트 `readme.md` 의 "개인 API 토큰")이나 로그인 세션.
   둘 다 없으면 401. 예전 공용 토큰(`config.php` 의 공용 키)은 없앴다 — 누가 비밀번호를 받아 갔는지 남지 않았다.
   서버·봇처럼 사람이 아닌 호출자는 봇 계정을 만들어 그 계정의 토큰을 쓴다.
-- **응답**: `{ok, count, rows:[{name, ver, repo, test_server:{ip, port, username, password, project_root}}]}`.
+- **응답**: `{ok, count, rows:[{name, ver, repo, test_server:{ip, port, username, password, project_root}, ops_db_server:{ip, port, username, password}, cache_server:{…}}]}`.
   `test_server` 는 `test_srv` 칸(아이피[:포트] ⏎ 아이디 / 비밀번호 ⏎ 폴더)을 `access_parse_test_srv()` 로
   나눈 것이다. `--` 주석 줄은 버리고, 비었거나 형식이 안 맞는 칸은 `''`, 포트를 안 적었으면 `null`
-  (기본값 22 는 쓰는 쪽이 정한다). **비밀번호가 평문으로 실리므로** HTTPS 요청만 받는다
+  (기본값 22 는 쓰는 쪽이 정한다). `ops_db_server`·`cache_server` 는 `ops_db_srv`·`cache_srv` 칸을
+  `access_parse_ssh_srv()` 로 나눈 것이고 `project_root` 가 없다. **비밀번호가 평문으로 실리므로** HTTPS 요청만 받는다
   (`X-Forwarded-Proto: https` 인정, localhost 는 예외).
 - **쿼리**: `all=1`(미사용 포함) · `ver=4.5`(정확히 일치) · `q=강원`(대학명 포함) · `school_id=12`.
 - 읽기 전용이라 GET 외에는 405. 오류 원문은 응답에 싣지 않고 `error_log` 에 `[envhub api_schools]` 로 남긴다.

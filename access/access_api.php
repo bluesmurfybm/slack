@@ -82,6 +82,10 @@ try {
     // DB 를 건드리기 전에 먼저 검사한다 — 추가에서 schools 만 들어가고 실패하는 일이 없게.
     if (array_key_exists('test_srv', $in)) $in['test_srv'] = access_norm_test_srv($in['test_srv']);
     if (($in['key'] ?? '') === 'test_srv') $in['value'] = access_norm_test_srv($in['value'] ?? '');
+    foreach (['ops_db_srv' => '운영 DB 서버', 'cache_srv' => '캐시 서버'] as $k => $label) {
+        if (array_key_exists($k, $in)) $in[$k] = access_norm_ssh_srv($in[$k], $label);
+        if (($in['key'] ?? '') === $k) $in['value'] = access_norm_ssh_srv($in['value'] ?? '', $label);
+    }
     // 운영 서버 대수도 같은 방식 — 숫자만 받는다
     if (array_key_exists('ops_cnt', $in)) $in['ops_cnt'] = access_norm_count($in['ops_cnt']);
     if (($in['key'] ?? '') === 'ops_cnt') $in['value'] = access_norm_count($in['value'] ?? '');

@@ -13,17 +13,21 @@
  *
  *   응답 {ok:true, count:N, rows:[{
  *          name, ver, repo, sso, vpn, os, ops_os,
- *          test_server: {ip, port, username, password, project_root}
+ *          test_server: {ip, port, username, password, project_root},
+ *          ops_db_server: {ip, port, username, password},
+ *          cache_server: {ip, port, username, password}
  *        }]}
  *   sso=운영 SSO 제품명(ops_sso), vpn=VPN/접근제어 프로그램명, os=테스트 서버 OS, ops_os=운영 서버 OS.
  *   값이 없으면 ''. 접속정보가 두 벌인 학교는 행도 둘이라 칸마다 그 행의 값이다.
  *   test_server 는 school_access.test_srv 를 칸별로 나눈 것(access_parse_test_srv()). 비어 있으면
  *   각 칸이 ''(port 는 null). 포트를 안 적은 곳도 null 이다 — 기본값(22)은 쓰는 쪽이 정한다.
  *
+ *   ops_db_server·cache_server 는 운영 DB 서버·캐시(redis) 서버의 SSH 접속 정보다.
+ *
  *   POST access/api_schools.php  {school_id: 12 또는 [12, 13], active: 0|1}
  *   응답 {ok:true, rows:[{school_id, name, ver, before, active}]}  before=바꾸기 전 active
  *
- * ※ 테스트 서버 비밀번호를 복호화해 평문으로 싣는다. 그래서 HTTPS 요청만 받는다
+ * ※ 테스트 서버·운영 DB 서버·캐시 서버의 비밀번호를 평문으로 싣는다. 그래서 HTTPS 요청만 받는다
  *   (localhost 는 개발용으로 예외).
  */
 require_once __DIR__ . '/guard.php';
@@ -83,7 +87,7 @@ try {
     // 접속 정보가 아직 없는 학교도 목록에 있어야 한다 — access_api.php 와 같이 schools 기준 LEFT JOIN
     // 필요한 칸만 고른다: 대학명·버전(schools) + 저장소·테스트 서버 정보(school_access)
     $st  = $pdo->prepare("
-        SELECT s.name, s.ver, a.repo, a.test_srv, a.ops_sso, a.vpn, a.os, a.ops_os
+        SELECT s.name, s.ver, a.repo, a.test_srv, a.ops_db_srv, a.cache_srv, a.ops_sso, a.vpn, a.os, a.ops_os
         FROM schools s
         LEFT JOIN school_access a ON a.school_id = s.id
         {$whereSql}
@@ -103,6 +107,8 @@ try {
             'ops_os'      => trim((string)($r['ops_os'] ?? '')),
             // test_srv 는 암호화돼 있다(access_secret_cols) — 풀고 나서 칸별로 나눈다
             'test_server' => access_parse_test_srv(access_dec((string)($r['test_srv'] ?? ''))),
+            'ops_db_server' => access_parse_ssh_srv(access_dec((string)($r['ops_db_srv'] ?? ''))),
+            'cache_server' => access_parse_ssh_srv(access_dec((string)($r['cache_srv'] ?? ''))),
         ];
     }
 

@@ -96,6 +96,8 @@ function access_db() {
             `dev_db_ver` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '개발 DB 종류·버전',
             `ops_db`      TEXT         NULL COMMENT '운영 DB 정보',
             `ops_db_ver` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '운영 DB 종류·버전',
+            `ops_db_srv` TEXT NULL COMMENT '운영 DB 서버 SSH 접속 정보(암호화)',
+            `cache_srv` TEXT NULL COMMENT '캐시(redis) 서버 SSH 접속 정보(암호화)',
             `haksa_db`    TEXT         NULL COMMENT '학사 DB 정보',
             `deploy`      TEXT         NULL COMMENT '배포 방법 (배포 계정 포함)',
             `note`        TEXT         NULL COMMENT '비고 (etc·기타·plink 통합)',
@@ -219,6 +221,11 @@ function access_db() {
     foreach (['dev_db_ver' => ['dev_db', '개발 DB 종류·버전'], 'ops_db_ver' => ['ops_db', '운영 DB 종류·버전']] as $col => [$after, $comment]) {
         if (!access_has_column($pdo, $col)) {
             add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `{$col}` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '{$comment}' AFTER `{$after}`");
+        }
+    }
+    foreach (['ops_db_srv' => ['ops_db_ver', '운영 DB 서버 SSH 접속 정보(암호화)'], 'cache_srv' => ['ops_db_srv', '캐시(redis) 서버 SSH 접속 정보(암호화)']] as $col => [$after, $comment]) {
+        if (!access_has_column($pdo, $col)) {
+            add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `{$col}` TEXT NULL COMMENT '{$comment}' AFTER `{$after}`");
         }
     }
     // 처음엔 제품명만 적는 80자 칸이었다. 괄호 안에 폴더·파일까지 적게 되면서 255자로 늘린다.
@@ -480,6 +487,53 @@ function access_parse_test_srv($v) {
 }
 
 /**
+ * 서버 SSH 접속 정보를 표준 형식으로 정리한다.
+ * @param string $v 입력값
+ * @param string $label 칸 이름
+ * @return string
+ * @throws Exception 형식이 틀린 입력값
+ */
+function access_norm_ssh_srv($v, $label) {
+    $v = trim(str_replace("\r", '', (string)$v));
+    if ($v === '') return '';
+    $all = array_values(array_filter(array_map('trim', explode("\n", $v)), 'strlen'));
+    $isNote = fn($l) => strncmp($l, '--', 2) === 0;
+    $lines = array_values(array_filter($all, fn($l) => !$isNote($l)));
+    if (!$lines) return implode("\n", $all);
+    if (count($lines) !== 2) {
+        throw new Exception($label . ' 정보는 두 줄로 적어 주세요 — 1줄: 아이피:포트(포트 생략 가능), 2줄: 아이디 / 비밀번호 (메모는 -- 로 시작)');
+    }
+    if (!preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})(?:\s*:\s*(\d{1,5}))?$/', $lines[0], $m)) {
+        throw new Exception($label . ' 첫 줄의 아이피 형식이 맞지 않습니다: ' . $lines[0] . ' (예: 10.0.0.12:22)');
+    }
+    foreach (explode('.', $m[1]) as $o) {
+        if ((int)$o > 255) throw new Exception($label . ' 아이피 범위를 벗어났습니다: ' . $m[1]);
+    }
+    $port = $m[2] ?? '';
+    if ($port !== '' && ((int)$port < 1 || (int)$port > 65535)) {
+        throw new Exception($label . ' 포트 범위를 벗어났습니다(1~65535): ' . $port);
+    }
+    if (!preg_match('#^([^/\s]+)\s*/\s*(.+)$#', $lines[1], $a)) {
+        throw new Exception($label . ' 둘째 줄은 "아이디 / 비밀번호" 형식이어야 합니다.');
+    }
+    $norm = [$m[1] . ($port !== '' ? ':' . (int)$port : ''), $a[1] . ' / ' . $a[2]];
+    $out = [];
+    foreach ($all as $l) $out[] = $isNote($l) ? $l : array_shift($norm);
+    return implode("\n", $out);
+}
+
+/**
+ * 저장된 서버 SSH 접속 정보를 항목별로 나눈다.
+ * @param string $v 저장된 값
+ * @return array{ip: string, port: int|null, username: string, password: string}
+ */
+function access_parse_ssh_srv($v) {
+    $p = access_parse_test_srv($v);
+    unset($p['project_root']);
+    return $p;
+}
+
+/**
  * 배포 방법·비고 본문에서 테스트 서버 접속 정보를 찾아 기본값을 만든다.
  * 엑셀에 자유 서술로 적힌 것이라 확실한 모양만 집는다 — 엉뚱한 서버를 넣느니 비워 두는 게 낫다.
  *
@@ -643,7 +697,7 @@ function access_rich_text($v) {
 function access_secret_cols() {
     // 비밀번호뿐 아니라 서버·DB 접속 정보가 통째로 들어가는 칸까지 모두 암호화한다.
     // 화면에 뿌릴 때 API 가 풀어서 내려보내므로 쓰는 쪽은 달라지는 게 없다.
-    return ['login_ops', 'login_dev', 'dev_db', 'ops_db', 'haksa_db', 'note', 'deploy', 'test_srv'];
+    return ['login_ops', 'login_dev', 'dev_db', 'ops_db', 'haksa_db', 'note', 'deploy', 'test_srv', 'ops_db_srv', 'cache_srv'];
 }
 
 function access_key() {
@@ -896,7 +950,7 @@ function access_sso_split($p) {
 function access_cols() {
     return ['os','ops_os','ops_cnt','opened','vpn','vpn_note','repo','test_srv','deploy','note',
             'login_dev_id','login_dev','dev_note','dev_db','dev_db_ver',
-            'login_ops_id','login_ops','ops_sso','ops_note','ops_db','ops_db_ver','haksa_db'];
+            'login_ops_id','login_ops','ops_sso','ops_note','ops_db','ops_db_ver','ops_db_srv','cache_srv','haksa_db'];
 }
 
 /**
@@ -960,6 +1014,11 @@ function access_field_groups() {
             ['key' => 'ops_db_ver', 'label' => '운영 DB 종류·버전', 'type' => 'input', 'suggest' => 1, 'in' => 'ops_db',
              'short' => '종류·버전', 'placeholder' => '예: MariaDB 10.5'],
             ['key' => 'ops_db',       'label' => '운영 DB',   'type' => 'rich',  'copy' => 1],
+            ['key' => 'ops_db_srv', 'label' => '운영 DB 서버', 'type' => 'area', 'copy' => 1, 'rows' => 3,
+             'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n-- 로 시작하는 줄은 주석"],
+            ['key' => 'cache_srv', 'label' => '캐시 서버', 'type' => 'area', 'copy' => 1, 'rows' => 3,
+             'hint' => '세션·캐시(redis) 서버',
+             'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n-- 로 시작하는 줄은 주석"],
             ['key' => 'haksa_db',     'label' => '학사 DB',   'type' => 'rich',  'copy' => 1],
         ]],
     ];
