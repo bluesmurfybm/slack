@@ -61,6 +61,22 @@
     }
     return out + h(t.slice(last));
   }
+  // 한 문단으로 붙어 온 글을 문장마다 한 줄로 나눈다(이미 줄·목록으로 나뉜 글은 그대로)
+  function sentences(text) {
+    const t = String(text == null ? "" : text).trim();
+    if (!t || t.includes("\n") || /^\s*(?:[-*•#]|\d+[.)])\s/.test(t)) return t;
+    const parts = t.split(/(?<=[가-힣)\]][.])\s+(?=\S)/);
+    return parts.length > 1 ? parts.map(s => "- " + s).join("\n") : t;
+  }
+  // 글 속의 파일 이름·함수 호출·snake_case 이름을 코드 글꼴로(이미 코드·링크인 곳은 건드리지 않는다)
+  const TECH_RE = /(?:[A-Za-z0-9_\-]+\/)*[A-Za-z0-9_\-]+\.(?:php|js|css|scss|mustache|xml|html|py|sql|json|sh)\b(?::\d+)?|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*\(\)|\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b/g;
+  function techify(html) {
+    let skip = 0;
+    return String(html).split(/(<[^>]+>)/).map(p => {
+      if (p[0] === "<") { if (/^<(?:code|a|pre)\b/.test(p)) skip++; else if (/^<\/(?:code|a|pre)>/.test(p)) skip = Math.max(0, skip - 1); return p; }
+      return skip ? p : p.replace(TECH_RE, "<code>$&</code>");
+    }).join("");
+  }
   function md(text, link) {
     const out = [];
     let list = false, code = null;
@@ -385,8 +401,13 @@
     if (!files.length) return `<pre class="sa-pre sa-mono">${h(p.diff)}</pre>`;
     const info = {};
     (p.files || []).forEach(f => { info[f.file] = f.csms45; });
-    return files.map(f => `<details class="sa-file" open><summary><span>${h(f.name)}</span>
-        <span class="sa-add">+${f.a}</span><span class="sa-del">-${f.d}</span>${info[f.name] ? `<span class="sa-chip">${h(CSMS[info[f.name]] || info[f.name])}</span>` : ""}</summary>
+    const name = f => { const i = f.name.lastIndexOf("/"); return `<span class="sa-file-dir">${h(f.name.slice(0, i + 1))}</span><span class="sa-file-name">${h(f.name.slice(i + 1))}</span>`; };
+    const stat = f => `<span class="sa-file-stat"><span class="sa-add">+${f.a}</span> <span class="sa-del">-${f.d}</span></span>`;
+    const toc = `<div class="sa-diff-sum"><div class="sa-diff-sum-h"><b>변경 파일 ${files.length}개</b>
+        <span class="sa-add">+${files.reduce((n, f) => n + f.a, 0)}</span> <span class="sa-del">-${files.reduce((n, f) => n + f.d, 0)}</span></div>
+      ${files.length > 1 ? `<ol class="sa-diff-toc">${files.map((f, i) => `<li><span class="sa-file-no">${i + 1}</span>${name(f)}${stat(f)}</li>`).join("")}</ol>` : ""}</div>`;
+    return toc + files.map((f, i) => `<details class="sa-file" open><summary><span class="sa-file-no" title="${files.length}개 중 ${i + 1}번째 파일">${i + 1}/${files.length}</span>${name(f)}
+        ${info[f.name] ? `<span class="sa-chip">${h(CSMS[info[f.name]] || info[f.name])}</span>` : ""}${stat(f)}</summary>
       <div class="sa-diff"><table>${f.rows.map(r => r.t === "h"
         ? `<tr class="h"><td class="n"></td><td class="n"></td><td class="c">${h(r.text)}</td></tr>`
         : `<tr class="${r.t}"><td class="n">${r.o || ""}</td><td class="n">${r.n || ""}</td><td class="c">${r.t === "a" ? "+" : r.t === "d" ? "-" : " "}${h(r.text)}</td></tr>`).join("")}</table></div></details>`).join("");
@@ -683,7 +704,8 @@
   function coachCard(st) {
     const runs = st.coach || [];
     if (!runs.length) return `<div class="sa-blank sa-co-none">아직 이 티켓을 ai-coach 로 처리한 기록이 없습니다.<br>[문의 · 댓글] 탭의 "내 PC 에서 처리" 명령을 복사해 내 PC 의 Claude Code 에 붙여 넣으면, 처리한 내용이 여기에 쌓입니다.</div>`;
-    const sec = (title, text, kind) => text ? `<div class="sa-co-sec${kind ? " " + kind : ""}"><h4>${h(title)}</h4><div class="sa-md">${md(text)}</div></div>` : "";
+    const sec = (title, text, kind) => text ? `<div class="sa-co-sec${kind ? " " + kind : ""}"><h4>${h(title)}</h4><div class="sa-md">${techify(md(kind && kind !== "reply" ? sentences(text) : text))}</div></div>` : "";
+    const nfiles = d => { const n = parseDiff(d).length; return n ? ` — 파일 ${n}개` : ""; };
     const one = (r, i) => {
       const chips = [
         `<span class="sa-chip">${h(r.handling_label)}</span>`,
@@ -700,8 +722,8 @@
         ${r.wrong && r.wrong_note ? `<div class="sa-line sa-co-wrong">틀린 점: ${h(r.wrong_note)}</div>` : ""}
         <div class="sa-co-secs">${sec("요약", r.summary, "sum")}${sec("원인", r.cause, "cause")}${sec("조치", r.resolution, "fixd")}${sec("고객 답변 요지", r.reply, "reply")}</div>
         ${compareBox(r)}
-        ${r.diff ? fold("co-diff-" + r.id, `AI 가 제안한 수정(diff)${r.diff_cut ? " — 앞부분만" : ""}`, diffHtml({ diff: r.diff }), i === 0 && !r.commit_diff) : ""}
-        ${r.commit_diff ? fold("co-cdiff-" + r.id, `실제 커밋 ${String(r.commit_id).slice(0, 8)}(diff)${r.commit_diff_cut ? " — 앞부분만" : ""}`, diffHtml({ diff: r.commit_diff }), false) : ""}
+        ${r.diff ? fold("co-diff-" + r.id, `AI 가 제안한 수정(diff)${nfiles(r.diff)}${r.diff_cut ? " · 앞부분만" : ""}`, diffHtml({ diff: r.diff }), i === 0 && !r.commit_diff) : ""}
+        ${r.commit_diff ? fold("co-cdiff-" + r.id, `실제 커밋 ${String(r.commit_id).slice(0, 8)}(diff)${nfiles(r.commit_diff)}${r.commit_diff_cut ? " · 앞부분만" : ""}`, diffHtml({ diff: r.commit_diff }), false) : ""}
         ${commitBox(r)}
         ${r.auto_steps || r.auto_reason ? fold("co-auto-" + r.id, "같은 문의가 다시 오면(자동화 판단 · 절차)",
             sec("자동화 판단", r.auto_reason) + sec("다시 쓸 수 있는 절차", r.auto_steps) + sec("티켓마다 달라지는 값", r.auto_params), false) : ""}
