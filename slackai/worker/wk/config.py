@@ -1,0 +1,70 @@
+"""조치 작업기 설정. slackai/worker/.env (git 에 올리지 않는다) 와 환경변수에서 읽는다. 환경변수가 우선한다."""
+
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ENV_PATH = ROOT / ".env"
+
+# IWORKS_URL 을 적지 않았을 때 붙는 운영 iWorks. 주소는 envlog/daemon/iworks_url.py 한 곳에 있다(도메인이 바뀌면 거기만 고친다)
+_SHARED = ROOT.parent.parent / "envlog" / "daemon"
+if str(_SHARED) not in sys.path:
+    sys.path.append(str(_SHARED))
+from iworks_url import DEFAULT_IWORKS_URL  # noqa: E402
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    """KEY=값 줄만 읽는다. # 주석과 빈 줄은 건너뛰고, 값을 감싼 따옴표는 벗긴다."""
+    out: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        out[key.strip()] = value
+    return out
+
+
+@dataclass(frozen=True)
+class Settings:
+    iworks_url: str          # 포털 주소. IWORKS_URL 이 없으면 운영 주소. 로컬 시험 때만 따로 적는다
+    iworks_token: str        # iWorks 개인 API 토큰(iwk_…)
+    action_allow: str        # ""(안 함) | preview(미리 보기만) | apply(실행까지)
+    coach_dir: str           # blue-app ai-coach 스킬 폴더(coach.py 가 있는 곳). 서버 접속 코드를 빌려 쓴다
+    poll_sec: int
+    http_timeout_sec: int
+    work_dir: Path           # 로그가 놓이는 곳
+
+    @property
+    def api_url(self) -> str:
+        return self.iworks_url.rstrip("/") + "/slackai/api.php"
+
+
+def load(env_file: Path | None = None, environ: dict | None = None) -> Settings:
+    values = read_env_file(env_file or ENV_PATH)
+    values.update({k: v for k, v in (os.environ if environ is None else environ).items() if v != ""})
+
+    def get(key: str, default: str = "") -> str:
+        return str(values.get(key, default)).strip()
+
+    allow = get("SLACKAI_ACTION_ALLOW").lower()
+    return Settings(
+        iworks_url=get("IWORKS_URL") or DEFAULT_IWORKS_URL,
+        iworks_token=get("IWORKS_API_TOKEN"),
+        action_allow=allow if allow in ("preview", "apply") else "",
+        coach_dir=get("SLACKAI_COACH_DIR"),
+        poll_sec=max(5, int(get("SLACKAI_POLL_SEC", "15"))),
+        http_timeout_sec=int(get("SLACKAI_HTTP_TIMEOUT_SEC", "120")),
+        work_dir=Path(get("SLACKAI_WORK_DIR") or ROOT / "var"),
+    )

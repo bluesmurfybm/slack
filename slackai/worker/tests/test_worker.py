@@ -1,0 +1,370 @@
+import io
+import json
+import sys
+import urllib.error
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import slackai_worker  # noqa: E402
+from wk import action, config  # noqa: E402
+from wk.action import ActionError, Session  # noqa: E402
+from wk.api import Api, ApiError  # noqa: E402
+
+
+def test_config_reads_env_file_and_keeps_only_known_allow_values(tmp_path):
+    f = tmp_path / ".env"
+    f.write_text('# 주석\nIWORKS_URL="http://localhost/iworks/"\nIWORKS_API_TOKEN=iwk_file\nSLACKAI_POLL_SEC=1\n'
+                 "SLACKAI_ACTION_ALLOW=Apply\nCLAUDE_BIN=claude\n", encoding="utf-8")
+    s = config.load(f, {"IWORKS_API_TOKEN": "iwk_env", "SLACKAI_COACH_DIR": ""})
+    assert s.api_url == "http://localhost/iworks/slackai/api.php"
+    assert s.iworks_token == "iwk_env" and s.poll_sec == 5 and s.action_allow == "apply" and s.coach_dir == ""
+    f.write_text("IWORKS_URL=\nIWORKS_API_TOKEN=iwk_x\nSLACKAI_ACTION_ALLOW=everything\n", encoding="utf-8")
+    s = config.load(f, environ={})
+    assert s.api_url == config.DEFAULT_IWORKS_URL + "/slackai/api.php" and s.action_allow == ""
+    assert config.DEFAULT_IWORKS_URL.startswith("https://")                     # 토큰은 https 로만 보낸다
+
+
+# ── api ──────────────────────────────────────────────────────────────────────
+class Resp:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def test_api_sends_bearer_and_route():
+    seen = {}
+
+    def opener(req, timeout):
+        seen.update(url=req.full_url, auth=req.get_header("Authorization"), body=json.loads(req.data), timeout=timeout)
+        return Resp(b'{"ok":true,"job":{"id":3}}')
+
+    assert Api("http://x/api.php", "iwk_t", 9, opener).claim("pc:1", ["action"]) == {"id": 3}
+    assert seen == {"url": "http://x/api.php?r=worker/claim", "auth": "Bearer iwk_t",
+                    "body": {"worker": "pc:1", "kinds": ["action"]}, "timeout": 9}
+
+
+def test_api_errors():
+    def http_error(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 409, "x", {}, io.BytesIO('{"detail":"다른 워커의 일감"}'.encode()))
+
+    with pytest.raises(ApiError) as e:
+        Api("http://x", "t", opener=http_error).poll("w")
+    assert e.value.status == 409 and "다른 워커" in str(e.value)
+
+    with pytest.raises(ApiError):
+        Api("http://x", "t", opener=lambda req, timeout: Resp(b"<html>")).poll("w")
+
+    def down(req, timeout):
+        raise OSError("refused")
+
+    with pytest.raises(ApiError):
+        Api("http://x", "t", opener=down).poll("w")
+
+
+    with pytest.raises(ApiError):                 # 종류를 비우면 서버가 다른 일감까지 내준다
+        Api("http://x", "t", opener=down).claim("w", [])
+
+
+
+# ── 크론 줄 되살리기 ─────────────────────────────────────────────────────────
+CRON = "*/15 * * * * su - moocron -c '/usr/local/php/bin/php /home/m/moodle/admin/cli/cron.php' > /dev/null 2>&1"
+HAKSA = "0,30 * * * * su - moocron -c '/usr/local/php/bin/php /home/m/moodle/local/manager/modules/haksa/alldemon.php' > /dev/null 2>&1"
+
+
+def test_cronfix_restores_only_commented_moodle_lines():
+    from wk import cronfix
+
+    text = f"MAILTO=\"\"\n# 무들 크론\n#{CRON}\n{HAKSA}\n# 0 3 * * * /root/backup.sh\n#  설명만 있는 줄\n"
+    p = cronfix.plan(text)
+    assert [(ln.no, ln.target) for ln in p.restore] == [(3, "cron")] and p.changed
+    assert (p.status("cron"), p.status("haksa")) == ("restore", "active")
+    assert p.fixed == text.replace("#" + CRON, CRON)         # 다른 줄(백업 작업, 설명)은 그대로다
+    assert cronfix.plan(p.fixed).changed is False
+
+    ok = cronfix.plan(f"{CRON}\n{HAKSA}\n")
+    assert not ok.changed and ok.fixed == f"{CRON}\n{HAKSA}\n" and ok.notes == []
+
+
+def test_cronfix_leaves_unclear_cases_to_a_person():
+    from wk import cronfix
+
+    old = CRON.replace("*/15", "*/5")
+    # 돌고 있는 줄이 있으면 주석 줄(옛 설정)은 되살리지 않는다
+    p = cronfix.plan(f"#{old}\n{CRON}\n")
+    assert not p.changed and p.status("cron") == "active"
+    # 주석 줄이 여럿이면 고르지 않는다
+    p = cronfix.plan(f"# {old}\n##{CRON}\n#{HAKSA}\r\n")
+    assert [ln.target for ln in p.restore] == ["haksa"] and p.status("cron") == "ambiguous" and "2개" in p.notes[0]
+    assert p.fixed.split("\n")[2] == HAKSA
+    # 줄이 아예 없거나, 무들 크론이 아닌 줄, 형식이 다른 줄은 건드리지 않는다
+    p = cronfix.plan("#0 3 * * * /root/backup.sh\n# cron.php 는 15분마다\n#@reboot php /m/admin/cli/cron.php\n")
+    assert not p.changed and p.status("cron") == "missing" and len(p.notes) == 2
+
+
+# --------------------------------------------------------------------------- 운영 조치
+CRON_OFF = """MAILTO=""
+#*/15 * * * * su - moocron -c '/usr/local/php/bin/php /data/WebRoot/moodle/admin/cli/cron.php' > /dev/null 2>&1
+0,30 * * * * su - moocron -c '/usr/local/php/bin/php /data/WebRoot/moodle/local/manager/modules/haksa/alldemon.php' > /dev/null 2>&1
+"""
+
+
+class FakeServer:
+    """root crontab 하나와 크론 로그 횟수를 가진 서버. 실행한 명령을 적어 둔다."""
+
+    def __init__(self, crontab=CRON_OFF, user="root", counts=None, nopass=False, crond=True, files=()):
+        self.crontab, self.user, self.label, self.host = crontab, user, "운영서버 1", "10.0.0.1"
+        self.counts = {"cron": 5, "haksa": 9} if counts is None else counts
+        self.nopass, self.crond, self.files = nopass, crond, set(files)
+        self.commands, self.backups, self.script_out = [], [], (0, "ok\nhttps://lms/x/123\n", "")
+
+    def run(self, command, stdin=None, timeout=60):
+        self.commands.append(command)
+        data = (stdin or b"").decode("utf-8")
+        if command == "sudo -n true":
+            return (0 if self.nopass else 1), "", ""
+        if command.startswith("sudo -S -p '' "):
+            assert data.startswith("pw\n"), "sudo 에는 비밀번호가 먼저 가야 한다"
+            command, data = command[len("sudo -S -p '' "):], data[3:]
+        elif command.startswith("sudo -n "):
+            command = command[len("sudo -n "):]
+        elif self.user != "root" and command.startswith(("crontab", "grep", "sh -c")):
+            return 1, "", "permission denied"
+        if command == "crontab -l -u root":
+            return 0, self.crontab, ""
+        if command == "crontab -u root -":
+            self.crontab = data
+            return 0, "", ""
+        if command.startswith("sh -c 'crontab -l -u root > /root/crontab.slackai."):
+            self.backups.append(self.crontab)
+            return 0, "", ""
+        if command.startswith("grep -c -- "):
+            if self.counts is None:
+                return 2, "", "No such file"
+            name = "cron" if "admin/cli/cron.php" in command else "haksa"
+            return (0 if self.counts[name] else 1), f"{self.counts[name]}\n", ""
+        if command.startswith("pgrep"):
+            return (0 if self.crond else 1), "", ""
+        if command.startswith("test -f "):
+            return (0 if command[8:].strip("'") in self.files else 1), "", ""
+        if command.startswith("cd "):
+            return self.script_out
+        raise AssertionError(f"예상하지 못한 명령: {command}")
+
+
+class FakeConnector:
+    def __init__(self, server, **kw):
+        self.server, self.kw, self.opened = server, kw, []
+
+    def open(self, access_id, target):
+        self.opened.append((access_id, target))
+        return Session(server=self.server, password="pw", **self.kw)
+
+
+ALLOW = SimpleNamespace(action_allow="apply", coach_dir="")
+
+
+def act(step, server, spec=None, previous=None, settings=ALLOW, target="ops", **kw):
+    job = {"step": step, "target": target, "school": {"id": 7, "name": "가나대"}, "spec": spec or {"builtin": "cronfix"},
+           "previous": previous or {}}
+    return action.run(job, settings, connector=FakeConnector(server, **kw))["action"]
+
+
+def test_action_respects_worker_allow_setting():
+    srv = FakeServer()
+    with pytest.raises(ActionError):
+        act("preview", srv, settings=SimpleNamespace(action_allow="", coach_dir=""))
+    with pytest.raises(ActionError):
+        act("apply", srv, settings=SimpleNamespace(action_allow="preview", coach_dir=""))
+    assert srv.commands == []   # 허용하지 않은 단계는 접속도 하지 않는다
+    assert act("preview", srv, settings=SimpleNamespace(action_allow="preview", coach_dir=""))["changed"] is True
+    with pytest.raises(ActionError):
+        action.CoachConnector("")
+
+
+def test_cron_preview_reads_only():
+    srv = FakeServer()
+    out = act("preview", srv)
+    assert out["changed"] is True and len(out["hash"]) == 64
+    assert [(ln["target"], ln["active"], ln["restore"]) for ln in out["lines"]] == [("cron", False, True), ("haksa", True, False)]
+    assert srv.crontab == CRON_OFF and not any(c.startswith("crontab -u root -") for c in srv.commands)
+
+    out = act("preview", FakeServer(crontab=CRON_OFF.replace("#*/15", "*/15"), crond=False))
+    assert out["changed"] is False and "crond" in out["notes"][0]
+
+
+def test_cron_apply_backs_up_restores_line_and_verify_checks_log():
+    srv = FakeServer()
+    pre = act("preview", srv)
+    out = act("apply", srv, previous={"hash": pre["hash"]})
+    assert out["ok"] and out["changed"] and out["restored"] == ["cron"] and out["baseline"] == {"cron": 5, "haksa": 9}
+    assert srv.backups == [CRON_OFF] and out["backup"].startswith("/root/crontab.slackai.")
+    assert srv.crontab == CRON_OFF.replace("#*/15", "*/15")   # 그 줄의 주석만 풀리고 나머지는 그대로
+
+    prev = {"restored": out["restored"], "baseline": out["baseline"]}
+    v = act("verify", srv, previous=prev)
+    assert v["ok"] is False and v["pending"] is True           # 아직 돌지 않았다
+    srv.counts["cron"] = 6
+    assert act("verify", srv, previous=prev)["ok"] is True
+    srv.counts["cron"] = 1                                     # 로그가 돌아갔어도 새 로그에 기록이 있으면 된다
+    assert act("verify", srv, previous=prev)["ok"] is True
+    srv.counts = None                                          # 로그를 못 읽으면 약한 확인
+    v = act("verify", srv, previous=prev)
+    assert v["ok"] is True and v["weak"] is True
+    srv.crond = False
+    assert act("verify", srv, previous=prev)["ok"] is False
+    srv.crond, srv.crontab = True, CRON_OFF
+    assert act("verify", srv, previous=prev)["ok"] is False    # 다시 주석 처리됨
+
+
+def test_cron_apply_refuses_when_crontab_changed_since_preview():
+    srv = FakeServer()
+    pre = act("preview", srv)
+    srv.crontab += "# someone edited\n"
+    with pytest.raises(ActionError):
+        act("apply", srv, previous={"hash": pre["hash"]})
+    assert srv.backups == [] and "#*/15" in srv.crontab
+
+
+def test_cron_apply_rolls_back_when_written_crontab_differs():
+    class Broken(FakeServer):
+        def run(self, command, stdin=None, timeout=60):
+            if command == "crontab -u root -" and b"#*/15" not in (stdin or b""):
+                self.commands.append(command)
+                self.crontab = "garbage\n"
+                return 0, "", ""
+            return super().run(command, stdin, timeout)
+
+    srv = Broken()
+    pre = act("preview", srv)
+    with pytest.raises(ActionError) as e:
+        act("apply", srv, previous={"hash": pre["hash"]})
+    assert "되돌렸습니다" in str(e.value) and srv.crontab == CRON_OFF
+
+
+def test_cron_uses_sudo_and_never_feeds_password_to_the_command():
+    srv = FakeServer(user="moodle")
+    pre = act("preview", srv)
+    act("apply", srv, previous={"hash": pre["hash"]})
+    assert srv.crontab == CRON_OFF.replace("#*/15", "*/15") and "pw" not in srv.crontab
+
+    srv = FakeServer(user="moodle", nopass=True)   # 비밀번호를 묻지 않는 sudo: stdin 에 비밀번호를 넣지 않는다
+    pre = act("preview", srv)
+    act("apply", srv, previous={"hash": pre["hash"]})
+    assert srv.crontab == CRON_OFF.replace("#*/15", "*/15")
+    assert not any(c.startswith("sudo -S") for c in srv.commands)
+
+
+def test_script_action_builds_quoted_command_and_runs_only_after_same_preview():
+    spec = {"script": "local/tools/make_link.php",
+            "args": [{"name": "course", "value": "12"}, {"name": "title", "value": "a b'; rm -rf /"}]}
+    srv = FakeServer(files={"/data/moodle/local/tools/make_link.php"})
+    kw = {"moodle_dir": "/data/moodle", "php": "/usr/bin/php"}
+    pre = act("preview", srv, spec=spec, target="test", **kw)
+    assert pre["changed"] is True
+    assert pre["command"] == "cd /data/moodle && /usr/bin/php local/tools/make_link.php --course=12 --title='a b'\"'\"'; rm -rf /'"
+    assert not any(c.startswith("cd ") for c in srv.commands)   # 미리 보기는 실행하지 않는다
+
+    out = act("apply", srv, spec=spec, previous={"hash": pre["hash"]}, target="test", **kw)
+    assert out["ok"] and out["value"] == "https://lms/x/123"
+    with pytest.raises(ActionError):
+        act("apply", srv, spec={**spec, "args": []}, previous={"hash": pre["hash"]}, target="test", **kw)
+
+    srv.script_out = (3, "", "boom")
+    assert act("apply", srv, spec=spec, previous={"hash": pre["hash"]}, target="test", **kw)["ok"] is False
+    assert act("preview", FakeServer(), spec=spec, target="test", **kw)["changed"] is False   # 서버에 스크립트가 없다
+    for bad in ("../x.php", "a b.php", "x.php; id", ""):
+        with pytest.raises(ActionError):
+            act("preview", srv, spec={"script": bad}, target="test", **kw)
+    with pytest.raises(ActionError):
+        act("preview", srv, spec={"builtin": "other"})
+
+
+# --------------------------------------------------------------------------- 작업기
+class FakeApi:
+    def __init__(self, job=None):
+        self.job, self.log, self.kinds = job, [], None
+
+    def claim(self, worker, kinds):
+        self.kinds = kinds
+        job, self.job = self.job, None
+        return job
+
+    def progress(self, job_id, worker, text):
+        self.log.append(("progress", text))
+
+    def done(self, job_id, worker, result):
+        self.log.append(("done", result))
+
+    def failed(self, job_id, worker, error, retryable=False):
+        self.log.append(("failed", error, retryable))
+
+
+def make_job(kind="action"):
+    return {"id": 7, "kind": kind, "request_id": "RecNEW", "attempts": 1, "params": {}, "llm_key": "sk-x",
+            "input": {"step": "preview", "target": "ops", "school": {"id": 7}, "spec": {"builtin": "cronfix"}}}
+
+
+def test_step_claims_only_action_jobs_and_reports_result(monkeypatch):
+    monkeypatch.setattr(action, "CoachConnector", lambda coach_dir: FakeConnector(FakeServer()))
+    api = FakeApi(make_job())
+    assert slackai_worker.step(api, SimpleNamespace(action_allow="preview", coach_dir="x"), "pc:1") is True
+    assert api.kinds == ["action"]
+    assert api.log[-1][0] == "done" and api.log[-1][1]["action"]["changed"] is True
+    assert slackai_worker.step(api, ALLOW, "pc:1") is False            # 일감이 없으면 아무것도 하지 않는다
+
+    api = FakeApi(make_job())                                           # 허용하지 않은 단계는 다시 시도하지 않는 실패
+    slackai_worker.step(api, SimpleNamespace(action_allow="", coach_dir="x"), "pc:1")
+    assert api.log[-1][0] == "failed" and "SLACKAI_ACTION_ALLOW" in api.log[-1][1] and api.log[-1][2] is False
+
+    for other in ("triage", "commit", "deploy", "reply"):               # 다른 종류가 와도 실행하지 않는다
+        api = FakeApi(make_job(other))
+        slackai_worker.step(api, ALLOW, "pc:1")
+        assert api.log == [("failed", f"이 작업기가 모르는 일감입니다: {other}", False)]
+
+    def boom(coach_dir):
+        raise RuntimeError("버그")
+
+    monkeypatch.setattr(action, "CoachConnector", boom)
+    api = FakeApi(make_job())
+    slackai_worker.step(api, ALLOW, "pc:1")
+    assert api.log[-1][0] == "failed" and "RuntimeError" in api.log[-1][1]
+
+
+def test_worker_starts_only_when_env_allows_it(tmp_path, monkeypatch):
+    said = []
+    started = []
+    monkeypatch.setattr(slackai_worker, "serve", lambda settings: started.append(settings.action_allow))
+    coach = tmp_path / "ai-coach"
+    (coach / "coach").mkdir(parents=True)
+    (coach / "coach" / "remote.py").write_text("", encoding="utf-8")
+    env = tmp_path / ".env"
+    monkeypatch.setattr(config, "ENV_PATH", env)
+    for key in ("IWORKS_URL", "IWORKS_API_TOKEN", "SLACKAI_ACTION_ALLOW", "SLACKAI_COACH_DIR"):
+        monkeypatch.delenv(key, raising=False)
+
+    assert slackai_worker.start_in_thread(said.append) is None and said == []      # .env 가 없으면 조용히 넘어간다
+
+    env.write_text(f"IWORKS_API_TOKEN=iwk_x\nSLACKAI_COACH_DIR={coach}\n", encoding="utf-8")
+    assert slackai_worker.start_in_thread(said.append) is None                    # 허용 단계를 적지 않았다
+    assert "SLACKAI_ACTION_ALLOW" in said[-1] and started == []
+
+    env.write_text("IWORKS_API_TOKEN=iwk_x\nSLACKAI_ACTION_ALLOW=preview\n", encoding="utf-8")
+    assert slackai_worker.start_in_thread(said.append) is None                    # 접속 코드 폴더가 없다
+    assert "SLACKAI_COACH_DIR" in said[-1] and started == []
+
+    env.write_text(f"IWORKS_API_TOKEN=iwk_x\nSLACKAI_ACTION_ALLOW=preview\nSLACKAI_COACH_DIR={coach}\n", encoding="utf-8")
+    t = slackai_worker.start_in_thread(said.append)
+    t.join(5)
+    assert started == ["preview"] and "같이 돌립니다" in said[-1]

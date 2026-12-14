@@ -46,7 +46,7 @@
 ## 작업기 설치 (사무실 중계 PC/서버)
 
 1. 저장소를 받아 둔 곳에서 `csmspwcycle/worker/.env.example` 을 `.env` 로 복사해 채운다.
-   - `IWORKS_URL`: 포털 주소. `IWORKS_TOKEN`: 포털 마이페이지의 개인 API 토큰(HTTPS 에서만 통한다).
+   - `IWORKS_URL`: 비워 둔다(운영 포털 주소는 `envlog/daemon/iworks_url.py` 한 곳에 있다. 로컬 시험 때만 적는다). `IWORKS_TOKEN`: 포털 마이페이지의 개인 API 토큰(HTTPS 에서만 통한다).
    - 포털 주소가 http 뿐이면 `IWORKS_EMAIL` / `IWORKS_PASSWORD` 로 세션 로그인한다.
 2. 점검: `python csmspwcycle/worker/pwc_worker.py --selftest` → "포털 연결 정상".
 3. envlog 사무실 중계를 다시 띄운다(`office_relay.sh` 또는 `office_relay.bat`, systemd 면 `systemctl restart envlog-relay`).

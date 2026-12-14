@@ -17,6 +17,7 @@
 #
 #  비밀번호 정기 변경(csmspwcycle)도 이 엔진 프로세스 안에서 같이 돈다 — 따로 띄울 것이 없다.
 #  ../../csmspwcycle/worker/.env 가 있을 때만 켜진다(.env.example 참고). 로그는 csmspwcycle/worker/var/worker.log
+#  슬랙 티켓 AI 의 조치 작업기(slackai)도 같다 — ../../slackai/worker/.env 에 SLACKAI_ACTION_ALLOW 를 적었을 때만 켜진다.
 # ============================================================================
 set -u
 cd "$(dirname "$(readlink -f "$0")")"

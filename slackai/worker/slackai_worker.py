@@ -1,0 +1,193 @@
+"""슬랙 티켓 AI 의 조치 작업기. iWorks 에서 조치(action) 일감을 가져와 대학 서버에서 실행하고 결과를 올린다.
+
+모델은 부르지 않는다(접수 분석은 포털 서버가 직접 돌린다). 받는 일감은 action 하나뿐이다.
+
+따로 띄우지 않는다 — EnvLog 엔진(envlog/daemon/envlogd.py)이 시작할 때 start_in_thread() 를 불러 같은 프로세스의
+스레드로 돌린다. 사무실 중계(office_relay) 하나만 실행하면 EnvLog·비밀번호 정기 변경·이 작업기가 같이 돈다.
+이 폴더에 .env 가 있고 SLACKAI_ACTION_ALLOW 가 preview 나 apply 일 때만 켜진다(.env.example 참고).
+
+    python slackai_worker.py --selftest     설정과 iWorks 연결 점검
+    python slackai_worker.py --once         일감 하나만 처리
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import sys
+import threading
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from wk import action, config  # noqa: E402
+from wk.action import ActionError  # noqa: E402
+from wk.api import Api, ApiError  # noqa: E402
+
+KINDS = ["action"]    # 이 작업기가 받는 일감. 비우면 서버가 다른 종류까지 내주므로 비우지 않는다
+HEARTBEAT_SEC = 240   # iWorks 는 15분 동안 소식이 없으면 작업기가 멈춘 것으로 본다
+
+LOG = logging.getLogger("slackai.worker")
+STOP = threading.Event()
+
+
+def setup_log(settings) -> None:
+    if LOG.handlers:
+        return
+    settings.work_dir.mkdir(parents=True, exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    for h in (logging.StreamHandler(sys.stdout),
+              RotatingFileHandler(settings.work_dir / "worker.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")):
+        h.setFormatter(fmt)
+        LOG.addHandler(h)
+    LOG.setLevel(logging.INFO)
+    LOG.propagate = False
+
+
+def check_settings(settings) -> list[str]:
+    problems = []
+    if not settings.iworks_token:
+        problems.append("IWORKS_API_TOKEN 이 없습니다(iWorks 마이페이지 → API 토큰)")
+    if not settings.action_allow:
+        problems.append("SLACKAI_ACTION_ALLOW 가 비어 있습니다(preview 또는 apply)")
+    if not (Path(settings.coach_dir or "-") / "coach" / "remote.py").is_file():
+        problems.append("SLACKAI_COACH_DIR 에 ai-coach 스킬 폴더(coach.py 가 있는 곳)를 적어야 합니다")
+    return problems
+
+
+def process(job: dict, api, settings, worker: str) -> bool:
+    """일감 하나 처리. 성공하면 True."""
+    job_id = int(job["id"])
+    job.pop("llm_key", None)   # 모델을 부르지 않는다. 서버가 실어 보냈더라도 쓰지 않고 남기지 않는다
+    LOG.info("일감 %s %s %s (시도 %s)", job_id, job.get("kind"), job.get("request_id"), job.get("attempts"))
+    if job.get("kind") not in KINDS:
+        api.failed(job_id, worker, f"이 작업기가 모르는 일감입니다: {job.get('kind')}")
+        return False
+
+    last = {"text": ""}
+
+    def progress(text: str) -> None:
+        last["text"] = text
+        try:
+            api.progress(job_id, worker, text)
+        except ApiError as e:
+            LOG.warning("진행 보고 실패: %s", e)
+
+    # 서버 접속이 길어져도 일감을 빼앗기지 않게 같은 진행 글을 다시 보낸다
+    done = threading.Event()
+
+    def heartbeat() -> None:
+        while not done.wait(HEARTBEAT_SEC):
+            progress(last["text"])
+
+    threading.Thread(target=heartbeat, name="slackai-heartbeat", daemon=True).start()
+    try:
+        result = action.run(job.get("input") or {}, settings, progress)
+    except ActionError as e:       # 다시 해도 같은 결과다
+        LOG.warning("일감 %s 실패: %s", job_id, e)
+        api.failed(job_id, worker, str(e))
+        return False
+    except Exception as e:         # 예상하지 못한 오류도 iWorks 에 남겨 화면에서 보이게 한다
+        LOG.exception("일감 %s 오류", job_id)
+        api.failed(job_id, worker, f"{type(e).__name__}: {e}")
+        return False
+    finally:
+        done.set()
+    api.done(job_id, worker, result)
+    LOG.info("일감 %s 완료: %s", job_id, str((result.get("action") or {}).get("summary") or "")[:200])
+    return True
+
+
+def step(api, settings, worker: str) -> bool:
+    """한 바퀴: 조치 일감 하나. 처리한 일감이 있으면 True."""
+    job = api.claim(worker, KINDS)
+    if not job:
+        return False
+    process(job, api, settings, worker)
+    return True
+
+
+def serve(settings) -> None:
+    setup_log(settings)
+    api = Api(settings.api_url, settings.iworks_token, settings.http_timeout_sec)
+    worker = f"{socket.gethostname()}:{os.getpid()}"
+    LOG.info("조치 작업기 시작 %s → %s (허용: %s)", worker, settings.api_url, settings.action_allow)
+    wait = settings.poll_sec
+    while not STOP.is_set():
+        try:
+            worked = step(api, settings, worker)
+            wait = settings.poll_sec
+        except ApiError as e:      # iWorks 가 잠시 안 열려도 엔진과 이 스레드는 계속 돈다
+            worked = False
+            wait = min(300, wait * 2)
+            LOG.warning("iWorks: %s (%s초 뒤 다시 시도)", e, wait)
+        except Exception as e:
+            worked = False
+            LOG.error("한 바퀴 실패: %s: %s", type(e).__name__, str(e)[:200])
+        if not worked:
+            STOP.wait(wait)
+    LOG.info("조치 작업기 종료")
+
+
+def start_in_thread(log=print):
+    """envlog 엔진이 부른다. 켤 조건이 되면 데몬 스레드로 돌리고 스레드를, 아니면 None 을 돌려준다."""
+    if not config.ENV_PATH.is_file():
+        return None
+    settings = config.load()
+    problems = check_settings(settings)
+    if problems:
+        log("[slackai] 조치 작업기는 켜지 않습니다: " + " / ".join(problems))
+        return None
+    STOP.clear()
+    t = threading.Thread(target=serve, args=(settings,), name="slackai-serve", daemon=True)
+    t.start()
+    log(f"[slackai] 티켓 AI 조치 작업기를 같이 돌립니다 (포털 {settings.iworks_url}, 허용 {settings.action_allow}, "
+        "로그 slackai/worker/var/worker.log)")
+    return t
+
+
+def stop() -> None:
+    STOP.set()
+
+
+# --------------------------------------------------------------------------- 단독 실행
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    if not config.ENV_PATH.is_file():
+        print(f".env 가 없습니다: {config.ENV_PATH} (.env.example 을 복사해 채우세요)")
+        return 1
+    settings = config.load()
+    problems = check_settings(settings)
+    for p in problems:
+        print("[실패]", p)
+    if problems:
+        return 1
+    api = Api(settings.api_url, settings.iworks_token, settings.http_timeout_sec)
+    try:
+        if "--selftest" in argv:
+            api.poll("selftest")
+            print(f"[확인] iWorks 연결 정상 ({settings.iworks_url}), 조치 허용: {settings.action_allow}")
+            return 0
+        if "--once" in argv:
+            setup_log(settings)
+            worked = step(api, settings, f"{socket.gethostname()}:{os.getpid()}")
+            print("일감 하나를 처리했습니다" if worked else "대기 중인 조치 일감이 없습니다")
+            return 0
+    except ApiError as e:
+        print(f"[실패] iWorks: {e}" + (f" (HTTP {e.status})" if e.status else ""))
+        return 1
+    print(__doc__)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

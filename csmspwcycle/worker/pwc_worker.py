@@ -41,7 +41,19 @@ STOP = threading.Event()
 
 
 # --------------------------------------------------------------------------- 설정
+def default_url() -> str:
+    """운영 포털 주소. envlog/daemon/iworks_url.py 한 곳에 적혀 있다(도메인이 바뀌면 거기만 고친다)."""
+    folder = os.path.normpath(os.path.join(HERE, "..", "..", "envlog", "daemon"))
+    if folder not in sys.path:
+        sys.path.append(folder)
+    from iworks_url import DEFAULT_IWORKS_URL
+    return DEFAULT_IWORKS_URL
+
+
 def load_env(path: str = ENV_PATH) -> dict:
+    """.env 를 읽는다. 파일이 없으면 빈 dict. IWORKS_URL 이 비어 있으면 운영 포털 주소를 채운다."""
+    if not os.path.isfile(path):
+        return {}
     out = {}
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -52,7 +64,9 @@ def load_env(path: str = ENV_PATH) -> dict:
                 k, v = line.split("=", 1)
                 out[k.strip()] = v.strip().strip('"').strip("'")
     except FileNotFoundError:
-        pass
+        return {}
+    if not out.get("IWORKS_URL"):
+        out["IWORKS_URL"] = default_url()
     return out
 
 
@@ -337,7 +351,7 @@ def serve(env: dict) -> None:
 def start_in_thread(log=print):
     """envlog 엔진이 부른다. .env 가 있으면 데몬 스레드로 돌리고 스레드를, 없으면 None 을 돌려준다."""
     env = load_env()
-    if not env.get("IWORKS_URL"):
+    if not env:
         log("[csmspwcycle] csmspwcycle/worker/.env 가 없어 비밀번호 정기 변경 작업기는 켜지 않습니다")
         return None
     t = threading.Thread(target=serve, args=(env,), name="pwcycle-serve", daemon=True)

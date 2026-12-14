@@ -13,6 +13,7 @@ rem  엔진 출력은 var\relay.log 에 남는다 (접속 실패 원인을 나�
 rem
 rem  비밀번호 정기 변경(csmspwcycle)도 이 엔진 프로세스 안에서 같이 돈다 — 따로 띄울 것이 없다.
 rem  ..\..\csmspwcycle\worker\.env 가 있을 때만 켜진다(.env.example 참고). 로그는 csmspwcycle\worker\var\worker.log
+rem  슬랙 티켓 AI 의 조치 작업기(slackai)도 같다 — ..\..\slackai\worker\.env 에 SLACKAI_ACTION_ALLOW 를 적었을 때만 켜진다.
 rem ============================================================================
 setlocal
 set PORTAL_HOST=8.230.4.174
@@ -45,6 +46,7 @@ echo ========================================================
 echo   EnvLog 사무실 중계 실행 중 - 이 창을 닫으면 포털의 EnvLog 가 멈춥니다.
 echo   엔진: 127.0.0.1:%PORT%  (로그: var\relay.log)
 if exist ..\..\csmspwcycle\worker\.env echo   비밀번호 정기 변경 작업기도 이 엔진에서 같이 돕니다.
+if exist ..\..\slackai\worker\.env echo   티켓 AI 조치 작업기는 .env 의 SLACKAI_ACTION_ALLOW 가 있으면 같이 돕니다 (var\relay.log 에 표시).
 echo   터널: %PORTAL_USER%@%PORTAL_HOST% 의 127.0.0.1:%PORT% ← 이 PC
 echo ========================================================
 

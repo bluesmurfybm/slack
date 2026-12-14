@@ -53,6 +53,7 @@ EXIT_IDLE = int(os.environ.get('ENVLOG_EXIT_IDLE', '3600'))   # 아무 요청도
 LAST_REQUEST = time.time()
 LOCAL_FOLDERS = []                                              # --local-test
 MANUAL = False                                                  # 손으로 띄운 모드(--local-test/--iworks-db)면 유휴 종료 안 함
+SLACKAI = None                                                  # 티켓 AI 조치 작업기 스레드(slackai/worker). 돌고 있으면 유휴 종료 안 함
 PWCYCLE = None                                                  # 비밀번호 정기 변경 작업기 스레드(csmspwcycle/worker). 돌고 있으면 유휴 종료 안 함
 
 app = Flask(__name__)
@@ -452,7 +453,7 @@ def reaper():
     while True:
         time.sleep(60)
         now = time.time()
-        if EXIT_IDLE and not MANUAL and PWCYCLE is None and now - LAST_REQUEST > EXIT_IDLE:
+        if EXIT_IDLE and not MANUAL and PWCYCLE is None and SLACKAI is None and now - LAST_REQUEST > EXIT_IDLE:
             print(f'[envlogd] {EXIT_IDLE}초 동안 요청이 없어 종료합니다 (필요하면 api.php 가 다시 띄움)', flush=True)
             for s in list(SESSIONS.values()):
                 try: s.close()
@@ -723,6 +724,23 @@ def start_pwcycle():
         print(f'[envlogd] 비밀번호 정기 변경 작업기를 켜지 못했습니다(EnvLog 는 그대로 돕니다): {type(e).__name__}: {e}', flush=True)
 
 
+def start_slackai():
+    """슬랙 티켓 AI 의 조치 작업기(slackai/worker/slackai_worker.py)를 이 프로세스 안에서 스레드로 같이 돌린다.
+    slackai/worker/.env 가 있고 그 안의 SLACKAI_ACTION_ALLOW 가 preview·apply 일 때만 켜진다(판단은 작업기가 한다).
+    작업기에서 무슨 일이 나도 엔진은 멈추지 않는다."""
+    global SLACKAI
+    folder = os.path.normpath(os.path.join(HERE, '..', '..', 'slackai', 'worker'))
+    if not os.path.isfile(os.path.join(folder, '.env')):
+        return
+    try:
+        if folder not in sys.path:
+            sys.path.insert(0, folder)
+        import slackai_worker
+        SLACKAI = slackai_worker.start_in_thread(lambda m: print(m, flush=True))
+    except Exception as e:
+        print(f'[envlogd] 티켓 AI 조치 작업기를 켜지 못했습니다(EnvLog 는 그대로 돕니다): {type(e).__name__}: {e}', flush=True)
+
+
 # ---------------------------------------------------------------------------
 def main():
     port = int(os.environ.get('ENVLOG_PORT', '8766'))
@@ -757,6 +775,7 @@ def main():
         print(f'[envlogd] 대학 {len(rows)}개' if not SCHOOLS.error else f'[envlogd] {SCHOOLS.error} — 화면에서 다시 시도할 수 있음')
     if '--local-test' not in sys.argv:
         start_pwcycle()
+        start_slackai()
     print(f'[envlogd] http://127.0.0.1:{port}  (종료: Ctrl+C) — envlog/api.php 가 이 주소로 넘긴다')
     try:
         app.run(host='127.0.0.1', port=port, debug=False, threaded=True)
