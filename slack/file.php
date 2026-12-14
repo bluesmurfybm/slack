@@ -106,7 +106,7 @@ curl_setopt_array($ch, [
     CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . $tok],
     CURLOPT_FOLLOWLOCATION => true,           // 리다이렉트 대상이 다른 호스트면 curl 이 Authorization 을 떼고 따라간다
     CURLOPT_TIMEOUT        => 120,
-]);
+] + slackCurlCaOpts());                      // php.ini 에 CA 묶음이 없는 PC(WAMP)에서도 받게 — slack_lib.php
 $ok    = curl_exec($ch);
 $ctype = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
 $code  = curl_getinfo($ch, CURLINFO_HTTP_CODE);
