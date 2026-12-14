@@ -45,17 +45,33 @@ title EnvLog 사무실 중계 (envlogd + 터널 → %PORTAL_HOST%)
 echo ========================================================
 echo   EnvLog 사무실 중계 실행 중 - 이 창을 닫으면 포털의 EnvLog 가 멈춥니다.
 echo   엔진: 127.0.0.1:%PORT%  (로그: var\relay.log)
-if exist ..\..\csmspwcycle\worker\.env echo   비밀번호 정기 변경 작업기도 이 엔진에서 같이 돕니다.
-if exist ..\..\slackai\worker\.env echo   티켓 AI 조치 작업기는 .env 의 SLACKAI_ACTION_ALLOW 가 있으면 같이 돕니다 (var\relay.log 에 표시).
 echo   터널: %PORTAL_USER%@%PORTAL_HOST% 의 127.0.0.1:%PORT% ← 이 PC
 echo ========================================================
 
 rem ① 엔진 — 최소화된 창에서 백그라운드. 유휴 종료 끔(중계 PC 는 계속 떠 있어야 한다)
 set ENVLOG_EXIT_IDLE=0
 set ENVLOG_PORT=%PORT%
+del var\status.txt >nul 2>&1
 start "EnvLog 엔진 (envlogd)" /min cmd /c "venv\Scripts\python.exe envlogd.py --port %PORT% >> var\relay.log 2>&1"
 
 rem ② 역방향 터널 — 끊기면 10초 뒤 다시 연결
+rem 엔진이 시작하면서 적어 둔 동작 상태(var\status.txt)를 보여 준다. 20초 안에 안 생기면 엔진이 뜨지 못한 것이다
+set WAITED=0
+:waitstatus
+if exist var\status.txt goto showstatus
+if %WAITED% geq 20 goto nostatus
+set /a WAITED+=1
+timeout /t 1 /nobreak >nul
+goto waitstatus
+:showstatus
+echo   지금 이 엔진에서 도는 것:
+type var\status.txt
+echo ========================================================
+goto loop
+:nostatus
+echo   [알림] 엔진이 20초 안에 뜨지 않았습니다. var\relay.log 끝부분을 확인하세요.
+echo ========================================================
+
 :loop
 echo [%date% %time%] 터널 연결...
 "%PLINK%" -ssh -batch -N -hostkey "%PORTAL_HOSTKEY%" -i "%PORTAL_KEY%" -R 127.0.0.1:%PORT%:127.0.0.1:%PORT% %PORTAL_USER%@%PORTAL_HOST%

@@ -38,9 +38,14 @@ cleanup() { [ -n "${ENGINE_PID:-}" ] && kill "$ENGINE_PID" 2>/dev/null; exit 0; 
 trap cleanup INT TERM
 
 # ① 엔진 — 유휴 종료 끔(중계 서버는 계속 떠 있어야 한다). 출력은 var/relay.log
+rm -f var/status.txt
 ENVLOG_EXIT_IDLE=0 ENVLOG_PORT=$PORT venv/bin/python envlogd.py --port "$PORT" >> var/relay.log 2>&1 &
 ENGINE_PID=$!
 echo "[envlog-relay] 엔진 pid $ENGINE_PID (127.0.0.1:$PORT, 로그 var/relay.log)"
+# 엔진이 시작하면서 적어 둔 동작 상태(var/status.txt)를 보여 준다
+for _ in $(seq 20); do [ -f var/status.txt ] && break; sleep 1; done
+if [ -f var/status.txt ]; then echo "[envlog-relay] 지금 이 엔진에서 도는 것:"; cat var/status.txt
+else echo "[envlog-relay] [알림] 엔진이 20초 안에 뜨지 않았습니다. var/relay.log 끝부분을 확인하세요."; fi
 
 # ② 역방향 터널 — 포워딩이 거부되거나 끊기면 ssh 가 바로 끝나고 10초 뒤 다시 건다
 while true; do
