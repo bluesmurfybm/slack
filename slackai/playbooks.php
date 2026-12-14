@@ -204,7 +204,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     const want = kind === "fix" ? ["code_common", "code_school", "text"] : ["server"];
     const ts = (data.topics || []).filter(t => want.includes(t.handling) || t.key === topicKey);
     if (topicKey && !ts.some(t => t.key === topicKey)) ts.unshift({ key: topicKey, label: topicKey, decision: "", tickets: 0 });
-    $("topic").innerHTML = '<option value="">잇지 않음</option>' + ts.map(t => `<option value="${h(t.key)}"${t.key === topicKey ? " selected" : ""}>${h(t.label || t.key)} (${t.tickets}건${t.decision === "adopted" || t.decision === "done" ? " · 자동화하기로 함" : ""})</option>`).join("");
+    $("topic").innerHTML = '<option value="">잇지 않음</option>' + ts.map(t => `<option value="${h(t.key)}"${t.key === topicKey ? " selected" : ""}>${h(t.label && t.label !== t.key ? t.label + " · " + t.key : t.key)} (${t.tickets}건${t.decision === "adopted" || t.decision === "done" ? " · 자동화하기로 함" : ""})</option>`).join("");
   }
 
   function showKind() {
