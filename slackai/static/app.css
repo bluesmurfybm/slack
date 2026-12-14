@@ -273,10 +273,8 @@ details.sa-co-one > summary { cursor:pointer; }
 .sa-cmp-t td:first-child { word-break: break-all; }
 .sa-commit { margin: 10px 0; display: grid; gap: 6px; }
 .sa-commit .sa-in { padding: 6px 8px; border: 1px solid var(--line, #d0d7de); border-radius: 6px; background: transparent; color: inherit; }
-/* 처리한 커밋을 바로 적는 줄(문의 탭 맨 위) */
+/* 이 티켓에 붙은 커밋(문의 탭). 누르면 변경 내용 화면 */
 .sa-cbar { flex-wrap: wrap; }
-.sa-cbar .sa-in { flex: 1; min-width: 220px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); color: inherit; }
-.sa-cbar.empty { border-style: dashed; border-color: #6D4AE8; }
 
 /* 왼쪽 머리: 제목이 길어 메뉴와 한 줄에 두면 글자가 세로로 쪼개진다 — 제목 한 줄, 메뉴 한 줄로 */
 .sa-side-head { flex-direction:column; align-items:stretch; gap:8px; }
@@ -285,3 +283,12 @@ details.sa-co-one > summary { cursor:pointer; }
 .sa-side-head nav a { flex:1; text-align:center; white-space:nowrap; padding:5px 4px; font-size:12.5px; }
 .sa-cid { cursor: pointer; font: inherit; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
 .sa-cid:hover { filter: brightness(1.15); }
+/* 문의 원문·댓글 안의 링크 */
+.sa-link { color:var(--accent); text-decoration:underline; word-break:break-all; }
+/* 커밋 변경 내용 화면 */
+.sa-dlg { width:min(1280px, 94vw); height:90vh; padding:0; border:1px solid var(--line); border-radius:12px; background:var(--bg); color:var(--txt); overflow:hidden; }
+.sa-dlg[open] { display:flex; flex-direction:column; }
+.sa-dlg::backdrop { background:rgba(0,0,0,.45); }
+.sa-dlg-h { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--bg2); }
+.sa-dlg-b { flex:1; overflow:auto; padding:10px 14px; }
+.sa-dlg .sa-diff { max-height:none; }

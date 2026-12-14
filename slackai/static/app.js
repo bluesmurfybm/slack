@@ -43,10 +43,25 @@
   const hm = s => String(s || "").slice(5, 16);
 
   // 마크다운을 그린다(굵게, `코드`, 목록·들여쓴 목록, 제목, 코드 블록). 글은 먼저 이스케이프하므로 HTML 은 들어오지 못한다
-  function inlineMd(t) {
-    return h(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  function inlineMd(t, link) {
+    return (link ? linkify(t) : h(t)).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
   }
-  function md(text) {
+  // 글 안의 주소(http·https 만)를 누를 수 있는 링크로. 슬랙의 <주소|이름> 표기도 읽는다. 나머지 글은 이스케이프한다
+  function linkify(text) {
+    const t = String(text == null ? "" : text), re = /<(https?:\/\/[^\s|<>]+)(?:\|([^<>\n]*))?>|https?:\/\/[^\s<>"'`\u0080-\uffff]+/g;
+    let out = "", last = 0, m;
+    while ((m = re.exec(t))) {
+      let url = m[1] || m[0], end = m.index + m[0].length;
+      if (!m[1]) {   // 문장 끝의 마침표·닫는 괄호는 주소가 아니다
+        url = url.replace(url.includes("(") ? /[.,;:!?\]}]+$/ : /[.,;:!?\]})]+$/, "");
+        end = re.lastIndex = m.index + url.length;
+      }
+      out += h(t.slice(last, m.index)) + `<a class="sa-link" href="${h(url)}" target="_blank" rel="noopener noreferrer">${h(m[1] && m[2] ? m[2] : url)}</a>`;
+      last = end;
+    }
+    return out + h(t.slice(last));
+  }
+  function md(text, link) {
     const out = [];
     let list = false, code = null;
     const close = () => { if (list) { out.push("</ul>"); list = false; } };
@@ -60,16 +75,16 @@
       if (li) {
         if (!list) { out.push('<ul class="sa-md-ul">'); list = true; }
         const depth = Math.min(3, Math.floor(li[1].replace(/\t/g, "  ").length / 2));
-        const body = inlineMd(li[3]).replace(/^<b>([^<]{1,40})<\/b>(\s*[:：])/, '<b class="sa-md-k">$1</b>$2');
+        const body = inlineMd(li[3], link).replace(/^<b>([^<]{1,40})<\/b>(\s*[:：])/, '<b class="sa-md-k">$1</b>$2');
         out.push(`<li${depth ? ` class="d${depth}"` : ""}>${li[2] ? `<span class="sa-md-n">${li[2]}.</span> ` : ""}${body}</li>`);
         continue;
       }
       if (!raw.trim()) { close(); continue; }
       const hd = raw.match(/^\s*#{1,6}\s+(.*)$/);
-      if (hd) { close(); out.push(`<div class="sa-md-h">${inlineMd(hd[1])}</div>`); continue; }
-      if (list && /^\s{2,}\S/.test(raw)) { out.push(`<li class="cont">${inlineMd(raw.trim())}</li>`); continue; }   // 목록 항목의 이어지는 줄
+      if (hd) { close(); out.push(`<div class="sa-md-h">${inlineMd(hd[1], link)}</div>`); continue; }
+      if (list && /^\s{2,}\S/.test(raw)) { out.push(`<li class="cont">${inlineMd(raw.trim(), link)}</li>`); continue; }   // 목록 항목의 이어지는 줄
       close();
-      out.push(`<p class="sa-md-p">${inlineMd(raw.trim())}</p>`);
+      out.push(`<p class="sa-md-p">${inlineMd(raw.trim(), link)}</p>`);
     }
     if (code !== null) out.push(`<pre class="sa-pre sa-mono">${h(code.join("\n"))}</pre>`);
     close();
@@ -510,18 +525,60 @@
     </div>`;
   }
 
-  // 처리한 커밋을 바로 적는 줄. 눈에 띄게 문의 탭 맨 위(내 PC 에서 처리 바로 아래)에 늘 열어 둔다. ai-coach 기록이 없어도 된다
+  // 문의 탭: 이 티켓에 붙은 커밋(있을 때만). 누르면 변경 내용 화면이 열린다. 커밋을 붙이는 칸은 [처리 기록] 탭에 있다
   function commitBar(st) {
-    const list = st.commits || [], runs = (st.coach || []).filter(r => r.commit_id && !(st.commits || []).some(c => c.commit_id === r.commit_id));
-    const chips = list.map(c => `<button type="button" class="sa-chip ok sa-mono sa-cid" data-copy="${h(c.commit_id)}" title="눌러서 전체 아이디 복사 — ${h((c.user_name || "") + " · " + hm(c.updated_at) + (c.note ? " · " + c.note : ""))}">${h(String(c.commit_id).slice(0, 10))}</button>`)
-      .concat(runs.map(r => `<span class="sa-chip ok sa-mono" title="ai-coach 처리 기록에 붙은 커밋">${h(String(r.commit_id).slice(0, 10))}</span>`)).join("");
-    return `<div class="sa-coach sa-cbar${list.length || runs.length ? "" : " empty"}">
+    const list = commitList(st);
+    if (!list.length) return "";
+    return `<div class="sa-coach sa-cbar">
       <span class="sa-coach-h">🔗 처리한 커밋</span>
-      ${chips}
-      <input type="text" class="sa-in sa-mono sa-grow" id="qc-id" maxlength="41" placeholder="${list.length || runs.length ? "커밋 더 붙이기" : "소스를 고쳤으면 커밋 아이디나 svn 리비전(r1234)을 적어 주세요"}">
-      <button type="button" class="sa-btn primary" data-do="qc-save">커밋 저장</button>
-      <button type="button" class="sa-btn" data-tab="coach" title="메모·diff 를 함께 넣거나 지우려면">자세히</button>
+      ${list.map(c => commitChip(c, 10)).join("")}
+      <span class="sa-why sa-grow">누르면 변경 내용을 봅니다</span>
     </div>`;
+  }
+
+  // 이 티켓의 커밋 전부: 티켓에 직접 붙인 것 + ai-coach 처리 기록에만 붙어 있는 것
+  function commitList(st) {
+    const tc = (st.commits || []).map(c => ({ key: "tc-" + c.id, commit_id: c.commit_id, repo: c.commit_repo, diff: c.diff, cut: c.diff_cut, note: c.note, by: c.user_name, at: c.updated_at, compare: c.compare }));
+    const runs = (st.coach || []).filter(r => r.commit_id && !tc.some(c => c.commit_id === r.commit_id))
+      .map(r => ({ key: "run-" + r.id, commit_id: r.commit_id, repo: r.commit_repo, diff: r.commit_diff, cut: r.commit_diff_cut, note: "", by: r.commit_by || r.user_name, at: r.commit_at || r.updated_at, compare: r.compare }));
+    return tc.concat(runs);
+  }
+  function commitChip(c, len) {
+    return `<button type="button" class="sa-chip ${c.diff ? "ok" : ""} sa-mono sa-cid" data-diff="${h(c.key)}" title="${h(c.diff ? "변경 내용 보기" : "아이디만 있고 변경 내용(diff)은 저장되지 않았습니다")}">${h(len ? String(c.commit_id).slice(0, len) : c.commit_id)}</button>`;
+  }
+
+  // 커밋 변경 내용 화면. 서버는 저장소에 닿지 않으므로, 커밋을 붙일 때 함께 저장된 diff 를 보여 준다
+  function showCommit(key) {
+    const c = S.st && commitList(S.st).find(x => x.key === key);
+    if (!c) return;
+    let dlg = $("sa-dlg");
+    if (!dlg) {
+      dlg = document.createElement("dialog");
+      dlg.id = "sa-dlg"; dlg.className = "sa-dlg";
+      (document.querySelector(".sa-body") || document.body).appendChild(dlg);
+      dlg.addEventListener("click", e => { if (e.target === dlg || e.target.closest("[data-close]")) dlg.close(); });
+    }
+    const files = c.diff ? parseDiff(c.diff) : [];
+    const sum = files.length ? `파일 ${files.length}개 · <span class="sa-add">+${files.reduce((n, f) => n + f.a, 0)}</span> <span class="sa-del">-${files.reduce((n, f) => n + f.d, 0)}</span>` : "";
+    dlg.innerHTML = `<header class="sa-dlg-h">
+        <b class="sa-mono">${h(c.commit_id)}</b>
+        ${c.repo ? `<span class="sa-chip" title="${h(c.repo)}">${h(String(c.repo).replace(/^.*[\/]/, "").replace(/\.git$/, ""))}</span>` : ""}
+        <span class="sa-why">${h([c.by, hm(c.at)].filter(Boolean).join(" · "))}${sum ? " · " + sum : ""}</span>
+        <span class="sa-grow"></span>
+        <button type="button" class="sa-btn sm" data-copy="${h(c.commit_id)}">아이디 복사</button>
+        <button type="button" class="sa-btn sm" data-close="1">닫기</button>
+      </header>
+      <div class="sa-dlg-b">
+        ${c.note ? `<div class="sa-line">${h(c.note)}</div>` : ""}
+        ${compareBox({ compare: c.compare })}
+        ${c.cut ? '<div class="sa-line sa-why">변경 내용이 길어 앞부분만 보여 줍니다.</div>' : ""}
+        ${c.diff ? diffHtml({ diff: c.diff })
+          : `<div class="sa-blank">이 커밋은 아이디만 저장되어 있어 변경 내용을 보여 줄 수 없습니다.<br>
+             /commit-lxp · /know-record · ai-coach 로 붙인 커밋은 변경 내용이 함께 저장됩니다.<br>
+             직접 적은 커밋은 [처리 기록] 탭에서 같은 아이디로 diff 를 붙여 넣어 다시 저장하면 여기에 나옵니다.</div>`}
+      </div>`;
+    if (!dlg.open) dlg.showModal();
+    dlg.scrollTop = 0;
   }
 
   // 슬랙 티켓 스레드의 실제 댓글. 티켓을 고를 때 한 번 읽어 두고(읽기만) [새로 고침] 으로 다시 읽는다
@@ -535,11 +592,12 @@
       .then(() => { if (S.sel === id) paintTicket(); });
   }
 
-  // 글에 마크다운 표시(코드 블록, `코드`, **굵게**, 목록, 제목)가 있으면 마크다운으로, 없으면 줄바꿈·들여쓰기를 그대로 보여 준다
+  // 글에 마크다운 표시(코드 블록, `코드`, **굵게**, 목록, 제목)가 있으면 마크다운으로, 없으면 줄바꿈·들여쓰기를 그대로 보여 준다.
+  // 문의 원문과 슬랙 댓글에 쓴다 — 글 안의 주소는 누를 수 있는 링크가 된다
   function rich(text, cls) {
     const t = String(text || "");
     return /```|`[^`\n]+`|\*\*[^*\n]+\*\*|^\s*(?:[-*•]|\d+[.)])\s+\S|^\s*#{1,6}\s+\S/m.test(t)
-      ? `<div class="sa-md ${cls || ""}">${md(t)}</div>` : `<div class="sa-pre ${cls || ""}">${h(t)}</div>`;
+      ? `<div class="sa-md ${cls || ""}">${md(t, true)}</div>` : `<div class="sa-pre ${cls || ""}">${linkify(t)}</div>`;
   }
 
   // 문의 탭: 원문과 슬랙에서 실제로 주고받은 댓글
@@ -603,11 +661,12 @@
   function ticketCommits(st) {
     const list = st.commits || [];
     const one = c => `<div class="sa-co-one">
-        <div class="sa-co-who"><button type="button" class="sa-chip ok sa-mono sa-cid" data-copy="${h(c.commit_id)}" title="눌러서 복사${c.commit_repo ? " — " + h(c.commit_repo) : ""}">${h(c.commit_id)}</button>${c.commit_repo ? ` <span class="sa-why">${h(String(c.commit_repo).replace(/^.*[\/]/, "").replace(/\.git$/, ""))}</span>` : ""} <b>${h(c.user_name || "?")}</b> <span class="sa-why">${h(hm(c.updated_at))}</span></div>
+        <div class="sa-co-who">${commitChip({ key: "tc-" + c.id, commit_id: c.commit_id, diff: c.diff }, 0)}${c.commit_repo ? ` <span class="sa-why">${h(String(c.commit_repo).replace(/^.*[\/]/, "").replace(/\.git$/, ""))}</span>` : ""} <b>${h(c.user_name || "?")}</b> <span class="sa-why">${h(hm(c.updated_at))}</span></div>
         ${c.note ? `<div class="sa-line">${h(c.note)}</div>` : ""}
         ${compareBox({ compare: c.compare })}
         ${c.diff ? fold("tc-diff-" + c.id, `커밋 내용(diff)${c.diff_cut ? " — 앞부분만" : ""}`, diffHtml({ diff: c.diff }), false) : ""}
         <div class="sa-bar"><span class="sa-why sa-grow">${c.diff ? "" : "변경 내용(diff)은 없습니다. 같은 아이디로 다시 저장하면서 diff 를 붙여 넣을 수 있습니다."}</span>
+          ${c.diff ? `<button type="button" class="sa-btn sm" data-diff="tc-${c.id}">변경 내용 크게 보기</button>` : ""}
           <button type="button" class="sa-btn sm danger" data-do="tc-del" data-row="${c.id}">지우기</button></div>
       </div>`;
     const form = `<div class="sa-commit">
@@ -632,7 +691,7 @@
         r.auto_label ? `<span class="sa-chip ${r.auto_level === "manual" ? "" : "ok"}" title="${h(r.auto_reason || "")}">${h(r.auto_label)}</span>` : "",
         `<span class="sa-chip ${r.resolved ? "ok" : "warn"}">${r.resolved ? "원인 확인됨" : "원인 추정"}</span>`,
         r.fixed ? `<span class="sa-chip ok">소스 수정함</span>` : "",
-        r.commit_id ? `<span class="sa-chip ok" title="${h(r.commit_repo || "")}">커밋 ${h(String(r.commit_id).slice(0, 8))}</span>` : "",
+        r.commit_id ? `<button type="button" class="sa-chip ok sa-cid" data-diff="${(st.commits || []).filter(c => c.commit_id === r.commit_id).map(c => "tc-" + c.id)[0] || "run-" + r.id}" title="변경 내용 보기${r.commit_repo ? " — " + h(r.commit_repo) : ""}">커밋 ${h(String(r.commit_id).slice(0, 8))}</button>` : "",
         r.wrong ? `<span class="sa-chip bad" title="${h(r.wrong_note || "")}">틀림 표시됨${r.wrong_by ? " · " + h(r.wrong_by) : ""}</span>` : "",
       ].join("");
       const how = [r.route_label, r.db_queries ? `DB 조회 ${r.db_queries}회` : "", r.used_logs ? "로그 확인" : "", r.moodle_ver ? "무들 " + r.moodle_ver : ""].filter(Boolean).join(" · ");
@@ -738,13 +797,6 @@
     "thread-reload": () => { loadComments(S.sel, true); paintTicket(); },
     "commit-open": b => { commitOpen = +b.dataset.run; paintTicket(true); if ($("commit-id")) $("commit-id").focus(); },
     "commit-cancel": () => { commitOpen = 0; paintTicket(true); },
-    "qc-save": () => {
-      const commit = val("qc-id").trim();
-      if (!commit) { if ($("qc-id")) $("qc-id").focus(); return; }
-      fetch(API + "?r=ticket/commit", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: S.sel, commit }) })
-        .then(r => r.json().then(d => { if (!r.ok) throw new Error(d.detail || r.status); }))
-        .then(() => loadState(true)).catch(e => alert("저장하지 못했습니다: " + e.message));
-    },
     "tc-save": () => {
       const commit = val("tc-id").trim();
       if (!commit) { alert("커밋 아이디나 리비전을 적으세요."); return; }
@@ -824,7 +876,6 @@
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target && e.target.id === "qc-id") { e.preventDefault(); DO["qc-save"](); } });
   document.addEventListener("click", e => {
     if (e.target.id === "f-reset") { F = emptyF(); saveF(); loadList(); return; }
 
@@ -846,6 +897,8 @@
     if (tb) { tabs[S.sel] = tb.dataset.tab; paintTicket(true); $("main").scrollTop = 0; return; }
     const g = e.target.closest("[data-goto]");
     if (g) { goto(g.dataset.goto); return; }
+    const df = e.target.closest("[data-diff]");
+    if (df) { showCommit(df.dataset.diff); return; }
     const c = e.target.closest("[data-copy]");
     if (c) { copyText(c.dataset.copy, c); return; }
     const d = e.target.closest("[data-do]");
