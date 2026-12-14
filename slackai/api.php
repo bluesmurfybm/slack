@@ -3,13 +3,13 @@
  * 티켓 AI 1차 응대 API. 경로는 ?r= 로 준다.
  *
  * 화면 (포털 로그인 세션)
- *   GET  ?r=state&id=Rec…            분석·유사 문의·플레이북·수정안·최근 일감
+ *   GET  ?r=state&id=Rec…            분석·유사 문의·처리 지침·수정안·최근 일감
  *   GET  ?r=stats&days=30            지표
- *   GET  ?r=playbooks                플레이북 목록과 채택 기록
+ *   GET  ?r=playbooks                처리 지침 목록과 채택 기록
  *   POST ?r=action  {id, action:'reanalyze', note}   다시 분석(추가 지시를 함께 줄 수 있다)
  *   POST ?r=action  {id, action:'reply', text}       답변 등록: 고친 답변을 봇이 그 티켓 스레드에 단다
  *   POST ?r=action  {id, action:'reject', reason}    이 분석을 쓰지 않는다고 표시
- *   POST ?r=action  {id, action:'act_preview'}       조치 플레이북 미리 보기(서버를 읽기만 한다)
+ *   POST ?r=action  {id, action:'act_preview'}       조치 지침 미리 보기(서버를 읽기만 한다)
  *   POST ?r=action  {id, action:'act_apply'}         미리 본 조치를 실행
  *   POST ?r=action  {id, action:'fix_approve', message}  승인하고 코드 반영(워커가 커밋·push) · 'fix_reject' · 'fix_commit' {commit}(직접 커밋한 경우)
  *   GET  ?r=settings                                 설정 화면: 모델·비용 상한의 지금 값과 선택지
@@ -19,7 +19,7 @@
  *   POST ?r=action  {id, action:'deploy_preview', target:'one'|'all'} · 'deploy_run'   적용(해당 대학에만)·모든 대학 긴급 패치: 미리 보기 → 확인
  *   GET  ?r=patch&id=Rec…            수정안 패치 파일
  *   GET  ?r=comments&id=Rec…         슬랙 티켓 스레드의 실제 댓글(읽기만. 보는 사람의 슬랙 토큰, 없으면 slackai_slack_token)
- *   POST ?r=playbook/save   {id?, kind, name, …}     플레이북 등록·수정
+ *   POST ?r=playbook/save   {id?, kind, name, …}     처리 지침 등록·수정
  *   POST ?r=playbook/delete {id}
  * ai-coach 처리 기록 (화면 slackai/coach.php 와 ai-coach 스킬. 스킬은 Authorization: Bearer <개인 API 토큰>)
  *   GET  ?r=coach[&topic=&handling=&q=&wrong=1&limit=]   주제별 집계 + 기록 목록
@@ -29,6 +29,8 @@
  *   POST ?r=coach/recall {title, body, school_name, ticket_url, limit}   비슷한 과거 기록
  *   POST ?r=coach/link   {ticket, commit, repo, diff}    그 티켓의 기록에 커밋을 붙인다
  *   POST ?r=coach/commit {id, commit, diff}               기록에 커밋 아이디·리비전을 직접 적는다(빈 값이면 지움). diff 는 선택
+ *   POST ?r=ticket/commit     {ticket, commit, diff, note}   티켓에 커밋을 붙인다(ai-coach 기록이 없어도 된다). 같은 커밋이면 고침
+ *   POST ?r=ticket/commit-del {id}                            붙인 커밋 지우기
  *   POST ?r=coach/mark   {id, wrong, note}               틀림 표시(대조·집계에서 뺀다)·해제
  *   POST ?r=coach/decide {topic_key, decision, note, label, auto_on}   주제에 사람의 판정
  *   POST ?r=coach/merge  {from, to}                      키가 갈린 주제 합치기
@@ -306,11 +308,29 @@ try {
             $str = fn($k) => is_string($body[$k] ?? null) ? $body[$k] : '';
             $n = slackai_coach_link($pdo, $str('ticket'), trim($str('commit')), $str('repo'), $str('diff'), slackai_dt($now), (string)$user['name']);
             if ($n) slackai_event($pdo, $now, $user['email'], 'coach.linked', slackai_coach_ticket_id($str('ticket')), null, ['commit' => trim($str('commit'))]);
-            slackai_out(['ok' => true, 'linked' => $n]);
+            // "이 티켓의 커밋" 에도 늘 남긴다: ai-coach 기록이 있든 없든 커밋 아이디를 한곳에서 찾을 수 있게(기록에는 마지막 커밋 하나만 남는다)
+            slackai_ticket_commit_set($pdo, $str('ticket'), trim($str('commit')), $str('repo'), $str('diff'), '', (string)$user['name'], slackai_dt($now));
+            slackai_event($pdo, $now, $user['email'], 'ticket.commit', slackai_coach_ticket_id($str('ticket')), null, ['commit' => trim($str('commit')), 'via' => 'link']);
+            slackai_out(['ok' => true, 'linked' => $n, 'ticket_commit' => true]);
+
+        case 'ticket/commit':
+            $str = fn($k) => is_string($body[$k] ?? null) ? $body[$k] : '';
+            $cid = slackai_ticket_commit_set($pdo, $str('ticket'), $str('commit'), '', $str('diff'), trim($str('note')), (string)$user['name'], slackai_dt($now));
+            slackai_event($pdo, $now, $user['email'], 'ticket.commit', slackai_coach_ticket_id($str('ticket')), null, ['commit' => slackai_coach_commit_id($str('commit'))]);
+            slackai_out(['ok' => true, 'id' => $cid]);
+
+        case 'ticket/commit-del':
+            slackai_ticket_commit_del($pdo, (int)($body['id'] ?? 0));
+            slackai_event($pdo, $now, $user['email'], 'ticket.commit_del', null, null, ['row' => (int)($body['id'] ?? 0)]);
+            slackai_out(['ok' => true]);
 
         case 'coach/commit':
             slackai_coach_commit_set($pdo, (int)($body['id'] ?? 0), is_string($body['commit'] ?? null) ? $body['commit'] : '',
                                      is_string($body['diff'] ?? null) ? $body['diff'] : '', (string)$user['name'], slackai_dt($now));
+            // 기록에 직접 적은 커밋도 "이 티켓의 커밋" 에 남긴다(지울 때는 그대로 둔다 — 거기서 따로 지운다)
+            if (slackai_coach_commit_id($body['commit'] ?? '') !== '' && ($crun = slackai_coach_run($pdo, (int)($body['id'] ?? 0)))) {
+                slackai_ticket_commit_set($pdo, (string)$crun['ticket_id'], (string)$body['commit'], '', is_string($body['diff'] ?? null) ? $body['diff'] : '', '', (string)$user['name'], slackai_dt($now));
+            }
             slackai_event($pdo, $now, $user['email'], 'coach.commit', null, null, ['run' => (int)($body['id'] ?? 0), 'commit' => slackai_coach_commit_id($body['commit'] ?? '')]);
             slackai_out(['ok' => true]);
 
@@ -389,7 +409,7 @@ try {
         case 'worker/report':
             $out = slackai_report($pdo, $now, $body);
             if (($body['event'] ?? '') === 'done') {
-                // 알림 → 조치 플레이북 → 완료 답변 초안. 어느 것이 실패해도 보고는 성공이다
+                // 알림 → 조치 지침 → 완료 답변 초안. 어느 것이 실패해도 보고는 성공이다
                 slackai_job_done_after($pdo, $now, $cfg, (int)($body['job_id'] ?? 0), $listUrl);
             }
             slackai_out($out);

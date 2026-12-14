@@ -1,10 +1,10 @@
 <?php
 /**
- * 운영 조치(일감 종류 action): action 플레이북을 워커가 대학 서버에서 실제로 실행한다.
+ * 운영 조치(일감 종류 action): action 지침을 워커가 대학 서버에서 실제로 실행한다.
  *
  * 실행할 수 있는 것은 두 가지뿐이다.
  *   builtin:cronfix   운영 1번 서버의 root crontab 에서 주석 처리된 무들 크론 줄을 되살린다(slackai/worker/wk/cronfix.py)
- *   등록된 스크립트    플레이북에 적어 둔 경로 + 정규식을 통과한 인자. 그 밖의 명령은 만들지 않는다
+ *   등록된 스크립트    처리 지침에 적어 둔 경로 + 정규식을 통과한 인자. 그 밖의 명령은 만들지 않는다
  *
  * 단계는 미리 보기(preview) → 실행(apply) → (cronfix 만) 확인(verify) 이다.
  *   - 미리 보기는 서버를 읽기만 한다. 무엇을 바꿀지 화면에 보여 준다.
@@ -15,7 +15,7 @@
  *   slackai_action_mode    'off'(기본) | 'preview'(미리 보기만) | 'apply'(실행까지)
  *   slackai_action_target  'test'(기본, 테스트 서버) | 'ops'(운영 1번 서버). 스크립트가 도는 서버다.
  *                          cronfix 는 운영 crontab 이 대상이라 'ops' 일 때만 실행되고, 'test' 면 미리 보기까지만 된다
- *   slackai_action_auto    true 면 자동 조건(플레이북 자동 켜짐 · 대학 확정 · 인자 통과 · 신뢰도)을 채운 조치를 사람 없이 실행한다(기본 false)
+ *   slackai_action_auto    true 면 자동 조건(처리 지침 자동 켜짐 · 대학 확정 · 인자 통과 · 신뢰도)을 채운 조치를 사람 없이 실행한다(기본 false)
  * 워커 쪽 .env 의 SLACKAI_ACTION_ALLOW 도 같은 단계를 허용해야 한다(양쪽이 모두 허용한 것만 실행된다).
  */
 require_once __DIR__ . '/jobs.php';
@@ -25,7 +25,7 @@ const SLACKAI_ACTION_VERIFY_WAIT = 960;   // 실행 뒤 확인까지 기다리�
 const SLACKAI_ACTION_VERIFY_MAX  = 3;     // 확인을 다시 해 보는 횟수(학사 연동은 30분마다 돈다)
 const SLACKAI_ACTION_DONE_REPLY  = "안녕하세요. 문의 주신 건 조치 완료했습니다.\n\n{result}\n\n확인 부탁드립니다.";
 
-/** 플레이북의 스크립트 칸이 내장 조치이면 그 이름, 아니면 '' */
+/** 처리 지침의 스크립트 칸이 내장 조치이면 그 이름, 아니면 '' */
 function slackai_action_builtin($script) {
     return preg_match('/^builtin:([a-z]+)$/', (string)$script, $m) && in_array($m[1], SLACKAI_ACTION_BUILTINS, true) ? $m[1] : '';
 }
@@ -52,7 +52,7 @@ function slackai_action_resolve(PDO $pdo, array $cfg, string $rid) {
     $row = $st->fetch();
     if (!$row) throw new SlackAiError('티켓이 없습니다', 404);
     $pb = slackai_playbook($pdo, (int)$row['playbook_id']);
-    if (!$pb || !$pb['enabled'] || $pb['kind'] !== 'action') throw new SlackAiError('이 티켓에 맞는 조치 플레이북이 없습니다');
+    if (!$pb || !$pb['enabled'] || $pb['kind'] !== 'action') throw new SlackAiError('이 티켓에 맞는 조치 지침이 없습니다');
     $applied = slackai_playbook_apply($pb, json_decode((string)$row['playbook_args'], true) ?: []);
     if (!$applied['ok']) throw new SlackAiError('인자를 확인하지 못했습니다: ' . implode(' / ', $applied['errors']));
     $school = slackai_school_resolve($pdo, $row['title'], $row['lms'], $row['body']);
@@ -70,7 +70,7 @@ function slackai_action_auto_blockers(array $cfg, array $res) {
     $why = [];
     if (empty($cfg['action_auto'])) $why[] = '자동 실행이 꺼져 있음(slackai_action_auto)';
     if (($cfg['action_mode'] ?? 'off') !== 'apply') $why[] = '실행이 허용되지 않음(slackai_action_mode)';
-    if (!$res['playbook']['auto']) $why[] = '플레이북의 자동이 꺼져 있음';
+    if (!$res['playbook']['auto']) $why[] = '처리 지침의 자동이 꺼져 있음';
     if ($res['conf'] < SLACKAI_PLAYBOOK_MIN_CONF) $why[] = '매칭 신뢰도 낮음';
     if ($res['builtin'] === 'cronfix' && ($cfg['action_target'] ?? 'test') !== 'ops') $why[] = '운영 서버 실행이 허용되지 않음(slackai_action_target)';
     return $why;
@@ -160,7 +160,7 @@ function slackai_action_clean(array $a) {
             'baseline' => $base, 'restored' => $restored, 'pending' => !empty($a['pending']), 'weak' => !empty($a['weak'])];
 }
 
-/** 완료 답변: 플레이북의 답변 틀(없으면 기본 글)에 인자와 실행 결과({result})를 넣는다 */
+/** 완료 답변: 처리 지침의 답변 틀(없으면 기본 글)에 인자와 실행 결과({result})를 넣는다 */
 function slackai_action_reply(array $pb, array $args, string $result) {
     $tpl = trim((string)($pb['reply_tpl'] ?? '')) ?: SLACKAI_ACTION_DONE_REPLY;
     return preg_replace_callback('/\{([a-z][a-z0-9_]*)\}/', fn($m) => $m[1] === 'result' ? $result : ($args[$m[1]] ?? $m[0]), $tpl);
@@ -221,7 +221,7 @@ function slackai_action_job_failed(PDO $pdo, int $now, string $rid, string $erro
 
 /**
  * 일감이 끝난 뒤 잇는 일.
- *  - 접수 분석이 끝났고 조치 플레이북이 맞았으면 미리 보기를 건다(읽기만 한다).
+ *  - 접수 분석이 끝났고 조치 지침이 맞았으면 미리 보기를 건다(읽기만 한다).
  *  - 미리 보기가 끝났고 자동 조건을 모두 채웠으면 실행을 건다.
  *  - cronfix 를 실행했으면 15분 뒤 확인을 건다(아직 안 돌았으면 몇 번 더).
  *  - 끝났고 자동 조건을 채웠으면 봇이 완료 답변을 단다. 아니면 답변 초안으로 남는다.

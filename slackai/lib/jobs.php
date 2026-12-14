@@ -270,8 +270,8 @@ function slackai_save_triage(PDO $pdo, int $now, array $job, array $result, arra
     $reply = slackai_cut($a['reply_md'] ?? '', 3000);
     $canAnswer = (int)(($a['can_answer'] ?? null) === true && $reply !== '');
 
-    // 플레이북: 실제로 있고 켜져 있는 것만. 인자는 규칙에 있는 이름의 글자 값만 남긴다.
-    // 맞은 플레이북이 있으면 답변 초안은 그 틀로 만들고, 봇이 스스로 답변할지는 플레이북의 조건으로 정한다
+    // 처리 지침: 실제로 있고 켜져 있는 것만. 인자는 규칙에 있는 이름의 글자 값만 남긴다.
+    // 맞은 처리 지침이 있으면 답변 초안은 그 틀로 만들고, 봇이 스스로 답변할지는 처리 지침의 조건으로 정한다
     $pbId = null; $pbArgs = null; $pbConf = null;
     $pb = slackai_playbook($pdo, (int)($a['playbook_id'] ?? 0));
     if ($pb && $pb['enabled']) {

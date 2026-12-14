@@ -54,7 +54,7 @@ function slackai_stats(PDO $pdo, array $cfg, int $now, int $days = 30) {
                     'needs_dev' => (int)$r['needs_dev'], 'playbook' => (int)$r['playbook']];
     }
 
-    // 플레이북에 없는데 자주 들어오는 영역(반복 유형 제안)
+    // 처리 지침에 없는데 자주 들어오는 영역(반복 유형 제안)
     $st = $pdo->prepare("SELECT affected_area, problem_type, COUNT(*) c FROM slackai_analysis
                          WHERE updated_at >= ? AND playbook_id IS NULL AND affected_area IS NOT NULL AND affected_area <> ''
                          GROUP BY affected_area, problem_type HAVING c >= 2 ORDER BY c DESC LIMIT 10");
@@ -100,7 +100,7 @@ const SLACKAI_REACTION_CHECK_SEC  = 6 * 3600;   // 같은 글의 반응을 다�
 const SLACKAI_REACTION_WATCH_DAYS = 14;         // 이보다 오래된 답변은 더 세지 않는다
 
 /**
- * 반복 유형 제안: 플레이북에 없는데 자주 들어오는 유형을 주 1회 slackai_post_channel 에 알린다. 플레이북 등록은 사람이 정한다.
+ * 반복 유형 제안: 처리 지침에 없는데 자주 들어오는 유형을 주 1회 slackai_post_channel 에 알린다. 처리 지침 등록은 사람이 정한다.
  * @param callable $post fn(string $method, string $token, array $fields): ?array
  * @return string posted | none(알릴 것이 없음) | wait(아직 한 주가 안 됨) | off | 실패 이유
  */
@@ -112,9 +112,9 @@ function slackai_repeats_notify(PDO $pdo, int $now, array $cfg, callable $post) 
     $repeats = slackai_stats($pdo, $cfg, $now, 30)['repeats'];
     $out = 'none';
     if ($repeats) {
-        $lines = [':repeat: *플레이북에 없는데 자주 들어오는 문의 (최근 30일)*'];
+        $lines = [':repeat: *처리 지침에 없는데 자주 들어오는 문의 (최근 30일)*'];
         foreach ($repeats as $r) $lines[] = '• ' . slackai_mrkdwn_escape($r['area']) . " ({$r['type']}) — {$r['count']}건";
-        $lines[] = '_플레이북으로 등록하면 다음부터 정해진 방식으로 처리합니다._';
+        $lines[] = '_처리 지침으로 등록하면 다음부터 정해진 방식으로 처리합니다._';
         try {
             $res = $post('chat.postMessage', $cfg['post_token'], ['channel' => $cfg['post_channel'], 'text' => implode("\n", $lines),
                                                                   'unfurl_links' => 'false', 'unfurl_media' => 'false']);

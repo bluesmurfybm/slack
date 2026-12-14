@@ -246,7 +246,7 @@
     if (t && t !== "reply") return t;
     const w = steps(st).slice(0, 3);
     if (w.some(s => s.cls === "run") || w.some(s => s.cls === "now" && s.key !== "analysis")) return "work";
-    return (st.coach || []).length ? "coach" : "origin";
+    return (st.coach || []).length || (st.commits || []).length ? "coach" : "origin";
   }
   function tabsHtml(st, ss) {
     const w = ss.slice(0, 3), cur = curTab(st);
@@ -257,7 +257,7 @@
     return `<div class="sa-tabs" role="tablist">
       ${tab("origin", "💬", "문의 · 댓글", th.loading && !th.comments.length ? "…" : String(th.comments.length), "")}
       ${tab("work", "🔎", st.fix_show ? "분석 · 수정안" : "분석", lead ? lead.text : w[0].cls === "done" ? "✓" : "", lead ? lead.cls : "ok")}
-      ${tab("coach", "🧠", "처리 기록", co.length ? (co[0].user_name || "?") + (co.length > 1 ? ` 외 ${co.length - 1}` : "") : "없음", co.length ? "ok" : "")}
+      ${tab("coach", "🧠", "처리 기록", co.length ? (co[0].user_name || "?") + (co.length > 1 ? ` 외 ${co.length - 1}` : "") : (st.commits || []).length ? "커밋 " + st.commits.length : "없음", co.length || (st.commits || []).length ? "ok" : "")}
     </div>`;
   }
 
@@ -461,12 +461,12 @@
     return card("apply", "③ 반영", "", b);
   }
 
-  // 플레이북·서버 조치(해당하는 티켓만)
+  // 처리 지침·서버 조치(해당하는 티켓만)
   function playbookBox(st) {
     const p = st.playbook;
     if (!p) return "";
     const args = Object.keys(p.args || {}).map(k => `${h(k)}=${h(p.args[k])}`).join(", ");
-    let o = `<div class="sa-approve" style="margin:0 0 10px"><div class="sa-line">플레이북 <b>${h(p.name)}</b> <span class="sa-chip">${h(PB_KIND[p.kind] || p.kind)}</span>
+    let o = `<div class="sa-approve" style="margin:0 0 10px"><div class="sa-line">처리 지침 <b>${h(p.name)}</b> <span class="sa-chip">${h(PB_KIND[p.kind] || p.kind)}</span>
       <span class="sa-chip">맞는 정도 ${Math.round((Number(p.conf) || 0) * 100)}%</span>${p.auto_ready ? ' <span class="sa-chip ok">봇이 스스로 답변</span>' : ""}</div>`;
     if (args) o += `<div class="sa-line sa-why">인자: ${args}</div>`;
     if (p.errors && p.errors.length) o += `<div class="sa-line sa-err">인자 확인 실패 — ${p.errors.map(h).join(" / ")}</div>`;
@@ -496,6 +496,7 @@
         <div class="sa-bar"><button type="button" class="sa-btn" data-copy="${h(p.command)}">명령 복사</button></div>`;
     }
     if (p.kind === "fix" && p.guide) o += `<div class="sa-line sa-why">${h(p.guide)}</div>`;
+    if (p.doc_md) o += fold("pb-doc-" + p.id, "자동화 문서(md)", `<div class="sa-md">${md(p.doc_md)}</div>`, false);
     return o + "</div>";
   }
 
@@ -506,6 +507,20 @@
       <span class="sa-coach-h">내 PC 에서 처리</span>
       <code class="sa-loc sa-grow">/ai-coach ${h(url)}</code>
       <button type="button" class="sa-btn primary" data-do="coach" title="내 PC 의 Claude Code 에 붙여 넣으면 이 티켓을 분석합니다. 처리한 내용은 처리 기록에 쌓입니다">명령 복사</button>
+    </div>`;
+  }
+
+  // 처리한 커밋을 바로 적는 줄. 눈에 띄게 문의 탭 맨 위(내 PC 에서 처리 바로 아래)에 늘 열어 둔다. ai-coach 기록이 없어도 된다
+  function commitBar(st) {
+    const list = st.commits || [], runs = (st.coach || []).filter(r => r.commit_id && !(st.commits || []).some(c => c.commit_id === r.commit_id));
+    const chips = list.map(c => `<button type="button" class="sa-chip ok sa-mono sa-cid" data-copy="${h(c.commit_id)}" title="눌러서 전체 아이디 복사 — ${h((c.user_name || "") + " · " + hm(c.updated_at) + (c.note ? " · " + c.note : ""))}">${h(String(c.commit_id).slice(0, 10))}</button>`)
+      .concat(runs.map(r => `<span class="sa-chip ok sa-mono" title="ai-coach 처리 기록에 붙은 커밋">${h(String(r.commit_id).slice(0, 10))}</span>`)).join("");
+    return `<div class="sa-coach sa-cbar${list.length || runs.length ? "" : " empty"}">
+      <span class="sa-coach-h">🔗 처리한 커밋</span>
+      ${chips}
+      <input type="text" class="sa-in sa-mono sa-grow" id="qc-id" maxlength="41" placeholder="${list.length || runs.length ? "커밋 더 붙이기" : "소스를 고쳤으면 커밋 아이디나 svn 리비전(r1234)을 적어 주세요"}">
+      <button type="button" class="sa-btn primary" data-do="qc-save">커밋 저장</button>
+      <button type="button" class="sa-btn" data-tab="coach" title="메모·diff 를 함께 넣거나 지우려면">자세히</button>
     </div>`;
   }
 
@@ -547,7 +562,7 @@
         <button type="button" class="sa-btn primary big" data-do="cm-post" ${posting[id] ? "disabled" : ""}>${posting[id] ? "남기는 중…" : "댓글 남기기"}</button></div>
       <div class="sa-line sa-why">업무 화면의 댓글과 같습니다. 실제 슬랙 티켓에 내 이름으로 달리고, 남긴 뒤에는 슬랙에서 고치거나 지울 수 있습니다.</div></div>`;
     return card("origin", "문의 원문", "", rq.body ? rich(rq.body, "sa-origin") : '<div class="sa-line sa-why">원문이 없습니다.</div>')
-      + coachBar(st)
+      + coachBar(st) + commitBar(st)
       + card("thread", `슬랙 댓글 ${t.loading && !n ? "" : `(${n})`}`, `<span class="sa-grow"></span>
         <button type="button" class="sa-btn sm" data-do="thread-reload" ${t.loading ? "disabled" : ""} title="슬랙에서 댓글을 다시 읽습니다">${t.loading ? "읽는 중…" : "새로 고침"}</button>`, list + write);
   }
@@ -582,6 +597,27 @@
         <button type="button" class="sa-btn sm" data-do="commit-cancel">닫기</button>
         <button type="button" class="sa-btn sm primary" data-do="commit-save" data-run="${r.id}">저장</button></div>
     </div>`;
+  }
+
+  // 티켓에 직접 붙인 커밋. ai-coach 없이 사람이 고쳐 커밋한 티켓에도 커밋 아이디·리비전을 남긴다(여러 개 가능)
+  function ticketCommits(st) {
+    const list = st.commits || [];
+    const one = c => `<div class="sa-co-one">
+        <div class="sa-co-who"><button type="button" class="sa-chip ok sa-mono sa-cid" data-copy="${h(c.commit_id)}" title="눌러서 복사${c.commit_repo ? " — " + h(c.commit_repo) : ""}">${h(c.commit_id)}</button>${c.commit_repo ? ` <span class="sa-why">${h(String(c.commit_repo).replace(/^.*[\/]/, "").replace(/\.git$/, ""))}</span>` : ""} <b>${h(c.user_name || "?")}</b> <span class="sa-why">${h(hm(c.updated_at))}</span></div>
+        ${c.note ? `<div class="sa-line">${h(c.note)}</div>` : ""}
+        ${compareBox({ compare: c.compare })}
+        ${c.diff ? fold("tc-diff-" + c.id, `커밋 내용(diff)${c.diff_cut ? " — 앞부분만" : ""}`, diffHtml({ diff: c.diff }), false) : ""}
+        <div class="sa-bar"><span class="sa-why sa-grow">${c.diff ? "" : "변경 내용(diff)은 없습니다. 같은 아이디로 다시 저장하면서 diff 를 붙여 넣을 수 있습니다."}</span>
+          <button type="button" class="sa-btn sm danger" data-do="tc-del" data-row="${c.id}">지우기</button></div>
+      </div>`;
+    const form = `<div class="sa-commit">
+        <input type="text" class="sa-in sa-mono" id="tc-id" maxlength="41" placeholder="git 커밋 아이디(7자 이상) 또는 svn 리비전(r1234)">
+        <input type="text" class="sa-in" id="tc-note" maxlength="300" placeholder="(선택) 메모 — 어떻게 처리했는지 한 줄">
+        <textarea class="sa-reply sa-mono" id="tc-diff" rows="5" placeholder="(선택) 그 커밋의 diff — git show <커밋> 또는 svn diff -c <리비전> 의 출력"></textarea>
+        <div class="sa-bar"><span class="sa-why sa-grow">ai-coach 를 쓰지 않고 처리했어도 남길 수 있습니다. 커밋이 여러 개면 하나씩 저장합니다.</span>
+          <button type="button" class="sa-btn primary" data-do="tc-save">커밋 저장</button></div>
+      </div>`;
+    return card("tcommits", "🔗 이 티켓의 커밋", list.length ? `<span class="sa-chip ok">${list.length}개</span>` : "", list.map(one).join("") + form);
   }
 
   // 이 티켓을 사람이 ai-coach 로 처리한 기록. 있으면 티켓 맨 위에 바로 보인다(여러 사람이 처리했으면 최신 것이 펼쳐진다)
@@ -664,7 +700,7 @@
       ${st.practice ? `<div class="sa-practice"><b>연습 모드</b> 승인·적용·긴급 패치를 눌러도 실제 저장소와 서버에는 아무것도 하지 않습니다. 커밋 아이디와 적용 결과는 가짜입니다. ([댓글 남기기] 는 연습이 아닙니다 — 실제 슬랙 티켓에 달립니다.)</div>` : ""}
       ${tabsHtml(st, ss)}
       ${cur === "origin" ? originCard(st)
-        : cur === "coach" ? coachCard(st)
+        : cur === "coach" ? coachCard(st) + ticketCommits(st)
         : `${nextLine(st, ss)}<div class="sa-steps">${ss.slice(0, 3).filter(s => !s.hidden).map(s => `<button type="button" class="sa-step ${s.cls}" data-goto="${s.key}">
         <span class="sa-step-dot">${s.cls === "done" ? "✓" : ""}</span>
         <span class="sa-step-txt"><b>${h(s.label)}</b><span>${h(s.text)}</span></span></button>`).join("")}</div>
@@ -702,6 +738,27 @@
     "thread-reload": () => { loadComments(S.sel, true); paintTicket(); },
     "commit-open": b => { commitOpen = +b.dataset.run; paintTicket(true); if ($("commit-id")) $("commit-id").focus(); },
     "commit-cancel": () => { commitOpen = 0; paintTicket(true); },
+    "qc-save": () => {
+      const commit = val("qc-id").trim();
+      if (!commit) { if ($("qc-id")) $("qc-id").focus(); return; }
+      fetch(API + "?r=ticket/commit", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: S.sel, commit }) })
+        .then(r => r.json().then(d => { if (!r.ok) throw new Error(d.detail || r.status); }))
+        .then(() => loadState(true)).catch(e => alert("저장하지 못했습니다: " + e.message));
+    },
+    "tc-save": () => {
+      const commit = val("tc-id").trim();
+      if (!commit) { alert("커밋 아이디나 리비전을 적으세요."); return; }
+      fetch(API + "?r=ticket/commit", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket: S.sel, commit, diff: val("tc-diff"), note: val("tc-note") }) })
+        .then(r => r.json().then(d => { if (!r.ok) throw new Error(d.detail || r.status); }))
+        .then(() => loadState(true)).catch(e => alert("저장하지 못했습니다: " + e.message));
+    },
+    "tc-del": b => {
+      if (!confirm("이 커밋을 티켓에서 지울까요?")) return;
+      fetch(API + "?r=ticket/commit-del", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: +b.dataset.row }) })
+        .then(r => r.json().then(d => { if (!r.ok) throw new Error(d.detail || r.status); }))
+        .then(() => loadState(true)).catch(e => alert("지우지 못했습니다: " + e.message));
+    },
     "commit-save": b => {
       const commit = val("commit-id").trim(), diff = val("commit-diff");
       fetch(API + "?r=coach/commit", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: +b.dataset.run, commit, diff }) })
@@ -767,6 +824,7 @@
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target && e.target.id === "qc-id") { e.preventDefault(); DO["qc-save"](); } });
   document.addEventListener("click", e => {
     if (e.target.id === "f-reset") { F = emptyF(); saveF(); loadList(); return; }
 

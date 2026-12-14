@@ -95,6 +95,21 @@ function slackai_coach_migrate(PDO $pdo) {
             PRIMARY KEY (`topic_key`)
         ) $E COMMENT='ai-coach 문의 주제와 자동화 판정'
     ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `slackai_ticket_commits` (
+            `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `ticket_id`   VARCHAR(40)  NOT NULL COMMENT '슬랙 레코드 ID(Rec…)',
+            `commit_id`   VARCHAR(40)  NOT NULL COMMENT 'git 해시 또는 r리비전',
+            `commit_repo` VARCHAR(300) NOT NULL DEFAULT '',
+            `diff`        MEDIUMTEXT   NULL COMMENT '그 커밋의 변경 내용(선택)',
+            `note`        VARCHAR(300) NOT NULL DEFAULT '',
+            `user_name`   VARCHAR(60)  NOT NULL DEFAULT '',
+            `created_at`  DATETIME     NOT NULL,
+            `updated_at`  DATETIME     NOT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_ticket_commit` (`ticket_id`, `commit_id`)
+        ) $E COMMENT='티켓에 붙인 커밋(ai-coach 기록 없이 처리한 티켓용)'
+    ");
     // 실제 커밋의 변경 내용(AI 가 제안한 수정 diff 와 비교한다)과 누가 언제 붙였는지
     $have = $pdo->query("SHOW COLUMNS FROM `slackai_coach_runs`")->fetchAll(PDO::FETCH_COLUMN);
     foreach ([
@@ -274,6 +289,57 @@ function slackai_coach_commit_set(PDO $pdo, int $id, string $commit, string $dif
     $chk = $pdo->prepare("SELECT 1 FROM slackai_coach_runs WHERE id = ?");
     $chk->execute([$id]);
     if (!$chk->fetchColumn()) throw new InvalidArgumentException('없는 기록입니다');
+}
+
+/**
+ * 티켓에 커밋을 붙인다. ai-coach 처리 기록이 없는 티켓(사람이 그냥 고쳐 커밋한 것)에도 커밋을 남기려는 것이다.
+ * 한 티켓에 여러 커밋을 붙일 수 있고, 같은 커밋을 다시 넣으면 고친다($diff 가 비면 전에 넣은 diff 는 그대로 둔다).
+ * @return int 그 줄의 id
+ */
+function slackai_ticket_commit_set(PDO $pdo, string $ticket, string $commit, string $repo, string $diff, string $note, string $by, string $now): int {
+    $ticket = slackai_coach_ticket_id($ticket);
+    if ($ticket === '') throw new InvalidArgumentException('티켓 ID(Rec…)가 필요합니다');
+    $cid = slackai_coach_commit_id($commit);
+    if ($cid === '') throw new InvalidArgumentException('커밋 아이디(git 해시 7자 이상)나 svn 리비전(r1234)을 적으세요');
+    if (strlen($diff) > SLACKAI_COACH_DIFF_MAX) throw new InvalidArgumentException('diff 가 너무 큽니다');
+    $diff = trim(mb_scrub($diff, 'UTF-8')) === '' ? null : mb_scrub($diff, 'UTF-8');
+    $st = $pdo->prepare("SELECT id FROM slackai_ticket_commits WHERE ticket_id = ? AND commit_id = ?");
+    $st->execute([$ticket, $cid]);
+    if ($id = (int)$st->fetchColumn()) {
+        $pdo->prepare("UPDATE slackai_ticket_commits SET commit_repo = CASE WHEN ? <> '' THEN ? ELSE commit_repo END, diff = COALESCE(?, diff),
+                       note = CASE WHEN ? <> '' THEN ? ELSE note END, user_name = ?, updated_at = ? WHERE id = ?")
+            ->execute([$r = slackai_coach_cut($repo, 300), $r, $diff, $n = slackai_coach_cut($note, 300), $n, slackai_coach_cut($by, 60), $now, $id]);
+        return $id;
+    }
+    $pdo->prepare("INSERT INTO slackai_ticket_commits (ticket_id, commit_id, commit_repo, diff, note, user_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        ->execute([$ticket, $cid, slackai_coach_cut($repo, 300), $diff, slackai_coach_cut($note, 300), slackai_coach_cut($by, 60), $now, $now]);
+    return (int)$pdo->lastInsertId();
+}
+
+/** 티켓에 붙인 커밋 한 줄을 지운다 */
+function slackai_ticket_commit_del(PDO $pdo, int $id): void {
+    $st = $pdo->prepare("DELETE FROM slackai_ticket_commits WHERE id = ?");
+    $st->execute([$id]);
+    if (!$st->rowCount()) throw new InvalidArgumentException('없는 커밋입니다');
+}
+
+/**
+ * 티켓에 붙은 커밋들(최근 것부터). $aiDiff 가 있으면(봇이 만든 수정안) 그것과 견준 결과를 compare 에 넣는다.
+ * @return array<int, array{id:int, commit_id:string, commit_repo:string, diff:string, diff_cut:bool, note:string, user_name:string, updated_at:string, compare:?array}>
+ */
+function slackai_ticket_commits(PDO $pdo, string $rid, string $aiDiff = ''): array {
+    $st = $pdo->prepare("SELECT id, commit_id, commit_repo, diff, note, user_name, updated_at FROM slackai_ticket_commits WHERE ticket_id = ? ORDER BY updated_at DESC, id DESC LIMIT 20");
+    $st->execute([$rid]);
+    $out = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $diff = (string)($r['diff'] ?? '');
+        $cut = strlen($diff) > 60000;
+        $out[] = ['id' => (int)$r['id'], 'commit_id' => (string)$r['commit_id'], 'commit_repo' => (string)$r['commit_repo'],
+                  'compare' => $aiDiff !== '' && $diff !== '' ? slackai_coach_compare($aiDiff, $diff) : null,
+                  'diff' => $cut ? mb_strcut($diff, 0, 60000, 'UTF-8') : $diff, 'diff_cut' => $cut,
+                  'note' => (string)$r['note'], 'user_name' => (string)$r['user_name'], 'updated_at' => (string)$r['updated_at']];
+    }
+    return $out;
 }
 
 /**

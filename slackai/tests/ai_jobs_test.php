@@ -52,7 +52,7 @@ final class ai_jobs_test extends TestCase
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         foreach (['slackai_seen', 'slackai_jobs', 'slackai_analysis', 'slackai_similar', 'slackai_events',
                   'slackai_playbooks', 'slackai_code', 'slackai_lessons', 'slackai_asks', 'slackai_actions', 'slackai_feedback', 'slackai_proposals', 'slackai_qna', 'slackai_settings',
-                  'slackai_coach_runs', 'slackai_coach_topics', 'school_access', 'schools'] as $t) {
+                  'slackai_coach_runs', 'slackai_coach_topics', 'slackai_ticket_commits', 'school_access', 'schools'] as $t) {
             $this->pdo->exec("DROP TABLE IF EXISTS `{$t}`");
         }
         slackai_migrate($this->pdo);
@@ -108,7 +108,7 @@ final class ai_jobs_test extends TestCase
         $before = $this->pdo->query("SHOW CREATE TABLE requests")->fetch()['Create Table'];
         slackai_migrate($this->pdo);   // 두 번 불러도 된다
         $this->assertSame($before, $this->pdo->query("SHOW CREATE TABLE requests")->fetch()['Create Table']);
-        $this->assertSame(12, (int)$this->one("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'slackai\\_%'"));
+        $this->assertSame(13, (int)$this->one("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'slackai\\_%'"));
     }
 
     public function test_열린_일감은_티켓당_하나(): void
@@ -589,7 +589,7 @@ final class ai_jobs_test extends TestCase
         $this->assertSame('none', slackai_school_resolve($this->pdo, '[마바대] 문의', 'https://lms.maba.example')['status']);   // 쓰지 않는 대학
     }
 
-    // ---------- 플레이북 ----------
+    // ---------- 처리 지침 ----------
 
     private function playbook(array $o = []): int
     {
@@ -600,7 +600,27 @@ final class ai_jobs_test extends TestCase
         ], 'dev@example.com');
     }
 
-    public function test_플레이북은_값을_확인하고_저장한다(): void
+    /** 처리 지침마다 자동화 문서(md)를 붙인다: 저장·비우기, 모델에게는 앞부분만, 너무 크면 거절 */
+    public function test_처리_지침에_자동화_문서를_붙인다(): void
+    {
+        $id = $this->playbook(['doc_md' => "# 처리 순서\r\n1. 강좌 번호 확인\r\n"]);
+        $this->assertSame("# 처리 순서\n1. 강좌 번호 확인", slackai_playbook($this->pdo, $id)['doc_md']);
+
+        $forModel = slackai_playbooks_for_worker($this->pdo)[0];
+        $this->assertSame("# 처리 순서\n1. 강좌 번호 확인", $forModel['doc']);
+        require_once __DIR__ . '/../lib/triage.php';
+        $this->assertStringContainsString('1. 강좌 번호 확인', slackai_t_playbooks_block([$forModel]));
+
+        $this->playbook(['id' => $id, 'doc_md' => str_repeat('가', 5000)]);
+        $this->assertSame(SLACKAI_PLAYBOOK_DOC_MODEL, strlen(slackai_playbooks_for_worker($this->pdo)[0]['doc']) + 1);   // 한글 3바이트 경계에서 자른다
+        $this->playbook(['id' => $id]);
+        $this->assertNull(slackai_playbook($this->pdo, $id)['doc_md']);
+
+        $this->expectException(SlackAiError::class);
+        $this->playbook(['id' => $id, 'doc_md' => str_repeat('a', SLACKAI_PLAYBOOK_DOC_MAX + 1)]);
+    }
+
+    public function test_처리_지침은_값을_확인하고_저장한다(): void
     {
         $bad = [
             ['kind' => 'shell'],
@@ -619,7 +639,7 @@ final class ai_jobs_test extends TestCase
         foreach ($bad as $i => $o) {
             try {
                 $this->playbook($o);
-                $this->fail("잘못된 플레이북이 저장됐다: {$i}");
+                $this->fail("잘못된 처리 지침이 저장됐다: {$i}");
             } catch (SlackAiError $e) {
                 $this->addToAssertionCount(1);
             }
@@ -635,14 +655,14 @@ final class ai_jobs_test extends TestCase
         // 워커에게는 고를 때 필요한 것만 간다(꺼진 것, 답변 틀, 스크립트, 정규식은 보내지 않는다)
         $w = slackai_playbooks_for_worker($this->pdo);
         $this->assertSame([$fix], array_column($w, 'id'));
-        $this->assertSame(['id', 'kind', 'name', 'match_hint', 'guide', 'args'], array_keys($w[0]));
+        $this->assertSame(['id', 'kind', 'name', 'match_hint', 'guide', 'doc', 'args'], array_keys($w[0]));
         $this->assertSame('lang 파일만 고친다', $w[0]['guide']);
 
         slackai_playbook_delete($this->pdo, self::NOW, $fix, 'dev@example.com');
         $this->assertNull(slackai_playbook($this->pdo, $fix));
     }
 
-    public function test_플레이북_인자는_정규식으로_다시_확인한다(): void
+    public function test_처리_지침_인자는_정규식으로_다시_확인한다(): void
     {
         $pb = slackai_playbook($this->pdo, $this->playbook());
         $ok = slackai_playbook_apply($pb, ['course' => ' 123 ', 'extra' => 'x']);
@@ -662,7 +682,7 @@ final class ai_jobs_test extends TestCase
         $this->assertSame('', slackai_playbook_apply($act, ['course' => '7'])['command']);
     }
 
-    public function test_맞은_플레이북이_답변과_자동_여부를_정한다(): void
+    public function test_맞은_처리_지침이_답변과_자동_여부를_정한다(): void
     {
         $id = $this->playbook();
         $cases = [
@@ -682,7 +702,7 @@ final class ai_jobs_test extends TestCase
         $v = slackai_playbook_for_analysis($this->pdo, $a);
         $this->assertSame([false, false, ['인자 확인 실패', '실행 결과가 들어가야 하는 답변']], [$v['ok'], $v['auto_ready'], $v['auto_blockers']]);
 
-        // 자동이 꺼진 플레이북: 답변 틀은 쓰지만 봇이 스스로 달지는 않는다(모델이 바로 답변할 수 있다고 해도)
+        // 자동이 꺼진 처리 지침: 답변 틀은 쓰지만 봇이 스스로 달지는 않는다(모델이 바로 답변할 수 있다고 해도)
         $this->playbook(['id' => $id, 'auto' => 0]);
         $this->pdo->exec("DELETE FROM requests");
         $this->analyzed(['playbook_id' => $id, 'playbook_args' => ['course' => '5'], 'playbook_conf' => 1, 'can_answer' => true]);
@@ -690,7 +710,7 @@ final class ai_jobs_test extends TestCase
         $this->assertSame(0, $s['analysis']['can_answer']);
         $this->assertSame(['자동이 꺼져 있음'], slackai_playbook_for_analysis($this->pdo, $s['analysis'])['auto_blockers']);
 
-        // 없는·꺼진 플레이북 번호는 버린다
+        // 없는·꺼진 처리 지침 번호는 버린다
         $this->playbook(['id' => $id, 'enabled' => 0]);
         foreach ([$id, 9999, 'x'] as $pid) {
             $this->pdo->exec("DELETE FROM requests");
@@ -700,7 +720,7 @@ final class ai_jobs_test extends TestCase
         }
     }
 
-    public function test_스크립트_플레이북은_명령만_보여_주고_실행하지_않는다(): void
+    public function test_스크립트_처리_지침은_명령만_보여_주고_실행하지_않는다(): void
     {
         $this->envhub();
         $id = $this->playbook(['kind' => 'action', 'name' => '링크 생성', 'script' => 'cli/make_link.php', 'reply_tpl' => '링크입니다: {result}']);
@@ -910,7 +930,7 @@ final class ai_jobs_test extends TestCase
         $a = slackai_action_get($this->pdo, 'Rec1');
         $this->assertSame(['previewed', true, $hash], [$a['state'], $a['preview']['changed'], $a['preview']['hash']]);
 
-        // 자동 조건(자동 실행 켜짐 · 플레이북 자동 · 신뢰도 · 운영 허용)을 채웠으므로 실행으로 잇는다
+        // 자동 조건(자동 실행 켜짐 · 처리 지침 자동 · 신뢰도 · 운영 허용)을 채웠으므로 실행으로 잇는다
         $this->assertSame('apply', slackai_action_after($this->pdo, self::NOW, $cfg, (int)$job['id'], '', $this->slack($calls)));
         $job = $this->actionJob();
         $in = slackai_action_input($this->pdo, $cfg, 'Rec1', json_decode($job['params'], true));
@@ -972,7 +992,7 @@ final class ai_jobs_test extends TestCase
         $fails(self::ACT, 'apply', '바꿀 것이 없다');
         $this->assertSame('wait_human', slackai_action_after($this->pdo, self::NOW, $cfg, (int)$job['id'], '', fn() => null));
 
-        // 바꿀 것이 있어도 플레이북의 자동이 꺼져 있으면 사람이 [실행] 을 눌러야 한다
+        // 바꿀 것이 있어도 처리 지침의 자동이 꺼져 있으면 사람이 [실행] 을 눌러야 한다
         slackai_action_request($this->pdo, self::NOW, $cfg, 'Rec1', 'preview', $by);
         $job = $this->actionJob();
         $this->done($job, ['action' => ['ok' => true, 'changed' => true, 'hash' => str_repeat('c', 64)]]);

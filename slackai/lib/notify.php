@@ -170,7 +170,7 @@ function slackai_notify_reply(PDO $pdo, int $now, array $cfg, string $rid, strin
 
 /**
  * 끝난 접수 분석 일감:
- *  - 바로 답변할 수 있는 문의(모델의 판단, 또는 자동 조건을 채운 플레이북)면 봇이 답변을 단다.
+ *  - 바로 답변할 수 있는 문의(모델의 판단, 또는 자동 조건을 채운 처리 지침)면 봇이 답변을 단다.
  *  - 그 밖에는 아무것도 올리지 않는다(초안으로만 남는다).
  * @return array{posted:bool, reason?:string, thread_ts?:string, ts?:string}
  */

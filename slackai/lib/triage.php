@@ -1,7 +1,7 @@
 <?php
 /**
  * 접수 분석(서버에서 실행): 요약·유형·긴급도·난이도·개발자 작업 필요 여부 → 유사 과거 문의 상위 5건 → 처리 방안
- * (원인 분석, 조치, 바로 답변 가능 여부, 답변 초안, 맞는 플레이북).
+ * (원인 분석, 조치, 바로 답변 가능 여부, 답변 초안, 맞는 처리 지침).
  *
  * 입력은 slackai_triage_input() 이 만든 것(티켓, 키워드로 뽑은 후보, 댓글)뿐이다. 소스·DB·서버는 보지 않는다.
  * 문의·댓글·과거 사례처럼 믿을 수 없는 글은 무작위 토큰이 붙은 구분 블록(slackai_fence)으로 감싸 지시가 아닌 데이터로만 넣는다.
@@ -72,7 +72,7 @@ const SLACKAI_T_RESOLVE_SCHEMA = [
         'can_answer_reason' => ['type' => 'string'],
         'reply' => ['type' => 'string', 'description' => '요청자에게 다는 답변(완료 메시지) 초안'],
         'ask' => ['type' => 'string', 'description' => '원인 파악에 꼭 필요한데 문의에 없는 정보를 요청자에게 묻는 글. 물을 것이 없으면 빈 문자열'],
-        'playbook_id' => ['type' => 'integer', 'description' => '이 문의에 맞는 등록된 플레이북의 id. 맞는 것이 없으면 0'],
+        'playbook_id' => ['type' => 'integer', 'description' => '이 문의에 맞는 등록된 처리 지침의 id. 맞는 것이 없으면 0'],
         'playbook_args' => ['type' => 'array', 'maxItems' => 10,
                             'items' => ['type' => 'object',
                                         'properties' => ['name' => ['type' => 'string'], 'value' => ['type' => 'string']],
@@ -142,9 +142,9 @@ function slackai_t_resolve_system(): string {
    - 존댓말 2~4문장. 무엇을 왜 알려 달라는지 구체적으로(강좌 주소, 학번, 발생 시각, 재현 순서, 화면 캡처 등). 한 번에 물을 것만 묻는다.
    - can_answer 가 true 이거나, 없어도 담당자가 조사할 수 있는 정보면 빈 문자열로 둔다.
    - "봇의 질문에 온 답글" 이 있으면 이미 물은 것이므로 빈 문자열.
-6. playbook_id: "등록된 플레이북" 목록에서 이 문의에 맞는 것이 있으면 그 id, 없으면 0. 목록이 없으면 항상 0.
+6. playbook_id: "등록된 처리 지침" 목록에서 이 문의에 맞는 것이 있으면 그 id, 없으면 0. 목록이 없으면 항상 0.
    - "쓰는 경우" 설명과 문의가 분명히 맞을 때만 고른다. 비슷해 보이는 정도면 고르지 않는다.
-   - playbook_args: 그 플레이북의 인자를 문의 글에서 **그대로** 찾아 {name, value} 로 넣는다.
+   - playbook_args: 그 처리 지침의 인자를 문의 글에서 **그대로** 찾아 {name, value} 로 넣는다.
      문의에 없는 값은 넣지 않는다(추측·기본값 금지).
    - playbook_confidence: 맞는 정도 0~1. 인자를 하나라도 못 찾았으면 0.5 이하.
 
@@ -201,9 +201,10 @@ function slackai_t_playbooks_block(array $playbooks): string {
         $args = implode(', ', array_map(fn($a) => ($a['name'] ?? '') . '(' . slackai_t_ellipsis($a['desc'] ?? '', 80) . ')', array_filter((array)($p['args'] ?? []), 'is_array')));
         $lines[] = "- id " . ($p['id'] ?? '') . " [" . ($p['kind'] ?? '') . "] " . slackai_t_ellipsis($p['name'] ?? '', 120) . "\n"
                  . "  쓰는 경우: " . slackai_t_ellipsis($p['match_hint'] ?? '', 600) . "\n"
-                 . "  인자: " . ($args !== '' ? $args : '없음');
+                 . "  인자: " . ($args !== '' ? $args : '없음')
+                 . (trim((string)($p['doc'] ?? '')) !== '' ? "\n  자동화 문서:\n" . slackai_fence('playbook_doc', (string)$p['doc']) : '');
     }
-    return $lines ? "## 등록된 플레이북\n" . implode("\n", $lines) . "\n" : '';
+    return $lines ? "## 등록된 처리 지침\n" . implode("\n", $lines) . "\n" : '';
 }
 
 function slackai_t_triage_user(array $req, string $note = '', string $answer = ''): string {
@@ -243,7 +244,7 @@ function slackai_t_resolve_user(array $req, array $analysis, array $similar, str
     }
     if (slackai_t_playbooks_block($playbooks) !== '') $lines[] = slackai_t_playbooks_block($playbooks);
     if (trim($note) !== '') $lines[] = "## 개발자의 추가 지시\n" . slackai_t_cap(trim($note), 2000);
-    $lines[] = "## 요구 출력\n원인 분석, 조치, 바로 답변 가능 여부, 답변 초안, 묻는 글, 맞는 플레이북. 스키마에 맞는 JSON 하나.";
+    $lines[] = "## 요구 출력\n원인 분석, 조치, 바로 답변 가능 여부, 답변 초안, 묻는 글, 맞는 처리 지침. 스키마에 맞는 JSON 하나.";
     return implode("\n", $lines);
 }
 
@@ -270,7 +271,7 @@ function slackai_t_clean_analysis(array $d, $contentHash): array {
     ];
 }
 
-/** 모델이 고른 플레이북. 목록에 없는 id 는 버리고, 인자는 그 플레이북의 이름만 남긴다(값의 규칙은 저장할 때 다시 확인한다) */
+/** 모델이 고른 처리 지침. 목록에 없는 id 는 버리고, 인자는 그 처리 지침의 이름만 남긴다(값의 규칙은 저장할 때 다시 확인한다) */
 function slackai_t_clean_playbook(array $d, array $playbooks): array {
     $none = ['playbook_id' => 0, 'playbook_args' => (object)[], 'playbook_conf' => 0.0];
     $pid = is_numeric($d['playbook_id'] ?? null) ? (int)$d['playbook_id'] : 0;

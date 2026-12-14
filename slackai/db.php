@@ -88,9 +88,9 @@ function slackai_migrate(PDO $pdo) {
             `can_answer`        TINYINT(1)   NULL COMMENT '1=봇이 바로 답변해 끝낼 수 있는 문의',
             `can_answer_reason` VARCHAR(300) NULL,
             `ask_md`            TEXT         NULL COMMENT '원인 파악에 꼭 필요한데 없는 정보를 요청자에게 묻는 글. 없으면 NULL',
-            `playbook_id`       INT UNSIGNED NULL COMMENT '맞는 플레이북(slackai_playbooks.id)',
+            `playbook_id`       INT UNSIGNED NULL COMMENT '맞는 처리 지침(slackai_playbooks.id)',
             `playbook_args`     TEXT         NULL COMMENT 'JSON {이름: 값} 문의에서 뽑은 인자',
-            `playbook_conf`     DECIMAL(4,3) NULL COMMENT '플레이북 매칭 신뢰도 0~1',
+            `playbook_conf`     DECIMAL(4,3) NULL COMMENT '처리 지침 매칭 신뢰도 0~1',
             `rejected_at`       DATETIME     NULL COMMENT '개발자가 이 분석을 반려한 시각. 다시 분석하면 지운다',
             `rejected_by`       VARCHAR(190) NULL,
             `reject_reason`     VARCHAR(300) NULL,
@@ -113,9 +113,9 @@ function slackai_migrate(PDO $pdo) {
         'can_answer'        => "TINYINT(1) NULL COMMENT '1=봇이 바로 답변해 끝낼 수 있는 문의'",
         'can_answer_reason' => "VARCHAR(300) NULL",
         'ask_md'            => "TEXT NULL COMMENT '원인 파악에 꼭 필요한데 없는 정보를 요청자에게 묻는 글. 없으면 NULL'",
-        'playbook_id'       => "INT UNSIGNED NULL COMMENT '맞는 플레이북(slackai_playbooks.id)'",
+        'playbook_id'       => "INT UNSIGNED NULL COMMENT '맞는 처리 지침(slackai_playbooks.id)'",
         'playbook_args'     => "TEXT NULL COMMENT 'JSON {이름: 값} 문의에서 뽑은 인자'",
-        'playbook_conf'     => "DECIMAL(4,3) NULL COMMENT '플레이북 매칭 신뢰도 0~1'",
+        'playbook_conf'     => "DECIMAL(4,3) NULL COMMENT '처리 지침 매칭 신뢰도 0~1'",
         'rejected_at'       => "DATETIME NULL COMMENT '개발자가 이 분석을 반려한 시각. 다시 분석하면 지운다'",
         'rejected_by'       => "VARCHAR(190) NULL",
         'reject_reason'     => "VARCHAR(300) NULL",
@@ -150,7 +150,7 @@ function slackai_migrate(PDO $pdo) {
         ) $E
     ");
 
-    // 플레이북: 개발자가 미리 정해 둔 처리 방식
+    // 처리 지침: 개발자가 미리 정해 둔 처리 방식
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `slackai_playbooks` (
             `id`         INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -170,12 +170,17 @@ function slackai_migrate(PDO $pdo) {
         ) $E
     ");
 
-    // 운영 조치(action 플레이북 실행). 티켓당 1행: 미리 보기 → 실행 → 확인
+    // 처리 지침마다 붙이는 자동화 문서(md). 그 문의를 어떻게 자동으로 처리하는지 적은 글이다
+    if (!in_array('doc_md', $pdo->query("SHOW COLUMNS FROM `slackai_playbooks`")->fetchAll(PDO::FETCH_COLUMN), true)) {
+        $pdo->exec("ALTER TABLE `slackai_playbooks` ADD COLUMN `doc_md` MEDIUMTEXT NULL COMMENT '자동화 문서(md)' AFTER `guide`");
+    }
+
+    // 운영 조치(action 지침 실행). 티켓당 1행: 미리 보기 → 실행 → 확인
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `slackai_actions` (
             `request_id`   VARCHAR(32)  NOT NULL,
             `playbook_id`  INT UNSIGNED NOT NULL,
-            `builtin`      VARCHAR(20)  NULL COMMENT '내장 조치 이름(cronfix). NULL 이면 플레이북의 등록된 스크립트',
+            `builtin`      VARCHAR(20)  NULL COMMENT '내장 조치 이름(cronfix). NULL 이면 처리 지침의 등록된 스크립트',
             `args`         TEXT         NULL COMMENT 'JSON {이름: 값} 미리 보기 때의 인자',
             `target`       VARCHAR(8)   NOT NULL COMMENT 'test|ops',
             `state`        VARCHAR(14)  NOT NULL COMMENT 'preview_wait|previewed|apply_wait|verify_wait|done|nochange|failed',

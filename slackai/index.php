@@ -33,7 +33,7 @@ $v = fn(string $f) => (int)@filemtime(__DIR__ . '/' . $f);
   <aside class="sa-side">
     <div class="sa-side-head">
       <h1>Coursemos AI-WorkHub <small style="font-size:.6em;font-weight:600;opacity:.65">Beta</small></h1>
-      <nav><a href="playbooks.php" title="자주 오는 문의의 정해진 안내·조치·수정 지침">📘 플레이북</a><a href="coach.php" title="ai-coach 로 처리한 기록과 자동화 후보">🧠 처리 기록</a><a href="stats.php" title="분석 건수·비용·답변 채택률">📊 지표</a><a href="settings.php" title="모델 · 비용 상한">⚙ 설정</a></nav>
+      <nav><a href="playbooks.php" title="자주 오는 문의의 정해진 안내·조치·수정 지침">📘 처리 지침</a><a href="coach.php" title="ai-coach 로 처리한 기록과 자동화 후보">🧠 처리 기록</a><a href="stats.php" title="분석 건수·비용·답변 채택률">📊 지표</a><a href="settings.php" title="모델 · 비용 상한">⚙ 설정</a></nav>
     </div>
     <div class="sa-filters" id="filters" role="tablist"></div>
     <input type="search" id="q" class="sa-search" placeholder="제목 · 고객사 · 티켓 ID 검색" autocomplete="off">

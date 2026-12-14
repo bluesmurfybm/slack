@@ -1,6 +1,6 @@
 <?php
 /**
- * 목록 화면(slackai/index.php)이 받는 티켓 한 건의 전체 상태. slackai_state 에 플레이북·대학·수정안·게시 대상을 더한다.
+ * 목록 화면(slackai/index.php)이 받는 티켓 한 건의 전체 상태. slackai_state 에 처리 지침·대학·수정안·게시 대상을 더한다.
  */
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/notify.php';
@@ -31,6 +31,8 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
                      'candidates' => $school['candidates'] ?? []],
         // 이 티켓을 사람이 ai-coach 로 처리한 기록(있으면 티켓 맨 위에 바로 보인다)
         'coach' => slackai_coach_for_ticket($pdo, $rid),
+        // 티켓에 직접 붙인 커밋(ai-coach 없이 처리한 티켓용). 봇이 만든 수정안이 있으면 그것과 견준다
+        'commits' => slackai_ticket_commits($pdo, $rid, (string)($proposal['diff'] ?? '')),
         // 새 티켓을 처리 기록과 대조한 결과(갈래와 근거 기록). 대조하지 않은 티켓은 null
         'match' => slackai_view_match($pdo, $state['analysis']),
         'playbook' => slackai_playbook_for_analysis($pdo, $state['analysis'], $school),

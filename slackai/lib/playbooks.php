@@ -1,6 +1,6 @@
 <?php
 /**
- * 플레이북: 개발자가 미리 정해 둔 처리 방식.
+ * 처리 지침: 개발자가 미리 정해 둔 처리 방식.
  *   reply   정해진 안내 답변(틀에 인자를 넣어 만든다)
  *   action  등록된 스크립트 + 인자 규칙. 봇은 임의 명령을 만들지 않고, 등록된 경로에 검증된 인자만 붙인다
  *   fix     수정 지침. 분석 모델과 개발자에게 보여 주는 글이다
@@ -9,6 +9,8 @@
 require_once __DIR__ . '/jobs.php';
 
 const SLACKAI_PLAYBOOK_KINDS = ['reply', 'action', 'fix'];
+const SLACKAI_PLAYBOOK_DOC_MAX = 100000;   // 자동화 문서(md) 크기 한도(바이트)
+const SLACKAI_PLAYBOOK_DOC_MODEL = 4000;  // 분석 모델에게는 문서의 앞부분만 준다
 const SLACKAI_PLAYBOOK_MIN_CONF = 0.8;   // 이보다 낮게 맞은 것은 자동으로 쓰지 않는다
 
 /** 인자 규칙 JSON 을 확인해 정리한다. 잘못된 것이 있으면 SlackAiError */
@@ -63,6 +65,8 @@ function slackai_playbook_save(PDO $pdo, int $now, array $in, string $by) {
     $tpl = slackai_cut($in['reply_tpl'] ?? '', 3000);
     $script = slackai_cut($in['script'] ?? '', 300);
     $guide = slackai_cut($in['guide'] ?? '', 4000);
+    $doc = is_string($in['doc_md'] ?? null) ? trim(str_replace("\r\n", "\n", mb_scrub($in['doc_md'], 'UTF-8'))) : '';
+    if (strlen($doc) > SLACKAI_PLAYBOOK_DOC_MAX) throw new SlackAiError('자동화 문서(md)가 너무 큽니다(100KB 이하)');
     if ($kind === 'reply' && $tpl === '') throw new SlackAiError('안내 답변의 틀을 적어 주세요');
     if ($kind === 'action') {
         if ($script === '') throw new SlackAiError('실행할 스크립트 경로를 적어 주세요');
@@ -80,17 +84,17 @@ function slackai_playbook_save(PDO $pdo, int $now, array $in, string $by) {
     if ($unknown) throw new SlackAiError('답변 틀에 인자 규칙에 없는 자리가 있습니다: {' . implode('}, {', $unknown) . '}');
     // fix 는 항상 검토 뒤에 쓴다
     $auto = $kind === 'fix' ? 0 : (int)!empty($in['auto']);
-    $vals = [$kind, $name, $hint, $tpl ?: null, $script ?: null, json_encode($args, JSON_UNESCAPED_UNICODE), $guide ?: null,
+    $vals = [$kind, $name, $hint, $tpl ?: null, $script ?: null, json_encode($args, JSON_UNESCAPED_UNICODE), $guide ?: null, $doc !== '' ? $doc : null,
              $auto, (int)(!isset($in['enabled']) || !empty($in['enabled'])), slackai_cut($by, 190), slackai_dt($now)];
 
     $id = (int)($in['id'] ?? 0);
     if ($id) {
-        if (!slackai_playbook($pdo, $id)) throw new SlackAiError('없는 플레이북입니다', 404);
-        $pdo->prepare("UPDATE slackai_playbooks SET kind=?, name=?, match_hint=?, reply_tpl=?, script=?, args=?, guide=?, auto=?, enabled=?, updated_by=?, updated_at=? WHERE id=?")
+        if (!slackai_playbook($pdo, $id)) throw new SlackAiError('없는 처리 지침입니다', 404);
+        $pdo->prepare("UPDATE slackai_playbooks SET kind=?, name=?, match_hint=?, reply_tpl=?, script=?, args=?, guide=?, doc_md=?, auto=?, enabled=?, updated_by=?, updated_at=? WHERE id=?")
             ->execute([...$vals, $id]);
     } else {
-        $pdo->prepare("INSERT INTO slackai_playbooks (kind, name, match_hint, reply_tpl, script, args, guide, auto, enabled, updated_by, updated_at, created_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")->execute([...$vals, slackai_dt($now)]);
+        $pdo->prepare("INSERT INTO slackai_playbooks (kind, name, match_hint, reply_tpl, script, args, guide, doc_md, auto, enabled, updated_by, updated_at, created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")->execute([...$vals, slackai_dt($now)]);
         $id = (int)$pdo->lastInsertId();
     }
     slackai_event($pdo, $now, $by, 'playbook.saved', null, null, ['id' => $id, 'name' => $name, 'kind' => $kind, 'auto' => $auto]);
@@ -106,6 +110,7 @@ function slackai_playbook_delete(PDO $pdo, int $now, int $id, string $by) {
 function slackai_playbooks_for_worker(PDO $pdo) {
     return array_map(fn($p) => ['id' => $p['id'], 'kind' => $p['kind'], 'name' => $p['name'], 'match_hint' => $p['match_hint'],
                                 'guide' => $p['kind'] === 'fix' ? (string)$p['guide'] : '',
+                                'doc' => mb_strcut((string)($p['doc_md'] ?? ''), 0, SLACKAI_PLAYBOOK_DOC_MODEL, 'UTF-8'),
                                 'args' => array_map(fn($a) => ['name' => $a['name'], 'desc' => $a['desc']], $p['args'])],
                      slackai_playbooks($pdo, true));
 }
@@ -141,7 +146,7 @@ function slackai_playbook_apply(array $pb, array $values) {
 }
 
 /**
- * 분석에 붙은 플레이북을 화면용으로 푼다. 플레이북이 지워졌거나 꺼졌으면 null.
+ * 분석에 붙은 처리 지침을 화면용으로 푼다. 처리 지침이 지워졌거나 꺼졌으면 null.
  * auto_ready: 봇이 스스로 답변해도 되는 조건을 모두 채웠는가(자동 켜짐, 인자 통과, 신뢰도, 대학 확정, 실행 결과가 필요 없는 답변)
  */
 function slackai_playbook_for_analysis(PDO $pdo, ?array $analysis, ?array $school = null) {
@@ -161,14 +166,14 @@ function slackai_playbook_for_analysis(PDO $pdo, ?array $analysis, ?array $schoo
     }
     if ($pb['kind'] === 'fix') $why[] = '수정은 항상 검토 뒤';
     if ($applied['reply'] === '' || strpos($applied['reply'], '{result}') !== false) $why[] = '실행 결과가 들어가야 하는 답변';
-    return ['id' => $pb['id'], 'kind' => $pb['kind'], 'name' => $pb['name'], 'auto' => $pb['auto'], 'guide' => (string)($pb['guide'] ?? ''),
+    return ['id' => $pb['id'], 'kind' => $pb['kind'], 'name' => $pb['name'], 'auto' => $pb['auto'], 'guide' => (string)($pb['guide'] ?? ''), 'doc_md' => (string)($pb['doc_md'] ?? ''),
             'conf' => $conf, 'ok' => $applied['ok'], 'errors' => $applied['errors'], 'args' => $applied['args'],
             'reply' => $applied['reply'], 'command' => $applied['command'],
             'auto_ready' => !$why, 'auto_blockers' => array_values(array_unique($why))];
 }
 
 /**
- * 플레이북별 채택 기록: 그 플레이북이 맞은 티켓에서 사람이 등록한 답변이 초안 그대로였던 연속 횟수.
+ * 처리 지침별 채택 기록: 그 처리 지침이 맞은 티켓에서 사람이 등록한 답변이 초안 그대로였던 연속 횟수.
  * 기준을 넘으면 화면이 "자동으로 바꿀 수 있음" 을 알린다. 스스로 바꾸지는 않는다.
  * @return array [playbook_id => ['posted'=>int, 'unedited_streak'=>int]]
  */

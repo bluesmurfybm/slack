@@ -31,6 +31,8 @@ final class coach_test extends TestCase
             UNIQUE (ticket_id, user_id))");
         $this->pdo->exec("CREATE TABLE slackai_coach_topics (topic_key TEXT PRIMARY KEY, label TEXT NOT NULL, decision TEXT DEFAULT '', note TEXT DEFAULT '',
             decided_by TEXT DEFAULT '', decided_at TEXT, auto_off INTEGER DEFAULT 0, auto_off_reason TEXT DEFAULT '', created_at TEXT NOT NULL)");
+        $this->pdo->exec("CREATE TABLE slackai_ticket_commits (id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id TEXT NOT NULL, commit_id TEXT NOT NULL, commit_repo TEXT DEFAULT '',
+            diff TEXT, note TEXT DEFAULT '', user_name TEXT DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (ticket_id, commit_id))");
     }
 
     private function input(array $over = []): array
@@ -188,6 +190,26 @@ final class coach_test extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         slackai_coach_commit_set($this->pdo, 999, 'r1', '', '박검수', self::NOW);
+    }
+
+    /** slackai_ticket_commit_set: ai-coach 기록이 없는 티켓에도 커밋을 붙임 — 여러 개, 같은 커밋은 고침, 지우기 */
+    public function test_ticket_commit(): void
+    {
+        $a = slackai_ticket_commit_set($this->pdo, 'x?record_id=Rec0BBBBBB1', '77', '', self::AI_DIFF, '설정 파일 수정', '김개발', self::NOW);
+        $b = slackai_ticket_commit_set($this->pdo, 'Rec0BBBBBB1', '0A1B2C3D', 'http://git/x.git', '', '', '이개발', '2026-12-12 09:00:00');
+        $this->assertSame($a, slackai_ticket_commit_set($this->pdo, 'Rec0BBBBBB1', 'r77', '', '', '', '박검수', '2026-12-12 08:00:00'));
+
+        $list = slackai_ticket_commits($this->pdo, 'Rec0BBBBBB1', self::AI_DIFF);
+        $this->assertSame(['0a1b2c3d', 'r77'], array_column($list, 'commit_id'));
+        $this->assertSame([self::AI_DIFF, '설정 파일 수정', '박검수', 'same'], [$list[1]['diff'], $list[1]['note'], $list[1]['user_name'], $list[1]['compare']['verdict']]);
+        $this->assertNull($list[0]['compare']);
+        $this->assertSame([], slackai_ticket_commits($this->pdo, 'Rec0ZZZZZZ9'));
+
+        slackai_ticket_commit_del($this->pdo, $b);
+        $this->assertCount(1, slackai_ticket_commits($this->pdo, 'Rec0BBBBBB1'));
+
+        $this->expectException(InvalidArgumentException::class);
+        slackai_ticket_commit_set($this->pdo, 'Rec0BBBBBB1', 'main', '', '', '', '김개발', self::NOW);
     }
 
     /** slackai_coach_compare: 파일별 판정 — 같음·일부·AI 만·커밋에만, 저장소가 달라 경로 앞이 달라도 같은 파일 */

@@ -1,4 +1,4 @@
-/* 티켓 AI 관리 화면(플레이북, 지표). :root 색과 body 기본은 ../styles/common.css */
+/* 티켓 AI 관리 화면(처리 지침, 지표). :root 색과 body 기본은 ../styles/common.css */
 .wrap { max-width: 1000px; margin: 0 auto; padding: 24px 12px 40px; }
 .head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .head h1 { font-size: 18px; margin: 0; }
@@ -27,7 +27,7 @@ table.t tr.pick:hover, table.t tr.on { background: var(--info-bg); }
 .chip.on { background: var(--info-bg); color: var(--info); border-color: transparent; }
 .chip.warn { background: rgba(230,150,30,.2); border-color: transparent; }
 
-/* 플레이북 편집 */
+/* 처리 지침 편집 */
 .form { display: grid; grid-template-columns: 130px 1fr; gap: 8px 12px; align-items: start; }
 .form > label { font-size: 12px; color: var(--muted); padding-top: 8px; }
 .form input[type=text], .form select { width: 100%; }
@@ -48,7 +48,7 @@ table.t tr.pick:hover, table.t tr.on { background: var(--info-bg); }
 .tile .v { font-size: 22px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .tile .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
-/* 티켓 목록·플레이북·지표를 오가는 버튼 */
+/* 티켓 목록·처리 지침·지표를 오가는 버튼 */
 .head .back { padding: 6px 14px; border-radius: 8px; background: var(--info); color: #fff; font-size: 13px; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .head .back:hover { filter: brightness(1.1); }
 .head .nav { gap: 6px; }

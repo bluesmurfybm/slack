@@ -43,7 +43,7 @@ td.act button, td.act select { height: 28px; padding: 0 8px; font-size: 12px; }
   <div class="head">
     <a class="back" href="index.php" title="티켓 목록으로 돌아가기">← 티켓 목록으로</a>
     <h1>🧠 ai-coach 처리 기록</h1>
-    <div class="nav"><a href="index.php">📋 티켓 목록</a><a href="playbooks.php">📘 플레이북</a><a href="coach.php" class="on">🧠 처리 기록</a><a href="stats.php">📊 지표</a><a href="settings.php">⚙ 설정</a></div>
+    <div class="nav"><a href="index.php">📋 티켓 목록</a><a href="playbooks.php">📘 처리 지침</a><a href="coach.php" class="on">🧠 처리 기록</a><a href="stats.php">📊 지표</a><a href="settings.php">⚙ 설정</a></div>
   </div>
 
   <div class="tiles" id="tiles"></div>

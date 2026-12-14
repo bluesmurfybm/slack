@@ -14,11 +14,11 @@
  *   'slackai_post_token'   => 'xoxb-…'       그 채널에 글을 올릴 봇 토큰(chat:write). 둘 중 하나라도 없으면 올리지 않는다
  *   'slackai_post_boards'  => ['F…', …]      실제 티켓 스레드에 답변을 달아도 되는 리스트 ID. 기본은 비어 있다(시험 채널에만 올린다).
  *                                            여기에 넣은 리스트의 티켓은 시험 채널이 아니라 그 티켓의 댓글 스레드에 봇이 단다
- *   'slackai_promote_after'=> 10             초안이 이 횟수만큼 연속으로 고치지 않고 등록돼야 플레이북을 자동으로 바꿀 수 있다
- *   'slackai_action_mode'  => 'off'          조치 플레이북 실행: off(기본) | preview(미리 보기만) | apply(실행까지). slackai/lib/actions.php 참고
+ *   'slackai_promote_after'=> 10             초안이 이 횟수만큼 연속으로 고치지 않고 등록돼야 처리 지침을 자동으로 바꿀 수 있다
+ *   'slackai_action_mode'  => 'off'          조치 지침 실행: off(기본) | preview(미리 보기만) | apply(실행까지). slackai/lib/actions.php 참고
  *   'slackai_action_target'=> 'test'         조치가 도는 서버: test(기본, 테스트 서버) | ops(운영 1번 서버)
  *   'slackai_action_auto'  => false          자동 조건을 채운 조치를 사람 없이 실행하고 완료 답변까지 단다
- *   'slackai_repeats_weekly' => false        플레이북에 없는데 자주 들어오는 유형을 주 1회 slackai_post_channel 에 알린다
+ *   'slackai_repeats_weekly' => false        처리 지침에 없는데 자주 들어오는 유형을 주 1회 slackai_post_channel 에 알린다
  *   'slackai_reactions'    => false          봇 답변에 달린 👍/👎 반응을 세어 지표에 넣는다(봇 토큰에 reactions:read 필요)
  *   'slackai_fix_enabled'  => false          수정안: ai-coach 처리 기록의 패치를 화면에 올리고 승인·커밋·적용으로 잇는다(자동으로 고칠 수 있다고 판단된 티켓에만 보인다)
  *   'slackai_commit_enabled' => false        [승인하고 코드 반영]: 개발자가 승인하면 워커가 커밋·push 한다(git 만). 꺼져 있으면 개발자가 직접 커밋

@@ -228,7 +228,7 @@ final class server_run_test extends TestCase
         $this->assertSame(['접수 분석', '유사 문의 2건 비교', '처리 방안'], $steps);
         $a = $r['result']['analysis'];
         $this->assertSame([5, 'bug', 'high', ['강좌 주소'], 'h1'], [$a['difficulty'], $a['problem_type'], $a['urgency'], $a['questions'], $a['content_hash']]);
-        // 처리 방안: 바로 답변할 수 있으면 묻지 않는다. 목록에 없는 플레이북은 버린다
+        // 처리 방안: 바로 답변할 수 있으면 묻지 않는다. 목록에 없는 처리 지침은 버린다
         $this->assertSame([true, '안녕하세요. 설정에서 바꾸시면 됩니다.', '', 0], [$a['can_answer'], $a['reply_md'], $a['ask_md'], $a['playbook_id']]);
         // 유사 문의: 후보에 없는 id 는 버리고, 점수는 0~1, 처리 내용이 없으면 '미확인'
         $this->assertSame([['RecOLD1', 0], ['RecOLD2', 1]], array_map(fn($s) => [$s['id'], $s['rank']], $r['result']['similar']));

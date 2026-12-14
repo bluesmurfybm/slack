@@ -193,7 +193,7 @@
 .sa-filter { padding:6px 2px; }
 .sa-practice { margin:12px 0 0; padding:9px 14px; border:1px dashed var(--warn); border-radius:10px; background:var(--warn-bg); font-size:13px; line-height:1.5; }
 .sa-practice b { margin-right:8px; color:var(--warn); }
-/* 플레이북·지표로 가는 링크는 버튼으로 */
+/* 처리 지침·지표로 가는 링크는 버튼으로 */
 .sa-side-head { align-items:center; }
 .sa-side-head nav { display:flex; gap:6px; }
 .sa-side-head nav a { margin-left:0; padding:5px 12px; border:1px solid var(--line); border-radius:8px; background:var(--bg2); color:var(--txt); font-size:13px; font-weight:600; }
@@ -273,3 +273,15 @@ details.sa-co-one > summary { cursor:pointer; }
 .sa-cmp-t td:first-child { word-break: break-all; }
 .sa-commit { margin: 10px 0; display: grid; gap: 6px; }
 .sa-commit .sa-in { padding: 6px 8px; border: 1px solid var(--line, #d0d7de); border-radius: 6px; background: transparent; color: inherit; }
+/* 처리한 커밋을 바로 적는 줄(문의 탭 맨 위) */
+.sa-cbar { flex-wrap: wrap; }
+.sa-cbar .sa-in { flex: 1; min-width: 220px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); color: inherit; }
+.sa-cbar.empty { border-style: dashed; border-color: #6D4AE8; }
+
+/* 왼쪽 머리: 제목이 길어 메뉴와 한 줄에 두면 글자가 세로로 쪼개진다 — 제목 한 줄, 메뉴 한 줄로 */
+.sa-side-head { flex-direction:column; align-items:stretch; gap:8px; }
+.sa-side-head h1 { flex:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sa-side-head nav { gap:4px; }
+.sa-side-head nav a { flex:1; text-align:center; white-space:nowrap; padding:5px 4px; font-size:12.5px; }
+.sa-cid { cursor: pointer; font: inherit; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.sa-cid:hover { filter: brightness(1.15); }

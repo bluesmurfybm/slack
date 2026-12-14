@@ -1,6 +1,6 @@
 <?php
 /**
- * 티켓 AI 플레이북 관리. 로그인 필요. 목록·저장·삭제는 api.php 가 한다(?r=playbooks, playbook/save, playbook/delete).
+ * 티켓 AI 처리 지침 관리. 로그인 필요. 목록·저장·삭제는 api.php 가 한다(?r=playbooks, playbook/save, playbook/delete).
  */
 $__bwBase = '../slack/';   // 공통 상단바(slack/header.php)가 포털 루트를 찾는 접두사
 $__bwCurrent = 'slackai';
@@ -16,7 +16,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>플레이북 — Coursemos AI-WorkHub (Beta)</title>
+<title>처리 지침 — Coursemos AI-WorkHub (Beta)</title>
 <link rel="icon" type="image/svg+xml" href="../styles/favicons/slackai.svg">
 <link rel="stylesheet" href="../slack/styles/header.css">
 <link rel="stylesheet" href="../slack/styles/common.css">
@@ -27,13 +27,13 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 <div class="wrap">
   <div class="head">
     <a class="back" href="index.php" title="티켓 목록으로 돌아가기">← 티켓 목록으로</a>
-    <h1>🤖 티켓 AI 플레이북</h1>
-    <div class="nav"><a href="index.php">📋 티켓 목록</a><a href="playbooks.php" class="on">📘 플레이북</a><a href="coach.php">🧠 처리 기록</a><a href="stats.php">📊 지표</a><a href="settings.php">⚙ 설정</a></div>
+    <h1>🤖 티켓 AI 처리 지침</h1>
+    <div class="nav"><a href="index.php">📋 티켓 목록</a><a href="playbooks.php" class="on">📘 처리 지침</a><a href="coach.php">🧠 처리 기록</a><a href="stats.php">📊 지표</a><a href="settings.php">⚙ 설정</a></div>
   </div>
 
   <div class="panel">
     <div class="note">
-      플레이북은 자주 들어오는 문의의 처리 방식을 미리 정해 둔 것입니다. AI 가 새 문의를 분석할 때 맞는 플레이북을 고르고 인자를 뽑습니다.<br>
+      처리 지침은 자주 들어오는 문의의 처리 방식을 미리 정해 둔 것입니다. AI 가 새 문의를 분석할 때 맞는 처리 지침을 고르고 인자를 뽑습니다.<br>
       <b>정해진 안내</b>: 답변 틀에 인자를 넣어 답변 초안을 만듭니다. <b>스크립트</b>: 등록한 경로에 확인된 인자만 붙여 실행할 명령을 보여 줍니다(봇이 실행하지는 않습니다).
       <b>수정 지침</b>: 개발자에게 보여 주는 글입니다.<br>
       "자동" 은 초안이 <span id="promote">…</span>건 연속으로 고치지 않고 등록된 뒤에만 켤 수 있습니다. 켜면 조건이 모두 맞는 문의에 봇이 스스로 답변합니다.
@@ -45,7 +45,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       <thead><tr><th>이름</th><th>종류</th><th>상태</th><th>채택 기록</th><th>고친 사람</th></tr></thead>
       <tbody><tr><td colspan="5" class="note">불러오는 중…</td></tr></tbody>
     </table>
-    <div class="bar"><button type="button" id="new">+ 새 플레이북</button>
+    <div class="bar"><button type="button" id="new">+ 새 처리 지침</button>
       <span class="note">틀에서 시작:</span>
       <button type="button" class="preset" data-preset="cron">크론 되살리기</button>
       <button type="button" class="preset" data-preset="script">서버 스크립트 실행</button>
@@ -54,7 +54,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   </div>
 
   <div class="panel" id="editor" hidden>
-    <h2 id="edTitle">새 플레이북</h2>
+    <h2 id="edTitle">새 처리 지침</h2>
     <div class="form">
       <label for="kind">종류</label>
       <select id="kind">
@@ -67,7 +67,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       <input type="text" id="name" maxlength="120" placeholder="예: 대용량 과제 제출 링크 생성">
 
       <label for="hint">어떤 문의에 쓰는지</label>
-      <textarea id="hint" rows="3" maxlength="2000" placeholder="AI 가 읽고 이 플레이북을 고릅니다. 맞는 문의와 맞지 않는 문의를 구체적으로 적습니다."></textarea>
+      <textarea id="hint" rows="3" maxlength="2000" placeholder="AI 가 읽고 이 처리 지침을 고릅니다. 맞는 문의와 맞지 않는 문의를 구체적으로 적습니다."></textarea>
 
       <label data-for="reply action">인자</label>
       <div data-for="reply action">
@@ -93,8 +93,22 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       <label for="guide" data-for="fix">수정 지침</label>
       <textarea id="guide" rows="6" maxlength="4000" data-for="fix" placeholder="대상 파일, 바꿀 방식, 적용 범위(그 대학만/전체), 주의할 점"></textarea>
 
-      <label>설정</label>
+      <label for="doc">자동화 문서(md)</label>
       <div>
+        <div class="bar" style="margin:0 0 6px">
+          <button type="button" id="docUp">📄 md 파일 올리기</button>
+          <input type="file" id="docFile" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden>
+          <button type="button" id="docDown">md 내려받기</button>
+          <button type="button" id="docPrev">원문 보기</button>
+          <span class="note" id="docInfo"></span>
+        </div>
+        <textarea id="doc" rows="10" style="font-family:ui-monospace,Consolas,monospace" placeholder="이 문의를 자동으로 처리하는 방법을 md 로 적거나, 파일을 올리거나 여기에 끌어다 놓습니다.&#10;예) 확인할 것, 처리 순서, 실행할 명령·조회, 답변에 넣을 내용, 하면 안 되는 것"></textarea>
+        <pre id="docView" hidden style="white-space:pre-wrap;max-height:320px;overflow:auto;border:1px solid var(--line,#ccc);border-radius:8px;padding:10px;margin:6px 0 0"></pre>
+        <div class="note">처리 지침마다 하나씩 붙입니다. AI 가 이 지침에 맞는 문의를 분석할 때 앞부분(약 4,000자)을 읽고, 티켓 화면에서 전체를 펼쳐 볼 수 있습니다.
+          접속 정보·비밀번호·개인정보는 적지 않습니다.</div>
+      </div>
+
+      <label>설정</label>      <div>
         <label><input type="checkbox" id="enabled" checked> 사용</label>
         &nbsp;&nbsp;
         <label data-for="reply action"><input type="checkbox" id="auto"> 자동(조건이 맞으면 봇이 스스로 답변)</label>
@@ -116,7 +130,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   const KIND = { reply: "정해진 안내", action: "스크립트", fix: "수정 지침" };
   const $ = id => document.getElementById(id);
   let data = { playbooks: [], adoption: {}, promote_after: 10 };
-  let editing = null;   // 고치는 플레이북의 id. 새로 만들 때는 0, 닫혀 있으면 null
+  let editing = null;   // 고치는 처리 지침의 id. 새로 만들 때는 0, 닫혀 있으면 null
 
   function h(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -140,12 +154,12 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       return `<tr class="pick${editing === p.id ? " on" : ""}" data-id="${p.id}">
         <td><b>${h(p.name)}</b><div class="note">${h(String(p.match_hint).slice(0, 90))}</div></td>
         <td>${h(KIND[p.kind] || p.kind)}</td>
-        <td>${p.enabled ? '<span class="chip on">사용</span>' : '<span class="chip">꺼짐</span>'} ${p.auto ? '<span class="chip on">자동</span>' : ""}</td>
+        <td>${p.enabled ? '<span class="chip on">사용</span>' : '<span class="chip">꺼짐</span>'} ${p.auto ? '<span class="chip on">자동</span>' : ""} ${p.doc_md ? '<span class="chip on" title="자동화 문서(md)가 붙어 있음">md</span>' : ""}</td>
         <td>등록 ${ad.posted}건 · 연속 그대로 ${ad.unedited_streak}건 ${ready ? '<span class="chip warn">자동으로 바꿀 수 있음</span>' : ""}</td>
         <td class="note">${h(String(p.updated_by || "").split("@")[0])}<br>${h(String(p.updated_at || "").slice(0, 16))}</td>
       </tr>`;
     }).join("");
-    $("list").querySelector("tbody").innerHTML = rows || '<tr><td colspan="5" class="note">아직 없습니다. [+ 새 플레이북] 으로 만듭니다.</td></tr>';
+    $("list").querySelector("tbody").innerHTML = rows || '<tr><td colspan="5" class="note">아직 없습니다. [+ 새 처리 지침] 으로 만듭니다.</td></tr>';
     $("list").querySelectorAll("tr.pick").forEach(tr => tr.addEventListener("click", () => open(Number(tr.dataset.id))));
   }
 
@@ -185,13 +199,14 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   function open(id, preset) {
     const p = preset || data.playbooks.find(x => x.id === id) || { kind: "reply", enabled: 1, auto: 0, args: [] };
     editing = id || 0;
-    $("edTitle").textContent = id ? "플레이북 고치기" : "새 플레이북";
+    $("edTitle").textContent = id ? "처리 지침 고치기" : "새 처리 지침";
     $("kind").value = p.kind;
     $("name").value = p.name || "";
     $("hint").value = p.match_hint || "";
     $("script").value = p.script || "";
     $("tpl").value = p.reply_tpl || "";
     $("guide").value = p.guide || "";
+    $("doc").value = p.doc_md || ""; $("docView").hidden = true; docInfo();
     $("enabled").checked = !!p.enabled;
     $("auto").checked = !!p.auto;
     $("args").innerHTML = "";
@@ -215,6 +230,33 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     $("msg").className = "msg grow err";
   }
 
+  // ── 자동화 문서(md): 처리 지침마다 하나. 그 문의를 어떻게 자동으로 처리하는지 적은 글을 올리거나 직접 적는다
+  function docInfo() {
+    const n = $("doc").value.length;
+    $("docInfo").textContent = n ? `${n.toLocaleString()}자` : "아직 없음";
+    $("docDown").disabled = !n; $("docPrev").disabled = !n;
+    if (!n) $("docView").hidden = true;
+  }
+  function docLoad(file) {
+    if (!file) return;
+    if (file.size > 100000) { alert("파일이 너무 큽니다(100KB 이하)."); return; }
+    if ($("doc").value.trim() && !confirm("지금 적힌 문서를 올린 파일로 바꿀까요?")) return;
+    file.text().then(t => { $("doc").value = t.replace(/^\uFEFF/, ""); docInfo(); $("msg").textContent = `"${file.name}" 을 읽었습니다. [저장] 을 눌러야 등록됩니다.`; $("msg").className = "msg grow"; });
+  }
+  $("docUp").addEventListener("click", () => $("docFile").click());
+  $("docFile").addEventListener("change", () => { docLoad($("docFile").files[0]); $("docFile").value = ""; });
+  $("doc").addEventListener("input", docInfo);
+  $("doc").addEventListener("dragover", e => e.preventDefault());
+  $("doc").addEventListener("drop", e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) { e.preventDefault(); docLoad(f); } });
+  $("docDown").addEventListener("click", () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([$("doc").value], { type: "text/markdown;charset=utf-8" }));
+    a.download = ($("name").value.trim().replace(/[\\/:*?"<>|\s]+/g, "_") || "처리지침") + ".md";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $("docPrev").addEventListener("click", () => { const v = $("docView"); v.hidden = !v.hidden; if (!v.hidden) v.textContent = $("doc").value; });
+
   $("kind").addEventListener("change", showKind);
   document.querySelectorAll(".preset").forEach(b => b.addEventListener("click", () => open(0, PRESETS[b.dataset.preset])));
   $("addArg").addEventListener("click", () => argRow({}));
@@ -228,7 +270,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     const body = {
       id: editing || 0, kind, name: $("name").value, match_hint: $("hint").value, args,
       reply_tpl: kind === "fix" ? "" : $("tpl").value, script: kind === "action" ? $("script").value.trim() : "",
-      guide: kind === "fix" ? $("guide").value : "", enabled: $("enabled").checked ? 1 : 0, auto: kind !== "fix" && $("auto").checked ? 1 : 0,
+      guide: kind === "fix" ? $("guide").value : "", doc_md: $("doc").value, enabled: $("enabled").checked ? 1 : 0, auto: kind !== "fix" && $("auto").checked ? 1 : 0,
     };
     $("save").disabled = true;
     call("playbook/save", body)
@@ -237,7 +279,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       .finally(() => { $("save").disabled = false; });
   });
   $("del").addEventListener("click", () => {
-    if (!editing || !confirm("이 플레이북을 지울까요? 이미 분석된 티켓에서는 플레이북 표시가 사라집니다.")) return;
+    if (!editing || !confirm("이 처리 지침을 지울까요? 이미 분석된 티켓에서는 처리 지침 표시가 사라집니다.")) return;
     call("playbook/delete", { id: editing }).then(d => { data.playbooks = d.playbooks; close(); }).catch(fail);
   });
 

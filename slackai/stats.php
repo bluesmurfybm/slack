@@ -29,18 +29,18 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     <a class="back" href="index.php" title="티켓 목록으로 돌아가기">← 티켓 목록으로</a>
     <h1>🤖 티켓 AI 지표</h1>
     <select id="days"><option value="7">최근 7일</option><option value="30" selected>최근 30일</option><option value="90">최근 90일</option></select>
-    <div class="nav"><a href="index.php">📋 티켓 목록</a><a href="playbooks.php">📘 플레이북</a><a href="coach.php">🧠 처리 기록</a><a href="stats.php" class="on">📊 지표</a><a href="settings.php">⚙ 설정</a></div>
+    <div class="nav"><a href="index.php">📋 티켓 목록</a><a href="playbooks.php">📘 처리 지침</a><a href="coach.php">🧠 처리 기록</a><a href="stats.php" class="on">📊 지표</a><a href="settings.php">⚙ 설정</a></div>
   </div>
 
   <div class="tiles" id="tiles"></div>
 
   <div class="panel">
     <h2>문의 유형별</h2>
-    <table class="t" id="types"><thead><tr><th>유형</th><th class="num">분석</th><th class="num">바로 답변 가능</th><th class="num">개발자 작업 필요</th><th class="num">플레이북 적용</th></tr></thead><tbody></tbody></table>
+    <table class="t" id="types"><thead><tr><th>유형</th><th class="num">분석</th><th class="num">바로 답변 가능</th><th class="num">개발자 작업 필요</th><th class="num">처리 지침 적용</th></tr></thead><tbody></tbody></table>
   </div>
 
   <div class="panel">
-    <h2>플레이북 후보 <span class="note">— 플레이북 없이 두 번 이상 들어온 영역</span></h2>
+    <h2>처리 지침 후보 <span class="note">— 처리 지침 없이 두 번 이상 들어온 영역</span></h2>
     <table class="t" id="repeats"><thead><tr><th>영향 영역</th><th>유형</th><th class="num">건수</th></tr></thead><tbody></tbody></table>
   </div>
 
