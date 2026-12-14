@@ -63,9 +63,13 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     </div></div>
   </section>
 
-  <section class="panel" id="editor" hidden>
-    <header class="panel-h"><h2 id="edTitle">새 처리 지침</h2></header>
-    <div class="panel-b">
+  <!-- 추가·수정: 목록 위에 창으로 뜬다(목록이 길어져도 스크롤하지 않는다) -->
+  <dialog class="dlg" id="editor" aria-labelledby="edTitle">
+    <header class="dlg-h">
+      <div class="grow"><h2 id="edTitle">새 처리 지침</h2></div>
+      <button type="button" class="sm" id="cancelTop">닫기</button>
+    </header>
+    <div class="dlg-b">
       <div class="form">
         <label for="kind">종류</label>
         <select id="kind">
@@ -139,13 +143,13 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         </div>
       </div>
     </div>
-    <footer class="panel-f">
+    <footer class="dlg-f">
       <button type="button" class="primary" id="save">저장</button>
       <button type="button" id="cancel">닫기</button>
       <span class="msg grow" id="msg"></span>
       <button type="button" class="danger" id="del" hidden>삭제</button>
     </footer>
-  </section>
+  </dialog>
 </div>
 
 <script>
@@ -155,6 +159,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   const $ = id => document.getElementById(id);
   let data = { playbooks: [], adoption: {}, promote_after: 10, topics: [] };
   let editing = null;   // 고치는 처리 지침의 id. 새로 만들 때는 0, 닫혀 있으면 null
+  let saved = "";       // 창을 열었을 때(또는 저장한 직후)의 입력 값. 닫을 때 고친 것이 있는지 본다
 
   function h(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -248,16 +253,31 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     (p.args || []).forEach(argRow);
     $("del").hidden = !id;
     $("msg").textContent = ""; $("msg").className = "msg grow";
-    $("editor").hidden = false;
     showKind();
     renderList();
-    $("editor").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const dlg = $("editor");
+    if (!dlg.open) { dlg.showModal(); dlg.querySelector(".dlg-b").scrollTop = 0; $("name").focus(); }
+    saved = JSON.stringify(formBody());
   }
 
-  function close() {
+  // 닫기: 고친 것이 저장되지 않았으면 먼저 묻는다. 창 바깥을 눌러서는 닫히지 않는다(적던 글을 잃지 않게)
+  function close(force) {
+    if (force !== true && editing !== null && JSON.stringify(formBody()) !== saved && !confirm("저장하지 않은 내용이 있습니다. 닫을까요?")) return;
     editing = null;
-    $("editor").hidden = true;
+    if ($("editor").open) $("editor").close();
     renderList();
+  }
+
+  function formBody() {
+    const kind = $("kind").value;
+    const args = kind === "fix" ? [] : Array.from($("args").children).map(d => ({
+      name: d.querySelector(".n").value.trim(), regex: d.querySelector(".r").value.trim(), desc: d.querySelector(".desc").value.trim(),
+    })).filter(a => a.name || a.regex);
+    return {
+      id: editing || 0, kind, name: $("name").value, match_hint: $("hint").value, args,
+      reply_tpl: kind === "fix" ? "" : $("tpl").value, script: kind === "action" ? $("script").value.trim() : "", topic_key: kind === "action" || kind === "fix" ? $("topic").value : "",
+      guide: kind === "fix" ? $("guide").value : "", doc_md: $("doc").value, enabled: $("enabled").checked ? 1 : 0, auto: kind !== "fix" && $("auto").checked ? 1 : 0,
+    };
   }
 
   function fail(e) {
@@ -298,16 +318,10 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   $("addArg").addEventListener("click", () => argRow({}));
   $("new").addEventListener("click", () => open(0));
   $("cancel").addEventListener("click", close);
+  $("cancelTop").addEventListener("click", close);
+  $("editor").addEventListener("cancel", e => { e.preventDefault(); close(); });   // Esc
   $("save").addEventListener("click", () => {
-    const kind = $("kind").value;
-    const args = kind === "fix" ? [] : Array.from($("args").children).map(d => ({
-      name: d.querySelector(".n").value.trim(), regex: d.querySelector(".r").value.trim(), desc: d.querySelector(".desc").value.trim(),
-    })).filter(a => a.name || a.regex);
-    const body = {
-      id: editing || 0, kind, name: $("name").value, match_hint: $("hint").value, args,
-      reply_tpl: kind === "fix" ? "" : $("tpl").value, script: kind === "action" ? $("script").value.trim() : "", topic_key: kind === "action" || kind === "fix" ? $("topic").value : "",
-      guide: kind === "fix" ? $("guide").value : "", doc_md: $("doc").value, enabled: $("enabled").checked ? 1 : 0, auto: kind !== "fix" && $("auto").checked ? 1 : 0,
-    };
+    const body = formBody();
     $("save").disabled = true;
     call("playbook/save", body)
       .then(d => { data.playbooks = d.playbooks; editing = d.id; open(d.id); $("msg").textContent = "저장했습니다."; })
@@ -316,7 +330,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   });
   $("del").addEventListener("click", () => {
     if (!editing || !confirm("이 처리 지침을 지울까요? 이미 분석된 티켓에서는 처리 지침 표시가 사라집니다.")) return;
-    call("playbook/delete", { id: editing }).then(d => { data.playbooks = d.playbooks; close(); }).catch(fail);
+    call("playbook/delete", { id: editing }).then(d => { data.playbooks = d.playbooks; close(true); }).catch(fail);
   });
 
   call("playbooks").then(d => { data = d; data.adoption = d.adoption || {}; renderList(); })
