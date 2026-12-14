@@ -4,6 +4,7 @@
  * 요소 규칙(input · button …)은 모두 .wrap 아래로 묶어 공통 상단바에 닿지 않게 한다.
  */
 .wrap { max-width:1240px; margin:0 auto; padding:26px 28px 72px; }
+.wrap.wide { max-width:none; }   /* 칸이 많은 표가 있는 화면(처리 기록): 창 폭을 다 쓴다 */
 .wrap [hidden] { display:none !important; }
 .wrap a { color:var(--accent); }
 .wrap code { padding:1px 6px; border-radius:6px; background:var(--code-bg); color:var(--code); font-family:var(--mono); font-size:.9em; }
@@ -78,6 +79,8 @@ table.t td.note, table.t td.msg { padding-top:18px; padding-bottom:18px; }
 table.t td.nw { white-space:nowrap; }                              /* 짧은 값(날짜 · 대학 · 담당자): 줄을 바꾸지 않는다 */
 table.t td.main { min-width:250px; overflow-wrap:anywhere; }       /* 제목과 설명이 들어가는 칸: 넉넉한 폭을 지키고, 긴 주소·경로는 끊어 준다 */
 table.t td.main.s { min-width:170px; }                             /* 칸이 많은 표에서는 조금 좁게 */
+table.t td.wraps { min-width:150px; }                              /* 길 수 있는 이름(주제): 줄을 바꾸되 너무 좁아지지 않게 */
+table.t td .chips { margin-top:4px; }
 
 /* ───────── 칩: 상태를 짧게 */
 .chip { display:inline-flex; align-items:center; gap:4px; min-height:22px; padding:1px 9px; border:1px solid var(--line); border-radius:999px; background:var(--sunken); color:var(--ink);

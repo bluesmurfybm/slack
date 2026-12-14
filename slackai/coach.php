@@ -25,7 +25,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 <body class="sa-body">
 <?php include __DIR__ . '/../slack/header.php'; ?>
 <?= slackai_nav('coach') ?>
-<div class="wrap">
+<div class="wrap wide">
   <header class="pagehead">
     <div>
       <h1>처리 기록</h1>
@@ -148,8 +148,8 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       <td class="num">${h(String(r.updated_at).slice(0, 10))}</td>
       <td class="nw">${h(r.school_name || "—")}<div class="sub">${h(r.moodle_ver)}</div></td>
       <td class="main"><b>${h(r.title || r.ticket_id)}</b><div class="sub">${h(String(r.summary || "").slice(0, 140))}</div></td>
-      <td class="nw">${h((topics.find(t => t.key === r.topic_key) || {}).label || r.topic_key)}</td>
-      <td>${h(label(r.handling))}${r.has_diff ? ' <span class="chip">diff</span>' : ""}${r.commit_id ? ` <span class="chip on">${h(r.commit_id.slice(0, 8))}</span>` : ""}</td>
+      <td class="wraps">${h((topics.find(t => t.key === r.topic_key) || {}).label || r.topic_key)}</td>
+      <td class="nw">${h(label(r.handling))}${r.has_diff || r.commit_id ? `<div class="chips">${r.has_diff ? '<span class="chip">diff</span>' : ""}${r.commit_id ? `<span class="chip on">${h(r.commit_id.slice(0, 8))}</span>` : ""}</div>` : ""}</td>
       <td class="nw">${h(D.auto_levels[r.auto_level] || r.auto_level)}${r.wrong ? '<div><span class="chip off">틀림</span></div>' : ""}</td>
       <td class="nw">${h(r.user_name)}</td>
       <td class="act">${r.ticket_url ? `<a href="${h(r.ticket_url)}" target="_blank" rel="noopener">티켓</a>` : ""}</td>
