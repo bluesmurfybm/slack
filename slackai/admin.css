@@ -161,6 +161,7 @@ pre.mono { margin:8px 0 0; padding:10px 12px; max-height:320px; overflow:auto; b
 .row > div { min-width:0; font-size:14px; line-height:1.7; white-space:pre-wrap; word-break:break-word; }
 .row pre { margin:0 0 8px; padding:10px 12px; max-height:420px; overflow:auto; border:1px solid var(--line); border-radius:10px; background:var(--sunken); font-family:var(--mono); font-size:12px; line-height:1.55; white-space:pre; }
 .row pre:last-child { margin-bottom:0; }
+.dlg .sa-diff { max-height:none; }   /* 창이 스크롤하므로 패치는 다 펼친다 */
 
 @media (max-width: 760px) {
   .wrap { padding:18px 14px 56px; }

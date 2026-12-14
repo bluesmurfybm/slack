@@ -53,6 +53,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 <script>
 const SA_LIST_URL = <?= json_encode((string)($cfg['list_url'] ?? '')) ?>;
 </script>
+<script src="static/diff.js?v=<?= (int)@filemtime(__DIR__ . '/static/diff.js') ?>"></script>
 <script src="static/app.js?v=<?= (int)@filemtime(__DIR__ . '/static/app.js') ?>"></script>
 </body>
 </html>

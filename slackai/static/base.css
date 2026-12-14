@@ -88,3 +88,29 @@ body.sa-body { margin:0; background:var(--canvas); color:var(--ink); color-schem
 @media (prefers-reduced-motion: reduce) {
   .sa-body *, .sa-body *::before, .sa-body *::after { animation-duration:.001ms !important; animation-iteration-count:1 !important; transition-duration:.001ms !important; scroll-behavior:auto !important; }
 }
+
+/* ───────── 패치(diff) 보기: static/diff.js 가 그린다. 티켓 화면과 처리 기록 화면이 같이 쓴다 */
+.sa-diff-sum, .sa-file { white-space:normal; }   /* 줄바꿈을 살리는 칸(pre-wrap) 안에 들어가도 빈 줄이 생기지 않게 */
+.sa-diff-sum { margin:8px 0 14px; padding:10px 14px; border-radius:10px; background:var(--accent-bg); font-size:12.5px; }
+.sa-diff-sum-h { display:flex; gap:8px; align-items:center; }
+.sa-diff-toc { list-style:none; margin:8px 0 0 !important; padding:0 !important; display:grid; gap:4px; font-family:var(--mono); }
+.sa-diff-toc li { display:flex; gap:8px; align-items:center; min-width:0; margin:0; }
+.sa-file-no { flex:none; min-width:22px; padding:0 6px; border-radius:999px; background:var(--accent); color:var(--on-accent); font-size:11px; font-weight:700; text-align:center; line-height:18px; font-family:inherit; }
+.sa-file-dir { margin-right:-8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-weight:400; }
+.sa-file-name { font-weight:700; color:var(--ink-strong); white-space:nowrap; }
+.sa-file-stat { margin-left:auto; flex:none; white-space:nowrap; font-weight:600; }
+.sa-file { margin-bottom:16px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; overflow:hidden; }
+.sa-file:last-child { margin-bottom:4px; }
+.sa-file > summary { display:flex; gap:8px; align-items:center; padding:9px 12px; background:var(--sunken); cursor:pointer; font-family:var(--mono); font-size:13px; }
+.sa-file[open] > summary { border-bottom:1px solid var(--line); }
+.sa-file:not([open]) > summary::after { content:"접힘 — 눌러서 펼치기"; margin-left:10px; color:var(--hint); font-family:var(--sans); font-size:11.5px; font-weight:400; }
+.sa-add { color:var(--ok); } .sa-del { color:var(--bad); }
+.sa-diff { max-height:520px; overflow:auto; font-family:var(--mono); font-size:12px; line-height:1.55; word-break:normal; overflow-wrap:normal; }
+.sa-diff table { border-collapse:collapse; min-width:100%; }
+.sa-diff td { padding:0 8px; white-space:pre; vertical-align:top; }
+.sa-diff td.n { width:1%; min-width:38px; padding:0 6px; border-right:1px solid var(--line); text-align:right; color:var(--hint); user-select:none; }
+.sa-diff tr.a td { background:var(--ok-bg); }
+.sa-diff tr.d td { background:var(--bad-bg); }
+.sa-diff tr.h td { background:var(--accent-bg); color:var(--muted); }
+.sa-diff-raw { margin:8px 0; padding:10px 12px; border-radius:10px; background:var(--sunken); border:1px solid var(--line); white-space:pre; overflow:auto; max-height:420px; font-family:var(--mono); font-size:12px; line-height:1.55; }
+.sa-file > summary .chip, .sa-file > summary .sa-chip { font-family:var(--sans); }

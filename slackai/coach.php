@@ -73,6 +73,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   </dialog>
 </div>
 
+<script src="static/diff.js?v=<?= (int)@filemtime(__DIR__ . '/static/diff.js') ?>"></script>
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -173,7 +174,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       section("본 파일 · 고친 파일", r.files.join("\n")) +
       section("확인에 쓴 조회", "", r.queries.map(q => `<pre>${h(q)}</pre>`).join("")) +
       section("커밋", r.commit_id ? `${r.commit_id} ${r.commit_repo}` : "") +
-      section("고친 내용", "", r.diff ? `<pre>${h(r.diff)}</pre>` : "") +
+      section("고친 내용", "", r.diff ? SlackAiDiff.html({ diff: r.diff }) : "") +
       `</div>`;
     $("detailFoot").innerHTML = `<button data-wrong="${r.id}" data-to="${r.wrong ? 0 : 1}" class="${r.wrong ? "" : "danger"}">${r.wrong ? "틀림 표시 풀기" : "틀림으로 표시"}</button>
       <span class="note">틀림으로 표시한 기록은 새 문의와 대조할 때 쓰지 않습니다.</span><span class="msg grow" id="detailMsg"></span>`;
