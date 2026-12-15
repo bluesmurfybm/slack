@@ -25,9 +25,7 @@
  *                                             개인 API 키는 쓴 만큼 비용이 나가므로 기본으로 쓰지 않는다.
  *                                             prefer: 요청한 사람의 개인 Anthropic 키(portal_users.anthropic_key_enc, EnvLog 에서 등록)가 있으면 그것으로,
  *                                             없으면 워커 계정으로. require: 개인 키가 없으면 요청을 받지 않는다. off: 항상 워커 계정
- *   'slackai_deploy_enabled' => false        [적용(해당 대학에만)] · [모든 대학에 긴급 패치]: 커밋된 수정안을 deploy.py 로 병합·운영 배포
- *   'slackai_practice'     => false          연습 모드: [승인하고 코드 반영]·[적용]·[긴급 패치] 버튼이 모두 나오고 화면은 끝까지 진행되지만,
- *                                             워커는 저장소·서버에 아무것도 하지 않고 가짜 결과(커밋 아이디 0000000…)를 돌려준다. 위 두 설정보다 우선한다
+ *   'slackai_deploy_enabled' => false        처리 지침 실행에서 커밋한 파일을 safepush 로 운영 서버에 올린다(꺼져 있으면 커밋까지만)
  * 토큰과 API 키는 저장소에 올리지 않는다(config.local.php 에 두고 config.php 가 넘겨받는다).
  */
 
@@ -47,6 +45,8 @@ function slackai_cfg(?array $cfg = null) {
         'slack_token' => (string)($cfg['slackai_slack_token'] ?? ''),
         'post_channel' => trim((string)($cfg['slackai_post_channel'] ?? '')),
         // 시험 채널 글에 붙일 처리 결과 화면 주소의 앞부분(예: https://포털/slackai/). 비워 두면 화면이 열릴 때 알아 둔 주소를 쓴다
+        // 자동화 지침이 실제로 처리한 티켓의 진행상태(진행중 → 확인요청(운영서버반영))와 처리담당자(봇)를 슬랙 리스트에 적는다. false 로 끈다
+        'ticket_mark'  => !array_key_exists('slackai_ticket_mark', $cfg) || !empty($cfg['slackai_ticket_mark']),
         'portal_url'   => trim((string)($cfg['slackai_portal_url'] ?? '')),
         'post_token'   => trim((string)($cfg['slackai_post_token'] ?? '')),
         'post_boards'  => array_values(array_filter(array_map('strval', $postBoards), fn($b) => $b !== '')),
@@ -55,10 +55,8 @@ function slackai_cfg(?array $cfg = null) {
         'action_auto'  => !empty($cfg['slackai_action_auto']),
         'fix_enabled'  => !empty($cfg['slackai_fix_enabled']),
         'user_key'     => in_array($cfg['slackai_user_key'] ?? 'off', ['off', 'prefer', 'require'], true) ? ($cfg['slackai_user_key'] ?? 'off') : 'off',
-        // 연습 모드에서는 버튼을 모두 보여 주되 실제로는 아무것도 하지 않는다(slackai/lib/proposals.php 의 practice)
-        'practice'     => !empty($cfg['slackai_practice']),
-        'commit_enabled' => !empty($cfg['slackai_commit_enabled']) || !empty($cfg['slackai_practice']),
-        'deploy_enabled' => !empty($cfg['slackai_deploy_enabled']) || !empty($cfg['slackai_practice']),
+        'commit_enabled' => !empty($cfg['slackai_commit_enabled']),
+        'deploy_enabled' => !empty($cfg['slackai_deploy_enabled']),
         'repeats_weekly' => !empty($cfg['slackai_repeats_weekly']),
         'reactions'    => !empty($cfg['slackai_reactions']),
     ];

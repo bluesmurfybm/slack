@@ -34,13 +34,13 @@ function slackai_job_done_after(PDO $pdo, int $now, array $cfg, int $jobId, stri
     } catch (Throwable $e) {
         $log('slackai action: ' . $e->getMessage());
     }
-    // 수정 지침을 이어 둔 주제로 잡힌 티켓이면 패치 옮기기(수정안 만들기)를 건다
+    // 수정 지침을 이어 둔 주제로 잡힌 티켓이면 패치 옮기기를 건다
     try {
         slackai_port_after($pdo, $now, $cfg, $jobId);
     } catch (Throwable $e) {
         $log('slackai port: ' . $e->getMessage());
     }
-    // 패치가 만들어졌고 수정 지침이 "곧바로 운영 서버에 적용" 이면 커밋·배포를 건다
+    // 패치가 만들어졌으면 수정 지침의 실행 방식대로 건다(자동화: 커밋·배포, 테스트: 시험 실행)
     try {
         slackai_ship_after($pdo, $now, $cfg, $jobId);
     } catch (Throwable $e) {
@@ -51,14 +51,6 @@ function slackai_job_done_after(PDO $pdo, int $now, array $cfg, int $jobId, stri
         slackai_ship_notify($pdo, $now, $cfg, $jobId, $listUrl, $post);
     } catch (Throwable $e) {
         $log('slackai ship notify: ' . $e->getMessage());
-    }
-    // 코드 적용이 끝났으면 완료 답변 초안을 만든다
-    try {
-        $st = $pdo->prepare("SELECT kind, request_id FROM slackai_jobs WHERE id = ?");
-        $st->execute([$jobId]);
-        if ($j = $st->fetch()) slackai_reply_after($pdo, $now, $cfg, $j);
-    } catch (Throwable $e) {
-        $log('slackai reply: ' . $e->getMessage());
     }
 }
 

@@ -27,7 +27,7 @@
  * 커밋·배포를 하지 않는다. 상태는 dry 가 되고 패치는 확인 대기 그대로다. 결과는 시험 채널(slackai_post_channel)에 알린다.
  *
  * 스위치: slackai_fix_enabled · slackai_commit_enabled(커밋) · slackai_deploy_enabled(배포) + 작업기 SLACKAI_SHIP_ALLOW(commit|deploy).
- * svn 대학과 git 대학을 모두 한다. 연습 모드에서는 실행하지 않는다.
+ * svn 대학과 git 대학을 모두 한다.
  */
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/port.php';
@@ -61,7 +61,6 @@ function slackai_ship_playbook(PDO $pdo, ?array $p): ?array {
  */
 function slackai_ship_request(PDO $pdo, int $now, array $cfg, string $rid, string $step, string $message, string $by, bool $auto = false): array {
     if (empty($cfg['fix_enabled'])) throw new SlackAiError('코드 수정 처리 지침이 꺼져 있습니다(slackai_fix_enabled)');
-    if (!empty($cfg['practice'])) throw new SlackAiError('연습 모드에서는 커밋·배포를 실행하지 않습니다');
     if (empty($cfg['commit_enabled'])) throw new SlackAiError('커밋·배포 실행이 꺼져 있습니다(slackai_commit_enabled)');
     $p = slackai_fix_get($pdo, $rid);
     if (!$p) throw new SlackAiError('실행할 코드 수정이 없습니다');
@@ -92,6 +91,8 @@ function slackai_ship_request(PDO $pdo, int $now, array $cfg, string $rid, strin
     } else {
         throw new SlackAiError('모르는 단계입니다');
     }
+    // 실제 커밋·배포를 시작한다: 티켓을 진행중으로, 처리담당자에 봇을 넣는다(시험 실행은 건드리지 않는다)
+    if ($job['created'] && $step === 'all' && empty($dry)) slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'start');
     if ($job['created']) slackai_event($pdo, $now, $by, 'ship.requested', $rid, $job['id'], ['step' => $step, 'auto' => (int)$auto, 'deploy' => (int)!empty($cfg['deploy_enabled'])]);
     return $job;
 }
@@ -214,7 +215,7 @@ function slackai_ship_after(PDO $pdo, int $now, array $cfg, int $jobId): string 
     $st->execute([$jobId]);
     $job = $st->fetch();
     if (!$job || $job['kind'] !== 'port' || $job['status'] !== 'done') return 'skip';
-    if (empty($cfg['fix_enabled']) || empty($cfg['commit_enabled']) || !empty($cfg['practice'])) return 'off';
+    if (empty($cfg['fix_enabled']) || empty($cfg['commit_enabled'])) return 'off';
     $rid = (string)$job['request_id'];
     $p = slackai_fix_get($pdo, $rid, false);
     if (!$p || $p['status'] !== 'proposed' || $p['lint'] || slackai_ship_of($p)) return 'review';   // 못 만든 것, 문법 오류, 이미 한 번 실행한 것은 사람이 본다
@@ -242,6 +243,8 @@ function slackai_ship_notify(PDO $pdo, int $now, array $cfg, int $jobId, string 
     $p = slackai_fix_get($pdo, $rid, false);
     $ship = slackai_ship_of($p);
     if (!$p || !$ship || ($ship['state'] ?? '') === 'wait') return ['posted' => false, 'reason' => 'skip'];
+    // 운영 서버까지 반영됐으면 티켓을 확인요청(운영서버반영)으로 바꾼다
+    if (($ship['state'] ?? '') === 'deployed') slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'done');
     // 전체 내용은 처리 결과 화면에 두고, 채널에는 요약과 그 주소만 올린다
     require_once __DIR__ . '/results.php';
     $full = slackai_ship_note($pdo, $p, $ship);

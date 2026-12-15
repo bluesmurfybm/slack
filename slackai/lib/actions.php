@@ -298,6 +298,7 @@ function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string
                 return 'wait_human';
             }
             slackai_action_request($pdo, $now, $cfg, $rid, 'apply', 'scan');
+            slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'start');   // 사람 없이 실제로 실행한다: 티켓을 진행중으로
             return 'apply';
         }
         if ($cur['state'] === 'verify_wait') {
@@ -308,6 +309,7 @@ function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string
             $st = $pdo->prepare("SELECT 1 FROM slackai_events WHERE request_id = ? AND type = 'reply.posted' AND job_id = ?");
             $st->execute([$rid, $jobId]);
             if ($st->fetchColumn()) return 'posted_before';
+            slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'done');   // 조치를 끝냈다: 확인요청(운영서버반영)
             $r = slackai_notify_reply($pdo, $now, $cfg, $rid, (string)$cur['reply_md'], $listUrl, 'bot',
                                       ['auto' => true, 'job_id' => $jobId, 'playbook_id' => $cur['playbook_id']], $post, $find);
             require_once __DIR__ . '/results.php';

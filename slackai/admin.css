@@ -28,7 +28,6 @@
 .panel-b.flush { padding:0; }
 .panel-b .empty { padding:18px 20px; }
 .panel-b + .panel-b { border-top:1px solid var(--line); }
-.panel-f { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:12px 20px; border-top:1px solid var(--line); border-radius:0 0 calc(var(--r-card) - 1px) calc(var(--r-card) - 1px); background:var(--sunken); }
 .cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:16px; align-items:start; margin-bottom:16px; }
 .cols > .panel { margin-bottom:0; }
 .note { font-size:12.5px; line-height:1.65; color:var(--muted); }
@@ -119,7 +118,6 @@ pre.mono { margin:8px 0 0; padding:10px 12px; max-height:320px; overflow:auto; b
 .kinds > div { display:grid; gap:3px; align-content:start; padding-left:12px; border-left:3px solid var(--accent-line); }
 .kinds b { font-size:13.5px; color:var(--ink-strong); }
 .kinds span { font-size:12.5px; line-height:1.6; color:var(--muted); }
-.kinds-note { margin:16px 0 0; }
 .argbar { margin-top:8px; }
 .docbar { margin:0 0 8px; }
 

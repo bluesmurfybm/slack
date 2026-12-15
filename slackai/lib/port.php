@@ -441,7 +441,7 @@ function slackai_save_port(PDO $pdo, int $now, array $job, array $result, array 
                        'summary_md' => trim($head . "\n" . (string)($p['summary_md'] ?? '') . ($made && $reason !== '' ? "\n- 판단: {$reason}" : ''))],
         'basis' => ['school' => $in['school']['name'], 'repo' => $in['school']['repo'], 'vcs' => $in['school']['vcs'], 'revision' => (string)($p['revision'] ?? '')],
     ], $u);
-    // 어느 처리 지침으로 만든 것인지 적어 둔다(적용 방식을 그 지침에서 읽는다). 다시 만들었으면 앞선 커밋·배포 기록은 지운다
+    // 어느 처리 지침으로 만든 것인지 적어 둔다(실행 방식을 그 지침에서 읽는다). 다시 만들었으면 앞선 커밋·배포 기록은 지운다
     $pbId = (int)((json_decode((string)($job['params'] ?? ''), true) ?: [])['playbook_id'] ?? 0);
     $pdo->prepare("UPDATE slackai_proposals SET playbook_id = ?, ship = NULL WHERE request_id = ?")->execute([$pbId ?: null, $rid]);
     return ['kind' => 'port', 'state' => $state, 'status' => $out['status'], 'files' => $out['files'], 'baseline' => (int)($base['run_id'] ?? 0)];

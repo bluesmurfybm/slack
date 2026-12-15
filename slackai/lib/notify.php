@@ -191,6 +191,8 @@ function slackai_notify_job(PDO $pdo, int $now, array $cfg, int $jobId, string $
     if ((int)$a['can_answer'] && trim((string)$a['reply_md']) !== '') {
         $r = slackai_notify_reply($pdo, $now, $cfg, $rid, (string)$a['reply_md'], $listUrl, 'bot',
                                   ['auto' => true, 'job_id' => $jobId, 'playbook_id' => $a['playbook_id']], $post, $find);
+        // 실제 티켓 스레드에 답변을 달았으면 티켓을 확인요청(운영서버반영)으로 바꾼다(시험 채널에만 올린 것은 건드리지 않는다)
+        if (!empty($r['posted']) && ($r['mode'] ?? '') === 'ticket') slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'done');
         // 자동화 지침이 단 답변은 처리 결과에 남긴다
         $auto = (int)$a['playbook_id'] ? slackai_playbook($pdo, (int)$a['playbook_id']) : null;
         if ($auto) {

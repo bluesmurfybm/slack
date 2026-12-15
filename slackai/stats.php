@@ -66,7 +66,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 <script>
 (function () {
   const TYPE = { bug: "오류", feature: "기능 요청", question: "문의·안내", data: "데이터", ops: "운영·서버", other: "기타" };
-  const KIND = { triage: "접수 분석", action: "운영 조치", commit: "코드 반영", deploy: "적용 · 긴급 패치", reply: "완료 답변" };
+  const KIND = { triage: "접수 분석", action: "운영 조치", port: "패치 옮기기", ship: "커밋 · 운영 배포", reply: "완료 답변" };
   const $ = id => document.getElementById(id);
 
   function h(s) {

@@ -419,13 +419,13 @@ final class server_run_test extends TestCase
             $this->ticket($id);
             slackai_enqueue($this->pdo, self::NOW, 'triage', $id, ['source' => 'user'], 'a@example.com');
         }
-        slackai_enqueue($this->pdo, self::NOW, 'commit', 'RecAAA001', [], 'a@example.com');   // 서버가 돌리지 않는 일감
+        slackai_enqueue($this->pdo, self::NOW, 'ship', 'RecAAA001', [], 'a@example.com');   // 서버가 돌리지 않는 일감
         $this->pdo->exec("INSERT INTO slackai_seen (request_id, reason, created_at) SELECT id, 'baseline', NOW() FROM requests UNION SELECT '" . SLACKAI_BASELINE_ID . "', 'baseline', NOW()");
         $calls = [];
         $r = $this->pass(['generate' => $this->model($calls, ['resolve' => ['can_answer' => false]]), 'max' => 2]);
         $this->assertSame([2, 2], [$r['ran'], $r['done']]);
         $this->assertSame('claude-opus-5-5', $calls[0][2]);
-        $this->assertSame(['commit' => 'queued', 'triage' => 'queued'], $this->pdo->query("SELECT kind, status FROM slackai_jobs WHERE status = 'queued' ORDER BY kind")->fetchAll(PDO::FETCH_KEY_PAIR));
+        $this->assertSame(['ship' => 'queued', 'triage' => 'queued'], $this->pdo->query("SELECT kind, status FROM slackai_jobs WHERE status = 'queued' ORDER BY kind")->fetchAll(PDO::FETCH_KEY_PAIR));
     }
 
     public function test_혼잡으로_실패하면_잠시_뒤_다시_돌고_키_오류는_바로_실패로_끝난다(): void

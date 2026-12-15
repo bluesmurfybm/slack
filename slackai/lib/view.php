@@ -16,10 +16,9 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
     $req = $st->fetch() ?: [];
     $school = $req ? slackai_school_resolve($pdo, $req['title'], $req['lms'], $req['body']) : ['status' => 'none'];
 
-    $target = slackai_notify_target($cfg, $req);
     $proposal = slackai_fix_get($pdo, $rid);
     $fixVisible = slackai_fix_visible($proposal, $school, $cfg);
-    $jobs = slackai_view_jobs($pdo, $rid, ['port', 'ship', 'commit', 'deploy', 'reply']);
+    $jobs = slackai_view_jobs($pdo, $rid, ['port', 'ship', 'reply']);
 
     return $state + [
         // 목록 화면이 문의 원문을 보여 줄 때 쓴다
@@ -47,7 +46,7 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
         'action' => slackai_action_get($pdo, $rid),
         // 보이지 않는 수정안은 패치를 화면으로 보내지 않는다
         'proposal' => $fixVisible['show'] ? slackai_view_proposal($proposal) : null,
-        // 패치 옮기기(수정안 만들기): 가장 최근 일감과, 지금 [수정안 만들기] 를 누를 수 있는지
+        // 패치 옮기기(처리 지침 실행): 가장 최근 일감과, 지금 [이 처리 지침 실행] 을 누를 수 있는지
         'port_job' => $jobs['port'],
         'port' => $req ? slackai_port_can($pdo, $cfg, $rid) : ['can' => false, 'why' => ''],
         'port_cancel' => !empty($cfg['fix_enabled']) && slackai_port_cancellable($pdo, $rid),
@@ -57,26 +56,18 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
         'fix_playbook' => slackai_ship_playbook($pdo, $proposal),
         'fix_status' => $proposal ? (string)$proposal['status'] : '',
         'fix_commit' => $proposal ? (string)($proposal['commit_id'] ?? '') : '',
-        'ship_can' => ['commit' => !empty($cfg['commit_enabled']) && empty($cfg['practice']), 'deploy' => !empty($cfg['deploy_enabled']) && empty($cfg['practice']),
+        'ship_can' => ['commit' => !empty($cfg['commit_enabled']), 'deploy' => !empty($cfg['deploy_enabled']),
                        // live: 이 티켓의 수정 지침이 "자동화" 라 승인하면 실제로 커밋·배포한다. 아니면(테스트) 시험 실행만 한다
                        'live' => (function ($pb) { return (bool)($pb && $pb['enabled'] && $pb['auto']); })(slackai_ship_playbook($pdo, $proposal))],
-        'commit_job' => $jobs['commit'],
-        'deploy_job' => $jobs['deploy'],
         'reply_job' => $jobs['reply'],
-        'fix_enabled' => !empty($cfg['fix_enabled']),
-        // 수정안은 자동으로 고칠 수 있다고 판단된 티켓에만 보인다(slackai_fix_visible)
+        // 코드 수정은 자동으로 고칠 수 있다고 판단된 티켓에만 보인다(slackai_fix_visible)
         'fix_show' => $fixVisible['show'],
         'fix_why' => $fixVisible['why'],
         'user_key' => $cfg['user_key'] ?? 'off',
         'my_key' => !empty($cfg['my_key']),
-        'practice' => !empty($cfg['practice']),
-        'commit_enabled' => !empty($cfg['commit_enabled']),
-        'deploy_enabled' => !empty($cfg['deploy_enabled']),
         'action_mode' => $cfg['action_mode'] ?? 'off',
-        'post' => ['mode' => $target['mode']],   // ticket(실제 티켓 스레드) | channel(시험 채널) | off
         // 슬랙 리스트에서 이 티켓을 여는 주소
         'ticket_url' => $req ? slackai_ticket_url((string)($cfg['list_url'] ?? ''), (string)($req['list_id'] ?? ''), $rid) : '',
-        'can_post' => $target['mode'] !== 'off',
     ];
 }
 

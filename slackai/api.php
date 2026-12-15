@@ -3,22 +3,22 @@
  * 티켓 AI 1차 응대 API. 경로는 ?r= 로 준다.
  *
  * 화면 (포털 로그인 세션)
- *   GET  ?r=state&id=Rec…            분석·유사 문의·처리 지침·수정안·최근 일감
+ *   GET  ?r=state&id=Rec…            분석·유사 문의·처리 지침·코드 수정·최근 일감
  *   GET  ?r=stats&days=30            지표
- *   GET  ?r=playbooks                처리 지침 목록과 채택 기록
+ *   GET  ?r=playbooks                처리 지침 목록
  *   POST ?r=action  {id, action:'reanalyze', note}   다시 분석(추가 지시를 함께 줄 수 있다)
  *   POST ?r=action  {id, action:'reply', text}       답변 등록: 고친 답변을 봇이 그 티켓 스레드에 단다
  *   POST ?r=action  {id, action:'reject', reason}    이 분석을 쓰지 않는다고 표시
  *   POST ?r=action  {id, action:'act_preview'}       조치 지침 미리 보기(서버를 읽기만 한다)
  *   POST ?r=action  {id, action:'act_apply'}         미리 본 조치를 실행
- *   POST ?r=action  {id, action:'fix_port'}          수정안 만들기: 처리 기록의 패치를 이 대학 소스에 맞춰 옮긴다(작업기)
+ *   POST ?r=action  {id, action:'fix_port'}          처리 지침 실행: 처리 기록의 패치를 이 대학 소스에 맞춰 옮긴다(작업기)
  *   POST ?r=action  {id, action:'fix_approve', message}  승인하고 코드 반영(워커가 커밋·push) · 'fix_reject' · 'fix_commit' {commit}(직접 커밋한 경우)
  *   GET  ?r=settings                                 설정 화면: 모델·비용 상한의 지금 값과 선택지
  *   POST ?r=settings {values:{key:값}}               저장. 빈 값이면 원래 값(config.php · 워커 .env)으로
  *   POST ?r=mykey   {key}                            내 개인 Anthropic API 키 등록(빈 값이면 삭제). 내가 요청한 분석은 이 키로 돈다
  *   POST ?r=action  {id, action:'reply_make'}        반영된 수정 내용으로 완료 답변 초안을 다시 만든다(적용이 끝나면 자동으로 만들어진다)
  *   POST ?r=action  {id, action:'deploy_preview', target:'one'|'all'} · 'deploy_run'   적용(해당 대학에만)·모든 대학 긴급 패치: 미리 보기 → 확인
- *   GET  ?r=patch&id=Rec…            수정안 패치 파일
+ *   GET  ?r=patch&id=Rec…            코드 수정 패치 파일
  *   GET  ?r=comments&id=Rec…         슬랙 티켓 스레드의 실제 댓글(읽기만. 보는 사람의 슬랙 토큰, 없으면 slackai_slack_token)
  *   GET  ?r=people                   댓글에서 @멘션할 수 있는 사람들(티켓의 요청자·담당자로 나온 적이 있는 슬랙 사용자)
  *   POST ?r=playbook/save   {id?, kind, name, …}     처리 지침 등록·수정
@@ -259,7 +259,7 @@ try {
             $id = $ticketId($body['id'] ?? '');
             $act = (string)($body['action'] ?? '');
             if (!in_array($act, ['reanalyze', 'reply', 'reject', 'act_preview', 'act_apply',
-                                 'fix_approve', 'fix_reject', 'fix_commit', 'fix_port', 'fix_cancel', 'ship_run', 'ship_redeploy', 'ship_dismiss', 'deploy_preview', 'deploy_run', 'reply_make', 'practice_reset'], true)) throw new SlackAiError('모르는 동작입니다');
+                                 'fix_reject', 'fix_port', 'fix_cancel', 'ship_run', 'ship_redeploy', 'ship_dismiss', 'reply_make'], true)) throw new SlackAiError('모르는 동작입니다');
             $st = $pdo->prepare("SELECT 1 FROM requests WHERE id = ?");
             $st->execute([$id]);
             if (!$st->fetchColumn()) throw new SlackAiError('없는 티켓입니다', 404);
@@ -308,27 +308,17 @@ try {
                 slackai_out(['ok' => true] + slackai_view($pdo, $cfg, $id));
             }
 
-            if (strncmp($act, 'fix_', 4) === 0 || strncmp($act, 'deploy_', 7) === 0) {
-                if (!$cfg['fix_enabled']) throw new SlackAiError('수정안 기능이 꺼져 있습니다(slackai_fix_enabled)');
+            if (strncmp($act, 'fix_', 4) === 0) {
+                if (!$cfg['fix_enabled']) throw new SlackAiError('코드 수정 처리 지침이 꺼져 있습니다(slackai_fix_enabled)');
                 if ($act === 'fix_port') slackai_port_request($pdo, $now, $cfg, $id, $user['email']);
                 elseif ($act === 'fix_cancel') slackai_port_cancel($pdo, $now, $id, $user['email']);
-                elseif ($act === 'fix_approve') slackai_fix_decide($pdo, $now, $cfg, $id, 'approve', (string)($body['message'] ?? ''), $user['email']);
-                elseif ($act === 'fix_reject') slackai_fix_decide($pdo, $now, $cfg, $id, 'reject', '', $user['email']);
-                elseif ($act === 'fix_commit') {
-                    slackai_fix_commit($pdo, $now, $id, (string)($body['commit'] ?? ''), $user['email']);
-                    slackai_reply_after($pdo, $now, $cfg, ['kind' => 'commit', 'request_id' => $id]);
-                }
-                else slackai_deploy_request($pdo, $now, $cfg, $id, $act === 'deploy_run' ? 'deploy' : 'preview', (string)($body['target'] ?? 'one'), $user['email']);
+                else slackai_fix_reject($pdo, $now, $id, $user['email']);
                 slackai_out(['ok' => true] + slackai_view($pdo, $cfg, $id));
             }
 
             $note = slackai_cut($body['note'] ?? '', 2000);
             if ($cfg['user_key'] === 'require' && !$cfg['my_key']) {
                 throw new SlackAiError('개인 Anthropic API 키가 등록되어 있지 않습니다. EnvLog 의 AI 상자 → API 키에서 등록한 뒤 다시 요청하세요');
-            }
-            if ($act === 'practice_reset') {
-                slackai_practice_reset($pdo, $now, $cfg, $id, $user['email']);
-                slackai_out(['ok' => true] + slackai_view($pdo, $cfg, $id));
             }
             $r = slackai_enqueue($pdo, $now, 'triage', $id, ['source' => 'user', 'force' => 1, 'note' => $note], $user['email'], 5);
             if ($r['created']) slackai_event($pdo, $now, $user['email'], 'reanalyze', $id, $r['id'], $note !== '' ? ['note' => $note] : []);
@@ -422,9 +412,7 @@ try {
             if (!$job) slackai_out(['job' => null]);
             $rid = (string)$job['request_id'];
             try {
-                if ($job['kind'] === 'commit') $input = slackai_commit_input($pdo, $rid);
-                elseif ($job['kind'] === 'reply') $input = slackai_reply_input($pdo, $rid, $comments);
-                elseif ($job['kind'] === 'deploy') $input = slackai_deploy_input($pdo, $rid, json_decode((string)$job['params'], true) ?: []);
+                if ($job['kind'] === 'reply') $input = slackai_reply_input($pdo, $rid, $comments);
                 elseif ($job['kind'] === 'port') $input = slackai_port_input($pdo, $cfg, $rid);
                 elseif ($job['kind'] === 'ship') $input = slackai_ship_input($pdo, $rid, json_decode((string)$job['params'], true) ?: []);
                 elseif ($job['kind'] === 'action') $input = slackai_action_input($pdo, $cfg, $rid, json_decode((string)$job['params'], true) ?: []);

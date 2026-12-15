@@ -2,7 +2,7 @@
 /**
  * 설정 화면(slackai/settings.php)에서 바꾸는 값: 모델과 비용 상한. slackai_settings 표에 둔다.
  * 저장한 값이 있으면 config.php(하루 상한)와 워커 .env(모델·일감당 상한)보다 우선한다. 비워 두면 원래 값(config.php · 워커 .env)을 쓴다.
- * 켜고 끄는 스위치(수정안·커밋·적용·연습 모드 등)와 토큰은 여기서 바꾸지 않는다 — config.php 에서만 바꾼다.
+ * 켜고 끄는 스위치(코드 수정·커밋·운영 배포 등)와 토큰은 여기서 바꾸지 않는다 — config.php 에서만 바꾼다.
  */
 
 /** key → [종류(model|usd|int), 이름, 설명, 최소, 최대, 묶음] */
@@ -12,7 +12,7 @@ const SLACKAI_SETTINGS = [
     'budget_rerank_usd' => ['usd', '유사 문의 비교 — 한 번에', '', 0.05, 20, 'limit'],
     'model_triage'      => ['model', '접수 분석 · 완료 답변', '문의 글만 보고 요약·분류·원인 추정·답변 초안을 쓴다', 0, 0, 'model'],
     'model_rerank'      => ['model', '유사 문의 비교', '과거 문의 후보 중 실제로 비슷한 것을 고른다(가벼운 모델로 충분)', 0, 0, 'model'],
-    'model_port'        => ['model', '패치 옮기기(수정안 만들기)', '처리 기록의 패치를 다른 대학 소스에 맞춰 옮긴다. 소스를 읽고 고치므로 좋은 모델을 쓴다(비워 두면 opus)', 0, 0, 'model'],
+    'model_port'        => ['model', '패치 옮기기(코드 수정 지침)', '처리 기록의 패치를 다른 대학 소스에 맞춰 옮긴다. 소스를 읽고 고치므로 좋은 모델을 쓴다(비워 두면 opus)', 0, 0, 'model'],
 ];
 // 모델 칸의 선택지: claude CLI 가 받는 별칭과 모델 ID. 목록에 없는 ID 도 직접 적을 수 있다
 const SLACKAI_MODEL_CHOICES = ['haiku', 'sonnet', 'opus', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2'];
@@ -87,10 +87,9 @@ const SLACKAI_CONFIG_LABELS = [
     'new_days' => ['slackai_new_days', '자동 분석할 티켓의 기간(일)'],
     'daily_usd' => ['slackai_daily_usd', '하루 비용 상한(USD)'],
     'api_key' => ['slackai_api_key', '회사 Claude API 키(서버가 직접 분석)'],
-    'fix_enabled' => ['slackai_fix_enabled', '수정안(처리 기록의 패치) 사용'],
-    'practice' => ['slackai_practice', '연습 모드(가짜 커밋·적용)'],
-    'commit_enabled' => ['slackai_commit_enabled', '코드 반영(봇 커밋·push)'],
-    'deploy_enabled' => ['slackai_deploy_enabled', '적용 · 긴급 패치'],
+    'fix_enabled' => ['slackai_fix_enabled', '코드 수정 지침(패치 옮기기) 사용'],
+    'commit_enabled' => ['slackai_commit_enabled', '처리 지침 실행의 커밋'],
+    'deploy_enabled' => ['slackai_deploy_enabled', '처리 지침 실행의 운영 배포'],
     'user_key' => ['slackai_user_key', '사람이 요청한 분석에 개인 API 키 사용'],
     'slack_token' => ['slackai_slack_token', '댓글을 읽을 슬랙 토큰'],
     'post_channel' => ['slackai_post_channel', '답변을 올릴 시험 채널'],
@@ -131,6 +130,5 @@ function slackai_settings_view(PDO $pdo, array $baseCfg, int $now, ?array $raw =
             'fallback' => ['daily_usd' => (float)($baseCfg['daily_usd'] ?? 0)],
             'today_cost' => slackai_daily_cost($pdo, $now), 'daily_usd' => (float)($values['daily_usd'] ?? $baseCfg['daily_usd'] ?? 0),
             'config' => slackai_settings_config($baseCfg, $raw),
-            'switches' => ['수정안' => !empty($baseCfg['fix_enabled']), '코드 반영(봇 커밋)' => !empty($baseCfg['commit_enabled']) && empty($baseCfg['practice']),
-                           '적용 · 긴급 패치' => !empty($baseCfg['deploy_enabled']) && empty($baseCfg['practice']), '연습 모드' => !empty($baseCfg['practice'])]];
+            'switches' => ['코드 수정 지침' => !empty($baseCfg['fix_enabled']), '커밋' => !empty($baseCfg['commit_enabled']), '운영 배포' => !empty($baseCfg['deploy_enabled'])]];
 }

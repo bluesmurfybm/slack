@@ -124,8 +124,6 @@
 .sa-asg-opt[hidden] { display:none; }
 .sa-tags { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:12px; }
 .sa-tags-h { margin-right:2px; font-size:11.5px; font-weight:700; color:var(--hint); }
-.sa-practice { margin-bottom:16px; padding:10px 14px; border:1px dashed var(--warn); border-radius:12px; background:var(--warn-bg); font-size:13px; line-height:1.6; }
-.sa-practice b { margin-right:8px; color:var(--warn); }
 
 /* 탭: 내려 읽어도 본문 위쪽에 붙어 있다 */
 .sa-doc > .sa-tabs { position:sticky; top:0; z-index:5; display:flex; gap:2px; width:auto; max-width:none; margin:0 -28px 18px;
@@ -467,7 +465,6 @@ details.sa-run:not([open]) > summary::after { content:"펼치기"; margin-left:a
   .sa-ticket { display:flex; flex-direction:column; height:auto; min-height:100%; padding:0 24px 64px; }
   .sa-doc { display:contents; }
   .sa-thead { order:1; padding-bottom:14px; }
-  .sa-practice { order:2; }
   .sa-rail { order:3; }
   .sa-doc > .sa-tabs { order:4; margin:0 -24px 16px; padding:0 max(24px, calc((100% + 48px - 960px) / 2)); }
   .sa-panel { order:5; }

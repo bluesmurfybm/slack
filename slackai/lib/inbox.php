@@ -18,16 +18,13 @@ const SLACKAI_INBOX_TODO = ['review', 'apply', 'reply'];
 const SLACKAI_INBOX_MAX  = 300;
 
 function slackai_inbox_stage(array $r, array $cfg) {
-    $deploy = json_decode((string)($r['deploy'] ?? ''), true) ?: [];
-    $dstate = (string)($deploy['state'] ?? '');
     $ship = (string)((json_decode((string)($r['ship'] ?? ''), true) ?: [])['state'] ?? '');   // 처리 지침 실행의 커밋·운영 배포(lib/ship.php)
-    if ($ship === 'deployed') $dstate = 'deployed';
-    if ((int)$r['busy'] > 0 || $ship === 'wait' || $r['fix_status'] === 'committing' || in_array($dstate, ['preview_wait', 'deploy_wait'], true)) return 'working';
-    // 문법 오류가 있는 수정안은 화면에 보이지 않으므로 검토할 일도 아니다(slackai_fix_visible)
+    if ((int)$r['busy'] > 0 || $ship === 'wait' || $r['fix_status'] === 'committing') return 'working';
+    // 문법 오류가 있는 코드 수정은 화면에 보이지 않으므로 검토할 일도 아니다(slackai_fix_visible)
     if (!empty($cfg['fix_enabled']) && $r['fix_status'] === 'proposed' && in_array((string)($r['fix_lint'] ?? ''), ['', '[]', 'null'], true)) return 'review';
     if ($r['posted_at'] !== null && !((string)($r['drafted_at'] ?? '') > (string)$r['posted_at'])) return 'done';   // 등록 뒤에 새 초안이 생겼으면 다시 할 일
-    if ($r['fix_status'] === 'committed' && in_array($ship, ['deploy_failed', 'mismatch'], true)) return 'apply';   // 커밋은 됐는데 운영에 올라가지 않았다
-    if (!empty($cfg['deploy_enabled']) && $r['fix_status'] === 'committed' && $dstate !== 'deployed') return 'apply';
+    // 커밋은 됐는데 운영에 올라가지 않았다(배포 실패 · 계획 불일치 · 배포를 쓰는 설정인데 커밋만 됨)
+    if ($r['fix_status'] === 'committed' && (in_array($ship, ['deploy_failed', 'mismatch'], true) || (!empty($cfg['deploy_enabled']) && $ship === 'committed'))) return 'apply';
     if ((int)$r['has_reply'] === 1 && $r['rejected_at'] === null) return 'reply';
     return 'idle';
 }
@@ -119,7 +116,7 @@ function slackai_inbox_rows(PDO $pdo, bool $aiOnly, string $q, array $f = ['arch
                a.customer, a.problem_type, a.urgency, a.needs_dev, a.can_answer, a.rejected_at,
                (a.request_id IS NOT NULL) AS has_a,
                (a.reply_md IS NOT NULL AND a.reply_md <> '') AS has_reply,
-               p.status AS fix_status, p.lint AS fix_lint, p.deploy, p.ship,
+               p.status AS fix_status, p.lint AS fix_lint, p.ship,
                (SELECT COUNT(*) FROM slackai_jobs j WHERE j.request_id = r.id) AS jobs,
                (SELECT COUNT(*) FROM slackai_jobs j WHERE j.request_id = r.id AND j.status IN ('queued', 'running')) AS busy,
                (SELECT MAX(e.created_at) FROM slackai_events e WHERE e.request_id = r.id AND e.type = 'reply.posted') AS posted_at,
