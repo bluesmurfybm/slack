@@ -105,6 +105,55 @@ function slackai_playbook_save(PDO $pdo, int $now, array $in, string $by) {
     return $id;
 }
 
+/**
+ * 처리 지침이 새로 생겼거나 AI 초안이 승인됐을 때 시험 채널에 올리는 글(슬랙 mrkdwn). 누가 만들었는지 첫 줄에서 갈린다.
+ * @param string $what ai(AI 가 초안을 등록 — 사람이 확인해야 한다) | new(사람이 만듦) | approved(사람이 AI 초안을 켬)
+ */
+function slackai_playbook_announce_text(array $pb, string $what, string $who, string $url, string $topic = ''): string {
+    $esc = fn($s) => str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], (string)$s);
+    $kinds = ['reply' => '정해진 안내', 'action' => '스크립트 (서버 조치)', 'fix' => '수정 지침 (코드 수정)'];
+    $mode = empty($pb['enabled']) ? '미사용' : (empty($pb['auto']) ? '테스트 (슬랙 채널에 보고)' : '자동화');
+    $who = $esc($who !== '' ? $who : '누군가');
+    $lines = [];
+    if ($what === 'ai') {
+        $lines[] = ':rotating_light: *[승인 필요] AI 가 처리 지침 초안을 등록했습니다*';
+        $lines[] = '_아직 쓰이지 않습니다(미사용). 내용을 확인하고 실행 방식을 테스트나 자동화로 바꿔야 다음 문의부터 적용됩니다._';
+    } elseif ($what === 'approved') {
+        $lines[] = ":white_check_mark: *[승인됨] {$who} 님이 AI 가 등록한 처리 지침 초안을 켰습니다*";
+    } else {
+        $lines[] = ":bust_in_silhouette: *[새 처리 지침] {$who} 님이 처리 지침을 만들었습니다*";
+    }
+    $lines[] = '• 이름: ' . $esc($pb['name'] ?? '');
+    $lines[] = '• 종류: ' . ($kinds[$pb['kind'] ?? ''] ?? $esc($pb['kind'] ?? ''));
+    if ($what !== 'ai') $lines[] = '• 실행 방식: ' . $mode;
+    if ($topic !== '') $lines[] = '• 주제: ' . $esc($topic);
+    if ($what === 'ai' && ($pb['kind'] ?? '') === 'action') $lines[] = '• 스크립트 경로가 비어 있습니다. 경로를 적어야 켤 수 있습니다.';
+    $where = $url !== '' ? "<{$url}|처리 지침 #" . (int)$pb['id'] . ' 열기>' : 'AI-WorkHub › 처리 지침 #' . (int)$pb['id'];
+    $lines[] = ($what === 'ai' ? ':point_right: 확인하고 승인하기: ' : '• 보기: ') . $where;
+    return implode("\n", $lines);
+}
+
+/**
+ * 위 글을 시험 채널(slackai_post_channel)에 새 글로 올린다. 올리지 못해도 지침 저장에는 영향을 주지 않는다.
+ * @return string posted | off | 오류 이름
+ */
+function slackai_playbook_announce(PDO $pdo, int $now, array $cfg, int $id, string $what, string $who, callable $post, string $topic = ''): string {
+    if (($cfg['post_token'] ?? '') === '' || ($cfg['post_channel'] ?? '') === '') return 'off';
+    $pb = slackai_playbook($pdo, $id);
+    if (!$pb) return 'off';
+    require_once __DIR__ . '/results.php';
+    $base = slackai_portal_url($pdo, $cfg);
+    $text = slackai_playbook_announce_text($pb, $what, $who, $base !== '' ? "{$base}playbooks.php#p{$id}" : '', $topic);
+    try {
+        $res = $post('chat.postMessage', $cfg['post_token'], ['channel' => $cfg['post_channel'], 'text' => $text, 'unfurl_links' => 'false', 'unfurl_media' => 'false']);
+        $out = is_array($res) && !empty($res['ok']) ? 'posted' : (string)($res['error'] ?? 'no_response');
+    } catch (Throwable $e) {
+        $out = 'exception: ' . $e->getMessage();
+    }
+    slackai_event($pdo, $now, 'notify', 'playbook.announced', null, null, ['id' => $id, 'what' => $what, 'result' => slackai_cut($out, 100)]);
+    return $out;
+}
+
 function slackai_playbook_delete(PDO $pdo, int $now, int $id, string $by) {
     $pdo->prepare("DELETE FROM slackai_playbooks WHERE id = ?")->execute([$id]);
     slackai_event($pdo, $now, $by, 'playbook.deleted', null, null, ['id' => $id]);

@@ -336,7 +336,12 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     call("playbook/delete", { id: editing }).then(d => { data.playbooks = d.playbooks; close(true); }).catch(fail);
   });
 
-  call("playbooks").then(d => { data = d; renderList(); })
+  call("playbooks").then(d => {
+    data = d; renderList();
+    // 슬랙 알림의 주소(#p<번호>)로 들어오면 그 지침을 바로 연다
+    const m = /^#p(\d+)$/.exec(location.hash);
+    if (m && data.playbooks.some(x => x.id === Number(m[1]))) open(Number(m[1]));
+  })
     .catch(e => { $("list").querySelector("tbody").innerHTML = `<tr><td colspan="4" class="msg err">${h(e.message)}</td></tr>`; });
 })();
 </script>

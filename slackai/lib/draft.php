@@ -138,15 +138,6 @@ function slackai_draft_create(PDO $pdo, int $now, array $cfg, array $run, string
     return ['state' => 'created', 'id' => $id, 'kind' => $kind, 'name' => (string)$in['name'], 'by' => $by];
 }
 
-/** 시험 채널에 올릴 글 */
-function slackai_draft_note(array $made, string $label): string {
-    $kinds = ['reply' => '정해진 안내', 'action' => '서버 조치(스크립트 경로는 비어 있음)', 'fix' => '수정 지침'];
-    return "**처리 지침 초안을 등록했습니다 (꺼진 상태)**\n- 이름: {$made['name']}\n- 종류: " . ($kinds[$made['kind']] ?? $made['kind'])
-         . "\n- 주제: " . ($label !== '' ? $label : '-')
-         . "\n- 이 티켓이 그 주제의 처리 기록과 같은 건으로 분류됐는데 이어 둔 처리 지침이 없어서 AI 가 처리 기록을 바탕으로 만들었습니다."
-         . "\n- 아직 쓰이지 않습니다. 처리 지침 화면에서 내용을 확인하고 [사용] 을 켜야 다음 문의부터 적용됩니다.";
-}
-
 /**
  * 서버 실행기가 패스마다 부른다: 초안을 만들 주제가 있으면 하나 만든다.
  * @return array{state:string, id?:int}
@@ -156,8 +147,8 @@ function slackai_draft_scan(PDO $pdo, int $now, array $cfg, ?callable $generate,
     if (!$next) return ['state' => 'none'];
     $made = slackai_draft_create($pdo, $now, $cfg, $next['run'], $next['label'], $generate, $model);
     if ($made['state'] === 'created') {
-        require_once __DIR__ . '/notify.php';
-        slackai_notify_note($pdo, $now, $cfg, $next['request_id'], slackai_draft_note($made, $next['label']), $listUrl, null, $post);
+        // 누군가 확인하고 켜야 하므로 시험 채널에 새 글로 알린다(티켓 스레드 안에 달면 놓친다)
+        slackai_playbook_announce($pdo, $now, $cfg, (int)$made['id'], 'ai', 'AI', $post, (string)$next['label']);
     }
     return $made;
 }

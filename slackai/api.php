@@ -386,7 +386,18 @@ try {
             slackai_out(['ok' => true, 'moved' => slackai_coach_merge($pdo, (string)($body['from'] ?? ''), (string)($body['to'] ?? ''))]);
 
         case 'playbook/save':
+            $before = (int)($body['id'] ?? 0) ? slackai_playbook($pdo, (int)$body['id']) : null;
             $pid = slackai_playbook_save($pdo, $now, $body, $user['email']);
+            // 새로 만들었거나 AI 초안을 켰으면 시험 채널에 알린다(고칠 때마다 알리지는 않는다)
+            $after = slackai_playbook($pdo, $pid);
+            $what = !$before ? 'new' : (($before['source'] ?? '') === 'ai' && !$before['enabled'] && $after && $after['enabled'] ? 'approved' : '');
+            if ($what !== '') {
+                try {
+                    slackai_playbook_announce($pdo, $now, $cfg, $pid, $what, (string)($user['name'] ?? '') ?: explode('@', (string)$user['email'])[0], 'slackPost');
+                } catch (Throwable $e) {
+                    error_log('slackai playbook announce: ' . $e->getMessage());
+                }
+            }
             slackai_out(['ok' => true, 'id' => $pid, 'playbooks' => slackai_playbooks_named($pdo)]);
 
         case 'playbook/delete':

@@ -1800,8 +1800,25 @@ final class ai_jobs_test extends TestCase
         $this->assertStringContainsString('AI 가 처리 기록', $pb['doc_md']);
         $this->assertSame([], slackai_playbooks_by_topic($this->pdo));                              // 꺼져 있어 대조·실행에 쓰이지 않는다
         $this->assertSame([], slackai_playbooks($this->pdo, true));
-        $this->assertStringContainsString('처리 지침 초안을 등록했습니다 (꺼진 상태)', end($sent)['text']);
-        $this->assertSame('C0TEST', end($sent)['channel']);
+        // 시험 채널에 새 글(스레드 아님)로 "승인 필요" 를 알린다
+        $this->assertStringContainsString('[승인 필요] AI 가 처리 지침 초안을 등록했습니다', end($sent)['text']);
+        $this->assertStringContainsString('계절학기 온라인 출석부 일괄 설정', end($sent)['text']);
+        $this->assertSame(['C0TEST', false, 1], [end($sent)['channel'], isset(end($sent)['thread_ts']), count($sent)]);
+        // 사람이 만든 것 · AI 초안을 켠 것은 첫 줄이 다르다. 주소를 알면 그 지침으로 가는 링크를 붙인다
+        $this->pdo->exec("INSERT INTO slackai_settings (k, v, updated_by, updated_at) VALUES ('portal_url', 'https://portal.test/slackai/', 'auto', NOW())");
+        $mine = $this->playbook(['kind' => 'reply', 'name' => '과제 <용량> 안내', 'auto' => 1]);
+        $this->assertSame('posted', slackai_playbook_announce($this->pdo, self::NOW, $cfg, $mine, 'new', '홍길동', $post));
+        $this->assertStringContainsString('[새 처리 지침] 홍길동 님이 처리 지침을 만들었습니다', end($sent)['text']);
+        $this->assertStringContainsString('과제 &lt;용량&gt; 안내', end($sent)['text']);
+        $this->assertStringContainsString('실행 방식: 자동화', end($sent)['text']);
+        $this->assertStringContainsString("<https://portal.test/slackai/playbooks.php#p{$mine}|", end($sent)['text']);
+        $this->assertStringNotContainsString('승인 필요', end($sent)['text']);
+        slackai_playbook_announce($this->pdo, self::NOW, $cfg, $made['id'], 'approved', '홍길동', $post);
+        $this->assertStringContainsString('[승인됨] 홍길동 님이 AI 가 등록한 처리 지침 초안을 켰습니다', end($sent)['text']);
+        // 시험 채널이 없으면 올리지 않는다
+        $this->assertSame('off', slackai_playbook_announce($this->pdo, self::NOW, self::CFG, $mine, 'new', '홍길동', $post));
+        $this->pdo->exec("DELETE FROM slackai_playbooks WHERE id = {$mine}");
+        $this->pdo->exec("DELETE FROM slackai_settings WHERE k = 'portal_url'");
 
         // 주제마다 한 번만: 다시 돌아도, 사람이 지워도 다시 만들지 않는다
         $this->assertSame('none', slackai_draft_scan($this->pdo, self::NOW, $cfg, $gen, $post, '')['state']);
