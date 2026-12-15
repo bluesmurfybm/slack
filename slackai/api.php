@@ -232,7 +232,7 @@ try {
             $id = $ticketId($body['id'] ?? '');
             $act = (string)($body['action'] ?? '');
             if (!in_array($act, ['reanalyze', 'reply', 'reject', 'act_preview', 'act_apply',
-                                 'fix_approve', 'fix_reject', 'fix_commit', 'fix_port', 'deploy_preview', 'deploy_run', 'reply_make', 'practice_reset'], true)) throw new SlackAiError('모르는 동작입니다');
+                                 'fix_approve', 'fix_reject', 'fix_commit', 'fix_port', 'fix_cancel', 'deploy_preview', 'deploy_run', 'reply_make', 'practice_reset'], true)) throw new SlackAiError('모르는 동작입니다');
             $st = $pdo->prepare("SELECT 1 FROM requests WHERE id = ?");
             $st->execute([$id]);
             if (!$st->fetchColumn()) throw new SlackAiError('없는 티켓입니다', 404);
