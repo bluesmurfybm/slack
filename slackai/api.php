@@ -276,6 +276,7 @@ try {
             if (strncmp($act, 'fix_', 4) === 0 || strncmp($act, 'deploy_', 7) === 0) {
                 if (!$cfg['fix_enabled']) throw new SlackAiError('수정안 기능이 꺼져 있습니다(slackai_fix_enabled)');
                 if ($act === 'fix_port') slackai_port_request($pdo, $now, $cfg, $id, $user['email']);
+                elseif ($act === 'fix_cancel') slackai_port_cancel($pdo, $now, $id, $user['email']);
                 elseif ($act === 'fix_approve') slackai_fix_decide($pdo, $now, $cfg, $id, 'approve', (string)($body['message'] ?? ''), $user['email']);
                 elseif ($act === 'fix_reject') slackai_fix_decide($pdo, $now, $cfg, $id, 'reject', '', $user['email']);
                 elseif ($act === 'fix_commit') {

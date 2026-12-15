@@ -199,6 +199,33 @@ function slackai_port_request(PDO $pdo, int $now, array $cfg, string $rid, strin
     return $job;
 }
 
+/** 화면용: [수정안 취소] 를 누를 수 있는지 — 만드는 중인 일감이 있거나, 아직 승인하지 않은 수정안(검토 대기 · 반려 · 못 옮김)이 있을 때 */
+function slackai_port_cancellable(PDO $pdo, string $rid): bool {
+    $st = $pdo->prepare("SELECT (SELECT COUNT(*) FROM slackai_jobs WHERE request_id = ? AND kind = 'port' AND status IN ('queued', 'running'))
+                              + (SELECT COUNT(*) FROM slackai_proposals WHERE request_id = ? AND status IN ('proposed', 'rejected', 'blocked'))");
+    $st->execute([$rid, $rid]);
+    return (int)$st->fetchColumn() > 0;
+}
+
+/**
+ * 수정안 취소: 만드는 중인 패치 옮기기 일감을 취소하고, 아직 승인하지 않은 수정안을 지운다(다시 만들 수 있다).
+ * 승인·반영에 들어간 수정안은 지우지 않는다. 취소된 일감은 작업기가 뒤늦게 보고해도 받지 않는다(실행 중인 일감이 아니다).
+ * @return array{jobs:int, proposal:bool}
+ */
+function slackai_port_cancel(PDO $pdo, int $now, string $rid, string $by): array {
+    $cur = slackai_fix_get($pdo, $rid, false);
+    if ($cur && in_array($cur['status'], ['committing', 'approved', 'committed'], true)) throw new SlackAiError('이미 승인·반영에 들어간 수정안은 취소할 수 없습니다');
+    $st = $pdo->prepare("UPDATE slackai_jobs SET status = 'cancelled', open_key = NULL, finished_at = ?, lease_until = NULL, error = ? WHERE request_id = ? AND kind = 'port' AND status IN ('queued', 'running')");
+    $st->execute([slackai_dt($now), slackai_cut('사람이 취소함: ' . $by, 500), $rid]);
+    $jobs = $st->rowCount();
+    $st = $pdo->prepare("DELETE FROM slackai_proposals WHERE request_id = ? AND status IN ('proposed', 'rejected', 'blocked')");
+    $st->execute([$rid]);
+    $gone = $st->rowCount() > 0;
+    if (!$jobs && !$gone) throw new SlackAiError('취소할 수정안이 없습니다');
+    slackai_event($pdo, $now, $by, 'port.cancelled', $rid, null, ['jobs' => $jobs, 'proposal' => (int)$gone, 'was' => $cur['status'] ?? '']);
+    return ['jobs' => $jobs, 'proposal' => $gone];
+}
+
 /**
  * 접수 분석(대조)이 끝난 뒤: 수정 지침을 이어 둔 주제로 잡힌 티켓이면 패치 옮기기를 건다.
  * 수정안이 이미 있는 티켓(검토 대기·반려 포함)에는 다시 걸지 않는다 — 다시 만들려면 화면의 [수정안 만들기] 를 누른다.

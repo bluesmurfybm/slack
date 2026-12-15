@@ -47,6 +47,7 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
         // 패치 옮기기(수정안 만들기): 가장 최근 일감과, 지금 [수정안 만들기] 를 누를 수 있는지
         'port_job' => $jobs['port'],
         'port' => $req ? slackai_port_can($pdo, $cfg, $rid) : ['can' => false, 'why' => ''],
+        'port_cancel' => !empty($cfg['fix_enabled']) && slackai_port_cancellable($pdo, $rid),
         'commit_job' => $jobs['commit'],
         'deploy_job' => $jobs['deploy'],
         'reply_job' => $jobs['reply'],

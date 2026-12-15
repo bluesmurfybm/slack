@@ -1741,8 +1741,18 @@ final class ai_jobs_test extends TestCase
         $this->refuses(fn() => $this->done($job, ['port' => ['state' => 'weird']]), '결과가 없습니다');
         $this->refuses(fn() => $this->done($job, ['port' => ['state' => 'same', 'diff' => ' ']]), '패치가 비어');
         $this->assertSame('blocked', slackai_fix_get($this->pdo, 'Rec1')['status']);
+        // 수정안 취소: 만드는 중인 일감은 취소되고(뒤늦은 보고는 받지 않는다), 승인하지 않은 수정안은 지워진다
+        $this->assertTrue(slackai_port_cancellable($this->pdo, 'Rec1'));
+        $this->assertSame(['jobs' => 1, 'proposal' => true], slackai_port_cancel($this->pdo, self::NOW, 'Rec1', 'dev@example.com'));
+        $this->assertSame('cancelled', $this->job((int)$job['id'])['status']);
+        $this->assertNull(slackai_fix_get($this->pdo, 'Rec1'));
+        $this->refuses(fn() => $this->done($job, ['port' => ['state' => 'same', 'diff' => self::PORT_DIFF, 'baseline' => $base]]), '실행 중인 일감이 아닙니다');
+        $this->assertFalse(slackai_port_cancellable($this->pdo, 'Rec1'));
+        $this->refuses(fn() => slackai_port_cancel($this->pdo, self::NOW, 'Rec1', 'dev@example.com'), '취소할 수정안이 없습니다');
+        $this->done($this->portJob(), ['port' => ['state' => 'same', 'diff' => self::PORT_DIFF, 'baseline' => $base]]);
         // 승인·반영에 들어간 수정안이 있으면 다시 만들지 않는다
         $this->pdo->exec("UPDATE slackai_proposals SET status = 'committed' WHERE request_id = 'Rec1'");
         $this->refuses(fn() => slackai_port_request($this->pdo, self::NOW, self::PORT_ON, 'Rec1', 'dev@example.com'), '이미 승인·반영');
+        $this->refuses(fn() => slackai_port_cancel($this->pdo, self::NOW, 'Rec1', 'dev@example.com'), '취소할 수 없습니다');
     }
 }

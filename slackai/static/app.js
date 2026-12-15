@@ -343,7 +343,7 @@
         ${ic(icon)}<span class="sa-tab-l">${label}</span>${badge ? `<span class="sa-tab-b ${cls || ""}">${h(badge)}</span>` : ""}</button>`;
     return `<div class="sa-tabs" role="tablist">
       ${tab("origin", "chat", "문의 · 댓글", th.loading && !th.comments.length ? "…" : String(th.comments.length), "")}
-      ${tab("work", "spark", st.fix_show ? "분석 · 수정안" : "분석", fresh ? "분석 전" : lead ? lead.text : w[0].cls === "done" ? "✓" : "", fresh ? "" : lead ? lead.cls : "ok")}
+      ${tab("work", "spark", st.fix_show || (st.port || {}).can || st.port_job ? "분석 · 수정안" : "분석", fresh ? "분석 전" : lead ? lead.text : w[0].cls === "done" ? "✓" : "", fresh ? "" : lead ? lead.cls : "ok")}
       ${tab("coach", "record", "처리 기록", co.length ? (co[0].user_name || "?") + (co.length > 1 ? ` 외 ${co.length - 1}` : "") : (st.commits || []).length ? "커밋 " + st.commits.length : "없음", co.length || (st.commits || []).length ? "ok" : "")}
     </div>`;
   }
@@ -448,11 +448,15 @@
     const portBtn = label => pt.can && !busy(pj) ? `<button type="button" class="sa-btn sm" data-do="fix-port"
         title="${h("처리 기록(" + (pt.baseline || "-") + ")의 패치를 이 대학 소스에 맞춰 옮겨 수정안으로 올립니다. 커밋은 하지 않습니다")}">${label}</button>` : "";
     const portLine = pj && pj.status !== "done" ? jobLine(pj, "port") : "";
+    // 수정안 취소: 만드는 중이면 일감을 취소하고, 아직 승인하지 않은 수정안이면 지운다
+    const cancelBtn = st.port_cancel ? `<button type="button" class="sa-btn sm danger" data-do="fix-cancel" data-busy="${busy(pj) ? 1 : 0}"
+        title="${h(busy(pj) ? "만들고 있는 수정안을 취소합니다" : "이 수정안을 지웁니다. 소스에는 아무것도 하지 않았고, 다시 만들 수 있습니다")}">수정안 취소</button>` : "";
     if (!st.fix_show) {
       const why = (st.fix_why ? `<p class="sa-footnote">수정안 없음 — ${h(st.fix_why)}</p>` : "")
         + (!pt.can && pt.why && !busy(pj) ? `<p class="sa-footnote">수정안 만들기를 걸 수 없음 — ${h(pt.why)}</p>` : "");
-      if (!portLine && !pt.can) return why;
-      return card("fix", "수정안", pt.can ? `<span class="sa-note">수정 지침: ${h(pt.playbook || "")} · 기준 ${h(pt.baseline || "-")}${pt.same_ver ? " (같은 무들 버전)" : ""}</span><span class="sa-push">${portBtn(st.fix_why ? "다시 만들기" : "수정안 만들기")}</span>` : "",
+      if (!portLine && !pt.can && !cancelBtn) return why;
+      return card("fix", "수정안", (pt.can ? `<span class="sa-note">수정 지침: ${h(pt.playbook || "")} · 기준 ${h(pt.baseline || "-")}${pt.same_ver ? " (같은 무들 버전)" : ""}</span>` : "")
+                  + `<span class="sa-push sa-bar">${portBtn(st.fix_why ? "다시 만들기" : "수정안 만들기")}${cancelBtn}</span>`,
                   portLine + why + (!portLine && !why ? `<div class="sa-line sa-why">같은 건을 처리한 기록의 패치를 이 대학 소스에 맞춰 옮길 수 있습니다. 옮긴 결과는 수정안으로 올라오고, 승인하기 전에는 소스에 반영되지 않습니다.</div>` : ""));
     }
     const p = st.proposal;
@@ -462,7 +466,7 @@
       const ci = p.commit_info || {};
       const where = p.base === "csms45" ? "csms45(공통 소스)" : (p.school || "이 대학") + " 저장소";
       const label = { proposed: ["검토 대기", "warn"], committing: ["코드 반영 중", ""], approved: ["승인(직접 커밋)", "ok"], rejected: ["반려", "bad"], committed: ["승인 · 반영됨", "ok"], blocked: ["수정안 없음", "bad"] }[p.status] || [p.status, ""];
-      head = `<span class="sa-chip ${label[1]}">${h(label[0])}</span><span class="sa-note sa-push">기준 ${h(p.revision || "-")} · 반영할 곳: ${h(where)}</span>${p.status === "proposed" ? portBtn("다시 만들기") : ""}`;
+      head = `<span class="sa-chip ${label[1]}">${h(label[0])}</span><span class="sa-note sa-push">기준 ${h(p.revision || "-")} · 반영할 곳: ${h(where)}</span>${p.status === "proposed" ? portBtn("다시 만들기") : ""}${cancelBtn}`;
       b += `<div class="sa-md">${bullets(p.summary_md)}</div>`;
       (p.lint || []).forEach(l => { b += `<div class="sa-line sa-err">${h(l)}</div>`; });
       if (p.diff) {
@@ -1221,7 +1225,7 @@
         ${st.practice ? `<div class="sa-practice"><b>연습 모드</b>승인·적용·긴급 패치를 눌러도 실제 저장소와 서버에는 아무것도 하지 않습니다. 커밋 아이디와 적용 결과는 가짜입니다. ([댓글 남기기] 는 연습이 아닙니다 — 실제 슬랙 티켓에 달립니다.)</div>` : ""}
         ${tabsHtml(st, ss)}
         <div class="sa-panel" role="tabpanel">${cur === "origin" ? originPanel(st)
-          : cur === "coach" ? coachCard(st) + ticketCommits(st)
+          : cur === "coach" ? (!st.fix_show && ((st.port || {}).can || busy(st.port_job)) ? fixCard(st) : "") + coachCard(st) + ticketCommits(st)
           : nextLine(st, ss) + (a ? matchCard(st) : "") + analysisCard(st) + fixCard(st) + applyCard(st)}</div>
       </div>
       ${railHtml(st, ss)}
@@ -1308,6 +1312,7 @@
     },
     "practice-reset": () => { if (confirm("연습으로 진행한 내용을 지우고 수정안을 검토 대기로 돌릴까요?")) { delete tabs[S.sel]; act({ action: "practice_reset" }); } },
     "fix-port": () => { delete tabs[S.sel]; act({ action: "fix_port" }, { fail: "수정안 만들기 실패" }); },
+    "fix-cancel": b => { if (confirm(b.dataset.busy === "1" ? "만들고 있는 수정안을 취소할까요?" : "이 수정안을 지울까요?\n\n소스에는 아무것도 하지 않았고, [수정안 만들기] 로 다시 만들 수 있습니다.")) act({ action: "fix_cancel" }, { fail: "수정안 취소 실패" }); },
     "fix-reject": () => { if (confirm("이 수정안을 반려할까요?")) act({ action: "fix_reject" }); },
     "fix-commit": () => act({ action: "fix_commit", commit: val("commit-in") }),
     "dep-preview": b => act({ action: "deploy_preview", target: b.dataset.target }),
