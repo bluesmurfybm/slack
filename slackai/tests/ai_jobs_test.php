@@ -787,24 +787,6 @@ final class ai_jobs_test extends TestCase
         $this->assertContains('대학이 하나로 정해지지 않음', slackai_playbook_for_analysis($this->pdo, $s['analysis'], ['status' => 'ambiguous'])['auto_blockers']);
     }
 
-    public function test_채택_기록은_고치지_않고_등록한_연속_횟수다(): void
-    {
-        $id = $this->playbook(['auto' => 0]);
-        $this->analyzed(['playbook_id' => $id, 'playbook_args' => ['course' => '5'], 'playbook_conf' => 1]);
-        $calls = [];
-        $post = fn(array $meta) => slackai_notify_reply($this->pdo, self::NOW, self::POST_CFG, 'Rec1', '답변', self::LIST_URL, 'dev@example.com',
-                                                        $meta + ['playbook_id' => $id], $this->slack($calls));
-        $post(['edited' => false]);
-        $post(['edited' => true]);
-        $post(['edited' => false]);
-        $post(['edited' => false]);
-        $post(['edited' => false, 'auto' => true]);                                             // 봇이 스스로 단 것은 세지 않는다
-        slackai_notify_reply($this->pdo, self::NOW, self::POST_CFG, 'Rec1', '답변', self::LIST_URL, 'dev@example.com', [], $this->slack($calls));
-        $this->assertSame([$id => ['posted' => 4, 'unedited_streak' => 2]], slackai_playbook_adoption($this->pdo));
-    }
-
-    // ---------- 대학·저장소 ----------
-
     public function test_커밋과_적용은_대학과_저장소가_정해져야_한다(): void
     {
         $this->ticket('Rec1');
@@ -858,8 +840,8 @@ final class ai_jobs_test extends TestCase
 
     public function test_허용한_리스트만_실제_티켓_스레드에_단다(): void
     {
-        $c = slackai_cfg(['slackai_post_boards' => [self::BOARD, ''], 'slackai_promote_after' => '3', 'slackai_ask_info' => 1, 'slackai_code_auto' => 'yes']);
-        $this->assertSame([[self::BOARD], 3], [$c['post_boards'], $c['promote_after']]);
+        $c = slackai_cfg(['slackai_post_boards' => [self::BOARD, ''], 'slackai_ask_info' => 1, 'slackai_code_auto' => 'yes']);
+        $this->assertSame([self::BOARD], $c['post_boards']);
         $this->assertArrayNotHasKey('ask_info', $c);   // 뺀 기능의 설정은 읽지 않는다
         $this->assertArrayNotHasKey('code_auto', $c);
         $this->assertSame([], slackai_cfg([])['post_boards']);

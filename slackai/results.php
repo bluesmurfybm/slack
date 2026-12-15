@@ -37,7 +37,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       <p>처리 지침이 한 일을 봅니다. 테스트로 둔 지침은 실제로 하지 않고 "했을 일" 만 남깁니다. 줄을 누르면 전체 내용이 열립니다.</p>
     </div>
     <div class="side">
-      <label class="note" for="mode">설정</label>
+      <label class="note" for="mode">실행 방식</label>
       <select id="mode"><option value="">전체</option><option value="test">테스트</option><option value="auto">자동화</option><option value="manual">사람 승인</option></select>
       <label class="note" for="kind">종류</label>
       <select id="kind"><option value="">전체</option><option value="reply">안내 답변</option><option value="action">서버 조치</option><option value="fix">코드 수정</option></select>
@@ -46,7 +46,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
   <section class="panel">
     <div class="panel-b flush"><div class="tablewrap">
-      <table class="t" id="list"><thead><tr><th>시각</th><th>티켓</th><th>처리 지침</th><th>설정</th><th>결과</th></tr></thead><tbody></tbody></table>
+      <table class="t" id="list"><thead><tr><th>시각</th><th>티켓</th><th>처리 지침</th><th>실행 방식</th><th>결과</th></tr></thead><tbody></tbody></table>
     </div></div>
   </section>
   <div class="msg" id="msg"></div>

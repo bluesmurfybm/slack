@@ -14,7 +14,6 @@
  *   'slackai_post_token'   => 'xoxb-…'       그 채널에 글을 올릴 봇 토큰(chat:write). 둘 중 하나라도 없으면 올리지 않는다
  *   'slackai_post_boards'  => ['F…', …]      실제 티켓 스레드에 답변을 달아도 되는 리스트 ID. 기본은 비어 있다(시험 채널에만 올린다).
  *                                            여기에 넣은 리스트의 티켓은 시험 채널이 아니라 그 티켓의 댓글 스레드에 봇이 단다
- *   'slackai_promote_after'=> 10             초안이 이 횟수만큼 연속으로 고치지 않고 등록돼야 처리 지침을 자동으로 바꿀 수 있다
  *   'slackai_action_mode'  => 'off'          조치 지침 실행: off(기본) | preview(미리 보기만) | apply(실행까지). slackai/lib/actions.php 참고
  *   'slackai_action_target'=> 'test'         조치가 도는 서버: test(기본, 테스트 서버) | ops(운영 1번 서버)
  *   'slackai_action_auto'  => false          자동 조건을 채운 조치를 사람 없이 실행하고 완료 답변까지 단다
@@ -32,7 +31,7 @@
  * 토큰과 API 키는 저장소에 올리지 않는다(config.local.php 에 두고 config.php 가 넘겨받는다).
  */
 
-/** @return array{enabled:bool,boards:string[],new_days:int,daily_usd:float,slack_token:string,post_channel:string,post_token:string,post_boards:string[],promote_after:int} */
+/** @return array{enabled:bool,boards:string[],new_days:int,daily_usd:float,slack_token:string,post_channel:string,post_token:string,post_boards:string[]} */
 function slackai_cfg(?array $cfg = null) {
     if ($cfg === null) $cfg = require __DIR__ . '/../config.php';
     $boards = $cfg['slackai_boards'] ?? [];
@@ -51,7 +50,6 @@ function slackai_cfg(?array $cfg = null) {
         'portal_url'   => trim((string)($cfg['slackai_portal_url'] ?? '')),
         'post_token'   => trim((string)($cfg['slackai_post_token'] ?? '')),
         'post_boards'  => array_values(array_filter(array_map('strval', $postBoards), fn($b) => $b !== '')),
-        'promote_after' => max(0, (int)($cfg['slackai_promote_after'] ?? 10)),
         'action_mode'  => in_array($cfg['slackai_action_mode'] ?? '', ['preview', 'apply'], true) ? $cfg['slackai_action_mode'] : 'off',
         'action_target' => ($cfg['slackai_action_target'] ?? '') === 'ops' ? 'ops' : 'test',
         'action_auto'  => !empty($cfg['slackai_action_auto']),

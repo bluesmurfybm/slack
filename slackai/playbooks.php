@@ -33,14 +33,24 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   </header>
 
   <section class="panel">
-    <header class="panel-h"><h2>종류</h2></header>
+    <header class="panel-h"><h2>종류</h2><span class="note">이 지침이 무엇을 하는가</span></header>
     <div class="panel-b">
       <div class="kinds">
-        <div><b>정해진 안내</b><span>답변 틀에 인자를 넣어 답변 초안을 만듭니다.</span></div>
-        <div><b>스크립트</b><span>등록한 경로에 확인된 인자만 붙여 실행할 명령을 보여 줍니다(봇이 실행하지는 않습니다).</span></div>
-        <div><b>수정 지침</b><span>개발자에게 보여 주는 글입니다. 처리 기록 주제에 이어 두면 그 주제의 패치를 문의한 대학 소스에 옮겨 고치고, 적용 방식에 따라 확인을 받거나 곧바로 커밋·운영 배포합니다.</span></div>
+        <div><b>정해진 안내</b><span>자주 오는 문의에 정해 둔 답변입니다. 답변 틀에 문의에서 뽑은 값을 넣어 답변을 만듭니다.</span></div>
+        <div><b>스크립트 (서버 조치)</b><span>등록한 스크립트나 내장 조치를 그 대학 서버에서 실행합니다. 먼저 미리 보기로 바뀔 내용을 확인하고, 실행한 뒤 결과를 넣어 답변합니다.</span></div>
+        <div><b>수정 지침 (코드 수정)</b><span>처리 기록 주제에 이어 두면, 같은 건의 패치를 문의한 대학 소스에 맞춰 옮겨 고칠 내용을 만들고 그 대학 저장소에 커밋해 운영 서버에 올립니다.</span></div>
       </div>
-      <p class="note kinds-note">"자동" 은 초안이 <span id="promote">…</span>건 연속으로 고치지 않고 등록된 뒤에만 켤 수 있습니다. 켜면 조건이 모두 맞는 문의에 봇이 스스로 답변합니다.</p>
+    </div>
+  </section>
+
+  <section class="panel">
+    <header class="panel-h"><h2>실행 방식</h2><span class="note">지침마다 하나를 고릅니다</span></header>
+    <div class="panel-b">
+      <div class="kinds">
+        <div><b>미사용</b><span>쓰지 않습니다. AI 가 등록한 초안은 이 상태로 들어오고, 내용을 확인한 뒤 바꿉니다.</span></div>
+        <div><b>테스트 (슬랙 채널에 보고)</b><span>실제로는 하지 않고 "했을 일" 만 남깁니다 — 달았을 답변, 조치 미리 보기, 패치가 들어가는지 시험 실행한 결과. 요약은 슬랙 시험 채널에, 전체 내용은 <a href="results.php">처리 결과</a> 화면에 있습니다.</span></div>
+        <div><b>자동화</b><span>조건이 맞으면 사람 확인 없이 실제로 합니다 — 답변을 달고, 조치를 실행하고, 커밋·운영 배포합니다. 결과도 처리 결과 화면에 남습니다.</span></div>
+      </div>
     </div>
   </section>
 
@@ -57,8 +67,8 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     </header>
     <div class="panel-b flush"><div class="tablewrap">
       <table class="t" id="list">
-        <thead><tr><th>이름</th><th>종류</th><th>상태</th><th>채택 기록</th><th>고친 사람</th></tr></thead>
-        <tbody><tr><td colspan="5" class="note">불러오는 중…</td></tr></tbody>
+        <thead><tr><th>이름</th><th>종류</th><th>실행 방식</th><th>고친 사람</th></tr></thead>
+        <tbody><tr><td colspan="4" class="note">불러오는 중…</td></tr></tbody>
       </table>
     </div></div>
   </section>
@@ -106,7 +116,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
             사람 없이 실행되려면 그 주제가 처리 기록 화면에서 "자동화하기로 함" 으로 판정돼 있고, 이 지침이 자동화로 설정돼 있고 실행 설정이 켜져 있어야 합니다.</div>
           <div class="note" data-for="fix">새 티켓이 이 주제의 소스·문구 수정 처리 기록과 같은 건으로 대조되면, 그 기록의 패치를 문의한 대학의 소스에 맞춰 옮겨 <b>바뀔 내용(diff)</b>을 만듭니다
             (무들 버전이 같은 기록의 패치를 먼저 씁니다). 아래 수정 지침과 자동화 문서가 옮길 때의 절차가 됩니다 — 대상 확인 조건과 소스 형태별 차이를 적어 두세요.
-            그 뒤는 아래 <b>설정</b>대로 합니다 — 테스트면 패치가 들어가는지만 확인해 슬랙 시험 채널에 알리고, 자동화면 커밋하고 운영 서버에 올립니다(svn · git 대학 모두).
+            그 뒤는 아래 <b>실행 방식</b>대로 합니다 — 테스트면 패치가 들어가는지만 확인해 슬랙 시험 채널에 알리고, 자동화면 커밋하고 운영 서버에 올립니다(svn · git 대학 모두).
             커밋·배포에는 <code>slackai_commit_enabled</code> · <code>slackai_deploy_enabled</code> 와 작업기의 <code>SLACKAI_SHIP_ALLOW</code> 도 필요합니다. <code>slackai_fix_enabled</code> 와 작업기의 <code>SLACKAI_PORT_ALLOW</code> 가 켜져 있어야 합니다.</div>
         </div>
 
@@ -134,9 +144,9 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
             접속 정보·비밀번호·개인정보는 적지 않습니다.</div>
         </div>
 
-        <label>설정</label>
+        <label>실행 방식</label>
         <div>
-          <div class="checks" role="radiogroup" aria-label="설정">
+          <div class="checks" role="radiogroup" aria-label="실행 방식">
             <label><input type="radio" name="pbmode" id="modeOff" value="off">미사용</label>
             <label><input type="radio" name="pbmode" id="modeTest" value="test" checked>테스트 (슬랙 채널에 보고)</label>
             <label><input type="radio" name="pbmode" id="modeAuto" value="auto">자동화</label>
@@ -159,7 +169,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   const API = "api.php";
   const KIND = { reply: "정해진 안내", action: "스크립트", fix: "수정 지침" };
   const $ = id => document.getElementById(id);
-  let data = { playbooks: [], adoption: {}, promote_after: 10, topics: [] };
+  let data = { playbooks: [], topics: [] };
   let editing = null;   // 고치는 처리 지침의 id. 새로 만들 때는 0, 닫혀 있으면 null
   let saved = "";       // 창을 열었을 때(또는 저장한 직후)의 입력 값. 닫을 때 고친 것이 있는지 본다
 
@@ -173,24 +183,16 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       .then(r => r.json().then(d => r.ok ? d : Promise.reject(new Error(d.detail || "요청 실패"))));
   }
 
-  function streak(id) {
-    return (data.adoption[id] || {}).unedited_streak || 0;
-  }
-
   function renderList() {
-    $("promote").textContent = data.promote_after;
     const rows = data.playbooks.map(p => {
-      const ad = data.adoption[p.id] || { posted: 0, unedited_streak: 0 };
-      const ready = !p.auto && p.kind !== "fix" && ad.unedited_streak >= data.promote_after && data.promote_after > 0;
       return `<tr class="pick${editing === p.id ? " on" : ""}" data-id="${p.id}">
         <td class="main"><b>${h(p.name)}</b><div class="sub">${h(String(p.match_hint).slice(0, 90))}</div></td>
         <td class="nw">${h(KIND[p.kind] || p.kind)}</td>
         <td><div class="chips">${!p.enabled ? '<span class="chip" title="쓰지 않습니다">미사용</span>' : p.auto ? '<span class="chip ready" title="조건이 맞으면 사람 확인 없이 실제로 처리합니다">자동화</span>' : '<span class="chip on" title="실제로는 하지 않고 결과를 슬랙 시험 채널에 알립니다">테스트</span>'}${p.source === "ai" && !p.enabled ? '<span class="chip ready" title="AI 가 처리 기록을 바탕으로 등록한 초안입니다. 내용을 확인하고 테스트나 자동화로 바꿔야 쓰입니다">AI 등록 · 확인 필요</span>' : ""}${p.doc_md ? '<span class="chip" title="자동화 문서(md)가 붙어 있음">md</span>' : ""}${p.topic_key ? `<span class="chip" title="처리 기록 주제 ${h(p.topic_key)} 에 이어져 있음">주제 연결</span>` : ""}</div></td>
-        <td>등록 ${ad.posted}건 · 연속 그대로 ${ad.unedited_streak}건 ${ready ? '<span class="chip warn">자동으로 바꿀 수 있음</span>' : ""}</td>
         <td class="nw"><span title="${h(p.updated_by || "")}">${h(p.updated_name || String(p.updated_by || "").split("@")[0])}</span><div class="sub">${h(String(p.updated_at || "").slice(0, 16))}</div></td>
       </tr>`;
     }).join("");
-    $("list").querySelector("tbody").innerHTML = rows || '<tr><td colspan="5" class="note">아직 없습니다. [새 처리 지침] 으로 만듭니다.</td></tr>';
+    $("list").querySelector("tbody").innerHTML = rows || '<tr><td colspan="4" class="note">아직 없습니다. [새 처리 지침] 으로 만듭니다.</td></tr>';
     $("list").querySelectorAll("tr.pick").forEach(tr => tr.addEventListener("click", () => open(Number(tr.dataset.id))));
   }
 
@@ -218,18 +220,12 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     const kind = $("kind").value;
     fillTopics(kind);
     document.querySelectorAll("#editor [data-for]").forEach(el => { el.hidden = !el.dataset.for.split(" ").includes(kind); });
-    const p = data.playbooks.find(x => x.id === editing);
-    // 안내 답변 · 조치 지침의 자동화는 초안이 기준 횟수만큼 그대로 채택된 뒤에 고를 수 있다
-    const can = kind === "fix" || (p && p.auto) || data.promote_after === 0 || (editing && streak(editing) >= data.promote_after);
-    $("modeAuto").disabled = !can;
-    if (!can && $("modeAuto").checked) $("modeTest").checked = true;
     $("autoNote").textContent = "미사용: 쓰지 않습니다. 테스트: 실제로는 하지 않고, 했을 내용을 슬랙 시험 채널에 알립니다 — "
         + (kind === "fix" ? "고칠 내용을 만들어 지금 소스에 들어가는지만 확인합니다(저장소와 운영 서버는 건드리지 않습니다). "
             + "자동화: 문법 검사를 통과하고 타 업체 플러그인을 건드리지 않으면 사람 확인 없이 그 대학 저장소에 커밋하고 운영 서버에 올립니다. 조건을 못 채우면 티켓 화면에서 [승인] 할 때 합니다. "
             + "실패하거나 배포할 파일 목록이 다르면 티켓 화면에 내용을 남기고, 자동으로 실행한 것이면 그 주제의 자동 처리를 끕니다."
           : kind === "action" ? "미리 보기까지만 하고 결과를 알립니다. 자동화: 미리 보기에 문제가 없으면 사람 확인 없이 실행하고 답변을 답니다(주제의 판정과 실행 설정도 켜져 있어야 합니다)."
-          : "답변 초안만 만들고 그 답변을 알립니다. 자동화: 조건이 맞으면 봇이 스스로 답변을 답니다.")
-        + (can ? "" : ` 자동화는 초안이 연속 ${data.promote_after}건 고치지 않고 등록되면 고를 수 있습니다(지금 ${editing ? streak(editing) : 0}건).`);
+          : "답변 초안만 만들고 그 답변을 알립니다. 자동화: 조건이 맞으면 봇이 스스로 답변을 답니다.");
   }
 
   // 자주 쓰는 처리 방법의 틀. 눌러서 채운 뒤 고쳐 저장한다
@@ -340,8 +336,8 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     call("playbook/delete", { id: editing }).then(d => { data.playbooks = d.playbooks; close(true); }).catch(fail);
   });
 
-  call("playbooks").then(d => { data = d; data.adoption = d.adoption || {}; renderList(); })
-    .catch(e => { $("list").querySelector("tbody").innerHTML = `<tr><td colspan="5" class="msg err">${h(e.message)}</td></tr>`; });
+  call("playbooks").then(d => { data = d; renderList(); })
+    .catch(e => { $("list").querySelector("tbody").innerHTML = `<tr><td colspan="4" class="msg err">${h(e.message)}</td></tr>`; });
 })();
 </script>
 </body>

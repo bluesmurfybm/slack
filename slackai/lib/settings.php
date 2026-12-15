@@ -96,7 +96,6 @@ const SLACKAI_CONFIG_LABELS = [
     'post_channel' => ['slackai_post_channel', '답변을 올릴 시험 채널'],
     'post_token' => ['slackai_post_token', '글을 올릴 봇 토큰'],
     'post_boards' => ['slackai_post_boards', '실제 티켓 스레드에 답변을 다는 리스트'],
-    'promote_after' => ['slackai_promote_after', '처리 지침 자동 전환 기준(연속 채택 수)'],
     'action_mode' => ['slackai_action_mode', '조치 지침 실행'],
     'action_target' => ['slackai_action_target', '조치가 도는 서버'],
     'action_auto' => ['slackai_action_auto', '조치 자동 실행'],

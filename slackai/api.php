@@ -225,8 +225,8 @@ try {
         }
         if ($route === 'stats') slackai_out(slackai_stats($pdo, $cfg, $now, (int)($_GET['days'] ?? 30)));
         if ($route === 'playbooks') {
-            slackai_out(['playbooks' => slackai_playbooks_named($pdo), 'adoption' => (object)slackai_playbook_adoption($pdo),
-                         'promote_after' => $cfg['promote_after'], 'min_conf' => SLACKAI_PLAYBOOK_MIN_CONF,
+            slackai_out(['playbooks' => slackai_playbooks_named($pdo), 
+                         'min_conf' => SLACKAI_PLAYBOOK_MIN_CONF,
                          // 지침을 이을 수 있는 처리 기록 주제('제외' 판정은 뺀다). 조치 지침은 서버 조치 주제에, 수정 지침은 소스·문구 수정 주제에 잇는다(화면이 고른다)
                          'topics' => array_values(array_map(fn($t) => ['key' => $t['key'], 'label' => (string)$t['label'], 'decision' => $t['decision'], 'tickets' => (int)$t['tickets'], 'handling' => (string)$t['handling']],
                                                             array_filter(slackai_coach_topics($pdo), fn($t) => in_array($t['handling'], ['server', 'code_common', 'code_school', 'text'], true) && $t['decision'] !== 'rejected')))]);
@@ -396,15 +396,6 @@ try {
             slackai_out(['ok' => true, 'moved' => slackai_coach_merge($pdo, (string)($body['from'] ?? ''), (string)($body['to'] ?? ''))]);
 
         case 'playbook/save':
-            // 자동은 초안이 기준 횟수만큼 연속으로 그대로 채택된 뒤에만 켤 수 있다(이미 켜져 있던 것은 그대로 둘 수 있다)
-            $pid = (int)($body['id'] ?? 0);
-            $was = $pid ? slackai_playbook($pdo, $pid) : null;
-            if (!empty($body['auto']) && ($body['kind'] ?? '') !== 'fix' && !($was && $was['auto']) && $cfg['promote_after'] > 0) {
-                $streak = $pid ? (slackai_playbook_adoption($pdo)[$pid]['unedited_streak'] ?? 0) : 0;
-                if ($streak < $cfg['promote_after']) {
-                    throw new SlackAiError("자동으로 바꾸려면 초안이 연속 {$cfg['promote_after']}건 고치지 않고 등록돼야 합니다(지금 {$streak}건)");
-                }
-            }
             $pid = slackai_playbook_save($pdo, $now, $body, $user['email']);
             slackai_out(['ok' => true, 'id' => $pid, 'playbooks' => slackai_playbooks_named($pdo)]);
 

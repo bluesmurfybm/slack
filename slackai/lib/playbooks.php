@@ -190,26 +190,3 @@ function slackai_playbook_for_analysis(PDO $pdo, ?array $analysis, ?array $schoo
             'reply' => $applied['reply'], 'command' => $applied['command'],
             'auto_ready' => !$why, 'auto_blockers' => array_values(array_unique($why))];
 }
-
-/**
- * 처리 지침별 채택 기록: 그 처리 지침이 맞은 티켓에서 사람이 등록한 답변이 초안 그대로였던 연속 횟수.
- * 기준을 넘으면 화면이 "자동으로 바꿀 수 있음" 을 알린다. 스스로 바꾸지는 않는다.
- * @return array [playbook_id => ['posted'=>int, 'unedited_streak'=>int]]
- */
-function slackai_playbook_adoption(PDO $pdo) {
-    $rows = $pdo->query("SELECT e.detail FROM slackai_events e WHERE e.type = 'reply.posted' ORDER BY e.id DESC LIMIT 2000")->fetchAll(PDO::FETCH_COLUMN);
-    $out = []; $open = [];
-    foreach ($rows as $detail) {
-        $d = json_decode((string)$detail, true) ?: [];
-        $pid = (int)($d['playbook_id'] ?? 0);
-        if (!$pid || !empty($d['auto'])) continue;
-        $out[$pid] ??= ['posted' => 0, 'unedited_streak' => 0];
-        $out[$pid]['posted']++;
-        // 최신부터 본다: 고친 것이 나오기 전까지가 연속 횟수
-        if (!isset($open[$pid])) {
-            if (empty($d['edited'])) $out[$pid]['unedited_streak']++;
-            else $open[$pid] = false;
-        }
-    }
-    return $out;
-}
