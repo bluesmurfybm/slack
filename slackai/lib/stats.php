@@ -26,21 +26,8 @@ function slackai_stats(PDO $pdo, array $cfg, int $now, int $days = 30) {
     $cost = (float)$one("SELECT COALESCE(SUM(cost_usd), 0) FROM slackai_jobs WHERE finished_at >= ?", [$from]);
     $tickets = (int)$one("SELECT COUNT(DISTINCT request_id) FROM slackai_jobs WHERE finished_at >= ? AND status = 'done'", [$from]);
 
-    // 답변: 봇이 스스로 / 사람이 등록(그대로 · 고쳐서)
-    $auto = 0; $manual = 0; $unedited = 0; $first = [];
-    $st = $pdo->prepare("SELECT e.request_id, e.detail, e.created_at, r.created FROM slackai_events e
-                         LEFT JOIN requests r ON r.id = e.request_id WHERE e.type = 'reply.posted' AND e.created_at >= ? ORDER BY e.id");
-    $st->execute([$from]);
-    foreach ($st->fetchAll() as $r) {
-        $d = json_decode((string)$r['detail'], true) ?: [];
-        if (!empty($d['auto'])) $auto++;
-        else { $manual++; if (empty($d['edited'])) $unedited++; }
-        if (!isset($first[$r['request_id']]) && (int)$r['created'] > 0) {
-            $first[$r['request_id']] = max(0, strtotime($r['created_at']) - (int)$r['created']);
-        }
-    }
-    sort($first);
-    $median = $first ? $first[intdiv(count($first), 2)] : null;
+    // 봇이 스스로 단 답변. 사람이 단 답변은 세지 않는다 — 이 화면 밖(슬랙 · 기존 업무 화면)에서 단 것을 알 수 없다
+    $auto = (int)$one("SELECT COUNT(*) FROM slackai_events WHERE type = 'reply.posted' AND detail LIKE '%\"auto\":1%' AND created_at >= ?", [$from]);
 
     $rejected = (int)$one("SELECT COUNT(*) FROM slackai_events WHERE type = 'analysis.rejected' AND created_at >= ?", [$from]);
 
@@ -61,11 +48,17 @@ function slackai_stats(PDO $pdo, array $cfg, int $now, int $days = 30) {
     $st->execute([$from]);
     $repeats = array_map(fn($r) => ['area' => (string)$r['affected_area'], 'type' => (string)$r['problem_type'], 'count' => (int)$r['c']], $st->fetchAll());
 
-    // 봇이 답변한 뒤에 다시 손이 간 티켓(다시 분석했거나 사람이 답변을 또 등록)
-    $followups = (int)$one("SELECT COUNT(DISTINCT e2.request_id) FROM slackai_events e1 JOIN slackai_events e2
-                              ON e2.request_id = e1.request_id AND e2.id > e1.id
-                            WHERE e1.type = 'reply.posted' AND e1.detail LIKE '%\"auto\":1%' AND e1.created_at >= ?
-                              AND (e2.type = 'reanalyze' OR (e2.type = 'reply.posted' AND e2.detail LIKE '%\"auto\":0%'))", [$from]);
+    // 처리 지침이 한 일(lib/results.php): 테스트 · 자동화 · 사람 승인별 건수와 실패
+    $results = ['test' => 0, 'auto' => 0, 'manual' => 0, 'failed' => 0];
+    try {
+        $st = $pdo->prepare("SELECT mode, COUNT(*) c, SUM(ok = 0) failed FROM slackai_results WHERE created_at >= ? GROUP BY mode");
+        $st->execute([$from]);
+        foreach ($st->fetchAll() as $r) {
+            if (isset($results[$r['mode']])) $results[$r['mode']] = (int)$r['c'];
+            $results['failed'] += (int)$r['failed'];
+        }
+    } catch (Throwable $e) {
+    }
     $st = $pdo->prepare("SELECT COALESCE(SUM(up), 0) up, COALESCE(SUM(down), 0) down FROM slackai_feedback WHERE posted_at >= ?");
     $st->execute([$from]);
     $fb = $st->fetch();
@@ -75,8 +68,9 @@ function slackai_stats(PDO $pdo, array $cfg, int $now, int $days = 30) {
     foreach ($st->fetchAll() as $r) $actions[$r['state']] = (int)$r['c'];
 
     return [
-        'followups' => $followups,
-        'reactions' => ['up' => (int)$fb['up'], 'down' => (int)$fb['down']],
+        // 봇 답변의 엄지 반응은 slackai_reactions 를 켰을 때만 센다. 꺼져 있으면 null(화면에 내지 않는다)
+        'reactions' => empty($cfg['reactions']) ? null : ['up' => (int)$fb['up'], 'down' => (int)$fb['down']],
+        'results' => $results,
         'actions' => (object)$actions,
         'days' => $days,
         'jobs' => $jobs,
@@ -85,10 +79,8 @@ function slackai_stats(PDO $pdo, array $cfg, int $now, int $days = 30) {
         'cost_per_ticket' => $tickets ? round($cost / $tickets, 4) : null,
         'daily_cost' => round(slackai_daily_cost($pdo, $now), 4),
         'daily_usd' => (float)($cfg['daily_usd'] ?? 0),
-        'replies' => ['auto' => $auto, 'manual' => $manual, 'unedited' => $unedited,
-                      'adoption_rate' => $manual ? round($unedited / $manual, 3) : null],
+        'replies' => ['auto' => $auto],
         'rejected' => $rejected,
-        'first_reply_median_sec' => $median,
         'types' => $types,
         'repeats' => $repeats,
     ];

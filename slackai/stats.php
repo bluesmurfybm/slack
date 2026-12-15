@@ -28,7 +28,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
   <header class="pagehead">
     <div>
       <h1>지표</h1>
-      <p>분석한 티켓과 비용, 답변이 얼마나 그대로 쓰였는지 봅니다.</p>
+      <p>분석한 티켓과 비용, 처리 지침이 한 일을 봅니다.</p>
     </div>
     <div class="side">
       <label class="note" for="days">기간</label>
@@ -73,12 +73,6 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
   function usd(v) { return v == null ? "—" : "$" + Number(v).toFixed(2); }
-  function span(sec) {
-    if (sec == null) return "—";
-    if (sec < 3600) return Math.max(1, Math.round(sec / 60)) + "분";
-    if (sec < 86400) return (sec / 3600).toFixed(1) + "시간";
-    return (sec / 86400).toFixed(1) + "일";
-  }
   // 큰 숫자 옆의 단위(건 · 시간 · 분 · 일)는 작게 적는다
   function big(v) { const m = /^([^가-힣]+)([가-힣]+)$/.exec(String(v)); return m ? `${h(m[1])}<small>${h(m[2])}</small>` : h(v); }
   function tile(k, v, s) { return `<div class="tile"><div class="k">${h(k)}</div><div class="v">${Array.isArray(v) ? v.map(big).join("") : big(v)}</div><div class="s">${h(s || "")}</div></div>`; }
@@ -96,11 +90,9 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
           tile("분석한 티켓", s.tickets + "건", `최근 ${s.days}일`),
           tile("비용", usd(s.cost_usd), `티켓당 ${usd(s.cost_per_ticket)} · 오늘 ${usd(s.daily_cost)} / 상한 ${usd(s.daily_usd)}`),
           tile("봇이 스스로 답변", rp.auto + "건", "바로 답변할 수 있다고 판단한 문의"),
-          tile("개발자가 등록한 답변", rp.manual + "건", `초안 그대로 ${rp.unedited}건` + (rp.adoption_rate == null ? "" : ` (채택률 ${Math.round(rp.adoption_rate * 100)}%)`)),
-          tile("첫 답변까지", span(s.first_reply_median_sec), "티켓 생성부터 첫 답변 등록까지(중앙값)"),
+          tile("처리 지침 실행", [s.results.test + "건", s.results.auto + s.results.manual + "건"], `테스트 · 실제 처리(자동화 ${s.results.auto} · 사람 승인 ${s.results.manual}) · 실패 ${s.results.failed}건`),
           tile("반려한 분석", s.rejected + "건", "개발자가 쓰지 않는다고 표시"),
-          tile("봇 답변 뒤 다시 손댄 티켓", s.followups + "건", "봇이 답변한 뒤 다시 분석했거나 사람이 또 답변"),
-          tile("봇 답변 반응", [s.reactions.up + "좋아요", s.reactions.down + "싫어요"], "슬랙의 엄지 반응 수. slackai_reactions 를 켰을 때만 셉니다"),
+          s.reactions ? tile("봇 답변 반응", [s.reactions.up + "좋아요", s.reactions.down + "싫어요"], "슬랙의 엄지 반응 수") : "",
           tile("운영 조치", ((s.actions.done || 0) + (s.actions.nochange || 0)) + "건", `완료·변경 없음 · 실패 ${s.actions.failed || 0}건`),
         ].join("");
         rows("types", s.types.map(t => `<tr><td class="nw">${h(TYPE[t.type] || t.type)}</td><td class="num">${t.count}</td><td class="num">${t.can_answer}</td>

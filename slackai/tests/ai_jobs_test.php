@@ -877,7 +877,7 @@ final class ai_jobs_test extends TestCase
     public function test_지표(): void
     {
         $empty = slackai_stats($this->pdo, self::CFG, self::NOW);
-        $this->assertSame([0, null, null, null, []], [$empty['tickets'], $empty['cost_per_ticket'], $empty['replies']['adoption_rate'], $empty['first_reply_median_sec'], $empty['types']]);
+        $this->assertSame([0, null, null, ['test' => 0, 'auto' => 0, 'manual' => 0, 'failed' => 0], []], [$empty['tickets'], $empty['cost_per_ticket'], $empty['reactions'], $empty['results'], $empty['types']]);
 
         $jobId = $this->analyzed();
         $calls = [];
@@ -889,8 +889,8 @@ final class ai_jobs_test extends TestCase
         $s = slackai_stats($this->pdo, self::CFG, self::NOW + 100);
         $this->assertSame(['done' => 1, 'failed' => 0], $s['jobs']['triage']);
         $this->assertSame([1, 0.05, 0.05, 10.0], [$s['tickets'], $s['cost_usd'], $s['cost_per_ticket'], $s['daily_usd']]);
-        $this->assertSame(['auto' => 1, 'manual' => 2, 'unedited' => 1, 'adoption_rate' => 0.5], $s['replies']);
-        $this->assertSame([1, 3600], [$s['rejected'], $s['first_reply_median_sec']]);
+        $this->assertSame(['auto' => 1], $s['replies']);   // 사람이 단 답변은 세지 않는다
+        $this->assertSame(1, $s['rejected']);
         $this->assertSame([['type' => 'question', 'count' => 1, 'can_answer' => 1, 'needs_dev' => 0, 'playbook' => 0]], $s['types']);
         $this->assertSame(0, slackai_stats($this->pdo, self::CFG, self::NOW + 40 * 86400)['tickets']);   // 기간 밖
     }
@@ -1120,10 +1120,6 @@ final class ai_jobs_test extends TestCase
         $this->assertSame(['1.1'], $asked);
         $s = slackai_stats($this->pdo, $cfg, self::NOW + 120);
         $this->assertSame(['up' => 2, 'down' => 1], $s['reactions']);
-
-        // 봇이 답변한 뒤 사람이 다시 답변을 등록한 티켓
-        slackai_event($this->pdo, self::NOW + 200, 'dev@example.com', 'reply.posted', 'RecA', null, ['channel' => 'C0TEST', 'ts' => '3.3', 'auto' => 0]);
-        $this->assertSame(1, slackai_stats($this->pdo, $cfg, self::NOW + 300)['followups']);
     }
 
     // ------------------------------------------------------------------ 수정안 · 긴급 배포(2차)
