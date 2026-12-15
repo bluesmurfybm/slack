@@ -126,7 +126,7 @@ function slackai_port_baseline(PDO $pdo, string $topicKey, string $ver, int $pre
  * @return array{playbook: array, topic: string, baseline: array, school: array, request: array, files: string[], refs: string[]}
  */
 function slackai_port_resolve(PDO $pdo, array $cfg, string $rid, bool $own = true): array {
-    if (empty($cfg['fix_enabled'])) throw new SlackAiError('수정안 기능이 꺼져 있습니다(slackai_fix_enabled)');
+    if (empty($cfg['fix_enabled'])) throw new SlackAiError('코드 수정 처리 지침이 꺼져 있습니다(slackai_fix_enabled)');
     $st = $pdo->prepare("SELECT playbook_id, playbook_conf, match_run_id, match_route FROM slackai_analysis WHERE request_id = ?");
     $st->execute([$rid]);
     $a = $st->fetch() ?: [];
@@ -161,7 +161,7 @@ function slackai_port_resolve(PDO $pdo, array $cfg, string $rid, bool $own = tru
     if ((int)$st->fetchColumn() === 1) throw new SlackAiError('이 주제는 자동 처리가 꺼져 있습니다(처리 기록 화면)');
 
     $p = slackai_fix_get($pdo, $rid, false);
-    if ($p && in_array($p['status'], ['committing', 'approved', 'committed'], true)) throw new SlackAiError('이미 승인·반영에 들어간 수정안이 있습니다');
+    if ($p && in_array($p['status'], ['committing', 'approved', 'committed'], true)) throw new SlackAiError('이미 승인·반영에 들어간 코드 수정이 있습니다');
 
     $in = slackai_school_input($pdo, $rid);   // 대학이 하나로 정해지고 저장소 주소가 있어야 한다
     $base = slackai_port_baseline($pdo, $topic, (string)$in['school']['ver'], $prefer, $own ? '' : $rid);
@@ -180,7 +180,7 @@ function slackai_port_can(PDO $pdo, array $cfg, string $rid): array {
     if (empty($cfg['fix_enabled'])) return ['can' => false, 'why' => ''];
     try {
         $r = slackai_port_resolve($pdo, $cfg, $rid);
-        return ['can' => true, 'why' => '', 'playbook' => $r['playbook']['name'],
+        return ['can' => true, 'why' => '', 'playbook' => $r['playbook']['name'], 'playbook_id' => (int)$r['playbook']['id'], 'auto' => (int)$r['playbook']['auto'],
                 'baseline' => trim($r['baseline']['school'] . ' ' . $r['baseline']['ver']), 'same_ver' => $r['baseline']['same_ver']];
     } catch (SlackAiError $e) {
         // 같은 건으로 잡히지 않은 티켓(대부분)은 이유를 보이지 않는다. 잡혔는데 못 거는 경우만 이유를 알린다
@@ -191,7 +191,7 @@ function slackai_port_can(PDO $pdo, array $cfg, string $rid): array {
 /** 패치 옮기기를 일감으로 등록한다. @return array{id:int, created:bool} */
 function slackai_port_request(PDO $pdo, int $now, array $cfg, string $rid, string $by): array {
     $r = slackai_port_resolve($pdo, $cfg, $rid, $by !== 'scan');   // 자동으로 걸 때는 이 티켓 자신의 기록을 쓰지 않는다
-    $job = slackai_enqueue($pdo, $now, 'port', $rid, ['source' => $by === 'scan' ? 'auto' : 'user'], $by, 4);
+    $job = slackai_enqueue($pdo, $now, 'port', $rid, ['source' => $by === 'scan' ? 'auto' : 'user', 'playbook_id' => (int)$r['playbook']['id']], $by, 4);
     if ($job['created']) {
         slackai_event($pdo, $now, $by, 'port.requested', $rid, $job['id'],
                       ['topic' => $r['topic'], 'playbook_id' => $r['playbook']['id'], 'baseline' => $r['baseline']['id'], 'same_ver' => (int)$r['baseline']['same_ver']]);
@@ -214,14 +214,14 @@ function slackai_port_cancellable(PDO $pdo, string $rid): bool {
  */
 function slackai_port_cancel(PDO $pdo, int $now, string $rid, string $by): array {
     $cur = slackai_fix_get($pdo, $rid, false);
-    if ($cur && in_array($cur['status'], ['committing', 'approved', 'committed'], true)) throw new SlackAiError('이미 승인·반영에 들어간 수정안은 취소할 수 없습니다');
+    if ($cur && in_array($cur['status'], ['committing', 'approved', 'committed'], true)) throw new SlackAiError('이미 승인·반영에 들어간 코드 수정은 취소할 수 없습니다');
     $st = $pdo->prepare("UPDATE slackai_jobs SET status = 'cancelled', open_key = NULL, finished_at = ?, lease_until = NULL, error = ? WHERE request_id = ? AND kind = 'port' AND status IN ('queued', 'running')");
     $st->execute([slackai_dt($now), slackai_cut('사람이 취소함: ' . $by, 500), $rid]);
     $jobs = $st->rowCount();
     $st = $pdo->prepare("DELETE FROM slackai_proposals WHERE request_id = ? AND status IN ('proposed', 'rejected', 'blocked')");
     $st->execute([$rid]);
     $gone = $st->rowCount() > 0;
-    if (!$jobs && !$gone) throw new SlackAiError('취소할 수정안이 없습니다');
+    if (!$jobs && !$gone) throw new SlackAiError('취소할 코드 수정이 없습니다');
     slackai_event($pdo, $now, $by, 'port.cancelled', $rid, null, ['jobs' => $jobs, 'proposal' => (int)$gone, 'was' => $cur['status'] ?? '']);
     return ['jobs' => $jobs, 'proposal' => $gone];
 }
@@ -415,7 +415,7 @@ function slackai_save_port(PDO $pdo, int $now, array $job, array $result, array 
     $p = is_array($result['port'] ?? null) ? $result['port'] : null;
     if (!$p || !in_array($p['state'] ?? '', SLACKAI_PORT_STATES, true)) throw new SlackAiError('패치 옮기기 결과가 없습니다');
     $cur = slackai_fix_get($pdo, $rid, false);
-    if ($cur && in_array($cur['status'], ['committing', 'approved', 'committed'], true)) throw new SlackAiError('이미 승인·반영에 들어간 수정안이 있습니다');
+    if ($cur && in_array($cur['status'], ['committing', 'approved', 'committed'], true)) throw new SlackAiError('이미 승인·반영에 들어간 코드 수정이 있습니다');
     $in = slackai_school_input($pdo, $rid);
     $state = (string)$p['state'];
     $made = in_array($state, ['same', 'ported'], true);
@@ -441,5 +441,8 @@ function slackai_save_port(PDO $pdo, int $now, array $job, array $result, array 
                        'summary_md' => trim($head . "\n" . (string)($p['summary_md'] ?? '') . ($made && $reason !== '' ? "\n- 판단: {$reason}" : ''))],
         'basis' => ['school' => $in['school']['name'], 'repo' => $in['school']['repo'], 'vcs' => $in['school']['vcs'], 'revision' => (string)($p['revision'] ?? '')],
     ], $u);
+    // 어느 처리 지침으로 만든 것인지 적어 둔다(적용 방식을 그 지침에서 읽는다). 다시 만들었으면 앞선 커밋·배포 기록은 지운다
+    $pbId = (int)((json_decode((string)($job['params'] ?? ''), true) ?: [])['playbook_id'] ?? 0);
+    $pdo->prepare("UPDATE slackai_proposals SET playbook_id = ?, ship = NULL WHERE request_id = ?")->execute([$pbId ?: null, $rid]);
     return ['kind' => 'port', 'state' => $state, 'status' => $out['status'], 'files' => $out['files'], 'baseline' => (int)($base['run_id'] ?? 0)];
 }

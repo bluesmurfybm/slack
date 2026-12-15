@@ -19,13 +19,16 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
     $target = slackai_notify_target($cfg, $req);
     $proposal = slackai_fix_get($pdo, $rid);
     $fixVisible = slackai_fix_visible($proposal, $school, $cfg);
-    $jobs = slackai_view_jobs($pdo, $rid, ['port', 'commit', 'deploy', 'reply']);
+    $jobs = slackai_view_jobs($pdo, $rid, ['port', 'ship', 'commit', 'deploy', 'reply']);
 
     return $state + [
         // 목록 화면이 문의 원문을 보여 줄 때 쓴다
         'request' => $req ? ['id' => $rid, 'title' => (string)$req['title'], 'body' => mb_strcut((string)($req['body'] ?? ''), 0, 12000, 'UTF-8'),
                              'lms' => (string)($req['lms'] ?? ''), 'board' => (string)($req['board'] ?? ''), 'status' => (string)($req['status'] ?? ''),
                              'req' => (string)($req['req'] ?? ''), 'asg' => (string)($req['asg'] ?? ''), 'created' => (int)($req['created'] ?? 0),
+                             // 진행상태 · 처리담당자 · 예상완료일을 티켓 화면에서 바꿀 때 쓴다(저장은 기존 slack/update.php)
+                             'asg_id' => (string)($req['asg_id'] ?? ''), 'date' => (string)($req['date'] ?? ''), 'eta' => (string)($req['eta'] ?? ''),
+                             'done' => (string)($req['done'] ?? ''), 'updated' => (int)($req['updated'] ?? 0), 'archived' => (int)($req['archived'] ?? 0),
                              // 문의에 붙은 파일(그림은 화면이 slack/file.php 로 받아 보여 준다)
                              'files' => slackai_request_files((string)($req['attachments'] ?? ''))] : null,
         // 저장소 주소는 화면으로 보내지 않는다(이름과 버전, 받을 수 있는지만)
@@ -48,6 +51,14 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
         'port_job' => $jobs['port'],
         'port' => $req ? slackai_port_can($pdo, $cfg, $rid) : ['can' => false, 'why' => ''],
         'port_cancel' => !empty($cfg['fix_enabled']) && slackai_port_cancellable($pdo, $rid),
+        // 커밋·운영 배포(lib/ship.php): 상태·결과, 가장 최근 일감, 이 패치를 만든 수정 지침, 켜져 있는 단계
+        'ship' => slackai_ship_of($proposal) ?: null,
+        'ship_job' => $jobs['ship'],
+        'fix_playbook' => slackai_ship_playbook($pdo, $proposal),
+        'fix_status' => $proposal ? (string)$proposal['status'] : '',
+        'fix_commit' => $proposal ? (string)($proposal['commit_id'] ?? '') : '',
+        'ship_can' => ['commit' => !empty($cfg['commit_enabled']) && empty($cfg['practice']), 'deploy' => !empty($cfg['deploy_enabled']) && empty($cfg['practice']),
+                       'auto' => !empty($cfg['fix_auto']), 'live' => !empty($cfg['ship_live'])],
         'commit_job' => $jobs['commit'],
         'deploy_job' => $jobs['deploy'],
         'reply_job' => $jobs['reply'],

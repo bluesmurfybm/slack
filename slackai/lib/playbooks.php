@@ -84,8 +84,8 @@ function slackai_playbook_save(PDO $pdo, int $now, array $in, string $by) {
     preg_match_all('/\{([a-z][a-z0-9_]*)\}/', $tpl, $m);
     $unknown = array_diff(array_unique($m[1]), $names, ['result']);
     if ($unknown) throw new SlackAiError('답변 틀에 인자 규칙에 없는 자리가 있습니다: {' . implode('}, {', $unknown) . '}');
-    // fix 는 항상 검토 뒤에 쓴다
-    $auto = $kind === 'fix' ? 0 : (int)!empty($in['auto']);
+    // fix 의 auto 는 적용 방식이다: 0 = 개발자 확인 후 진행(승인하면 커밋·배포), 1 = 곧바로 운영 서버에 적용(lib/ship.php)
+    $auto = (int)!empty($in['auto']);
     $vals = [$kind, $name, $hint, $tpl ?: null, $script ?: null, $topic !== '' ? $topic : null, json_encode($args, JSON_UNESCAPED_UNICODE), $guide ?: null, $doc !== '' ? $doc : null,
              $auto, (int)(!isset($in['enabled']) || !empty($in['enabled'])), slackai_cut($by, 190), slackai_dt($now)];
 
@@ -181,7 +181,7 @@ function slackai_playbook_for_analysis(PDO $pdo, ?array $analysis, ?array $schoo
         if (($school['status'] ?? '') !== 'confirmed') $why[] = '대학이 하나로 정해지지 않음';
         $why[] = '조치를 실행한 뒤에 답변한다';
     }
-    if ($pb['kind'] === 'fix') $why[] = '수정은 항상 검토 뒤';
+    if ($pb['kind'] === 'fix') $why[] = '코드 수정은 답변을 자동으로 달지 않음';
     if ($applied['reply'] === '' || strpos($applied['reply'], '{result}') !== false) $why[] = '실행 결과가 들어가야 하는 답변';
     return ['id' => $pb['id'], 'kind' => $pb['kind'], 'name' => $pb['name'], 'auto' => $pb['auto'], 'topic_key' => (string)($pb['topic_key'] ?? ''), 'guide' => (string)($pb['guide'] ?? ''), 'doc_md' => (string)($pb['doc_md'] ?? ''),
             'conf' => $conf, 'ok' => $applied['ok'], 'errors' => $applied['errors'], 'args' => $applied['args'],

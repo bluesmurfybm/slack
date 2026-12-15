@@ -232,7 +232,7 @@ try {
             $id = $ticketId($body['id'] ?? '');
             $act = (string)($body['action'] ?? '');
             if (!in_array($act, ['reanalyze', 'reply', 'reject', 'act_preview', 'act_apply',
-                                 'fix_approve', 'fix_reject', 'fix_commit', 'fix_port', 'fix_cancel', 'deploy_preview', 'deploy_run', 'reply_make', 'practice_reset'], true)) throw new SlackAiError('모르는 동작입니다');
+                                 'fix_approve', 'fix_reject', 'fix_commit', 'fix_port', 'fix_cancel', 'ship_run', 'ship_redeploy', 'ship_dismiss', 'deploy_preview', 'deploy_run', 'reply_make', 'practice_reset'], true)) throw new SlackAiError('모르는 동작입니다');
             $st = $pdo->prepare("SELECT 1 FROM requests WHERE id = ?");
             $st->execute([$id]);
             if (!$st->fetchColumn()) throw new SlackAiError('없는 티켓입니다', 404);
@@ -271,6 +271,14 @@ try {
                 if ($cfg['user_key'] === 'require' && !$cfg['my_key']) throw new SlackAiError('개인 Anthropic API 키가 등록되어 있지 않습니다');
                 $r = slackai_reply_request($pdo, $now, $id, $user['email']);
                 slackai_out(['ok' => true, 'job_id' => $r['id'], 'created' => $r['created']] + slackai_view($pdo, $cfg, $id));
+            }
+
+            if (strncmp($act, 'ship_', 5) === 0) {
+                // 처리 지침 실행의 커밋·운영 배포(lib/ship.php)
+                if ($act === 'ship_run') slackai_ship_request($pdo, $now, $cfg, $id, 'all', (string)($body['message'] ?? ''), $user['email']);
+                elseif ($act === 'ship_redeploy') slackai_ship_request($pdo, $now, $cfg, $id, 'deploy', '', $user['email']);
+                else slackai_ship_dismiss($pdo, $now, $id, $user['email']);
+                slackai_out(['ok' => true] + slackai_view($pdo, $cfg, $id));
             }
 
             if (strncmp($act, 'fix_', 4) === 0 || strncmp($act, 'deploy_', 7) === 0) {
@@ -400,6 +408,7 @@ try {
                 elseif ($job['kind'] === 'reply') $input = slackai_reply_input($pdo, $rid, $comments);
                 elseif ($job['kind'] === 'deploy') $input = slackai_deploy_input($pdo, $rid, json_decode((string)$job['params'], true) ?: []);
                 elseif ($job['kind'] === 'port') $input = slackai_port_input($pdo, $cfg, $rid);
+                elseif ($job['kind'] === 'ship') $input = slackai_ship_input($pdo, $rid, json_decode((string)$job['params'], true) ?: []);
                 elseif ($job['kind'] === 'action') $input = slackai_action_input($pdo, $cfg, $rid, json_decode((string)$job['params'], true) ?: []);
                 else $input = slackai_triage_input($pdo, $rid, $comments);
                 if (!$input) throw new SlackAiError('티켓이 없습니다');

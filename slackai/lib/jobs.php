@@ -9,7 +9,7 @@ const SLACKAI_LEASE_SEC      = 900;   // 워커가 이 시간 동안 소식이 �
 const SLACKAI_RETRY_WAIT_SEC = 60;
 const SLACKAI_BASELINE_ID    = '__baseline__';
 // 접수 분석 · 운영 조치 · 패치 옮기기(수정안 만들기) · 코드 반영 · 적용(긴급 패치) · 완료 답변
-const SLACKAI_KINDS          = ['triage', 'action', 'port', 'commit', 'deploy', 'reply'];
+const SLACKAI_KINDS          = ['triage', 'action', 'port', 'ship', 'commit', 'deploy', 'reply'];
 const SLACKAI_PROBLEM_TYPES  = ['bug', 'feature', 'question', 'data', 'ops', 'other'];
 const SLACKAI_URGENCIES      = ['low', 'normal', 'high', 'critical'];
 
@@ -208,6 +208,7 @@ function slackai_report(PDO $pdo, int $now, array $body) {
             if ($job['kind'] === 'action') slackai_action_job_failed($pdo, $now, (string)$job['request_id'], $error);
             if ($job['kind'] === 'commit') slackai_commit_job_failed($pdo, $now, (string)$job['request_id'], $error);
             if ($job['kind'] === 'deploy') slackai_deploy_job_failed($pdo, $now, (string)$job['request_id'], $error);
+            if ($job['kind'] === 'ship') slackai_ship_job_failed($pdo, $now, (string)$job['request_id'], $error);
         }
         return ['ok' => true, 'retry' => $retry];
     }
@@ -227,6 +228,8 @@ function slackai_report(PDO $pdo, int $now, array $body) {
             $summary = slackai_save_action($pdo, $now, $job, $result, $usage);
         } elseif ($job['kind'] === 'port') {
             $summary = slackai_save_port($pdo, $now, $job, $result, $usage);
+        } elseif ($job['kind'] === 'ship') {
+            $summary = slackai_save_ship($pdo, $now, $job, $result, $usage);
         } elseif ($job['kind'] === 'commit') {
             $summary = slackai_save_commit($pdo, $now, $job, $result, $usage);
         } elseif ($job['kind'] === 'reply') {
@@ -453,6 +456,7 @@ require_once __DIR__ . '/actions.php';
 require_once __DIR__ . '/proposals.php';
 require_once __DIR__ . '/settings.php';
 require_once __DIR__ . '/port.php';
+require_once __DIR__ . '/ship.php';
 
 const SLACKAI_USER_KEY_KINDS = ['triage', 'reply'];
 

@@ -21,6 +21,8 @@
  *   'slackai_repeats_weekly' => false        처리 지침에 없는데 자주 들어오는 유형을 주 1회 slackai_post_channel 에 알린다
  *   'slackai_reactions'    => false          봇 답변에 달린 👍/👎 반응을 세어 지표에 넣는다(봇 토큰에 reactions:read 필요)
  *   'slackai_fix_enabled'  => false          수정안: ai-coach 처리 기록의 패치를 이 대학 소스에 맞춰 옮겨(패치 옮기기, lib/port.php) 화면에 올리고 승인·커밋·적용으로 잇는다. 수정 지침을 이어 둔 주제의 티켓에만 생긴다
+ *   'slackai_fix_auto'       => false        수정 지침의 적용 방식 "곧바로 운영 서버에 적용" 을 허용한다(꺼져 있으면 확인 후 진행으로 동작)
+ *   'slackai_ship_live'      => false        처리 지침 실행의 커밋·운영 배포를 실제로 한다. 꺼져 있으면 시험 실행(저장소·서버를 건드리지 않고 결과를 slackai_post_channel 에 알림)
  *   'slackai_commit_enabled' => false        [승인하고 코드 반영]: 개발자가 승인하면 워커가 커밋·push 한다(git 만). 꺼져 있으면 개발자가 직접 커밋
  *   'slackai_user_key'     => 'off'          사람이 버튼으로 요청한 분석(다시 분석·완료 답변)에 쓸 계정. 기본 off(항상 워커 계정) —
  *                                             개인 API 키는 쓴 만큼 비용이 나가므로 기본으로 쓰지 않는다.
@@ -54,9 +56,12 @@ function slackai_cfg(?array $cfg = null) {
         'action_target' => ($cfg['slackai_action_target'] ?? '') === 'ops' ? 'ops' : 'test',
         'action_auto'  => !empty($cfg['slackai_action_auto']),
         'fix_enabled'  => !empty($cfg['slackai_fix_enabled']),
+        'fix_auto'     => !empty($cfg['slackai_fix_auto']),   // 수정 지침의 "곧바로 운영 서버에 적용" 을 허용한다(사람 확인 없이 커밋·배포)
         'user_key'     => in_array($cfg['slackai_user_key'] ?? 'off', ['off', 'prefer', 'require'], true) ? ($cfg['slackai_user_key'] ?? 'off') : 'off',
         // 연습 모드에서는 버튼을 모두 보여 주되 실제로는 아무것도 하지 않는다(slackai/lib/proposals.php 의 practice)
         'practice'     => !empty($cfg['slackai_practice']),
+        // 처리 지침 실행의 커밋·운영 배포를 실제로 한다. 꺼져 있으면(기본) 시험 실행: 작업기가 패치가 들어가는지만 확인하고 저장소·서버는 건드리지 않으며, 결과를 시험 채널에 알린다
+        'ship_live'    => !empty($cfg['slackai_ship_live']),
         'commit_enabled' => !empty($cfg['slackai_commit_enabled']) || !empty($cfg['slackai_practice']),
         'deploy_enabled' => !empty($cfg['slackai_deploy_enabled']) || !empty($cfg['slackai_practice']),
         'repeats_weekly' => !empty($cfg['slackai_repeats_weekly']),

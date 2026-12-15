@@ -38,7 +38,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       <div class="kinds">
         <div><b>정해진 안내</b><span>답변 틀에 인자를 넣어 답변 초안을 만듭니다.</span></div>
         <div><b>스크립트</b><span>등록한 경로에 확인된 인자만 붙여 실행할 명령을 보여 줍니다(봇이 실행하지는 않습니다).</span></div>
-        <div><b>수정 지침</b><span>개발자에게 보여 주는 글입니다. 처리 기록 주제에 이어 두면 그 주제의 패치를 문의한 대학 소스에 옮겨 수정안으로 올립니다.</span></div>
+        <div><b>수정 지침</b><span>개발자에게 보여 주는 글입니다. 처리 기록 주제에 이어 두면 그 주제의 패치를 문의한 대학 소스에 옮겨 고치고, 적용 방식에 따라 확인을 받거나 곧바로 커밋·운영 배포합니다.</span></div>
       </div>
       <p class="note kinds-note">"자동" 은 초안이 <span id="promote">…</span>건 연속으로 고치지 않고 등록된 뒤에만 켤 수 있습니다. 켜면 조건이 모두 맞는 문의에 봇이 스스로 답변합니다.</p>
     </div>
@@ -104,9 +104,10 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
           <select id="topic"></select>
           <div class="note" data-for="action">새 티켓이 이 주제의 "서버 조치" 처리 기록과 같은 건으로 대조되면 이 지침이 그 티켓에 붙고, 인자를 문의에서 뽑아 미리 보기가 걸립니다.
             사람 없이 실행되려면 그 주제가 처리 기록 화면에서 "자동화하기로 함" 으로 판정돼 있고, 이 지침의 자동과 실행 설정이 모두 켜져 있어야 합니다.</div>
-          <div class="note" data-for="fix">새 티켓이 이 주제의 소스·문구 수정 처리 기록과 같은 건으로 대조되면, 그 기록의 패치를 문의한 대학의 소스에 맞춰 옮겨 <b>수정안</b>으로 올립니다
+          <div class="note" data-for="fix">새 티켓이 이 주제의 소스·문구 수정 처리 기록과 같은 건으로 대조되면, 그 기록의 패치를 문의한 대학의 소스에 맞춰 옮겨 <b>바뀔 내용(diff)</b>을 만듭니다
             (무들 버전이 같은 기록의 패치를 먼저 씁니다). 아래 수정 지침과 자동화 문서가 옮길 때의 절차가 됩니다 — 대상 확인 조건과 소스 형태별 차이를 적어 두세요.
-            커밋·배포는 하지 않습니다. 수정안 화면에서 사람이 승인합니다. <code>slackai_fix_enabled</code> 와 작업기의 <code>SLACKAI_PORT_ALLOW</code> 가 켜져 있어야 합니다.</div>
+            그 뒤는 아래 설정의 <b>적용 방식</b>대로 합니다 — 확인 후 진행이면 티켓 화면에서 승인할 때, 곧바로 적용이면 바로 커밋하고 운영 서버에 올립니다(svn · git 대학 모두).
+            커밋·배포에는 <code>slackai_commit_enabled</code> · <code>slackai_deploy_enabled</code> 와 작업기의 <code>SLACKAI_SHIP_ALLOW</code> 도 필요합니다. <code>slackai_fix_enabled</code> 와 작업기의 <code>SLACKAI_PORT_ALLOW</code> 가 켜져 있어야 합니다.</div>
         </div>
 
         <label for="tpl" data-for="reply action">답변 틀</label>
@@ -138,6 +139,10 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
           <div class="checks">
             <label><input type="checkbox" id="enabled" checked>사용</label>
             <label data-for="reply action"><input type="checkbox" id="auto">자동(조건이 맞으면 봇이 스스로 답변)</label>
+          </div>
+          <div class="checks" data-for="fix" role="radiogroup" aria-label="적용 방식">
+            <label><input type="radio" name="fixmode" id="fixReview" value="0" checked>개발자 확인 후 진행 (승인하면 커밋 및 배포)</label>
+            <label><input type="radio" name="fixmode" id="fixAuto" value="1">곧바로 운영 서버에 적용 (커밋 및 배포까지)</label>
           </div>
           <div class="note" id="autoNote"></div>
         </div>
@@ -183,7 +188,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       return `<tr class="pick${editing === p.id ? " on" : ""}" data-id="${p.id}">
         <td class="main"><b>${h(p.name)}</b><div class="sub">${h(String(p.match_hint).slice(0, 90))}</div></td>
         <td class="nw">${h(KIND[p.kind] || p.kind)}</td>
-        <td><div class="chips">${p.enabled ? '<span class="chip on">사용</span>' : '<span class="chip">꺼짐</span>'}${p.auto ? '<span class="chip ready">자동</span>' : ""}${p.doc_md ? '<span class="chip" title="자동화 문서(md)가 붙어 있음">md</span>' : ""}${p.topic_key ? `<span class="chip" title="처리 기록 주제 ${h(p.topic_key)} 에 이어져 있음">주제 연결</span>` : ""}</div></td>
+        <td><div class="chips">${p.enabled ? '<span class="chip on">사용</span>' : '<span class="chip">꺼짐</span>'}${p.kind === "fix" ? (p.auto ? '<span class="chip ready" title="사람 확인 없이 커밋·운영 배포">곧바로 적용</span>' : '<span class="chip" title="승인하면 커밋·운영 배포">확인 후 진행</span>') : p.auto ? '<span class="chip ready">자동</span>' : ""}${p.doc_md ? '<span class="chip" title="자동화 문서(md)가 붙어 있음">md</span>' : ""}${p.topic_key ? `<span class="chip" title="처리 기록 주제 ${h(p.topic_key)} 에 이어져 있음">주제 연결</span>` : ""}</div></td>
         <td>등록 ${ad.posted}건 · 연속 그대로 ${ad.unedited_streak}건 ${ready ? '<span class="chip warn">자동으로 바꿀 수 있음</span>' : ""}</td>
         <td class="nw">${h(String(p.updated_by || "").split("@")[0])}<div class="sub">${h(String(p.updated_at || "").slice(0, 16))}</div></td>
       </tr>`;
@@ -220,7 +225,9 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     const can = (p && p.auto) || data.promote_after === 0 || (editing && streak(editing) >= data.promote_after);
     $("auto").disabled = !can;
     if (!can) $("auto").checked = false;
-    $("autoNote").textContent = kind === "fix" ? "수정은 항상 개발자가 검토한 뒤에 씁니다."
+    $("autoNote").textContent = kind === "fix" ? "적용 방식 — 확인 후 진행: 티켓 화면에서 바뀐 내용을 보고 [승인] 하면 그 대학 저장소에 커밋하고 운영 서버에 올립니다. "
+        + "곧바로 적용: 문법 검사를 통과하고 타 업체 플러그인을 건드리지 않으면 사람 확인 없이 커밋·배포합니다(config.php 의 slackai_fix_auto 가 켜져 있어야 하고, 꺼져 있으면 확인 후 진행으로 동작합니다). "
+        + "실패하거나 배포할 파일 목록이 다르면 티켓 화면에 내용을 남기고, 자동으로 실행한 것이면 그 주제의 자동 처리를 끕니다."
       : can ? "" : `초안이 연속 ${data.promote_after}건 고치지 않고 등록되면 켤 수 있습니다(지금 ${editing ? streak(editing) : 0}건).`;
   }
 
@@ -248,7 +255,8 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     $("guide").value = p.guide || "";
     $("doc").value = p.doc_md || ""; $("docView").hidden = true; docInfo();
     $("enabled").checked = !!p.enabled;
-    $("auto").checked = !!p.auto;
+    $("auto").checked = !!p.auto && p.kind !== "fix";
+    $(p.kind === "fix" && p.auto ? "fixAuto" : "fixReview").checked = true;
     $("args").innerHTML = "";
     (p.args || []).forEach(argRow);
     $("del").hidden = !id;
@@ -276,7 +284,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     return {
       id: editing || 0, kind, name: $("name").value, match_hint: $("hint").value, args,
       reply_tpl: kind === "fix" ? "" : $("tpl").value, script: kind === "action" ? $("script").value.trim() : "", topic_key: kind === "action" || kind === "fix" ? $("topic").value : "",
-      guide: kind === "fix" ? $("guide").value : "", doc_md: $("doc").value, enabled: $("enabled").checked ? 1 : 0, auto: kind !== "fix" && $("auto").checked ? 1 : 0,
+      guide: kind === "fix" ? $("guide").value : "", doc_md: $("doc").value, enabled: $("enabled").checked ? 1 : 0, auto: (kind === "fix" ? $("fixAuto").checked : $("auto").checked) ? 1 : 0,
     };
   }
 

@@ -1,7 +1,7 @@
 /*
  * 티켓 화면. index.php 가 싣는다. 화면은 세 영역이다:
  *   왼쪽   목록 — 보기 탭(전체 · 미지정 · 진행 중 · 완료 · AI 확인 필요), 검색, 필터, 티켓 줄
- *   가운데 본문 — 제목 아래 탭 세 개: 문의 · 댓글 / 분석(· 수정안 · 반영) / 처리 기록
+ *   가운데 본문 — 제목 아래 탭 세 개: 문의 · 댓글 / 분석(· 코드 수정 · 반영) / 처리 기록
  *   오른쪽 티켓 정보 — 내 PC 에서 처리(/ai-coach 명령 복사), 진행 상황, 담당자·요청자 등, 처리한 커밋
  * 화면이 좁으면 티켓 정보는 제목과 탭 사이로 들어간다(app.css).
  * 워커가 일하는 동안에는 5초마다 다시 읽는다. 입력 칸에 적는 중에는 화면을 다시 그리지 않는다(한글 조합이 끊기지 않게).
@@ -28,10 +28,10 @@
   const TYPE = { bug: "오류", feature: "기능 요청", question: "문의·안내", data: "데이터", ops: "운영·서버", other: "기타" };
   const URG = { low: "낮음", normal: "보통", high: "높음", critical: "긴급" };
   const FILTERS = [["all", "전체"], ["unasg", "미지정"], ["open", "진행 중"], ["done", "완료"], ["todo", "AI 확인 필요"]];
-  const FTIP = { todo: "AI 로 처리하고 있는 티켓: 내 확인을 기다리는 것(수정안 검토 · 적용 대기 · 답변 등록)과 워커가 실행 중인 것", unasg: "담당자가 없고 아직 처리 전인 티켓(담당자·진행상태 필터와 상관없이)", open: "담당자가 있거나 처리가 시작된, 아직 끝나지 않은 티켓", done: "진행상태가 완료·처리불가인 티켓", all: "모든 티켓" };
-  const AISTAGE = { review: "수정안 검토", apply: "적용 대기", reply: "답변 등록", working: "AI 실행 중", done: "답변함" };
+  const FTIP = { todo: "AI 로 처리하고 있는 티켓: 내 확인을 기다리는 것(코드 수정 확인 · 적용 대기 · 답변 등록)과 워커가 실행 중인 것", unasg: "담당자가 없고 아직 처리 전인 티켓(담당자·진행상태 필터와 상관없이)", open: "담당자가 있거나 처리가 시작된, 아직 끝나지 않은 티켓", done: "진행상태가 완료·처리불가인 티켓", all: "모든 티켓" };
+  const AISTAGE = { review: "코드 수정 확인", apply: "적용 대기", reply: "답변 등록", working: "AI 실행 중", done: "답변함" };
   const stCls = t => /완료|처리불가/.test(t.status) && !/확인요청/.test(t.status) ? "done" : /진행|확인요청|배포/.test(t.status) ? "open" : "init";
-  const JOBTXT = { triage: "접수 분석", port: "수정안 만들기", commit: "코드 반영", deploy: "적용", reply: "완료 답변 작성" };
+  const JOBTXT = { triage: "접수 분석", port: "코드 수정 준비", ship: "커밋 · 운영 배포", commit: "코드 반영", deploy: "적용", reply: "완료 답변 작성" };
   const CSMS = { same: "csms45 와 같음", differs: "csms45 와 다름", missing: "csms45 에 없음", new: "새 파일" };
   const DEP_STATE = { preview_wait: "미리 보기 중…", previewed: "미리 보기 끝", deploy_wait: "실행 중…", deployed: "실행함", failed: "실패" };
   const DEP_TARGET = { one: "적용(해당 대학에만)", all: "모든 대학에 긴급 패치" };
@@ -281,19 +281,19 @@
   const ticketUrl = () => S.st.ticket_url || (SA_LIST_URL ? SA_LIST_URL + "?record_id=" + encodeURIComponent(S.sel) : "");
 
   // 단계: [{key, label, cls(done|now|run|skip|wait), text, hidden}]
-  // 수정안·반영은 서버가 "개발자 PC 까지 가지 않고 고칠 수 있다"고 본 티켓(st.fix_show)에만 보인다. 그 밖에는 hidden 이다
+  // 코드 수정·반영은 서버가 "개발자 PC 까지 가지 않고 고칠 수 있다"고 본 티켓(st.fix_show)에만 보인다. 그 밖에는 hidden 이다
   function steps(st) {
     const a = st.analysis, p = st.proposal, d = (p && p.deploy) || {};
     const posted = st.reply_posted && !st.reply_redraft;   // 등록 뒤에 새 초안이 생겼으면 아직 끝난 것이 아니다
     const out = [];
     out.push({ key: "analysis", label: "분석", cls: busy(st.job) ? "run" : a ? "done" : "now",
                text: busy(st.job) ? "분석 중" : a ? "원인 정리됨" : "분석 요청 필요" });
-    let f = { key: "fix", label: "수정안", cls: "skip", text: "해당 없음", hidden: true };
-    // 수정안을 만드는 중(작업기가 그 대학 소스에 패치를 옮기는 중)이면 수정안이 아직 없어도 단계를 보여 준다
-    if (busy(st.port_job)) f = { key: "fix", label: "수정안", cls: "run", text: "수정안 만드는 중" };
+    let f = { key: "fix", label: "코드 수정", cls: "skip", text: "해당 없음", hidden: true };
+    // 고칠 내용을 만드는 중(작업기가 그 대학 소스에 패치를 옮기는 중)이면 패치가 아직 없어도 단계를 보여 준다
+    if (busy(st.port_job)) f = { key: "fix", label: "코드 수정", cls: "run", text: "고칠 내용 만드는 중" };
     else if (st.fix_show && p) {
-      f = p.status === "proposed" ? { key: "fix", label: "수정안", cls: "now", text: "diff 검토 대기" }
-                                  : { key: "fix", label: "수정안", cls: "done", text: "승인 · " + who(p.decided_by) };
+      f = p.status === "proposed" ? { key: "fix", label: "코드 수정", cls: "now", text: "확인 대기" }
+                                  : { key: "fix", label: "코드 수정", cls: "done", text: "승인 · " + who(p.decided_by) };
     }
     out.push(f);
     let r = { key: "apply", label: "반영", cls: f.cls === "skip" ? "skip" : "wait", text: f.cls === "skip" ? "해당 없음" : "승인 뒤" };
@@ -305,8 +305,15 @@
       else if (d.state === "previewed" && d.ok) r = { key: "apply", label: "반영", cls: "now", text: "미리 보기 확인" };
       else r = { key: "apply", label: "반영", cls: st.deploy_enabled && !posted ? "now" : "done", text: "커밋됨 " + String(p.commit_id).slice(0, 8) };
     }
+    const sh = st.ship;   // 처리 지침 실행의 커밋 · 운영 배포(lib/ship.php)
+    if (sh) {
+      if (sh.state === "wait") r = { key: "apply", label: "반영", cls: "run", text: sh.step === "deploy" ? "운영 배포 중" : "커밋 · 배포 중" };
+      else if (sh.state === "deployed") r = { key: "apply", label: "반영", cls: "done", text: "운영 반영됨" };
+      else if (sh.state === "committed") r = { key: "apply", label: "반영", cls: (st.ship_can || {}).deploy && !posted ? "now" : "done", text: "커밋됨 " + String(st.fix_commit).slice(0, 8) };
+      else if (sh.state !== "commit_failed" && sh.state !== "dry") r = { key: "apply", label: "반영", cls: sh.hidden ? "done" : "now", text: sh.state === "mismatch" ? "배포 안 함 — 확인 필요" : "배포 실패" };
+    }
     if (!st.fix_show) r = { key: "apply", label: "반영", cls: "skip", text: "해당 없음", hidden: true };
-    else if (busy(st.port_job)) r = { key: "apply", label: "반영", cls: "wait", text: "수정안 뒤" };
+    else if (busy(st.port_job)) r = { key: "apply", label: "반영", cls: "wait", text: "코드 수정 뒤" };
     out.push(r);
     const blockedByFlow = f.cls === "now" || f.cls === "run" || r.cls === "run";
     out.push({ key: "reply", label: "답변", cls: posted ? "done" : busy(st.reply_job) ? "run" : a && a.reply_md && !blockedByFlow ? "now" : "wait",
@@ -315,7 +322,7 @@
     return out;
   }
 
-  // 소스 작업(분석·수정안·반영)이 끝나 답변 차례가 됐는지 가르는 데 쓴다(loadState · act)
+  // 소스 작업(분석·코드 수정·반영)이 끝나 답변 차례가 됐는지 가르는 데 쓴다(loadState · act)
   function autoTab(st) {
     const ss = steps(st), w = ss.slice(0, 3), r = ss[3];
     if (w.some(s => s.cls === "run")) return "work";
@@ -323,9 +330,9 @@
     if (w.some(s => s.cls === "now")) return "work";
     return r.cls === "now" || r.cls === "done" ? "reply" : "work";
   }
-  // 탭 세 개: origin(문의 원문 · 슬랙 댓글 · 댓글 남기기) / work(분석 · 수정안 · 반영) / coach(ai-coach 처리 기록 · 커밋)
+  // 탭 세 개: origin(문의 원문 · 슬랙 댓글 · 댓글 남기기) / work(분석 · 코드 수정 · 반영) / coach(ai-coach 처리 기록 · 커밋)
   // 직접 고른 탭이 없으면 상황에 맞는 탭이 열린다:
-  //   분석 쪽에서 지금 일이 돌고 있거나 사람이 눌러야 할 것(수정안 검토 · 반영)이 있으면 분석,
+  //   분석 쪽에서 지금 일이 돌고 있거나 사람이 눌러야 할 것(코드 수정 확인 · 반영)이 있으면 분석,
   //   사람이 처리한 기록이 있으면 처리 기록, 그 밖에는(아직 분석 전이거나 분석만 끝난 티켓) 문의 · 댓글
   function curTab(st) {
     const t = tabs[S.sel];
@@ -343,7 +350,7 @@
         ${ic(icon)}<span class="sa-tab-l">${label}</span>${badge ? `<span class="sa-tab-b ${cls || ""}">${h(badge)}</span>` : ""}</button>`;
     return `<div class="sa-tabs" role="tablist">
       ${tab("origin", "chat", "문의 · 댓글", th.loading && !th.comments.length ? "…" : String(th.comments.length), "")}
-      ${tab("work", "spark", st.fix_show || (st.port || {}).can || st.port_job ? "분석 · 수정안" : "분석", fresh ? "분석 전" : lead ? lead.text : w[0].cls === "done" ? "✓" : "", fresh ? "" : lead ? lead.cls : "ok")}
+      ${tab("work", "spark", st.fix_show || (st.port || {}).can || st.port_job ? "분석 · 코드 수정" : "분석", fresh ? "분석 전" : lead ? lead.text : w[0].cls === "done" ? "✓" : "", fresh ? "" : lead ? lead.cls : "ok")}
       ${tab("coach", "record", "처리 기록", co.length ? (co[0].user_name || "?") + (co.length > 1 ? ` 외 ${co.length - 1}` : "") : (st.commits || []).length ? "커밋 " + st.commits.length : "없음", co.length || (st.commits || []).length ? "ok" : "")}
     </div>`;
   }
@@ -352,17 +359,18 @@
   function nextLine(st, ss) {
     const run = ss.find(s => s.cls === "run");
     if (run) {
-      const j = [st.job, st.port_job, st.commit_job, st.deploy_job, st.reply_job].find(x => x && x.status === "running" && x.progress);
+      const j = [st.job, st.port_job, st.ship_job, st.commit_job, st.deploy_job, st.reply_job].find(x => x && x.status === "running" && x.progress);
       return `<div class="sa-next run"><span class="sa-spin"></span><div class="sa-next-txt"><b>진행 중</b>${h(run.label)} — ${h(j ? j.progress : run.text)}</div></div>`;
     }
     const now = ["fix", "apply"].map(k => ss.find(s => s.key === k)).find(s => s && s.cls === "now");
     if (!now) {
       return st.reply_posted && !st.reply_redraft ? `<div class="sa-next ok"><div class="sa-next-txt"><b>완료</b>답변을 등록한 티켓입니다.</div></div>` : "";
     }
-    const msg = { fix: "수정안(diff)을 확인하고 승인하거나 반려하세요.",
-                  apply: st.proposal && st.proposal.status === "approved" ? "직접 커밋한 뒤 커밋 아이디를 기록하세요." : "커밋됐습니다. 적용 범위를 고르세요. 적용이 끝나면 완료 답변이 자동으로 만들어집니다." }[now.key];
+    const msg = { fix: "처리 지침이 만든 코드 수정(diff)을 확인하고 승인하거나 반려하세요.",
+                  apply: st.ship ? (st.ship.state === "committed" ? "커밋됐습니다. 운영 배포를 실행하세요." : "운영 서버에 올라가지 않았습니다. 내용을 확인하고 재배포하세요.")
+                       : st.proposal && st.proposal.status === "approved" ? "직접 커밋한 뒤 커밋 아이디를 기록하세요." : "커밋됐습니다. 적용 범위를 고르세요. 적용이 끝나면 완료 답변이 자동으로 만들어집니다." }[now.key];
     return `<div class="sa-next"><div class="sa-next-txt"><b>지금 할 일</b>${h(msg)}</div>
-      <button type="button" class="sa-btn primary" data-goto="${now.key}">${h(now.label)} 보기</button></div>`;
+      <button type="button" class="sa-btn primary" data-goto="${st.ship ? "fix" : now.key}">${h(now.label)} 보기</button></div>`;
   }
 
   function card(key, title, head, body, cls) {
@@ -441,23 +449,125 @@
   const parseDiff = SlackAiDiff.parse;
   function diffHtml(p) { return SlackAiDiff.html(p, CSMS); }
 
-  // 수정안: diff 를 보고 승인·반려
+  // 처리 지침 실행(코드 수정): 수정 지침이 만든 바뀔 내용(diff)을 확인·승인하고, 커밋 · 운영 배포 결과를 본다
+  const FIX_MODE = auto => auto ? "곧바로 운영 서버에 적용" : "개발자 확인 후 진행";
+  // 이 티켓의 코드 수정에 쓰이는(쓰인) 수정 지침 {id, name, auto}
+  function fixGuide(st) {
+    const pt = st.port || {};
+    if (st.fix_playbook) return st.fix_playbook;
+    if (pt.playbook) return { id: pt.playbook_id, name: pt.playbook, auto: pt.auto };
+    return st.playbook && st.playbook.kind === "fix" ? st.playbook : null;
+  }
+
+  // 분석 탭 맨 위: 이 티켓이 어느 처리 지침으로, 어떤 방식으로 처리되는지
+  function guideCard(st) {
+    const pt = st.port || {}, sc = st.ship_can || {}, sh = st.ship, g = fixGuide(st), pb = st.playbook;
+    if (!st.analysis && !g) return "";
+    const box = (kind, name, chips, lines) => `<div class="sa-ref"><div class="sa-ref-h">${h(kind)}</div>
+      <div class="sa-ref-t"><b>${h(name)}</b>${chips}</div>${lines.filter(Boolean).map(l => `<div class="sa-why">${l}</div>`).join("")}</div>`;
+    let b = "";
+    if (g) {
+      const autoNow = g.auto && sc.auto && sc.commit;
+      const how = busy(st.port_job) ? "지금 이 대학 소스에 맞춰 고칠 내용을 만들고 있습니다."
+        : sh && sh.state === "wait" ? "커밋 · 운영 배포를 실행하고 있습니다."
+        : sh && sh.state === "deployed" ? "커밋하고 운영 서버에 반영했습니다."
+        : sh && sh.state === "committed" ? "커밋했습니다. 운영 서버에는 아직 올리지 않았습니다."
+        : sh && sh.state === "dry" ? "시험 실행을 했습니다(실제 커밋·배포는 하지 않음). 결과는 아래 「코드 수정」과 시험 채널에 있습니다."
+        : sh && sh.state !== "commit_failed" ? "커밋은 됐지만 운영 서버에 올라가지 않았습니다. 아래 「코드 수정」에서 내용을 확인하세요."
+        : st.fix_status === "proposed" && st.fix_show ? (autoNow ? "곧바로 적용할 조건(문법 검사 통과 · 타 업체 플러그인 미포함 · 첫 실행)을 채우지 못해 개발자 확인을 기다립니다."
+                                                              : "아래 「코드 수정」에서 바뀔 내용을 확인하고 승인하면 커밋하고 운영 서버에 올립니다.")
+        : pt.can ? (autoNow ? "실행하면 고칠 내용을 만든 뒤 사람 확인 없이 커밋하고 운영 서버에 올립니다." : "실행하면 고칠 내용을 만들어 아래에 보여 줍니다. 승인하기 전에는 소스에 아무것도 하지 않습니다.")
+        : "";
+      const warn = [sc.commit && !sc.live ? "시험 모드입니다(slackai_ship_live 꺼짐): 실제 저장소와 운영 서버에는 아무것도 하지 않고, 패치가 들어가는지만 확인해 결과를 시험 채널에 알립니다." : "",
+                    g.auto && !sc.auto ? "곧바로 적용이 꺼져 있어(slackai_fix_auto) 지금은 개발자 확인 후 진행으로 동작합니다." : "",
+                    !sc.commit ? "커밋·배포 실행이 꺼져 있습니다(slackai_commit_enabled). 승인한 뒤 패치를 받아 직접 반영합니다."
+                      : !sc.deploy ? "운영 배포가 꺼져 있어(slackai_deploy_enabled) 커밋까지만 합니다." : ""];
+      b += box("코드 수정 지침", g.name, `<span class="sa-chip ${g.auto ? "warn" : "ok"}">${h(FIX_MODE(g.auto))}</span>
+          ${pt.baseline ? `<span class="sa-note">기준 처리 기록 ${h(pt.baseline)}${pt.same_ver ? " (같은 무들 버전)" : ""}</span>` : ""}`, [h(how)].concat(warn.map(h)));
+    }
+    if (pb && !(g && pb.kind === "fix")) {
+      const mode = pb.auto_ready ? "봇이 스스로 처리" : pb.auto ? "자동(지금은 사람 확인)" : "사람 확인 후 진행";
+      const how = pb.kind === "action" ? "서버 조치: 미리 보기로 바뀔 내용을 확인한 뒤 실행합니다(문의 · 댓글 탭의 처리 지침 카드)."
+        : pb.kind === "fix" ? "개발자에게 보여 주는 수정 지침입니다." : "이 지침의 답변 틀로 답변 초안을 만듭니다.";
+      b += box(PB_KIND[pb.kind] || pb.kind, pb.name, `<span class="sa-chip ${pb.auto_ready ? "warn" : "ok"}">${h(mode)}</span>
+          <span class="sa-note">맞는 정도 ${Math.round((Number(pb.conf) || 0) * 100)}%</span>`,
+        [h(how), !pb.auto_ready && (pb.auto_blockers || []).length ? "스스로 처리하지 않는 이유: " + pb.auto_blockers.map(h).join(" · ") : ""]);
+    }
+    if (!b) {
+      b = `<div class="sa-line sa-why">이 티켓에 맞는 처리 지침이 없습니다. 사람이 처리한 뒤 처리 지침으로 등록하면 다음부터 같은 문의가 그 지침으로 처리됩니다.</div>`
+        + (pt.why ? `<div class="sa-line sa-why">코드 수정 지침을 쓸 수 없음 — ${h(pt.why)}</div>` : "");
+    }
+    return card("guide", "적용되는 처리 지침", '<a class="sa-more sa-push" href="playbooks.php">처리 지침 관리 →</a>', b);
+  }
+
+  // 커밋 · 운영 배포의 상태와 결과. 실패 글은 [메시지 지우기] 로 지울 때까지 남는다
+  function shipBlock(st) {
+    const sh = st.ship, sc = st.ship_can || {};
+    if (!sh) return "";
+    if (sh.state === "wait") {
+      const pr = st.ship_job && st.ship_job.progress ? " — " + h(st.ship_job.progress) : "";
+      return `<div class="sa-job"><span class="sa-spin"></span>${sh.dry ? "시험 실행 중(실제 커밋·배포 안 함)" : sh.step === "deploy" ? "운영 서버에 올리는 중" : "커밋 · 운영 배포 중"}${pr}</div>`;
+    }
+    if (sh.state === "dry") {
+      // 시험 실행 결과: 저장소·서버에는 아무것도 하지 않았다
+      const r = sh.result || {};
+      if (sh.hidden) return "";
+      return `<div class="sa-job${r.ok ? "" : " failed"}"><b>시험 실행 ${r.ok ? "통과" : "실패"}</b> — ${h(r.summary || "")}
+          <div class="sa-line">실제 저장소와 운영 서버에는 아무것도 하지 않았습니다. ${sh.auto ? "처리 지침이 자동으로 실행" : h(who(sh.by)) + " 실행"} · 결과를 시험 채널에 알렸습니다.</div>
+          ${r.output ? `<pre class="sa-pre sa-mono">${h(r.output)}</pre>` : ""}</div>
+        <div class="sa-bar"><button type="button" class="sa-btn" data-do="ship-dismiss" title="이 글을 화면에서 지웁니다">메시지 지우기</button></div>`;
+    }
+    const c = sh.commit || {}, d = sh.deploy || {};
+    const by = sh.auto ? "처리 지침이 자동으로 실행" : who(sh.by) + " 실행";
+    const list = (title, arr) => arr && arr.length ? `<div class="sa-line"><b>${title}</b> ${arr.map(f => `<code>${h(f)}</code>`).join(" ")}</div>` : "";
+    const out = x => x.output ? fold("ship-out", "실행 출력", `<pre class="sa-pre sa-mono">${h(x.output)}</pre>`, false) : "";
+    const redeploy = label => sc.deploy && st.fix_status === "committed" ? `<button type="button" class="sa-btn primary" data-do="ship-redeploy"
+        title="이미 커밋된 파일만 운영 서버에 올립니다(safepush). 배포 계획의 파일이 다르면 올리지 않습니다">${label}</button>` : "";
+    let b = "";
+    if (st.fix_commit) {
+      b += `<div class="sa-line"><span class="sa-chip ok">커밋됨</span>
+        <button type="button" class="sa-loc" data-copy="${h(st.fix_commit)}" title="눌러서 복사">${h(String(st.fix_commit).slice(0, 12))}</button> <span class="sa-why">${h(by)}</span></div>`;
+    }
+    if (sh.state === "deployed") {
+      b += `<div class="sa-line"><span class="sa-chip ok">운영 반영됨</span> ${h(d.summary || "")}</div>` + list("올린 파일", d.files) + out(d);
+    } else if (sh.state === "committed") {
+      b += `<div class="sa-line sa-why">${h(d.summary || (sc.deploy ? "아직 운영 서버에 올리지 않았습니다." : "운영 배포가 꺼져 있어(slackai_deploy_enabled) 커밋까지만 했습니다."))}</div>`;
+      if (redeploy("x")) b += `<div class="sa-bar">${redeploy("운영 배포")}</div>`;
+    } else {
+      const title = { commit_failed: "커밋 실패", deploy_failed: "운영 배포 실패", mismatch: "운영에 올리지 않음 — 배포 계획 확인 필요" }[sh.state] || sh.state;
+      const x = sh.state === "commit_failed" ? c : d;
+      if (sh.hidden) {
+        b += `<div class="sa-line"><span class="sa-chip bad">${h(title)}</span> <span class="sa-why">메시지를 지웠습니다. 상태는 그대로입니다.</span></div>`;
+      } else {
+        b += `<div class="sa-job failed"><b>${h(title)}</b> — ${h(x.summary || "")}
+          ${list("배포 계획에 없는 파일", d.missing)}${list("배포 계획에 있는 파일", sh.state === "mismatch" ? d.files : [])}
+          ${sh.auto ? '<div class="sa-line">자동으로 실행한 건이라 이 주제의 자동 처리를 껐습니다(처리 기록 화면에서 다시 켭니다).</div>' : ""}
+          ${x.output ? `<pre class="sa-pre sa-mono">${h(x.output)}</pre>` : ""}</div>`;
+      }
+      const bar = (sh.state === "commit_failed" ? "" : redeploy("재배포"))
+        + (sh.hidden ? "" : '<button type="button" class="sa-btn" data-do="ship-dismiss" title="이 실패 글을 화면에서 지웁니다. 커밋·배포 상태는 바뀌지 않습니다">메시지 지우기</button>');
+      if (bar) b += `<div class="sa-bar">${bar}</div>`;
+    }
+    return b;
+  }
+
   function fixCard(st) {
-    // 수정안 만들기: 처리 기록의 패치를 이 대학 소스에 맞춰 옮긴다(작업기). 걸 수 있는 티켓에만 버튼이 나온다
-    const pt = st.port || {}, pj = st.port_job;
-    const portBtn = label => pt.can && !busy(pj) ? `<button type="button" class="sa-btn sm" data-do="fix-port"
-        title="${h("처리 기록(" + (pt.baseline || "-") + ")의 패치를 이 대학 소스에 맞춰 옮겨 수정안으로 올립니다. 커밋은 하지 않습니다")}">${label}</button>` : "";
+    const pt = st.port || {}, pj = st.port_job, g = fixGuide(st), sc = st.ship_can || {}, sh = st.ship;
+    // 실행: 처리 기록의 패치를 수정 지침에 따라 이 대학 소스에 맞춰 옮긴다(작업기). 보통은 접수 때 자동으로 걸리고, 걸 수 있는 티켓에만 버튼이 나온다
+    const runBtn = label => pt.can && !busy(pj) && !(sh && sh.state === "wait") ? `<button type="button" class="sa-btn sm" data-do="fix-port"
+        title="${h("처리 지침 «" + (pt.playbook || "") + "» 에 따라 처리 기록(" + (pt.baseline || "-") + ")의 패치를 이 대학 소스에 맞춰 옮깁니다. 여기서는 커밋하지 않습니다")}">${label}</button>` : "";
     const portLine = pj && pj.status !== "done" ? jobLine(pj, "port") : "";
-    // 수정안 취소: 만드는 중이면 일감을 취소하고, 아직 승인하지 않은 수정안이면 지운다
+    // 실행 취소: 만드는 중이면 일감을 취소하고, 아직 승인하지 않은 것이면 지운다
     const cancelBtn = st.port_cancel ? `<button type="button" class="sa-btn sm danger" data-do="fix-cancel" data-busy="${busy(pj) ? 1 : 0}"
-        title="${h(busy(pj) ? "만들고 있는 수정안을 취소합니다" : "이 수정안을 지웁니다. 소스에는 아무것도 하지 않았고, 다시 만들 수 있습니다")}">수정안 취소</button>` : "";
+        title="${h(busy(pj) ? "실행 중인 코드 수정 준비를 취소합니다" : "만들어 둔 코드 수정을 지웁니다. 소스에는 아무것도 하지 않았고, 다시 실행할 수 있습니다")}">실행 취소</button>` : "";
+    const title = "코드 수정" + (g ? ` <small>${h(g.name)}</small>` : "");
     if (!st.fix_show) {
-      const why = (st.fix_why ? `<p class="sa-footnote">수정안 없음 — ${h(st.fix_why)}</p>` : "")
-        + (!pt.can && pt.why && !busy(pj) ? `<p class="sa-footnote">수정안 만들기를 걸 수 없음 — ${h(pt.why)}</p>` : "");
+      const why = (st.fix_why ? `<p class="sa-footnote">코드 수정 없음 — ${h(st.fix_why)}</p>` : "")
+        + (!pt.can && pt.why && !busy(pj) ? `<p class="sa-footnote">코드 수정 지침을 실행할 수 없음 — ${h(pt.why)}</p>` : "");
       if (!portLine && !pt.can && !cancelBtn) return why;
-      return card("fix", "수정안", (pt.can ? `<span class="sa-note">수정 지침: ${h(pt.playbook || "")} · 기준 ${h(pt.baseline || "-")}${pt.same_ver ? " (같은 무들 버전)" : ""}</span>` : "")
-                  + `<span class="sa-push sa-bar">${portBtn(st.fix_why ? "다시 만들기" : "수정안 만들기")}${cancelBtn}</span>`,
-                  portLine + why + (!portLine && !why ? `<div class="sa-line sa-why">같은 건을 처리한 기록의 패치를 이 대학 소스에 맞춰 옮길 수 있습니다. 옮긴 결과는 수정안으로 올라오고, 승인하기 전에는 소스에 반영되지 않습니다.</div>` : ""));
+      return card("fix", title, (g ? `<span class="sa-chip">${h(FIX_MODE(g.auto))}</span>` : "")
+                  + `<span class="sa-push sa-bar">${runBtn(st.fix_why ? "다시 실행" : "이 처리 지침 실행")}${cancelBtn}</span>`,
+                  portLine + why + (!portLine && !why ? `<div class="sa-line sa-why">같은 건을 처리한 기록의 패치를 이 대학 소스에 맞춰 옮길 수 있습니다. 옮긴 결과는 여기에 보이고, 승인하기 전에는 소스에 아무것도 하지 않습니다.</div>` : ""));
     }
     const p = st.proposal;
     let b = portLine;
@@ -465,34 +575,50 @@
     if (p) {
       const ci = p.commit_info || {};
       const where = p.base === "csms45" ? "csms45(공통 소스)" : (p.school || "이 대학") + " 저장소";
-      const label = { proposed: ["검토 대기", "warn"], committing: ["코드 반영 중", ""], approved: ["승인(직접 커밋)", "ok"], rejected: ["반려", "bad"], committed: ["승인 · 반영됨", "ok"], blocked: ["수정안 없음", "bad"] }[p.status] || [p.status, ""];
-      head = `<span class="sa-chip ${label[1]}">${h(label[0])}</span><span class="sa-note sa-push">기준 ${h(p.revision || "-")} · 반영할 곳: ${h(where)}</span>${p.status === "proposed" ? portBtn("다시 만들기") : ""}${cancelBtn}`;
+      const label = { proposed: ["확인 대기", "warn"], committing: ["커밋 · 배포 중", ""], approved: ["승인(직접 커밋)", "ok"], rejected: ["반려", "bad"],
+                      committed: sh && sh.state === "deployed" ? ["운영 반영됨", "ok"] : ["커밋됨", "ok"], blocked: ["코드 수정 없음", "bad"] }[p.status] || [p.status, ""];
+      head = `<span class="sa-chip ${label[1]}">${h(label[0])}</span>${g ? `<span class="sa-chip">${h(FIX_MODE(g.auto))}</span>` : ""}
+        <span class="sa-note sa-push">기준 ${h(p.revision || "-")} · 반영할 곳: ${h(where)}</span>${p.status === "proposed" ? runBtn("다시 실행") : ""}${cancelBtn}`;
       b += `<div class="sa-md">${bullets(p.summary_md)}</div>`;
       (p.lint || []).forEach(l => { b += `<div class="sa-line sa-err">${h(l)}</div>`; });
       if (p.diff) {
         b += diffHtml(p) + `<div class="sa-line sa-why"><a href="${API}?r=patch&id=${encodeURIComponent(p.request_id)}">패치 파일 받기</a>${p.diff_cut ? " · 화면에는 앞부분만 보입니다" : ""}</div>`;
       }
       if (ci.state === "failed") b += `<div class="sa-job failed">코드 반영 실패 — ${h(ci.summary || "")}${ci.output ? `<pre class="sa-pre sa-mono">${h(ci.output)}</pre>` : ""}</div>`;
+      b += shipBlock(st);
       if (p.status === "proposed" || p.status === "rejected") {
-        const bot = st.commit_enabled && p.vcs === "git";
-        const msg = fixMsgs[S.sel] != null ? fixMsgs[S.sel] : (p.commit_msg || "");
-        b += `<div class="sa-approve">
-          ${bot ? `<label for="fix-msg">커밋 메시지 (끝에 #bugfix · #improve · #security)</label>
-            <input type="text" class="sa-in wide" id="fix-msg" maxlength="300" value="${h(msg)}">` : `<div class="sa-line sa-why">${p.vcs === "svn" ? "svn 대학이라" : "봇 커밋이 꺼져 있어"} 승인한 뒤 패치를 받아 직접 커밋합니다.</div>`}
-          <div class="sa-bar">
-            <button type="button" class="sa-btn primary big" data-do="fix-approve" ${(p.lint || []).length ? "disabled" : ""}
-              title="${h(bot ? "이 diff 그대로 " + where + " 에 워커가 커밋·push 합니다. 완료 답변은 코드 적용이 끝난 뒤 자동으로 만들어집니다" : "이 수정안으로 진행한다고 확정합니다")}">${bot ? "승인하고 코드 반영" : "승인"}</button>
-            ${p.status === "proposed" ? '<button type="button" class="sa-btn danger" data-do="fix-reject">반려</button>' : ""}
-          </div></div>`;
+        if (sc.commit) {
+          // 승인: 작업기가 그 대학 저장소에 커밋하고(svn · git) 운영 서버에 올린다
+          const msg = fixMsgs[S.sel] != null ? fixMsgs[S.sel] : (p.commit_msg || "");
+          b += `<div class="sa-approve">
+            <label for="fix-msg">커밋 메시지 (끝에 #bugfix · #improve · #security)</label>
+            <input type="text" class="sa-in wide" id="fix-msg" maxlength="300" value="${h(msg)}">
+            <div class="sa-bar">
+              <button type="button" class="sa-btn primary big" data-do="ship-run" ${(p.lint || []).length ? "disabled" : ""}
+                title="${h(!sc.live ? "시험 모드: 패치가 지금 소스에 들어가는지만 확인하고 결과를 시험 채널에 알립니다. 실제 커밋·배포는 하지 않습니다" : "이 diff 그대로 " + where + " 에 커밋" + (sc.deploy ? "하고, 그 파일만 운영 서버에 올립니다" : "합니다(운영 배포는 꺼져 있습니다)"))}">${!sc.live ? "승인 (시험 실행)" : sc.deploy ? "승인 (커밋 및 배포)" : "승인 (커밋)"}</button>
+              ${p.status === "proposed" ? '<button type="button" class="sa-btn danger" data-do="fix-reject">반려</button>' : ""}
+            </div></div>`;
+        } else {
+          const bot = st.commit_enabled && p.vcs === "git";
+          const msg = fixMsgs[S.sel] != null ? fixMsgs[S.sel] : (p.commit_msg || "");
+          b += `<div class="sa-approve">
+            ${bot ? `<label for="fix-msg">커밋 메시지 (끝에 #bugfix · #improve · #security)</label>
+              <input type="text" class="sa-in wide" id="fix-msg" maxlength="300" value="${h(msg)}">` : `<div class="sa-line sa-why">커밋·배포 실행이 꺼져 있어(slackai_commit_enabled) 승인한 뒤 패치를 받아 직접 커밋합니다.</div>`}
+            <div class="sa-bar">
+              <button type="button" class="sa-btn primary big" data-do="fix-approve" ${(p.lint || []).length ? "disabled" : ""}
+                title="${h(bot ? "이 diff 그대로 " + where + " 에 워커가 커밋·push 합니다. 완료 답변은 코드 적용이 끝난 뒤 자동으로 만들어집니다" : "이 내용으로 진행한다고 확정합니다")}">${bot ? "승인하고 코드 반영" : "승인"}</button>
+              ${p.status === "proposed" ? '<button type="button" class="sa-btn danger" data-do="fix-reject">반려</button>' : ""}
+            </div></div>`;
+        }
       }
     }
-    return card("fix", "수정안", head, b);
+    return card("fix", title, head, b);
   }
 
   // 반영: 커밋 → 해당 대학 적용 · 모든 대학 긴급 패치
   function applyCard(st) {
     const p = st.proposal;
-    if (!st.fix_show || !p || !["committing", "approved", "committed"].includes(p.status)) return "";
+    if (st.ship || !st.fix_show || !p || !["committing", "approved", "committed"].includes(p.status)) return "";   // 처리 지침 실행의 커밋·배포는 코드 수정 카드가 보인다
     const ci = p.commit_info || {}, d = p.deploy || {};
     let b = "";
     if (p.status === "committing") {
@@ -1163,7 +1289,81 @@
     closeAccess();
   });
 
-  // 오른쪽 티켓 정보: 내 PC 에서 처리 → (수정안이 있는 티켓만) 진행 상황 → 담당자 등 → 처리한 커밋
+  // 제목 아래 티켓 칸: 진행상태 · 처리담당자 · 요청일 · 예상완료일 · 갱신. 기존 업무 화면(slack/lists.php)과 같은 칸이고 저장도 같은 곳(slack/update.php)으로 한다
+  const TK_STATUS = { "와이오즈": ["시작 전", "진행중", "완료", "보류", "상세설명필요", "작업불가", "재확인필요"],
+                      "": ["등록", "공수산정요청", "진행중", "확인요청(검토완료)", "확인요청(개발서버반영)", "확인요청(운영서버반영)", "운영배포요청", "완료", "보류", "처리불가"] };
+  const ymd = s => String(s || "").replace(/-/g, ".");
+  function dtm(ts) {
+    if (!ts) return "—";
+    const d = new Date(ts * 1000), p = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  function asgPairs(rq) {   // [[id, 이름], …] 아이디는 쉼표로, 이름은 ", " 로 이어져 있고 순서가 같다
+    if (!rq.asg_id || !rq.asg || rq.asg === "—") return [];
+    const names = String(rq.asg).split(/,\s*/);
+    return String(rq.asg_id).split(",").map((id, i) => [id.trim(), (names[i] || id).trim()]).filter(x => x[0]);
+  }
+  const asgChips = cur => (cur.length ? cur.map(([id, name]) => `<span class="sa-asg-chip">${h(name)}<button type="button" class="sa-asg-x" data-asg-x="${h(id)}" title="제거" aria-label="${h(name)} 제거">✕</button></span>`).join("")
+                                      : '<span class="sa-chip sm warn">미지정</span>')
+    + '<button type="button" class="sa-asg-add" data-asg-open title="담당자 추가" aria-label="담당자 추가">＋</button>';
+  function metaBar(rq) {
+    if (!rq.id) return "";
+    const mi = (label, html, cls) => `<div class="sa-mi${cls ? " " + cls : ""}"><span class="sa-ml">${label}</span>${html}</div>`;
+    const val = v => `<span class="sa-mv">${h(v || "—")}</span>`;
+    const when = rq.date ? ymd(rq.date) : rq.created ? dtm(rq.created).slice(0, 10) : "";
+    if (rq.archived) return `<div class="sa-meta">${mi("진행상태", val(rq.status))}${mi("처리담당자", val(rq.asg))}${mi("요청일", val(when))}${mi("갱신", val(dtm(rq.updated)))}${mi("구분", val("보관"))}</div>`;
+    let opts = TK_STATUS[rq.board] || TK_STATUS[""];
+    if (rq.status && !opts.includes(rq.status)) opts = [rq.status].concat(opts);   // 목록에 없는 지금 값은 그대로 둔다
+    const cur = asgPairs(rq), ids = new Set(cur.map(x => x[0]));
+    const cand = (people || []).map(u => [u.id, u.name]);
+    cur.forEach(x => { if (!cand.some(y => y[0] === x[0])) cand.unshift(x); });
+    if (!people) loadPeople().then(() => { if (people && !document.querySelector(".sa-asg-menu:not([hidden])")) paintTicket(true); });
+    return `<div class="sa-meta">
+      ${mi("진행상태", `<select class="sa-in sm" id="tk-status" aria-label="진행상태">${opts.map(o => `<option${o === rq.status ? " selected" : ""}>${h(o)}</option>`).join("")}</select>`)}
+      ${mi("처리담당자", `<div class="sa-asg"><div class="sa-asg-chips">${asgChips(cur)}</div>
+        <div class="sa-asg-menu" hidden><input type="text" class="sa-in sm" id="tk-asg-q" placeholder="이름 검색" aria-label="담당자 이름 검색">
+          <div class="sa-asg-opts">${cand.map(([id, name]) => `<label class="sa-asg-opt"><input type="checkbox" data-asg="${h(id)}"${ids.has(id) ? " checked" : ""}><span>${h(name)}</span></label>`).join("") || '<div class="sa-why">사용자 없음</div>'}</div></div></div>`, "asg")}
+      ${mi("요청일", val(when))}
+      ${rq.board !== "와이오즈" ? mi("예상완료일", `<input type="date" class="sa-in sm" id="tk-eta" value="${h(rq.eta || "")}" aria-label="예상완료일">`) : ""}
+      ${rq.done ? mi("완료일", val(ymd(rq.done))) : ""}
+      ${mi("갱신", val(dtm(rq.updated)))}
+    </div>`;
+  }
+  // 저장: 서버가 슬랙의 지금 값과 내가 본 값(expect)을 견줘, 다른 사람이 먼저 바꿨으면 덮어쓰지 않고 그 값을 돌려준다
+  function tkSave(field, value) {
+    const id = S.sel, rq = S.st.request;
+    const expect = field === "status" ? (rq.status || "") : field === "asg" ? (rq.asg_id || "") : (rq.eta || "");
+    return fetch("../slack/update.php", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({ request_id: id, field, value, expect }) })
+      .then(r => r.json()).then(j => {
+        if (S.sel !== id) return;
+        if (j.conflict) {
+          if (field === "status") rq.status = j.current; else if (field === "asg") { rq.asg_id = j.current_id || ""; rq.asg = j.current; }
+          alert("다른 사람이 이미 바꿨습니다.\n현재 값: " + (j.current || "—") + "\n\n최신 값으로 고쳤습니다. 그래도 바꾸려면 다시 고르세요.");
+        } else if (!j.ok) throw new Error(j.error || "실패");
+        else if (field === "status") rq.status = j.value;
+        else if (field === "eta") rq.eta = j.eta || "";
+        else { rq.asg_id = j.asg_id || ""; rq.asg = j.asg; }
+        paintTicket(true); loadList();
+      }).catch(e => { alert("저장하지 못했습니다: " + e.message); if (S.sel === id) paintTicket(true); });
+  }
+  let asgTimer = null;
+  function asgChanged() {   // 고르는 동안에는 칩만 바꾸고(메뉴를 닫지 않는다), 잠깐 뒤에 한 번 저장한다
+    const box = document.querySelector(".sa-asg");
+    if (!box) return;
+    const cur = [...box.querySelectorAll("[data-asg]:checked")].map(i => [i.dataset.asg, i.parentElement.textContent.trim()]);
+    box.querySelector(".sa-asg-chips").innerHTML = asgChips(cur);
+    clearTimeout(asgTimer);
+    asgTimer = setTimeout(() => { if (!document.querySelector(".sa-asg-menu:not([hidden])")) tkSave("asg", cur.map(x => x[0]).join(",")); else asgPending = cur.map(x => x[0]).join(","); }, 500);
+  }
+  let asgPending = null;
+  function asgClose() {
+    const m = document.querySelector(".sa-asg-menu:not([hidden])");
+    if (m) m.hidden = true;
+    if (asgPending != null) { const v = asgPending; asgPending = null; clearTimeout(asgTimer); tkSave("asg", v); }
+  }
+
+  // 오른쪽 티켓 정보: 내 PC 에서 처리 → (코드 수정이 있는 티켓만) 진행 상황 → 담당자 등 → 처리한 커밋
   function railHtml(st, ss) {
     const rq = st.request || {}, sc = st.school || {}, acc = st.access || [];
     const flow = ss.slice(0, 3).filter(s => !s.hidden);
@@ -1220,13 +1420,14 @@
             ${url ? `<a class="sa-btn sm sa-push" href="${h(url)}" target="_blank" rel="noopener" title="슬랙 리스트에서 이 티켓을 엽니다">슬랙에서 열기${ic("ext")}</a>` : ""}
           </div>
           <h2 class="sa-title">${h(rq.title || S.sel)}</h2>
+          ${metaBar(rq)}
           ${tags ? `<div class="sa-tags"><span class="sa-tags-h">AI 분류</span>${tags}</div>` : ""}
         </header>
         ${st.practice ? `<div class="sa-practice"><b>연습 모드</b>승인·적용·긴급 패치를 눌러도 실제 저장소와 서버에는 아무것도 하지 않습니다. 커밋 아이디와 적용 결과는 가짜입니다. ([댓글 남기기] 는 연습이 아닙니다 — 실제 슬랙 티켓에 달립니다.)</div>` : ""}
         ${tabsHtml(st, ss)}
         <div class="sa-panel" role="tabpanel">${cur === "origin" ? originPanel(st)
           : cur === "coach" ? (!st.fix_show && ((st.port || {}).can || busy(st.port_job)) ? fixCard(st) : "") + coachCard(st) + ticketCommits(st)
-          : nextLine(st, ss) + (a ? matchCard(st) : "") + analysisCard(st) + fixCard(st) + applyCard(st)}</div>
+          : nextLine(st, ss) + guideCard(st) + (a ? matchCard(st) : "") + analysisCard(st) + fixCard(st) + applyCard(st)}</div>
       </div>
       ${railHtml(st, ss)}
     </div>`;
@@ -1306,14 +1507,23 @@
       const st = S.st, p = st.proposal || {}, m = $("fix-msg");
       const where = p.base === "csms45" ? "csms45(공통 소스)" : (p.school || "이 대학") + " 저장소";
       const ask = m && st.practice ? `[연습 모드] 실제로는 커밋하지 않습니다. 화면만 다음 단계로 진행합니다.\n\n커밋 메시지: ${m.value}\n\n계속할까요?`
-                : m ? `이 diff 를 ${where} 에 커밋하고 push 합니다.\n\n커밋 메시지: ${m.value}\n\n계속할까요?` : "이 수정안으로 진행한다고 확정합니다(커밋은 직접 합니다). 계속할까요?";
+                : m ? `이 diff 를 ${where} 에 커밋하고 push 합니다.\n\n커밋 메시지: ${m.value}\n\n계속할까요?` : "이 내용으로 진행한다고 확정합니다(커밋은 직접 합니다). 계속할까요?";
       if (!confirm(ask)) return;
       act({ action: "fix_approve", message: m ? m.value : "" });
     },
-    "practice-reset": () => { if (confirm("연습으로 진행한 내용을 지우고 수정안을 검토 대기로 돌릴까요?")) { delete tabs[S.sel]; act({ action: "practice_reset" }); } },
-    "fix-port": () => { delete tabs[S.sel]; act({ action: "fix_port" }, { fail: "수정안 만들기 실패" }); },
-    "fix-cancel": b => { if (confirm(b.dataset.busy === "1" ? "만들고 있는 수정안을 취소할까요?" : "이 수정안을 지울까요?\n\n소스에는 아무것도 하지 않았고, [수정안 만들기] 로 다시 만들 수 있습니다.")) act({ action: "fix_cancel" }, { fail: "수정안 취소 실패" }); },
-    "fix-reject": () => { if (confirm("이 수정안을 반려할까요?")) act({ action: "fix_reject" }); },
+    "practice-reset": () => { if (confirm("연습으로 진행한 내용을 지우고 코드 수정을 확인 대기로 돌릴까요?")) { delete tabs[S.sel]; act({ action: "practice_reset" }); } },
+    "fix-port": () => { delete tabs[S.sel]; act({ action: "fix_port" }, { fail: "처리 지침 실행 실패" }); },
+    "ship-run": () => {
+      const p = S.st.proposal || {}, m = $("fix-msg"), sc = S.st.ship_can || {};
+      const where = p.base === "csms45" ? "csms45(공통 소스)" : (p.school || "이 대학") + " 저장소";
+      if (!sc.live) { act({ action: "ship_run", message: m ? m.value : "" }, { fail: "시험 실행 실패" }); return; }
+      if (!confirm(`이 diff 를 ${where} 에 커밋${sc.deploy ? "하고, 그 파일만 운영 서버에 올립니다" : "합니다(운영 배포는 꺼져 있습니다)"}.\n\n커밋 메시지: ${m ? m.value : ""}\n\n계속할까요?`)) return;
+      act({ action: "ship_run", message: m ? m.value : "" }, { fail: "커밋·배포 실행 실패" });
+    },
+    "ship-redeploy": () => { if (confirm("이미 커밋된 파일을 운영 서버에 올릴까요?\n\n배포 계획의 파일이 이번 커밋과 다르면 올리지 않습니다.")) act({ action: "ship_redeploy" }, { fail: "운영 배포 실행 실패" }); },
+    "ship-dismiss": () => act({ action: "ship_dismiss" }, { fail: "메시지 지우기 실패" }),
+    "fix-cancel": b => { if (confirm(b.dataset.busy === "1" ? "실행 중인 코드 수정 준비를 취소할까요?" : "만들어 둔 코드 수정을 지울까요?\n\n소스에는 아무것도 하지 않았고, 다시 실행할 수 있습니다.")) act({ action: "fix_cancel" }, { fail: "실행 취소 실패" }); },
+    "fix-reject": () => { if (confirm("이 코드 수정을 반려할까요?")) act({ action: "fix_reject" }); },
     "fix-commit": () => act({ action: "fix_commit", commit: val("commit-in") }),
     "dep-preview": b => act({ action: "deploy_preview", target: b.dataset.target }),
     "dep-run": b => {
@@ -1361,6 +1571,20 @@
       paintFacets(); return;
     }
 
+    // 처리담당자: ＋ 로 목록을 열고, 칩의 ✕ 로 뺀다. 바깥을 누르면 닫으면서 저장한다
+    if (e.target.closest("[data-asg-open]")) {
+      const m = document.querySelector(".sa-asg-menu");
+      if (m) { if (m.hidden) { m.hidden = false; const q = $("tk-asg-q"); if (q) q.focus(); } else asgClose(); }
+      return;
+    }
+    const ax = e.target.closest("[data-asg-x]");
+    if (ax) {
+      const box = document.querySelector(`.sa-asg [data-asg="${CSS.escape(ax.dataset.asgX)}"]`);
+      if (box) { box.checked = false; asgChanged(); }
+      return;
+    }
+    if (!e.target.closest(".sa-asg")) asgClose();
+
     const openMs = document.querySelector(".sa-ms[open]");
     if (openMs && !openMs.contains(e.target)) openMs.open = false;   // 바깥을 누르면 선택 상자를 닫는다
     const f = e.target.closest(".sa-view");
@@ -1406,10 +1630,17 @@
     const t = e.target;
     if (t.id === "reply") { replyChanged(t); mentionUpdate(t); }
     else if (t.id === "fix-msg") fixMsgs[S.sel] = t.value;
+    else if (t.id === "tk-asg-q") {
+      const q = t.value.trim().toLowerCase();
+      document.querySelectorAll(".sa-asg-opt").forEach(o => { o.hidden = !!q && !o.textContent.toLowerCase().includes(q); });
+    }
     else if (t.id === "q") { clearTimeout(t._t); t._t = setTimeout(() => { S.q = t.value; loadList(); }, 250); }
   });
   document.addEventListener("change", e => {
     const t = e.target;
+    if (t.id === "tk-status") { tkSave("status", t.value); return; }
+    if (t.id === "tk-eta") { tkSave("eta", t.value); return; }
+    if (t.dataset && t.dataset.asg) { asgChanged(); return; }
     if (t.id === "f-board") { F.board = t.value; FACETS.forEach(([k]) => { F[k] = []; }); }   // 보드마다 값이 달라 나머지 선택은 비운다
     else if (t.id === "f-arch") F.arch = t.checked;
     else if (t.dataset && t.dataset.fk) {

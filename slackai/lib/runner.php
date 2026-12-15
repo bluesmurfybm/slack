@@ -39,6 +39,18 @@ function slackai_job_done_after(PDO $pdo, int $now, array $cfg, int $jobId, stri
     } catch (Throwable $e) {
         $log('slackai port: ' . $e->getMessage());
     }
+    // 패치가 만들어졌고 수정 지침이 "곧바로 운영 서버에 적용" 이면 커밋·배포를 건다
+    try {
+        slackai_ship_after($pdo, $now, $cfg, $jobId);
+    } catch (Throwable $e) {
+        $log('slackai ship: ' . $e->getMessage());
+    }
+    // 커밋·배포(또는 그 시험 실행)가 끝났으면 결과를 시험 채널에 알린다
+    try {
+        slackai_ship_notify($pdo, $now, $cfg, $jobId, $listUrl, $post);
+    } catch (Throwable $e) {
+        $log('slackai ship notify: ' . $e->getMessage());
+    }
     // 코드 적용이 끝났으면 완료 답변 초안을 만든다
     try {
         $st = $pdo->prepare("SELECT kind, request_id FROM slackai_jobs WHERE id = ?");

@@ -103,6 +103,25 @@
 .sa-crumb { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-height:28px; font-size:12.5px; color:var(--muted); }
 .sa-push { margin-left:auto; }
 .sa-title { margin:10px 0 0; font-size:22px; font-weight:700; line-height:1.35; letter-spacing:-.012em; color:var(--ink-strong); }
+/* 제목 아래 티켓 칸: 진행상태 · 처리담당자 · 요청일 · 예상완료일 · 갱신 (기존 업무 화면과 같은 칸) */
+.sa-meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.sa-mi { display:flex; align-items:center; gap:10px; min-height:44px; padding:4px 12px; border:1px solid var(--line); border-radius:12px; background:var(--surface); font-size:13px; }
+.sa-ml { flex:none; font-size:12.5px; font-weight:700; color:var(--muted); }
+.sa-mv { font-weight:700; }
+.sa-in.sm { height:32px; padding:0 8px; font-size:13px; }
+.sa-asg { position:relative; }
+.sa-asg-chips { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.sa-asg-chip { display:inline-flex; align-items:center; gap:4px; height:26px; padding:0 4px 0 10px; border-radius:999px; background:var(--sunken); box-shadow:inset 0 0 0 1px var(--line); font-size:12.5px; font-weight:600; }
+.sa-asg-x { width:20px; height:20px; border:0; border-radius:50%; background:transparent; color:var(--muted); font-size:11px; cursor:pointer; }
+.sa-asg-x:hover { background:var(--line); color:var(--ink); }
+.sa-asg-add { width:28px; height:28px; border:1px dashed var(--line-strong); border-radius:50%; background:transparent; color:var(--ink); font-size:14px; line-height:1; cursor:pointer; }
+.sa-asg-add:hover { border-style:solid; background:var(--sunken); }
+.sa-asg-menu { position:absolute; z-index:30; top:calc(100% + 8px); left:0; width:220px; padding:8px; border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:var(--shadow); }
+.sa-asg-menu .sa-in { width:100%; }
+.sa-asg-opts { max-height:260px; margin-top:6px; overflow:auto; }
+.sa-asg-opt { display:flex; align-items:center; gap:8px; padding:6px; border-radius:8px; font-size:13px; cursor:pointer; }
+.sa-asg-opt:hover { background:var(--sunken); }
+.sa-asg-opt[hidden] { display:none; }
 .sa-tags { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:12px; }
 .sa-tags-h { margin-right:2px; font-size:11.5px; font-weight:700; color:var(--hint); }
 .sa-practice { margin-bottom:16px; padding:10px 14px; border:1px dashed var(--warn); border-radius:12px; background:var(--warn-bg); font-size:13px; line-height:1.6; }

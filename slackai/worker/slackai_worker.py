@@ -27,10 +27,11 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from wk import action, config, port  # noqa: E402
+from wk import action, config, port, ship  # noqa: E402
 from wk.action import ActionError  # noqa: E402
 from wk.api import Api, ApiError  # noqa: E402
 from wk.port import PortError  # noqa: E402
+from wk.ship import ShipError  # noqa: E402
 
 KINDS = ["action"]    # 조치만 켰을 때 받는 일감. 실제로 받는 종류는 kinds(settings) 가 정한다
 HEARTBEAT_SEC = 240   # iWorks 는 15분 동안 소식이 없으면 작업기가 멈춘 것으로 본다
@@ -57,6 +58,8 @@ def kinds(settings) -> list[str]:
     out = ["action"] if settings.action_allow else []
     if getattr(settings, "port_allow", False):
         out.append("port")
+    if getattr(settings, "ship_allow", ""):
+        out.append("ship")
     return out
 
 
@@ -65,7 +68,8 @@ def check_settings(settings) -> list[str]:
     if not settings.iworks_token:
         problems.append("IWORKS_API_TOKEN 이 없습니다(iWorks 마이페이지 → API 토큰)")
     if not kinds(settings):
-        problems.append("SLACKAI_ACTION_ALLOW 가 비어 있습니다(preview 또는 apply). 패치 옮기기만 쓰려면 SLACKAI_PORT_ALLOW=1")
+        problems.append("SLACKAI_ACTION_ALLOW 가 비어 있습니다(preview 또는 apply). "
+                        "패치 옮기기만 쓰려면 SLACKAI_PORT_ALLOW=1, 커밋·배포는 SLACKAI_SHIP_ALLOW")
     if settings.action_allow and not (Path(settings.coach_dir or "-") / "coach" / "remote.py").is_file():
         problems.append("SLACKAI_COACH_DIR 에 ai-coach 스킬 폴더(coach.py 가 있는 곳)를 적어야 합니다")
     return problems
@@ -76,7 +80,7 @@ def process(job: dict, api, settings, worker: str) -> bool:
     job_id = int(job["id"])
     job.pop("llm_key", None)   # 모델을 부르지 않는다. 서버가 실어 보냈더라도 쓰지 않고 남기지 않는다
     LOG.info("일감 %s %s %s (시도 %s)", job_id, job.get("kind"), job.get("request_id"), job.get("attempts"))
-    if job.get("kind") not in ("action", "port"):   # 허용하지 않은 종류가 오면 그 일감의 run 이 이유를 적어 거절한다
+    if job.get("kind") not in ("action", "port", "ship"):   # 허용하지 않은 종류가 오면 그 일감의 run 이 이유를 적어 거절한다
         api.failed(job_id, worker, f"이 작업기가 모르는 일감입니다: {job.get('kind')}")
         return False
 
@@ -100,9 +104,11 @@ def process(job: dict, api, settings, worker: str) -> bool:
     try:
         if job.get("kind") == "port":
             result = port.run(job, settings, api, worker, progress)
+        elif job.get("kind") == "ship":
+            result = ship.run(job, settings, progress)
         else:
             result = action.run(job.get("input") or {}, settings, progress)
-    except (ActionError, PortError) as e:       # 다시 해도 같은 결과다
+    except (ActionError, PortError, ShipError) as e:       # 다시 해도 같은 결과다
         LOG.warning("일감 %s 실패: %s", job_id, e)
         api.failed(job_id, worker, str(e))
         return False
@@ -113,7 +119,9 @@ def process(job: dict, api, settings, worker: str) -> bool:
     finally:
         done.set()
     api.done(job_id, worker, result)
-    what = (result.get("action") or {}).get("summary") or (result.get("port") or {}).get("state") or ""
+    done_ship = result.get("ship") or {}
+    what = ((result.get("action") or {}).get("summary") or (result.get("port") or {}).get("state")
+            or (done_ship.get("dry") or done_ship.get("deploy") or done_ship.get("commit") or {}).get("summary") or "")
     LOG.info("일감 %s 완료: %s", job_id, str(what)[:200])
     return True
 

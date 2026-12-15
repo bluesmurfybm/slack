@@ -546,3 +546,313 @@ def test_worker_takes_port_jobs_only_when_allowed():
     api = FakeApi(make_job("port"))
     slackai_worker.step(api, SimpleNamespace(action_allow="apply", coach_dir="x", port_allow=False), "pc:1")
     assert api.kinds == ["action"] and api.log[-1][0] == "failed" and "SLACKAI_PORT_ALLOW" in api.log[-1][1]
+
+
+# ---------------------------------------------------------------- 커밋 → 운영 배포(ship)
+
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+from wk import ship  # noqa: E402
+from wk.ship import ShipError  # noqa: E402
+
+SHIP_DIFF = ("diff --git a/moodle/mod/quiz/view.php b/moodle/mod/quiz/view.php\n"
+             "--- a/moodle/mod/quiz/view.php\n+++ b/moodle/mod/quiz/view.php\n"
+             "@@ -1,4 +1,4 @@\n <?php\n $a = 1;\n-echo start_url();\n+echo checked_url();\n $b = 2;\n")
+SHIP_FILE = "moodle/mod/quiz/view.php"
+
+
+def ship_settings(tmp_path, **over):
+    base = dict(ship_allow="deploy", git_bin="git", svn_bin=shutil.which("svn") or "svn", php_bin="", repo_timeout_sec=60,
+                repo_keep_days=30, work_dir=tmp_path / "var", repos_path=tmp_path / "var" / "repos", coach_dir="",
+                safepush_py="")
+    return SimpleNamespace(**{**base, **over})
+
+
+def ship_job(step="all", deploy=True, vcs="svn", diff=SHIP_DIFF, files=(SHIP_FILE,), message="시험 비밀번호 검증 RecX #bugfix", dry=False):
+    return {"id": 11, "kind": "ship", "input": {
+        "school": {"id": 1, "name": "가나대", "ver": "3.5", "repo": "svn://10.0.0.1/gana", "vcs": vcs, "vpn": "사무실"},
+        "step": step, "deploy": deploy, "dry": dry, "commit_id": "",
+        "proposal": {"diff": diff, "files": list(files), "revision": "r1", "message": message}}}
+
+
+class FakeCopy:
+    def __init__(self, commit="r78", fail_open=None, fail_commit=None):
+        self.root, self.commit_id, self.fail_open, self.fail_commit, self.log = Path("."), commit, fail_open, fail_commit, []
+
+    def open(self):
+        self.log.append("open")
+        if self.fail_open:
+            raise ShipError(self.fail_open)
+
+    def commit(self, message):
+        self.log.append("commit:" + message)
+        if self.fail_commit:
+            raise ShipError(self.fail_commit)
+        return self.commit_id
+
+    def check(self):
+        self.log.append("check")
+        if self.fail_commit:
+            raise ShipError(self.fail_commit)
+
+    def close(self):
+        self.log.append("close")
+
+
+def test_ship_helpers():
+    assert ship.code_prefix(["moodle/a.php", "moodle/b/c.php"]) == "moodle/"
+    assert ship.code_prefix(["trunk/moodle/a.php"]) == "trunk/moodle/"
+    assert ship.code_prefix(["mod/a.php", "moodle/b.php"]) == ""
+    new = "diff --git a/x/n.php b/x/n.php\nnew file mode 100644\n--- /dev/null\n+++ b/x/n.php\n@@ -0,0 +1 @@\n+<?php\n"
+    assert ship.new_files(new + SHIP_DIFF) == {"x/n.php"}
+    assert ship.clean("▶ 가나대 — u@h:22\n계획\nsvn://u:pw@h/x") == "계획\nsvn://h/x"
+
+
+def test_ship_commits_then_deploys_and_reports_both(tmp_path):
+    copy, seen = FakeCopy(), []
+
+    def deployer(settings, root, school, files, progress):
+        seen.append(files)
+        return {"state": "deployed", "files": files, "missing": [], "summary": "올림", "output": "ok"}
+
+    out = ship.run(ship_job(), ship_settings(tmp_path), copy=copy, deployer=deployer)["ship"]
+    assert out["commit"]["ok"] and out["commit"]["id"] == "r78" and out["deploy"]["state"] == "deployed"
+    assert seen == [[SHIP_FILE]] and copy.log == ["open", "commit:시험 비밀번호 검증 RecX #bugfix", "close"]
+
+
+def test_ship_commit_failure_is_reported_and_nothing_is_deployed(tmp_path):
+    called = []
+    for copy in (FakeCopy(fail_commit="패치가 지금 소스에 들어가지 않습니다"), FakeCopy(fail_open="svn 작업 사본을 받지 못했습니다")):
+        out = ship.run(ship_job(), ship_settings(tmp_path), copy=copy, deployer=lambda *a: called.append(1))["ship"]
+        assert out["commit"]["ok"] is False and "deploy" not in out and copy.log[-1] == "close"
+    assert called == [] and "VPN: 사무실" in out["commit"]["summary"]
+
+
+def test_ship_keeps_the_commit_when_deploy_breaks_or_is_not_allowed(tmp_path):
+    def boom(*a):
+        raise RuntimeError("끊김")
+
+    out = ship.run(ship_job(), ship_settings(tmp_path), copy=FakeCopy(), deployer=boom)["ship"]
+    assert out["commit"]["id"] == "r78" and out["deploy"]["state"] == "failed" and "끊김" in out["deploy"]["summary"]
+    out = ship.run(ship_job(), ship_settings(tmp_path, ship_allow="commit"), copy=FakeCopy(), deployer=boom)["ship"]
+    assert out["commit"]["ok"] and out["deploy"]["state"] == "skipped"
+    out = ship.run(ship_job(deploy=False), ship_settings(tmp_path), copy=FakeCopy(), deployer=boom)["ship"]
+    assert out["commit"]["ok"] and "deploy" not in out
+
+
+def test_ship_redeploy_does_not_commit_again(tmp_path):
+    copy = FakeCopy()
+    out = ship.run(ship_job(step="deploy"), ship_settings(tmp_path), copy=copy,
+                   deployer=lambda *a: {"state": "deployed", "files": [], "missing": [], "summary": "", "output": ""})["ship"]
+    assert "commit" not in out and out["deploy"]["state"] == "deployed" and copy.log == ["open", "close"]
+    with pytest.raises(ShipError, match="SLACKAI_SHIP_ALLOW=deploy"):
+        ship.run(ship_job(step="deploy"), ship_settings(tmp_path, ship_allow="commit"), copy=FakeCopy())
+
+
+def test_ship_refuses_bad_input_and_disabled_worker(tmp_path):
+    with pytest.raises(ShipError, match="SLACKAI_SHIP_ALLOW"):
+        ship.run(ship_job(), ship_settings(tmp_path, ship_allow=""), copy=FakeCopy())
+    for job in (ship_job(files=("moodle/other.php",)), ship_job(files=("../x.php",)), ship_job(diff="")):
+        with pytest.raises(ShipError, match="파일 목록"):
+            ship.run(job, ship_settings(tmp_path), copy=FakeCopy())
+    with pytest.raises(ShipError, match="커밋 메시지"):
+        ship.run(ship_job(message=""), ship_settings(tmp_path), copy=FakeCopy())
+    bad = ship_job()
+    bad["input"]["school"]["repo"] = "--upload-pack=x"
+    with pytest.raises(ShipError, match="저장소 주소"):
+        ship.run(bad, ship_settings(tmp_path), copy=FakeCopy())
+
+
+class FakeSafepush:
+    """safepush 실행을 흉내 낸다: 계획(표준 입력 없음 → 취소) 한 번, --yes 한 번."""
+
+    def __init__(self, plan, rc=0, done="✅ 완료"):
+        self.plan, self.rc, self.done, self.calls = plan, rc, done, []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd)
+        yes = "--yes" in cmd
+        return SimpleNamespace(returncode=self.rc if yes else 1, stdout=(self.done if yes else self.plan).encode("utf-8"))
+
+
+def safepush_settings(tmp_path):
+    script = tmp_path / "safepush.py"
+    script.write_text("", encoding="utf-8")
+    return ship_settings(tmp_path, safepush_py=str(script))
+
+
+def test_deploy_runs_only_when_the_plan_lists_every_committed_file(tmp_path):
+    s, school = safepush_settings(tmp_path), {"name": "가나대"}
+    ok = FakeSafepush("▶ 가나대 — u@h:22\n🎯 배포 범위: mod/quiz/view.php\n✅ 본인작업 1개\n  mod/quiz/view.php\n"
+                      "✋ 취소했습니다. 아무것도 반영되지 않았습니다.")
+    out = ship.deploy(s, tmp_path, school, [SHIP_FILE], run=ok)
+    assert out["state"] == "deployed" and out["files"] == ["mod/quiz/view.php"] and len(ok.calls) == 2
+    assert ok.calls[0][2:] == ["가나대", "--subdir", "moodle", "--only", "mod/quiz/view.php"] and ok.calls[1][-1] == "--yes"
+    assert "u@h" not in out["output"]
+
+    none = FakeSafepush("✅ 본인작업 0개\n✋ 취소했습니다. 아무것도 반영되지 않았습니다.")
+    out = ship.deploy(s, tmp_path, school, [SHIP_FILE], run=none)
+    assert out["state"] == "mismatch" and out["missing"] == ["mod/quiz/view.php"] and len(none.calls) == 1
+    assert "본인작업 0개" in out["output"]
+
+    conflict = FakeSafepush("mod/quiz/view.php\n🛑 [충돌/확인불가]가 있어 배포를 전체 중단\n")
+    out = ship.deploy(s, tmp_path, school, [SHIP_FILE], run=conflict)
+    assert out["state"] == "mismatch" and "충돌" in out["summary"] and len(conflict.calls) == 1
+
+    noplan = FakeSafepush("ssh connect failed")
+    out = ship.deploy(s, tmp_path, school, [SHIP_FILE], run=noplan)
+    assert out["state"] == "failed" and len(noplan.calls) == 1 and "ssh connect failed" in out["output"]
+
+    broke = FakeSafepush("mod/quiz/view.php\n✋ 취소했습니다.", rc=1, done="1개 서버 배포 실패")
+    out = ship.deploy(s, tmp_path, school, [SHIP_FILE], run=broke)
+    assert out["state"] == "failed" and "배포 실패" in out["output"]
+
+    out = ship.deploy(ship_settings(tmp_path), tmp_path, school, [SHIP_FILE], run=ok)
+    assert out["state"] == "failed" and "safepush" in out["summary"]
+
+
+def sh(args, cwd=None):
+    c = subprocess.run(args, cwd=cwd, capture_output=True)
+    assert c.returncode == 0, (args, c.stderr.decode("utf-8", "replace"))
+    return c.stdout.decode("utf-8", "replace")
+
+
+def test_svn_copy_commits_only_the_approved_file_to_a_real_repository(tmp_path):
+    svn, admin = shutil.which("svn"), shutil.which("svnadmin")
+    if not svn or not admin:
+        pytest.skip("svn · svnadmin 이 없다")
+    sh([admin, "create", str(tmp_path / "repo")])
+    url = (tmp_path / "repo").as_uri()
+    seed = tmp_path / "seed"
+    sh([svn, "checkout", "-q", url, str(seed)])
+    (seed / "moodle" / "mod" / "quiz").mkdir(parents=True)
+    (seed / "moodle" / "mod" / "quiz" / "view.php").write_bytes(OLD_VIEW.replace("\n", "\r\n").encode())   # 줄 끝이 CRLF 인 파일
+    (seed / "moodle" / "other.php").write_bytes(b"<?php\n")
+    sh([svn, "add", "-q", str(seed / "moodle")])
+    sh([svn, "commit", "-q", "-m", "seed", str(seed)])
+
+    tools = port.Tools(ship_settings(tmp_path))
+    wc = ship.SvnCopy(tools, url, [SHIP_FILE], SHIP_DIFF)
+    wc.open()
+    try:
+        assert not (wc.root / "moodle" / "other.php").exists()   # 고칠 파일만 받는다
+        assert wc.commit("시험 비밀번호 검증 RecX #bugfix") == "r2"
+    finally:
+        wc.close()
+    assert not wc.root.exists()
+    assert sh([svn, "cat", url + "/" + SHIP_FILE]).replace("\r\n", "\n") == OLD_VIEW.replace("start_url", "checked_url")
+    assert b"checked_url();\r\n" in subprocess.run([svn, "cat", url + "/" + SHIP_FILE], capture_output=True).stdout
+    assert "시험 비밀번호 검증 RecX #bugfix" in sh([svn, "log", "-r", "2", "--xml", url])
+
+    again = ship.SvnCopy(tools, url, [SHIP_FILE], SHIP_DIFF)   # 이미 들어간 패치는 다시 커밋되지 않는다
+    again.open()
+    try:
+        with pytest.raises(ShipError, match="들어가지 않습니다"):
+            again.commit("다시 #bugfix")
+    finally:
+        again.close()
+    assert sh([svn, "info", "--show-item", "revision", url]).strip() == "2"
+
+
+def test_git_copy_commits_and_pushes_to_a_real_repository(tmp_path):
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("git 이 없다")
+    bare, seed = tmp_path / "gana.git", tmp_path / "seed"
+    sh([git, "init", "-q", "--bare", "-b", "main", str(bare)])
+    sh([git, "clone", "-q", str(bare), str(seed)])
+    (seed / "moodle" / "mod" / "quiz").mkdir(parents=True)
+    (seed / "moodle" / "mod" / "quiz" / "view.php").write_bytes(OLD_VIEW.encode())
+    (seed / "moodle" / "version.php").write_bytes(b"<?php\n")
+    ident = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    sh([git, "-C", str(seed), "add", "-A"])
+    sh([git, "-C", str(seed), *ident, "commit", "-q", "-m", "seed"])
+    sh([git, "-C", str(seed), "push", "-q", "origin", "HEAD:main"])
+
+    tools = port.Tools(ship_settings(tmp_path))
+    wc = ship.GitCopy(tools, bare.as_uri(), [SHIP_FILE], SHIP_DIFF)
+    wc.open()
+    sh([git, "-C", str(wc.root), "config", "user.name", "t"])
+    sh([git, "-C", str(wc.root), "config", "user.email", "t@example.com"])
+    commit = wc.commit("시험 비밀번호 검증 RecX #bugfix")
+    assert len(commit) == 40 and sh([git, "-C", str(bare), "rev-parse", "main"]).strip() == commit
+    assert "checked_url" in sh([git, "-C", str(bare), "show", "main:" + SHIP_FILE])
+    assert "RecX #bugfix" in sh([git, "-C", str(bare), "log", "-1", "--format=%s", "main"])
+
+    with pytest.raises(ShipError, match="들어가지 않습니다"):   # 실패하면 사본에 아무것도 남기지 않는다
+        wc.commit("다시 #bugfix")
+    assert sh([git, "-C", str(wc.root), "status", "--porcelain"]) == ""
+    assert sh([git, "-C", str(wc.root), "rev-parse", "HEAD"]).strip() == commit
+
+
+def test_worker_takes_ship_jobs_only_when_allowed():
+    on = SimpleNamespace(action_allow="", coach_dir="", port_allow=False, ship_allow="commit", iworks_token="iwk_x")
+    assert slackai_worker.kinds(on) == ["ship"] and slackai_worker.check_settings(on) == []
+    api = FakeApi(make_job("ship"))
+    slackai_worker.step(api, SimpleNamespace(action_allow="apply", coach_dir="x", port_allow=False, ship_allow=""), "pc:1")
+    assert api.log[-1][0] == "failed" and "SLACKAI_SHIP_ALLOW" in api.log[-1][1]
+    s = config.load(Path("nope.env"), {"SLACKAI_SHIP_ALLOW": "DEPLOY", "SLACKAI_SAFEPUSH": "x/safepush.py"})
+    assert s.ship_allow == "deploy" and s.safepush_py == "x/safepush.py"
+    assert config.load(Path("nope.env"), {"SLACKAI_SHIP_ALLOW": "yes"}).ship_allow == ""
+
+
+def test_ship_dry_run_checks_the_patch_and_never_commits_or_deploys(tmp_path):
+    called = []
+    for allow in ("dry", "commit", "deploy"):
+        copy = FakeCopy()
+        out = ship.run(ship_job(dry=True), ship_settings(tmp_path, ship_allow=allow), copy=copy,
+                       deployer=lambda *a: called.append(1))["ship"]
+        assert out["dry"]["ok"] and out["dry"]["files"] == [SHIP_FILE] and "commit" not in out and "deploy" not in out
+        assert copy.log == ["open", "check", "close"]
+    bad = FakeCopy(fail_commit="패치가 지금 소스에 들어가지 않습니다")
+    out = ship.run(ship_job(dry=True), ship_settings(tmp_path), copy=bad, deployer=lambda *a: called.append(1))["ship"]
+    assert out["dry"]["ok"] is False and "들어가지 않습니다" in out["dry"]["summary"] and called == []
+    out = ship.run(ship_job(dry=True), ship_settings(tmp_path), copy=FakeCopy(fail_open="받지 못했습니다"))["ship"]
+    assert out["dry"]["ok"] is False and "VPN: 사무실" in out["dry"]["summary"]
+    # 시험 실행만 허용한 작업기는 실제 커밋·배포 일감을 받지 않는다
+    for job in (ship_job(), ship_job(step="deploy")):
+        copy = FakeCopy()
+        with pytest.raises(ShipError, match="시험 실행만"):
+            ship.run(job, ship_settings(tmp_path, ship_allow="dry"), copy=copy)
+        assert copy.log == []
+    assert config.load(Path("nope.env"), {"SLACKAI_SHIP_ALLOW": "dry"}).ship_allow == "dry"
+
+
+def test_dry_check_leaves_real_repositories_untouched(tmp_path):
+    svn, admin, git = shutil.which("svn"), shutil.which("svnadmin"), shutil.which("git")
+    if not svn or not admin or not git:
+        pytest.skip("svn · svnadmin · git 이 없다")
+    tools = port.Tools(ship_settings(tmp_path))
+    sh([admin, "create", str(tmp_path / "repo")])
+    url = (tmp_path / "repo").as_uri()
+    seed = tmp_path / "seed"
+    sh([svn, "checkout", "-q", url, str(seed)])
+    (seed / "moodle" / "mod" / "quiz").mkdir(parents=True)
+    (seed / "moodle" / "mod" / "quiz" / "view.php").write_bytes(OLD_VIEW.encode())
+    sh([svn, "add", "-q", str(seed / "moodle")])
+    sh([svn, "commit", "-q", "-m", "seed", str(seed)])
+    wc = ship.SvnCopy(tools, url, [SHIP_FILE], SHIP_DIFF)
+    wc.open()
+    try:
+        wc.check()
+    finally:
+        wc.close()
+    assert sh([svn, "info", "--show-item", "revision", url]).strip() == "1" and "start_url" in sh([svn, "cat", url + "/" + SHIP_FILE])
+
+    bare, gseed = tmp_path / "gana.git", tmp_path / "gseed"
+    sh([git, "init", "-q", "--bare", "-b", "main", str(bare)])
+    sh([git, "clone", "-q", str(bare), str(gseed)])
+    (gseed / "moodle" / "mod" / "quiz").mkdir(parents=True)
+    (gseed / "moodle" / "mod" / "quiz" / "view.php").write_bytes(OLD_VIEW.encode())
+    (gseed / "moodle" / "version.php").write_bytes(b"<?php\n")
+    sh([git, "-C", str(gseed), "add", "-A"])
+    sh([git, "-C", str(gseed), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "seed"])
+    sh([git, "-C", str(gseed), "push", "-q", "origin", "HEAD:main"])
+    head = sh([git, "-C", str(bare), "rev-parse", "main"]).strip()
+    gc = ship.GitCopy(tools, bare.as_uri(), [SHIP_FILE], SHIP_DIFF)
+    gc.open()
+    gc.check()
+    assert sh([git, "-C", str(bare), "rev-parse", "main"]).strip() == head
+    assert sh([git, "-C", str(gc.root), "status", "--porcelain"]) == ""
+    assert sh([git, "-C", str(gc.root), "rev-parse", "HEAD"]).strip() == head

@@ -252,7 +252,9 @@ function slackai_migrate(PDO $pdo) {
     $have = $pdo->query("SHOW COLUMNS FROM `slackai_proposals`")->fetchAll(PDO::FETCH_COLUMN);
     foreach (['commit_msg' => "TEXT NULL COMMENT '커밋 메시지(끝에 #bugfix 등)'",
               'commit_info' => "TEXT NULL COMMENT 'JSON 코드 반영 상태·결과'",
-              'reply_md' => "TEXT NULL COMMENT '승인하면 답변 초안으로 넣을 글'"] as $col => $def) {
+              'reply_md' => "TEXT NULL COMMENT '승인하면 답변 초안으로 넣을 글'",
+              'playbook_id' => "INT NULL COMMENT '이 패치를 만든 수정 지침'",
+              'ship' => "MEDIUMTEXT NULL COMMENT 'JSON 커밋·운영 배포 상태·결과(lib/ship.php)'"] as $col => $def) {
         if (in_array($col, $have, true)) continue;
         try {
             $pdo->exec("ALTER TABLE `slackai_proposals` ADD COLUMN `{$col}` {$def}");

@@ -37,13 +37,13 @@ const SLACKAI_FIX_DIFF_MAX = 300000;
 function slackai_fix_visible(?array $p, array $school, array $cfg): array {
     if (empty($cfg['fix_enabled']) || !$p) return ['show' => false, 'why' => ''];
     if (in_array($p['status'], ['committing', 'approved', 'committed'], true)) return ['show' => true, 'why' => ''];
-    if ($p['status'] === 'rejected') return ['show' => false, 'why' => '반려한 수정안입니다'];
+    if ($p['status'] === 'rejected') return ['show' => false, 'why' => '반려한 코드 수정입니다'];
     if ($p['status'] !== 'proposed' || (int)($p['diff_size'] ?? strlen((string)($p['diff'] ?? ''))) === 0) {
-        return ['show' => false, 'why' => '이 문의는 자동으로 고칠 수 있는 수정안이 없습니다' . (!empty($p['lint']) ? ' (' . implode(', ', array_slice($p['lint'], 0, 3)) . ')' : '')];
+        return ['show' => false, 'why' => '이 문의는 자동으로 고칠 수 있는 코드 수정이 없습니다' . (!empty($p['lint']) ? ' (' . implode(', ', array_slice($p['lint'], 0, 3)) . ')' : '')];
     }
-    if (!empty($p['lint'])) return ['show' => false, 'why' => '수정안에 php 문법 오류가 있어 쓰지 않습니다'];
-    if (($school['status'] ?? '') !== 'confirmed') return ['show' => false, 'why' => '대학이 하나로 정해지지 않아 수정안을 쓰지 않습니다'];
-    if (($school['repo'] ?? '') === '') return ['show' => false, 'why' => '이 대학의 저장소 주소가 없어 수정안을 쓰지 않습니다'];
+    if (!empty($p['lint'])) return ['show' => false, 'why' => '코드 수정에 php 문법 오류가 있어 쓰지 않습니다'];
+    if (($school['status'] ?? '') !== 'confirmed') return ['show' => false, 'why' => '대학이 하나로 정해지지 않아 코드 수정을 쓰지 않습니다'];
+    if (($school['repo'] ?? '') === '') return ['show' => false, 'why' => '이 대학의 저장소 주소가 없어 코드 수정을 쓰지 않습니다'];
     return ['show' => true, 'why' => ''];
 }
 
@@ -94,7 +94,7 @@ function slackai_repo_path($p) {
  */
 function slackai_save_fix(PDO $pdo, int $now, array $job, array $result, array $usage) {
     $p = is_array($result['proposal'] ?? null) ? $result['proposal'] : null;
-    if (!$p) throw new SlackAiError('수정안이 없습니다');
+    if (!$p) throw new SlackAiError('코드 수정이 없습니다');
     $diff = (string)($p['diff'] ?? '');
     if (strlen($diff) > SLACKAI_FIX_DIFF_MAX) throw new SlackAiError('패치가 너무 큽니다');
     $files = [];
@@ -154,7 +154,7 @@ function slackai_fix_message(string $msg, bool $strict = true) {
  */
 function slackai_fix_decide(PDO $pdo, int $now, array $cfg, string $rid, string $decision, string $message, string $by) {
     $p = slackai_fix_get($pdo, $rid, false);
-    if (!$p) throw new SlackAiError('수정안이 없습니다');
+    if (!$p) throw new SlackAiError('코드 수정이 없습니다');
     if (!in_array($p['status'], ['proposed', 'approved', 'rejected'], true)) throw new SlackAiError('지금 상태에서는 바꿀 수 없습니다');
     $at = slackai_dt($now);
     if ($decision === 'reject') {
@@ -164,7 +164,7 @@ function slackai_fix_decide(PDO $pdo, int $now, array $cfg, string $rid, string 
         return null;
     }
     if ($decision !== 'approve') throw new SlackAiError('모르는 결정입니다');
-    if ($p['lint']) throw new SlackAiError('php 문법 오류가 있는 수정안은 승인할 수 없습니다');
+    if ($p['lint']) throw new SlackAiError('php 문법 오류가 있는 코드 수정은 승인할 수 없습니다');
     $bot = !empty($cfg['commit_enabled']) && $p['vcs'] === 'git';
     $msg = slackai_fix_message($message, $bot);
     if (!$bot) {
@@ -219,7 +219,7 @@ function slackai_reply_after(PDO $pdo, int $now, array $cfg, array $job) {
 
 function slackai_reply_input(PDO $pdo, string $rid, ?callable $comments = null) {
     $p = slackai_fix_get($pdo, $rid);
-    if (!$p || $p['status'] !== 'committed') throw new SlackAiError('반영된 수정안이 없습니다');
+    if (!$p || $p['status'] !== 'committed') throw new SlackAiError('반영된 코드 수정이 없습니다');
     $in = slackai_school_input($pdo, $rid, $comments);
     $ci = $p['commit_info'] ?: [];
     $d = $p['deploy'] ?: [];
@@ -250,7 +250,7 @@ function slackai_save_reply(PDO $pdo, int $now, array $job, array $result, array
 /** 워커에게 줄 입력: 커밋할 패치와 메시지, 커밋할 곳 */
 function slackai_commit_input(PDO $pdo, string $rid) {
     $p = slackai_fix_get($pdo, $rid);
-    if (!$p || $p['status'] !== 'committing' || (string)$p['diff'] === '') throw new SlackAiError('반영할 수정안이 없습니다');
+    if (!$p || $p['status'] !== 'committing' || (string)$p['diff'] === '') throw new SlackAiError('반영할 코드 수정이 없습니다');
     $in = slackai_school_input($pdo, $rid);
     if (!empty($p['commit_info']['practice'])) {
         // 연습: 패치도 저장소 주소도 주지 않는다. 워커가 무엇을 하려 해도 할 수 없다
@@ -268,7 +268,7 @@ function slackai_save_commit(PDO $pdo, int $now, array $job, array $result, arra
     $r = is_array($result['commit'] ?? null) ? $result['commit'] : null;
     if (!$r) throw new SlackAiError('커밋 결과가 없습니다');
     $p = slackai_fix_get($pdo, $rid, false);
-    if (!$p || $p['status'] !== 'committing') throw new SlackAiError('반영 중인 수정안이 없습니다');
+    if (!$p || $p['status'] !== 'committing') throw new SlackAiError('반영 중인 코드 수정이 없습니다');
     $commit = strtolower((string)($r['commit_id'] ?? ''));
     $ok = !empty($r['ok']) && preg_match('/^[0-9a-f]{7,40}$/', $commit);
     $info = ['state' => $ok ? 'ok' : 'failed', 'target' => in_array($r['target'] ?? '', ['csms45', 'school'], true) ? $r['target'] : ($p['commit_info']['target'] ?? ''),
@@ -299,7 +299,7 @@ function slackai_commit_job_failed(PDO $pdo, int $now, string $rid, string $erro
 /** 봇이 커밋하지 않는 경우(코드 반영 꺼짐 · svn): 개발자가 직접 커밋한 뒤 커밋 아이디(git)나 리비전(svn)을 기록한다 */
 function slackai_fix_commit(PDO $pdo, int $now, string $rid, string $commit, string $by) {
     $p = slackai_fix_get($pdo, $rid, false);
-    if (!$p || !in_array($p['status'], ['approved', 'committed'], true)) throw new SlackAiError('수정 허용한 수정안만 커밋을 기록할 수 있습니다');
+    if (!$p || !in_array($p['status'], ['approved', 'committed'], true)) throw new SlackAiError('수정 허용한 코드 수정만 커밋을 기록할 수 있습니다');
     $commit = trim($commit);
     $ok = $p['vcs'] === 'svn' ? preg_match('/^r?\d{1,9}$/', $commit) : preg_match('/^[0-9a-f]{7,40}$/', $commit);
     if (!$ok) throw new SlackAiError($p['vcs'] === 'svn' ? '리비전 번호를 적어 주세요(예: r1234)' : '커밋 아이디를 적어 주세요(7~40자리)');
@@ -321,7 +321,7 @@ function slackai_deploy_request(PDO $pdo, int $now, array $cfg, string $rid, str
     if (!in_array($step, ['preview', 'deploy'], true)) throw new SlackAiError('모르는 단계입니다');
     $p = slackai_fix_get($pdo, $rid, false);
     if (!$p || $p['status'] !== 'committed' || (string)$p['commit_id'] === '') {
-        throw new SlackAiError('커밋이 기록된 수정안만 적용할 수 있습니다');
+        throw new SlackAiError('커밋이 기록된 코드 수정만 적용할 수 있습니다');
     }
     // 연습으로 만든 가짜 커밋은 연습 모드에서만, 실제 커밋은 연습 모드가 아닐 때만 적용한다
     $practice = !empty($p['commit_info']['practice']);
@@ -337,7 +337,7 @@ function slackai_deploy_request(PDO $pdo, int $now, array $cfg, string $rid, str
     }
     if (!in_array($target, SLACKAI_DEPLOY_TARGETS, true)) throw new SlackAiError('모르는 대상입니다');
     if ($target === 'all' && ($p['vcs'] !== 'git' || $p['base'] !== 'csms45')) {
-        throw new SlackAiError('모든 대학 긴급 패치는 csms45 에 커밋된 수정안만 할 수 있습니다(이 수정안은 이 대학 저장소에만 해당)');
+        throw new SlackAiError('모든 대학 긴급 패치는 csms45 에 커밋된 코드 수정만 할 수 있습니다(이 코드 수정은 이 대학 저장소에만 해당)');
     }
     slackai_school_input($pdo, $rid);   // 대학이 하나로 정해져 있어야 한다
     $job = slackai_enqueue($pdo, $now, 'deploy', $rid, ['step' => $step, 'target' => $target], $by, 7);
@@ -352,7 +352,7 @@ function slackai_deploy_request(PDO $pdo, int $now, array $cfg, string $rid, str
 
 function slackai_deploy_input(PDO $pdo, string $rid, array $params) {
     $p = slackai_fix_get($pdo, $rid, false);
-    if (!$p || $p['status'] !== 'committed') throw new SlackAiError('적용할 수정안이 없습니다');
+    if (!$p || $p['status'] !== 'committed') throw new SlackAiError('적용할 코드 수정이 없습니다');
     $in = slackai_school_input($pdo, $rid);
     $files = array_column($p['files'], 'file');
     $target = ($p['deploy']['target'] ?? 'one') === 'all' && $p['base'] === 'csms45' && $p['vcs'] === 'git' ? 'all' : 'one';
@@ -370,7 +370,7 @@ function slackai_save_deploy(PDO $pdo, int $now, array $job, array $result, arra
     $r = is_array($result['deploy'] ?? null) ? $result['deploy'] : null;
     if (!$r) throw new SlackAiError('배포 결과가 없습니다');
     $p = slackai_fix_get($pdo, $rid, false);
-    if (!$p) throw new SlackAiError('수정안이 없습니다');
+    if (!$p) throw new SlackAiError('코드 수정이 없습니다');
     $step = (string)(json_decode((string)$job['params'], true)['step'] ?? 'preview');
     if (!empty($p['commit_info']['practice']) !== !empty($r['practice'])) throw new SlackAiError('연습 여부가 요청과 다른 적용 결과입니다');
     $ok = !empty($r['ok']);
@@ -396,8 +396,8 @@ function slackai_deploy_job_failed(PDO $pdo, int $now, string $rid, string $erro
 function slackai_practice_reset(PDO $pdo, int $now, array $cfg, string $rid, string $by) {
     if (empty($cfg['practice'])) throw new SlackAiError('연습 모드가 아닙니다');
     $p = slackai_fix_get($pdo, $rid, false);
-    if (!$p) throw new SlackAiError('수정안이 없습니다');
-    if (empty($p['commit_info']['practice']) && $p['status'] !== 'approved') throw new SlackAiError('연습으로 진행한 수정안이 아닙니다');
+    if (!$p) throw new SlackAiError('코드 수정이 없습니다');
+    if (empty($p['commit_info']['practice']) && $p['status'] !== 'approved') throw new SlackAiError('연습으로 진행한 코드 수정이 아닙니다');
     $st = $pdo->prepare("SELECT COUNT(*) FROM slackai_jobs WHERE request_id = ? AND kind IN ('commit', 'deploy', 'reply') AND status IN ('queued', 'running')");
     $st->execute([$rid]);
     if ((int)$st->fetchColumn() > 0) throw new SlackAiError('진행 중인 일감이 끝난 뒤에 되돌리세요');

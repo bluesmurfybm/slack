@@ -45,7 +45,9 @@ class Settings:
     poll_sec: int
     http_timeout_sec: int
     work_dir: Path           # 로그가 놓이는 곳
-    port_allow: bool = False     # 패치 옮기기(수정안 만들기)를 받는다. 저장소를 읽기만 한다
+    port_allow: bool = False     # 패치 옮기기(코드 수정 지침의 패치 만들기)를 받는다. 저장소를 읽기만 한다
+    ship_allow: str = ""         # 커밋·운영 배포: ""(안 함) | dry(시험 실행만) | commit(커밋·push 까지) | deploy(safepush 로 운영 배포까지)
+    safepush_py: str = ""        # blue-app safepush 스킬의 safepush.py. 비우면 coach_dir 옆의 safepush/safepush.py
     git_bin: str = "git"
     svn_bin: str = "svn"
     php_bin: str = ""            # 문법 검사에 쓸 php. 비우면 PATH 에서 찾는다
@@ -70,6 +72,7 @@ def load(env_file: Path | None = None, environ: dict | None = None) -> Settings:
         return str(values.get(key, default)).strip()
 
     allow = get("SLACKAI_ACTION_ALLOW").lower()
+    ship = get("SLACKAI_SHIP_ALLOW").lower()
     return Settings(
         iworks_url=get("IWORKS_URL") or DEFAULT_IWORKS_URL,
         iworks_token=get("IWORKS_API_TOKEN"),
@@ -79,6 +82,8 @@ def load(env_file: Path | None = None, environ: dict | None = None) -> Settings:
         http_timeout_sec=int(get("SLACKAI_HTTP_TIMEOUT_SEC", "120")),
         work_dir=Path(get("SLACKAI_WORK_DIR") or ROOT / "var"),
         port_allow=get("SLACKAI_PORT_ALLOW").lower() in ("1", "true", "yes", "on"),
+        ship_allow=ship if ship in ("dry", "commit", "deploy") else "",
+        safepush_py=get("SLACKAI_SAFEPUSH"),
         git_bin=get("SLACKAI_GIT_BIN") or "git",
         svn_bin=get("SLACKAI_SVN_BIN") or "svn",
         php_bin=get("SLACKAI_PHP_BIN"),
