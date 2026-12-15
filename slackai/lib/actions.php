@@ -284,7 +284,14 @@ function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string
                 // 테스트로 둔 조치 지침: 실행하지 않고 미리 보기 결과를 시험 채널에 알린다
                 if (!$res['playbook']['auto'] && ($job['kind'] === 'action')) {
                     try {
-                        slackai_notify_note($pdo, $now, $cfg, $rid, slackai_action_test_note($res, $cur), $listUrl, $jobId, $post);
+                        require_once __DIR__ . '/results.php';
+                        $pv = (array)($cur['preview'] ?? []);
+                        $title = '[테스트] 서버 조치 미리 보기 — 실제로는 실행하지 않았습니다';
+                        $sum = !empty($pv['changed']) ? '자동화였다면 미리 보기의 내용을 실행했을 것입니다' : '바꿀 것이 없습니다';
+                        $id = slackai_result_add($pdo, $now, $rid, $res['playbook'], 'action', 'test', !empty($pv['ok']), $title, $sum,
+                                                 slackai_action_test_note($res, $cur) . ($pv['lines'] ?? [] ? "\n\n" . implode("\n", array_map('strval', (array)$pv['lines'])) : ''), $jobId);
+                        slackai_notify_note($pdo, $now, $cfg, $rid, slackai_result_note($pdo, $cfg, $id, $title,
+                                            ['처리 지침: ' . $res['playbook']['name'] . ' (테스트)', '대학: ' . (string)($res['school']['name'] ?? '-'), '미리 보기: ' . $sum]), $listUrl, $jobId, $post);
                     } catch (Throwable $e) {
                     }
                 }
@@ -303,6 +310,9 @@ function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string
             if ($st->fetchColumn()) return 'posted_before';
             $r = slackai_notify_reply($pdo, $now, $cfg, $rid, (string)$cur['reply_md'], $listUrl, 'bot',
                                       ['auto' => true, 'job_id' => $jobId, 'playbook_id' => $cur['playbook_id']], $post, $find);
+            require_once __DIR__ . '/results.php';
+            slackai_result_add($pdo, $now, $rid, $res['playbook'], 'action', 'auto', (bool)$r['posted'], '서버 조치 — 실행하고 ' . ($r['posted'] ? '답변을 달았습니다' : '답변을 달지 못했습니다'),
+                               (string)(($cur['result'] ?? [])['summary'] ?? ''), (string)$cur['reply_md'], $jobId);
             return $r['posted'] ? 'replied' : 'reply_failed';
         }
     } catch (SlackAiError $e) {

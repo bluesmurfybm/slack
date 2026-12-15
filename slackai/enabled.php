@@ -47,6 +47,8 @@ function slackai_cfg(?array $cfg = null) {
         'api_key'     => trim((string)($cfg['slackai_api_key'] ?? '')),
         'slack_token' => (string)($cfg['slackai_slack_token'] ?? ''),
         'post_channel' => trim((string)($cfg['slackai_post_channel'] ?? '')),
+        // 시험 채널 글에 붙일 처리 결과 화면 주소의 앞부분(예: https://포털/slackai/). 비워 두면 화면이 열릴 때 알아 둔 주소를 쓴다
+        'portal_url'   => trim((string)($cfg['slackai_portal_url'] ?? '')),
         'post_token'   => trim((string)($cfg['slackai_post_token'] ?? '')),
         'post_boards'  => array_values(array_filter(array_map('strval', $postBoards), fn($b) => $b !== '')),
         'promote_after' => max(0, (int)($cfg['slackai_promote_after'] ?? 10)),

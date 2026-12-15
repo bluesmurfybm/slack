@@ -283,6 +283,26 @@ function slackai_migrate(PDO $pdo) {
         ) $E
     ");
 
+    // 처리 결과(lib/results.php): 처리 지침이 한 일(테스트면 했을 일). 처리 결과 화면이 보여 준다
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `slackai_results` (
+            `id`            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `request_id`    VARCHAR(32)  NOT NULL,
+            `playbook_id`   INT UNSIGNED NULL,
+            `playbook_name` VARCHAR(190) NULL,
+            `kind`          VARCHAR(10)  NOT NULL COMMENT 'reply | action | fix',
+            `mode`          VARCHAR(10)  NOT NULL COMMENT 'test | auto | manual',
+            `ok`            TINYINT      NULL,
+            `title`         VARCHAR(255) NOT NULL,
+            `summary`       TEXT         NULL,
+            `body_md`       MEDIUMTEXT   NULL,
+            `job_id`        BIGINT UNSIGNED NULL,
+            `created_at`    DATETIME     NOT NULL,
+            PRIMARY KEY (`id`),
+            KEY `idx_req` (`request_id`, `id`)
+        ) $E
+    ");
+
     // 누가 무엇을 눌렀고 워커가 무엇을 했는지
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `slackai_events` (

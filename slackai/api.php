@@ -60,6 +60,23 @@ header('Cache-Control: no-store');
 /** 응답을 보낸 뒤 같은 요청에서 이어서 할 일(서버 실행기). 없으면 null */
 $slackaiAfter = null;
 
+/** 처리 지침 목록 + 고친 사람의 이름(updated_name). 포털 계정의 이름을 쓰고, AI 가 등록한 것은 'AI' 다 */
+function slackai_playbooks_named(PDO $pdo): array {
+    $list = slackai_playbooks($pdo);
+    $emails = array_values(array_unique(array_filter(array_map(fn($p) => (string)($p['updated_by'] ?? ''), $list), fn($e) => strpos($e, '@') !== false)));
+    $names = [];
+    if ($emails) {
+        try {
+            $st = portal_db()->prepare("SELECT email, name FROM portal_users WHERE email IN (" . implode(',', array_fill(0, count($emails), '?')) . ")");
+            $st->execute($emails);
+            foreach ($st->fetchAll() as $r) $names[(string)$r['email']] = (string)$r['name'];
+        } catch (Throwable $e) {
+        }
+    }
+    foreach ($list as &$p) $p['updated_name'] = ($p['updated_by'] ?? '') === 'ai' ? 'AI' : ($names[(string)($p['updated_by'] ?? '')] ?? '');
+    return $list;
+}
+
 function slackai_out($data, int $status = 200) {
     global $slackaiAfter;
     http_response_code($status);
@@ -196,9 +213,14 @@ try {
             if (!$run) throw new SlackAiError('없는 기록입니다', 404);
             slackai_out(['ok' => true, 'run' => $run]);
         }
+        if ($route === 'results') {
+            require_once __DIR__ . '/lib/results.php';
+            slackai_portal_url_learn($pdo, $now);
+            slackai_out(['results' => slackai_results($pdo, $_GET)]);
+        }
         if ($route === 'stats') slackai_out(slackai_stats($pdo, $cfg, $now, (int)($_GET['days'] ?? 30)));
         if ($route === 'playbooks') {
-            slackai_out(['playbooks' => slackai_playbooks($pdo), 'adoption' => (object)slackai_playbook_adoption($pdo),
+            slackai_out(['playbooks' => slackai_playbooks_named($pdo), 'adoption' => (object)slackai_playbook_adoption($pdo),
                          'promote_after' => $cfg['promote_after'], 'min_conf' => SLACKAI_PLAYBOOK_MIN_CONF,
                          // 지침을 이을 수 있는 처리 기록 주제('제외' 판정은 뺀다). 조치 지침은 서버 조치 주제에, 수정 지침은 소스·문구 수정 주제에 잇는다(화면이 고른다)
                          'topics' => array_values(array_map(fn($t) => ['key' => $t['key'], 'label' => (string)$t['label'], 'decision' => $t['decision'], 'tickets' => (int)$t['tickets'], 'handling' => (string)$t['handling']],
@@ -379,11 +401,11 @@ try {
                 }
             }
             $pid = slackai_playbook_save($pdo, $now, $body, $user['email']);
-            slackai_out(['ok' => true, 'id' => $pid, 'playbooks' => slackai_playbooks($pdo)]);
+            slackai_out(['ok' => true, 'id' => $pid, 'playbooks' => slackai_playbooks_named($pdo)]);
 
         case 'playbook/delete':
             slackai_playbook_delete($pdo, $now, (int)($body['id'] ?? 0), $user['email']);
-            slackai_out(['ok' => true, 'playbooks' => slackai_playbooks($pdo)]);
+            slackai_out(['ok' => true, 'playbooks' => slackai_playbooks_named($pdo)]);
 
         case 'worker/poll':
             slackai_stale_sweep($pdo, $now);

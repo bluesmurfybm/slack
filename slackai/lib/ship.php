@@ -242,7 +242,19 @@ function slackai_ship_notify(PDO $pdo, int $now, array $cfg, int $jobId, string 
     $p = slackai_fix_get($pdo, $rid, false);
     $ship = slackai_ship_of($p);
     if (!$p || !$ship || ($ship['state'] ?? '') === 'wait') return ['posted' => false, 'reason' => 'skip'];
-    return slackai_notify_note($pdo, $now, $cfg, $rid, slackai_ship_note($pdo, $p, $ship), $listUrl, $jobId, $post);
+    // 전체 내용은 처리 결과 화면에 두고, 채널에는 요약과 그 주소만 올린다
+    require_once __DIR__ . '/results.php';
+    $full = slackai_ship_note($pdo, $p, $ship);
+    $lines = explode("\n", $full);
+    $dry = ($ship['state'] ?? '') === 'dry';
+    $ok = $dry ? !empty($ship['result']['ok']) : in_array($ship['state'], ['committed', 'deployed'], true);
+    $out = (string)(($ship['result'] ?? [])['output'] ?? '') ?: (string)(($ship['deploy'] ?? [])['output'] ?? '') ?: (string)(($ship['commit'] ?? [])['output'] ?? '');
+    $pb = (int)($p['playbook_id'] ?? 0) ? slackai_playbook($pdo, (int)$p['playbook_id']) : null;
+    $title = trim($lines[0], '*');
+    $id = slackai_result_add($pdo, $now, $rid, $pb, 'fix', $dry ? 'test' : (!empty($ship['auto']) ? 'auto' : 'manual'), $ok, $title, ltrim((string)($lines[1] ?? ''), '- '),
+                             implode("\n", array_slice($lines, 1)) . ($out !== '' ? "\n\n" . $out : ''), $jobId);
+    $short = array_values(array_filter($lines, fn($l) => str_starts_with($l, '- 확인 결과') || str_starts_with($l, '- 커밋:') || str_starts_with($l, '- 처리 지침') || str_starts_with($l, '- 파일(')));
+    return slackai_notify_note($pdo, $now, $cfg, $rid, slackai_result_note($pdo, $cfg, $id, $title, array_map(fn($l) => substr($l, 2), $short)), $listUrl, $jobId, $post);
 }
 
 /** 시험 채널에 올릴 글(md) */

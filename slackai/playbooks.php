@@ -187,7 +187,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         <td class="nw">${h(KIND[p.kind] || p.kind)}</td>
         <td><div class="chips">${!p.enabled ? '<span class="chip" title="쓰지 않습니다">미사용</span>' : p.auto ? '<span class="chip ready" title="조건이 맞으면 사람 확인 없이 실제로 처리합니다">자동화</span>' : '<span class="chip on" title="실제로는 하지 않고 결과를 슬랙 시험 채널에 알립니다">테스트</span>'}${p.source === "ai" && !p.enabled ? '<span class="chip ready" title="AI 가 처리 기록을 바탕으로 등록한 초안입니다. 내용을 확인하고 테스트나 자동화로 바꿔야 쓰입니다">AI 등록 · 확인 필요</span>' : ""}${p.doc_md ? '<span class="chip" title="자동화 문서(md)가 붙어 있음">md</span>' : ""}${p.topic_key ? `<span class="chip" title="처리 기록 주제 ${h(p.topic_key)} 에 이어져 있음">주제 연결</span>` : ""}</div></td>
         <td>등록 ${ad.posted}건 · 연속 그대로 ${ad.unedited_streak}건 ${ready ? '<span class="chip warn">자동으로 바꿀 수 있음</span>' : ""}</td>
-        <td class="nw">${h(String(p.updated_by || "").split("@")[0])}<div class="sub">${h(String(p.updated_at || "").slice(0, 16))}</div></td>
+        <td class="nw"><span title="${h(p.updated_by || "")}">${h(p.updated_name || String(p.updated_by || "").split("@")[0])}</span><div class="sub">${h(String(p.updated_at || "").slice(0, 16))}</div></td>
       </tr>`;
     }).join("");
     $("list").querySelector("tbody").innerHTML = rows || '<tr><td colspan="5" class="note">아직 없습니다. [새 처리 지침] 으로 만듭니다.</td></tr>';

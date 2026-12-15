@@ -50,7 +50,7 @@ final class ai_jobs_test extends TestCase
             `kind` VARCHAR(60) NOT NULL DEFAULT '',
             PRIMARY KEY (`id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        foreach (['slackai_seen', 'slackai_jobs', 'slackai_analysis', 'slackai_similar', 'slackai_events',
+        foreach (['slackai_seen', 'slackai_jobs', 'slackai_analysis', 'slackai_similar', 'slackai_events', 'slackai_results',
                   'slackai_playbooks', 'slackai_code', 'slackai_lessons', 'slackai_asks', 'slackai_actions', 'slackai_feedback', 'slackai_proposals', 'slackai_qna', 'slackai_settings',
                   'slackai_coach_runs', 'slackai_coach_topics', 'slackai_ticket_commits', 'school_access', 'schools'] as $t) {
             $this->pdo->exec("DROP TABLE IF EXISTS `{$t}`");
@@ -108,7 +108,7 @@ final class ai_jobs_test extends TestCase
         $before = $this->pdo->query("SHOW CREATE TABLE requests")->fetch()['Create Table'];
         slackai_migrate($this->pdo);   // 두 번 불러도 된다
         $this->assertSame($before, $this->pdo->query("SHOW CREATE TABLE requests")->fetch()['Create Table']);
-        $this->assertSame(13, (int)$this->one("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'slackai\\_%'"));
+        $this->assertSame(14, (int)$this->one("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'slackai\\_%'"));
     }
 
     public function test_열린_일감은_티켓당_하나(): void
@@ -1891,9 +1891,17 @@ final class ai_jobs_test extends TestCase
         $post = function ($method, $token, $fields) use (&$sent) { $sent[] = $fields; return ['ok' => true, 'ts' => '1700000000.' . count($sent)]; };
         $this->assertTrue(slackai_ship_notify($this->pdo, self::NOW, $dry, (int)$job['id'], '', $post)['posted']);
         $text = end($sent)['text'];
-        foreach (['시험 실행', '아무것도 하지 않았습니다', '그대로 들어갑니다', 'SVN 저장소에 커밋', 'safepush', 'IBT 비밀번호 검증', '(테스트)', 'mod/quiz/startattempt.php', '#bugfix'] as $needle) {
+        // 채널에는 요약과 처리 결과 화면의 주소만, 전체 내용은 처리 결과에 남는다
+        foreach (['시험 실행', '아무것도 하지 않았습니다', '그대로 들어갑니다', 'IBT 비밀번호 검증', '(테스트)', 'mod/quiz/startattempt.php', '처리 결과 #'] as $needle) {
             $this->assertStringContainsString($needle, $text);
         }
+        $this->assertStringNotContainsString('#bugfix', $text);
+        $res = slackai_results($this->pdo, ['mode' => 'test', 'kind' => 'fix']);
+        $this->assertSame([1, 'Rec1', 'IBT 비밀번호 검증', 1], [count($res), $res[0]['request_id'], $res[0]['playbook_name'], $res[0]['ok']]);
+        foreach (['SVN 저장소에 커밋', 'safepush', 'mod/quiz/startattempt.php', '#bugfix'] as $needle) $this->assertStringContainsString($needle, $res[0]['body_md']);
+        $this->pdo->exec("INSERT INTO slackai_settings (k, v, updated_by, updated_at) VALUES ('portal_url', 'https://portal.example/slackai/', 'auto', NOW())");
+        $this->assertStringContainsString('https://portal.example/slackai/results.php#r7', slackai_result_note($this->pdo, $dry, 7, '제목', ['한 줄']));
+        $this->assertStringContainsString('https://x.example/s/results.php#r7', slackai_result_note($this->pdo, ['portal_url' => 'https://x.example/s'] + $dry, 7, '제목', []));
         $this->assertSame('C0TEST', end($sent)['channel']);
         $this->assertFalse(slackai_view($this->pdo, $dry, 'Rec1')['ship_can']['live']);
 
