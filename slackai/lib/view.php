@@ -58,7 +58,8 @@ function slackai_view(PDO $pdo, array $cfg, string $rid) {
         'fix_status' => $proposal ? (string)$proposal['status'] : '',
         'fix_commit' => $proposal ? (string)($proposal['commit_id'] ?? '') : '',
         'ship_can' => ['commit' => !empty($cfg['commit_enabled']) && empty($cfg['practice']), 'deploy' => !empty($cfg['deploy_enabled']) && empty($cfg['practice']),
-                       'auto' => !empty($cfg['fix_auto']), 'live' => !empty($cfg['ship_live'])],
+                       // live: 이 티켓의 수정 지침이 "자동화" 라 승인하면 실제로 커밋·배포한다. 아니면(테스트) 시험 실행만 한다
+                       'live' => (function ($pb) { return (bool)($pb && $pb['enabled'] && $pb['auto']); })(slackai_ship_playbook($pdo, $proposal))],
         'commit_job' => $jobs['commit'],
         'deploy_job' => $jobs['deploy'],
         'reply_job' => $jobs['reply'],

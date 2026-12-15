@@ -292,7 +292,7 @@ final class server_run_test extends TestCase
     private function pass(array $opt, array $cfg = []): array
     {
         $never = function () { $this->fail('슬랙을 불렀다'); };
-        return slackai_runner_pass($this->pdo, $cfg + self::CFG, $opt + ['lock' => false, 'clock' => fn() => self::NOW, 'post' => $never, 'find' => $never, 'get' => $never,
+        return slackai_runner_pass($this->pdo, $cfg + self::CFG, $opt + ['lock' => false, 'draft' => false, 'clock' => fn() => self::NOW, 'post' => $never, 'find' => $never, 'get' => $never,
                                                                          'log' => function ($m) { $this->fail("기록: {$m}"); }]);
     }
 

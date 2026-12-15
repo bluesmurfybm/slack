@@ -192,6 +192,12 @@ function slackai_notify_job(PDO $pdo, int $now, array $cfg, int $jobId, string $
         return slackai_notify_reply($pdo, $now, $cfg, $rid, (string)$a['reply_md'], $listUrl, 'bot',
                                     ['auto' => true, 'job_id' => $jobId, 'playbook_id' => $a['playbook_id']], $post, $find);
     }
+    // 테스트로 둔 안내 답변 지침: 실제 티켓에는 달지 않고, 달았을 답변을 시험 채널에 알린다(답변 초안으로도 남아 있다)
+    $pb = (int)$a['playbook_id'] ? slackai_playbook($pdo, (int)$a['playbook_id']) : null;
+    if ($pb && $pb['enabled'] && !$pb['auto'] && $pb['kind'] === 'reply' && trim((string)$a['reply_md']) !== '') {
+        $text = "**[테스트] 안내 답변 — 실제 티켓에는 답변을 달지 않았습니다**\n- 처리 지침: {$pb['name']} (테스트)\n- 자동화였다면 아래 답변을 달았을 것입니다\n\n" . trim((string)$a['reply_md']);
+        return slackai_notify_note($pdo, $now, $cfg, $rid, $text, $listUrl, $jobId, $post);
+    }
     // 처리 기록과 같은 건으로 본 티켓(서버 조치 · 같은 코드 수정 · 문구 수정)은 시험 채널에 "자동화 후보" 로만 알린다. 실행하지 않는다
     require_once __DIR__ . '/match.php';
     if (in_array((string)$a['match_route'], SLACKAI_MATCH_NOTE_ROUTES, true)) {

@@ -450,7 +450,7 @@
   function diffHtml(p) { return SlackAiDiff.html(p, CSMS); }
 
   // 처리 지침 실행(코드 수정): 수정 지침이 만든 바뀔 내용(diff)을 확인·승인하고, 커밋 · 운영 배포 결과를 본다
-  const FIX_MODE = auto => auto ? "곧바로 운영 서버에 적용" : "개발자 확인 후 진행";
+  const FIX_MODE = auto => auto ? "자동화" : "테스트 (슬랙 채널에 보고)";
   // 이 티켓의 코드 수정에 쓰이는(쓰인) 수정 지침 {id, name, auto}
   function fixGuide(st) {
     const pt = st.port || {};
@@ -467,26 +467,28 @@
       <div class="sa-ref-t"><b>${h(name)}</b>${chips}</div>${lines.filter(Boolean).map(l => `<div class="sa-why">${l}</div>`).join("")}</div>`;
     let b = "";
     if (g) {
-      const autoNow = g.auto && sc.auto && sc.commit;
+      const autoNow = g.auto && sc.commit;
       const how = busy(st.port_job) ? "지금 이 대학 소스에 맞춰 고칠 내용을 만들고 있습니다."
         : sh && sh.state === "wait" ? "커밋 · 운영 배포를 실행하고 있습니다."
         : sh && sh.state === "deployed" ? "커밋하고 운영 서버에 반영했습니다."
         : sh && sh.state === "committed" ? "커밋했습니다. 운영 서버에는 아직 올리지 않았습니다."
         : sh && sh.state === "dry" ? "시험 실행을 했습니다(실제 커밋·배포는 하지 않음). 결과는 아래 「코드 수정」과 시험 채널에 있습니다."
         : sh && sh.state !== "commit_failed" ? "커밋은 됐지만 운영 서버에 올라가지 않았습니다. 아래 「코드 수정」에서 내용을 확인하세요."
-        : st.fix_status === "proposed" && st.fix_show ? (autoNow ? "곧바로 적용할 조건(문법 검사 통과 · 타 업체 플러그인 미포함 · 첫 실행)을 채우지 못해 개발자 확인을 기다립니다."
-                                                              : "아래 「코드 수정」에서 바뀔 내용을 확인하고 승인하면 커밋하고 운영 서버에 올립니다.")
-        : pt.can ? (autoNow ? "실행하면 고칠 내용을 만든 뒤 사람 확인 없이 커밋하고 운영 서버에 올립니다." : "실행하면 고칠 내용을 만들어 아래에 보여 줍니다. 승인하기 전에는 소스에 아무것도 하지 않습니다.")
+        : st.fix_status === "proposed" && st.fix_show ? (autoNow ? "자동으로 적용할 조건(문법 검사 통과 · 타 업체 플러그인 미포함 · 첫 실행)을 채우지 못해 개발자 확인을 기다립니다."
+                                                              : g.auto ? "아래 「코드 수정」에서 바뀔 내용을 확인하고 승인합니다."
+                                                              : "테스트 지침입니다. 아래 「코드 수정」에서 바뀔 내용을 볼 수 있고, 승인해도 시험 실행만 합니다.")
+        : pt.can ? (autoNow ? "실행하면 고칠 내용을 만든 뒤 사람 확인 없이 커밋하고 운영 서버에 올립니다." : g.auto ? "실행하면 고칠 내용을 만들어 아래에 보여 줍니다. 승인하기 전에는 소스에 아무것도 하지 않습니다."
+                                       : "실행하면 고칠 내용을 만들어 아래에 보여 주고, 지금 소스에 들어가는지만 확인해 시험 채널에 알립니다. 소스에는 아무것도 하지 않습니다.")
         : "";
-      const warn = [sc.commit && !sc.live ? "시험 모드입니다(slackai_ship_live 꺼짐): 실제 저장소와 운영 서버에는 아무것도 하지 않고, 패치가 들어가는지만 확인해 결과를 시험 채널에 알립니다." : "",
-                    g.auto && !sc.auto ? "곧바로 적용이 꺼져 있어(slackai_fix_auto) 지금은 개발자 확인 후 진행으로 동작합니다." : "",
+      const warn = [sc.commit && !g.auto ? "테스트로 설정된 처리 지침입니다: 실제 저장소와 운영 서버에는 아무것도 하지 않고, 패치가 들어가는지만 확인해 결과를 시험 채널에 알립니다. 실제로 반영하려면 처리 지침 화면에서 자동화로 바꿉니다." : "",
+                    g.auto && sc.commit ? "자동화로 설정된 처리 지침입니다: 실제 저장소에 커밋하고 운영 서버에 올립니다." : "",
                     !sc.commit ? "커밋·배포 실행이 꺼져 있습니다(slackai_commit_enabled). 승인한 뒤 패치를 받아 직접 반영합니다."
                       : !sc.deploy ? "운영 배포가 꺼져 있어(slackai_deploy_enabled) 커밋까지만 합니다." : ""];
       b += box("코드 수정 지침", g.name, `<span class="sa-chip ${g.auto ? "warn" : "ok"}">${h(FIX_MODE(g.auto))}</span>
           ${pt.baseline ? `<span class="sa-note">기준 처리 기록 ${h(pt.baseline)}${pt.same_ver ? " (같은 무들 버전)" : ""}</span>` : ""}`, [h(how)].concat(warn.map(h)));
     }
     if (pb && !(g && pb.kind === "fix")) {
-      const mode = pb.auto_ready ? "봇이 스스로 처리" : pb.auto ? "자동(지금은 사람 확인)" : "사람 확인 후 진행";
+      const mode = pb.auto_ready ? "봇이 스스로 처리" : pb.auto ? "자동화(지금은 사람 확인)" : "테스트 (슬랙 채널에 보고)";
       const how = pb.kind === "action" ? "서버 조치: 미리 보기로 바뀔 내용을 확인한 뒤 실행합니다(문의 · 댓글 탭의 처리 지침 카드)."
         : pb.kind === "fix" ? "개발자에게 보여 주는 수정 지침입니다." : "이 지침의 답변 틀로 답변 초안을 만듭니다.";
       b += box(PB_KIND[pb.kind] || pb.kind, pb.name, `<span class="sa-chip ${pb.auto_ready ? "warn" : "ok"}">${h(mode)}</span>
@@ -595,7 +597,7 @@
             <input type="text" class="sa-in wide" id="fix-msg" maxlength="300" value="${h(msg)}">
             <div class="sa-bar">
               <button type="button" class="sa-btn primary big" data-do="ship-run" ${(p.lint || []).length ? "disabled" : ""}
-                title="${h(!sc.live ? "시험 모드: 패치가 지금 소스에 들어가는지만 확인하고 결과를 시험 채널에 알립니다. 실제 커밋·배포는 하지 않습니다" : "이 diff 그대로 " + where + " 에 커밋" + (sc.deploy ? "하고, 그 파일만 운영 서버에 올립니다" : "합니다(운영 배포는 꺼져 있습니다)"))}">${!sc.live ? "승인 (시험 실행)" : sc.deploy ? "승인 (커밋 및 배포)" : "승인 (커밋)"}</button>
+                title="${h(!sc.live ? "테스트 지침: 패치가 지금 소스에 들어가는지만 확인하고 결과를 시험 채널에 알립니다. 실제 커밋·배포는 하지 않습니다" : "이 diff 그대로 " + where + " 에 커밋" + (sc.deploy ? "하고, 그 파일만 운영 서버에 올립니다" : "합니다(운영 배포는 꺼져 있습니다)"))}">${!sc.live ? "승인 (시험 실행)" : sc.deploy ? "승인 (커밋 및 배포)" : "승인 (커밋)"}</button>
               ${p.status === "proposed" ? '<button type="button" class="sa-btn danger" data-do="fix-reject">반려</button>' : ""}
             </div></div>`;
         } else {

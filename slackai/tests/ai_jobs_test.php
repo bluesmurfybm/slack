@@ -753,7 +753,16 @@ final class ai_jobs_test extends TestCase
         $this->analyzed(['playbook_id' => $id, 'playbook_args' => ['course' => '5'], 'playbook_conf' => 1, 'can_answer' => true]);
         $s = slackai_state($this->pdo, 'Rec1');
         $this->assertSame(0, $s['analysis']['can_answer']);
-        $this->assertSame(['자동이 꺼져 있음'], slackai_playbook_for_analysis($this->pdo, $s['analysis'])['auto_blockers']);
+        $this->assertSame(['테스트로 설정돼 있음'], slackai_playbook_for_analysis($this->pdo, $s['analysis'])['auto_blockers']);
+        // 테스트 지침: 실제 티켓에는 달지 않고, 달았을 답변을 시험 채널에 알린다
+        $sent = [];
+        $post = function ($method, $token, $fields) use (&$sent) { $sent[] = $fields; return ['ok' => true, 'ts' => '1700000000.' . count($sent)]; };
+        $jobId = (int)$this->one("SELECT job_id FROM slackai_analysis WHERE request_id = 'Rec1'");
+        $r = slackai_notify_job($this->pdo, self::NOW, ['post_token' => 'xoxb-test', 'post_channel' => 'C0TEST'] + self::CFG, $jobId, '', $post);
+        $this->assertSame([true, 'note', 'C0TEST'], [$r['posted'], $r['mode'], end($sent)['channel']]);
+        $this->assertStringContainsString('[테스트] 안내 답변', end($sent)['text']);
+        $this->assertStringContainsString('5 강좌', end($sent)['text']);
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'reply.posted'"));
 
         // 없는·꺼진 처리 지침 번호는 버린다
         $this->playbook(['id' => $id, 'enabled' => 0]);
@@ -1041,7 +1050,12 @@ final class ai_jobs_test extends TestCase
         slackai_action_request($this->pdo, self::NOW, $cfg, 'Rec1', 'preview', $by);
         $job = $this->actionJob();
         $this->done($job, ['action' => ['ok' => true, 'changed' => true, 'hash' => str_repeat('c', 64)]]);
-        $this->assertSame('wait_human', slackai_action_after($this->pdo, self::NOW, $cfg, (int)$job['id'], '', fn() => null));
+        // 테스트 지침: 실행하지 않고 미리 보기 결과를 시험 채널에 알린다
+        $sent = [];
+        $post = function ($method, $token, $fields) use (&$sent) { $sent[] = $fields; return ['ok' => true, 'ts' => '1700000000.' . count($sent)]; };
+        $this->assertSame('wait_human', slackai_action_after($this->pdo, self::NOW, ['post_token' => 'xoxb-test', 'post_channel' => 'C0TEST'] + $cfg, (int)$job['id'], '', $post));
+        $this->assertStringContainsString('[테스트] 서버 조치 미리 보기', end($sent)['text']);
+        $this->assertStringContainsString('실행하지 않았습니다', end($sent)['text']);
         $this->pdo->exec("UPDATE slackai_actions SET updated_at = '" . slackai_dt(self::NOW - 3700) . "'");
         $fails(self::ACT, 'apply', '1시간');
         $this->pdo->exec("UPDATE slackai_actions SET updated_at = '" . slackai_dt(self::NOW) . "'");
@@ -1758,7 +1772,7 @@ final class ai_jobs_test extends TestCase
 
     // ------------------------------------------------------------------ 처리 지침 실행의 뒤 절반: 커밋 → 운영 배포(ship)
 
-    private const SHIP_ON = self::PORT_ON + ['commit_enabled' => true, 'deploy_enabled' => true, 'fix_auto' => true, 'ship_live' => true];
+    private const SHIP_ON = self::PORT_ON + ['commit_enabled' => true, 'deploy_enabled' => true];
 
     /** 패치가 만들어진 상태(확인 대기)까지. @return int port 일감 번호 */
     private function shipReady(int $auto): int
@@ -1775,15 +1789,13 @@ final class ai_jobs_test extends TestCase
         return slackai_ship_of(slackai_fix_get($this->pdo, 'Rec1', false));
     }
 
-    public function test_확인_후_진행_지침은_승인해야_커밋하고_배포_결과를_남긴다(): void
+    public function test_자동화_지침을_사람이_승인하면_커밋하고_배포_결과를_남긴다(): void
     {
-        $portJob = $this->shipReady(0);
+        $portJob = $this->shipReady(1);
         $p = slackai_fix_get($this->pdo, 'Rec1', false);
         $this->assertSame('proposed', $p['status']);
-        $this->assertSame(['IBT 비밀번호 검증', 0], [slackai_ship_playbook($this->pdo, $p)['name'], slackai_ship_playbook($this->pdo, $p)['auto']]);
-        // 확인 후 진행: 패치가 만들어져도 스스로 커밋하지 않는다
-        $this->assertSame('review', slackai_ship_after($this->pdo, self::NOW, self::SHIP_ON, $portJob));
-        $this->assertSame([], $this->ship());
+        $this->assertSame(['IBT 비밀번호 검증', 1], [slackai_ship_playbook($this->pdo, $p)['name'], slackai_ship_playbook($this->pdo, $p)['auto']]);
+        $this->assertTrue(slackai_view($this->pdo, self::SHIP_ON, 'Rec1')['ship_can']['live']);
         $by = 'dev@example.com';
         $this->refuses(fn() => slackai_ship_request($this->pdo, self::NOW, self::PORT_ON, 'Rec1', 'all', '', $by), 'slackai_commit_enabled');
         $this->refuses(fn() => slackai_ship_request($this->pdo, self::NOW, self::SHIP_ON + ['practice' => true], 'Rec1', 'all', '', $by), '연습 모드');
@@ -1828,8 +1840,7 @@ final class ai_jobs_test extends TestCase
     public function test_곧바로_적용_지침은_사람_없이_커밋하고_실패하면_자동_처리를_끈다(): void
     {
         $portJob = $this->shipReady(1);
-        // 스위치가 꺼져 있으면 곧바로 적용 지침이어도 확인 후 진행으로 남는다
-        $this->assertSame('off', slackai_ship_after($this->pdo, self::NOW, ['fix_auto' => false] + self::SHIP_ON, $portJob));
+        // 커밋 실행이 꺼져 있으면 자동화 지침이어도 아무것도 걸지 않는다
         $this->assertSame('off', slackai_ship_after($this->pdo, self::NOW, ['commit_enabled' => false] + self::SHIP_ON, $portJob));
         $this->assertSame([], $this->ship());
         $this->assertSame('queued', slackai_ship_after($this->pdo, self::NOW, self::SHIP_ON, $portJob));
@@ -1858,12 +1869,12 @@ final class ai_jobs_test extends TestCase
         $this->assertSame(0, (int)slackai_playbook($this->pdo, $id)['auto']);
     }
 
-    public function test_시험_모드에서는_커밋하지_않고_결과를_시험_채널에_알린다(): void
+    public function test_테스트_지침은_커밋하지_않고_결과를_시험_채널에_알린다(): void
     {
-        $portJob = $this->shipReady(1);
-        $dry = ['ship_live' => false, 'post_token' => 'xoxb-test', 'post_channel' => 'C0TEST'] + self::SHIP_ON;
-        // 곧바로 적용 지침: 스스로 걸리지만 시험 실행이다. 패치는 확인 대기 그대로다
-        $this->assertSame('queued', slackai_ship_after($this->pdo, self::NOW, $dry, $portJob));
+        $portJob = $this->shipReady(0);
+        $dry = ['post_token' => 'xoxb-test', 'post_channel' => 'C0TEST'] + self::SHIP_ON;
+        // 테스트 지침: 스스로 걸리지만 시험 실행이다. 패치는 확인 대기 그대로다
+        $this->assertSame('test', slackai_ship_after($this->pdo, self::NOW, $dry, $portJob));
         $this->assertSame(['proposed', 'wait', true], [slackai_fix_get($this->pdo, 'Rec1', false)['status'], $this->ship()['state'], $this->ship()['dry']]);
         $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1', ['ship']);
         $in = slackai_ship_input($this->pdo, 'Rec1', json_decode((string)$this->job((int)$job['id'])['params'], true));
@@ -1880,20 +1891,103 @@ final class ai_jobs_test extends TestCase
         $post = function ($method, $token, $fields) use (&$sent) { $sent[] = $fields; return ['ok' => true, 'ts' => '1700000000.' . count($sent)]; };
         $this->assertTrue(slackai_ship_notify($this->pdo, self::NOW, $dry, (int)$job['id'], '', $post)['posted']);
         $text = end($sent)['text'];
-        foreach (['시험 실행', '아무것도 하지 않았습니다', '그대로 들어갑니다', 'SVN 저장소에 커밋', 'safepush', 'IBT 비밀번호 검증', '곧바로 운영 서버에 적용', 'mod/quiz/startattempt.php', '#bugfix'] as $needle) {
+        foreach (['시험 실행', '아무것도 하지 않았습니다', '그대로 들어갑니다', 'SVN 저장소에 커밋', 'safepush', 'IBT 비밀번호 검증', '(테스트)', 'mod/quiz/startattempt.php', '#bugfix'] as $needle) {
             $this->assertStringContainsString($needle, $text);
         }
         $this->assertSame('C0TEST', end($sent)['channel']);
         $this->assertFalse(slackai_view($this->pdo, $dry, 'Rec1')['ship_can']['live']);
 
-        // 시험 실행이 실패해도 패치는 그대로다. 글은 지울 수 있고, 실제로 켠 뒤에는 승인하면 커밋으로 간다
+        // 시험 실행이 실패해도 패치는 그대로다. 글은 지울 수 있고, 지침을 자동화로 바꾼 뒤에는 승인하면 커밋으로 간다
         slackai_ship_request($this->pdo, self::NOW, $dry, 'Rec1', 'all', '', 'dev@example.com');
         $job = slackai_claim($this->pdo, self::CFG, self::NOW, 'pc:1', ['ship']);
         slackai_report($this->pdo, self::NOW, ['job_id' => $job['id'], 'worker' => 'pc:1', 'event' => 'failed', 'error' => '저장소를 받지 못했습니다']);
         $this->assertSame(['proposed', 'dry', false], [slackai_fix_get($this->pdo, 'Rec1', false)['status'], $this->ship()['state'], $this->ship()['result']['ok']]);
         slackai_ship_dismiss($this->pdo, self::NOW, 'Rec1', 'dev@example.com');
         $this->assertTrue($this->ship()['hidden']);
+        $this->pdo->exec("UPDATE slackai_playbooks SET auto = 1 WHERE kind = 'fix'");
         slackai_ship_request($this->pdo, self::NOW, self::SHIP_ON, 'Rec1', 'all', '', 'dev@example.com');
         $this->assertSame(['committing', false], [slackai_fix_get($this->pdo, 'Rec1', false)['status'], $this->ship()['dry']]);
+    }
+
+    // ------------------------------------------------------------------ 처리 지침 초안 자동 등록(lib/draft.php)
+
+    /** 새 티켓 Rec5 가 처리 기록과 같은 건으로 대조된 상태 */
+    private function matched(int $runId, string $route, string $rid = 'Rec5'): void
+    {
+        $this->ticket($rid, ['title' => '[마바대] 같은 요청']);
+        $this->pdo->exec("INSERT INTO slackai_analysis (request_id, match_run_id, match_route, match_conf, created_at, updated_at) VALUES ('{$rid}', {$runId}, '{$route}', 0.85, NOW(), NOW())");
+    }
+
+    public function test_자동화_후보로_분류된_주제에_지침이_없으면_꺼진_초안을_등록한다(): void
+    {
+        require_once __DIR__ . '/../lib/draft.php';
+        $runId = $this->coachRun(['handling' => 'server', 'topic_key' => 'season-attendance-bulk-setting', 'topic_label' => '계절학기 출석부 일괄 설정',
+                                  'auto_level' => 'approve', 'auto_steps' => "1. 예시 강좌를 조회한다\n2. 스크립트로 적용한다", 'auto_params' => '연도, 학기 코드, 예시 강좌 번호']);
+        $sent = [];
+        $post = function ($m, $t, $f) use (&$sent) { $sent[] = $f; return ['ok' => true, 'ts' => '1700000000.' . count($sent)]; };
+        $cfg = self::CFG + ['api_key' => 'sk-test', 'post_token' => 'xoxb-test', 'post_channel' => 'C0TEST'];
+        // 대조된 티켓이 없으면 아무것도 하지 않는다
+        $this->assertSame('none', slackai_draft_scan($this->pdo, self::NOW, $cfg, null, $post, '')['state']);
+        $this->matched($runId, 'action');
+
+        $asked = [];
+        $gen = function ($key, $opt) use (&$asked) {
+            $asked[] = $opt;
+            return ['data' => ['name' => '계절학기 온라인 출석부 일괄 설정', 'match_hint' => "[맞는 문의]\n- 학사반입 뒤 예시 강좌 기준 일괄 설정 요청", 'guide' => '',
+                               'doc_md' => "## 처리 순서\n1. 예시 강좌 조회", 'reply_tpl' => '안녕하세요. {요청한 학기} 강좌에 일괄 적용했습니다.'], 'cost_usd' => 0.02];
+        };
+        $made = slackai_draft_scan($this->pdo, self::NOW, $cfg, $gen, $post, '', 'sonnet');
+        $this->assertSame(['created', 'action', 'model'], [$made['state'], $made['kind'], $made['by']]);
+        $this->assertStringContainsString('계절학기 출석부 일괄 설정', $asked[0]['user']);
+        $pb = slackai_playbook($this->pdo, $made['id']);
+        // 꺼진 상태 · 자동 아님 · 그 주제에 이어 둠 · 스크립트는 비어 있음 · AI 등록 표시
+        $this->assertSame([0, 0, 'season-attendance-bulk-setting', '', 'ai', 'action'],
+                          [$pb['enabled'], $pb['auto'], $pb['topic_key'], (string)$pb['script'], $pb['source'], $pb['kind']]);
+        $this->assertSame('안녕하세요. (요청한 학기) 강좌에 일괄 적용했습니다.', $pb['reply_tpl']);   // 중괄호는 인자 자리로 읽히므로 바꾼다
+        $this->assertStringContainsString('AI 가 처리 기록', $pb['doc_md']);
+        $this->assertSame([], slackai_playbooks_by_topic($this->pdo));                              // 꺼져 있어 대조·실행에 쓰이지 않는다
+        $this->assertSame([], slackai_playbooks($this->pdo, true));
+        $this->assertStringContainsString('처리 지침 초안을 등록했습니다 (꺼진 상태)', end($sent)['text']);
+        $this->assertSame('C0TEST', end($sent)['channel']);
+
+        // 주제마다 한 번만: 다시 돌아도, 사람이 지워도 다시 만들지 않는다
+        $this->assertSame('none', slackai_draft_scan($this->pdo, self::NOW, $cfg, $gen, $post, '')['state']);
+        slackai_playbook_delete($this->pdo, self::NOW, $made['id'], 'dev@example.com');
+        $this->assertSame('none', slackai_draft_scan($this->pdo, self::NOW, $cfg, $gen, $post, '')['state']);
+        $this->assertCount(1, $asked);
+        // 켜려면 스크립트 경로를 적어야 한다
+        $this->refuses(fn() => $this->playbook(['kind' => 'action', 'name' => 'x', 'script' => '', 'reply_tpl' => '', 'args' => [], 'enabled' => 1]), '스크립트 경로');
+    }
+
+    public function test_초안의_종류는_처리_방식을_따르고_이미_지침이_있는_주제는_건너뛴다(): void
+    {
+        require_once __DIR__ . '/../lib/draft.php';
+        $post = fn() => ['ok' => true, 'ts' => '1.1'];
+        // 코드 수정 주제: 모델을 못 쓰면 처리 기록의 글로 수정 지침 초안을 만든다
+        $code = $this->coachRun(['ticket_id' => 'RecPAST002', 'handling' => 'code_school', 'topic_key' => 'excel-sort', 'topic_label' => '엑셀 정렬', 'diff' => self::PORT_DIFF,
+                                 'resolution' => 'export.php 의 정렬 조건을 화면과 맞춘다']);
+        $this->matched($code, 'code', 'Rec5');
+        $made = slackai_draft_scan($this->pdo, self::NOW, self::CFG, null, $post, '');
+        $pb = slackai_playbook($this->pdo, $made['id']);
+        $this->assertSame(['created', 'fix', 'record', 0, 'excel-sort', '엑셀 정렬', 'export.php 의 정렬 조건을 화면과 맞춘다'],
+                          [$made['state'], $made['kind'], $made['by'], $pb['enabled'], $pb['topic_key'], $pb['name'], $pb['guide']]);
+        // 꺼져 있으므로 패치 옮기기도 걸리지 않는다
+        $this->refuses(fn() => slackai_port_resolve($this->pdo, self::PORT_ON, 'Rec5'), '수정 지침이 없습니다');
+
+        // 안내 주제 → 정해진 안내
+        $guide = $this->coachRun(['ticket_id' => 'RecPAST003', 'handling' => 'guide', 'topic_key' => 'assign-size', 'topic_label' => '과제 용량']);
+        $this->matched($guide, 'answer', 'Rec6');
+        $made = slackai_draft_scan($this->pdo, self::NOW, self::CFG, null, $post, '');
+        $this->assertSame(['created', 'reply', '과제 설정에서 최대 제출 용량을 올리시면 됩니다.'], [$made['state'], $made['kind'], slackai_playbook($this->pdo, $made['id'])['reply_tpl']]);
+
+        // 사람이 이미 지침을 이어 둔 주제, 사람이 처리할 것으로 분류된 티켓, 제외 판정 주제는 만들지 않는다
+        $srv = $this->coachRun(['ticket_id' => 'RecPAST004', 'handling' => 'server', 'topic_key' => 'cron-dead', 'topic_label' => '크론']);
+        $this->playbook(['kind' => 'action', 'name' => '크론 되살리기', 'script' => 'builtin:cronfix', 'reply_tpl' => '', 'args' => [], 'topic_key' => 'cron-dead', 'auto' => 0]);
+        $this->matched($srv, 'action', 'Rec7');
+        $this->assertSame('linked', slackai_draft_scan($this->pdo, self::NOW, self::CFG, null, $post, '')['state']);
+        $manual = $this->coachRun(['ticket_id' => 'RecPAST005', 'handling' => 'data', 'topic_key' => 'grade-reimport', 'topic_label' => '성적 재반입']);
+        $this->matched($manual, 'manual', 'Rec8');
+        $this->assertSame('none', slackai_draft_scan($this->pdo, self::NOW, self::CFG, null, $post, '')['state']);
+        $this->assertSame(3, (int)$this->one("SELECT COUNT(*) FROM slackai_playbooks"));
     }
 }

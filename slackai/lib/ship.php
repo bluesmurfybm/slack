@@ -7,10 +7,12 @@
  *   2. blue-app 의 safepush 로 그 커밋의 파일만 운영 서버에 올린다.
  * 실행은 사무실 작업기(slackai/worker/wk/ship.py)가 한다. 모델은 쓰지 않는다.
  *
- * 언제 실행되나 — 수정 지침의 "적용 방식"
- *   개발자 확인 후 진행(auto=0)   패치가 만들어지면 화면에서 개발자가 [승인] 을 눌러야 커밋·배포한다
- *   곧바로 운영 서버에 적용(auto=1) 패치가 만들어지고 안전 조건(문법 검사 통과, 타 업체 플러그인 미포함)을 채우면 사람 없이 커밋·배포한다.
- *                                  config.php 의 slackai_fix_auto 도 켜져 있어야 한다. 실패하면 그 주제의 자동 처리를 끈다
+ * 언제, 어떻게 실행되나 — 수정 지침의 설정(처리 지침 화면)
+ *   미사용(enabled=0)            쓰지 않는다
+ *   테스트(enabled=1, auto=0)    시험 실행만 한다: 패치가 만들어지면 지금 소스에 들어가는지만 확인하고 결과를 시험 채널에 알린다.
+ *                                화면의 [승인] 도 시험 실행이다. 저장소와 운영 서버는 건드리지 않는다
+ *   자동화(enabled=1, auto=1)    패치가 만들어지고 안전 조건(문법 검사 통과, 타 업체 플러그인 미포함)을 채우면 사람 없이 커밋·배포한다.
+ *                                조건을 못 채우면 화면에서 개발자가 [승인] 을 눌러 커밋·배포한다. 자동 실행이 실패하면 그 주제의 자동 처리를 끈다
  *
  * 상태(slackai_proposals.ship, JSON)
  *   wait            작업기가 실행 중
@@ -21,7 +23,7 @@
  *   mismatch        커밋은 됐는데 배포 계획의 파일이 이번 커밋의 파일과 다름(배포하지 않았다) → [재배포]
  * 실패 글은 화면에 남고, [메시지 지우기] 로 사람이 지운다(상태는 그대로다).
  *
- * 시험 실행(slackai_ship_live 가 꺼져 있을 때 — 기본): 위 흐름을 그대로 타되 작업기는 패치가 지금 소스에 들어가는지만 확인하고
+ * 시험 실행(수정 지침이 테스트일 때): 위 흐름을 그대로 타되 작업기는 패치가 지금 소스에 들어가는지만 확인하고
  * 커밋·배포를 하지 않는다. 상태는 dry 가 되고 패치는 확인 대기 그대로다. 결과는 시험 채널(slackai_post_channel)에 알린다.
  *
  * 스위치: slackai_fix_enabled · slackai_commit_enabled(커밋) · slackai_deploy_enabled(배포) + 작업기 SLACKAI_SHIP_ALLOW(commit|deploy).
@@ -79,7 +81,9 @@ function slackai_ship_request(PDO $pdo, int $now, array $cfg, string $rid, strin
         if ($p['lint']) throw new SlackAiError('php 문법 오류가 있어 실행할 수 없습니다');
         if ((string)$p['diff'] === '') throw new SlackAiError('바뀐 내용이 없습니다');
         $msg = slackai_fix_message($message !== '' ? $message : (string)$p['commit_msg'], true);
-        $dry = empty($cfg['ship_live']);   // 시험 실행: 패치는 확인 대기 그대로 둔다
+        // 시험 실행: 수정 지침이 "자동화" 가 아니면 저장소·서버를 건드리지 않는다. 패치는 확인 대기 그대로 둔다
+        $pb = slackai_ship_playbook($pdo, $p);
+        $dry = !($pb && $pb['enabled'] && $pb['auto']);
         if ($dry && $p['status'] === 'approved') throw new SlackAiError('지금 상태에서는 실행할 수 없습니다');
         $job = slackai_enqueue($pdo, $now, 'ship', $rid, ['step' => 'all', 'deploy' => !empty($cfg['deploy_enabled']), 'dry' => $dry], $by, 7);
         slackai_ship_set($pdo, $now, $rid, ['state' => 'wait', 'step' => 'all', 'dry' => $dry, 'deploy_on' => !empty($cfg['deploy_enabled'])] + $base,
@@ -202,7 +206,7 @@ function slackai_ship_dismiss(PDO $pdo, int $now, string $rid, string $by): void
 }
 
 /**
- * 패치가 만들어진 뒤: 수정 지침이 "곧바로 운영 서버에 적용" 이고 안전 조건을 채우면 사람 없이 커밋·배포를 건다.
+ * 패치가 만들어진 뒤: 안전 조건을 채우면 사람 없이 건다 — 수정 지침이 "자동화" 면 커밋·배포, "테스트" 면 시험 실행(결과를 시험 채널에 알림).
  * @return string 무엇을 했는지(테스트·기록용)
  */
 function slackai_ship_after(PDO $pdo, int $now, array $cfg, int $jobId): string {
@@ -210,15 +214,16 @@ function slackai_ship_after(PDO $pdo, int $now, array $cfg, int $jobId): string 
     $st->execute([$jobId]);
     $job = $st->fetch();
     if (!$job || $job['kind'] !== 'port' || $job['status'] !== 'done') return 'skip';
-    if (empty($cfg['fix_enabled']) || empty($cfg['fix_auto']) || empty($cfg['commit_enabled']) || !empty($cfg['practice'])) return 'off';
+    if (empty($cfg['fix_enabled']) || empty($cfg['commit_enabled']) || !empty($cfg['practice'])) return 'off';
     $rid = (string)$job['request_id'];
     $p = slackai_fix_get($pdo, $rid, false);
     if (!$p || $p['status'] !== 'proposed' || $p['lint'] || slackai_ship_of($p)) return 'review';   // 못 만든 것, 문법 오류, 이미 한 번 실행한 것은 사람이 본다
     $pb = slackai_ship_playbook($pdo, $p);
-    if (!$pb || !$pb['enabled'] || !$pb['auto']) return 'review';
+    if (!$pb || !$pb['enabled']) return 'review';
     foreach (array_column($p['files'], 'file') as $f) if (slackai_port_third_party((string)$f)) return 'review';
     try {
-        return slackai_ship_request($pdo, $now, $cfg, $rid, 'all', '', 'auto', true)['created'] ? 'queued' : 'open';
+        // 테스트 지침이면 여기서 걸리는 것은 시험 실행이다(slackai_ship_request 가 지침의 설정을 보고 정한다)
+        return slackai_ship_request($pdo, $now, $cfg, $rid, 'all', '', 'auto', true)['created'] ? ($pb['auto'] ? 'queued' : 'test') : 'open';
     } catch (SlackAiError $e) {
         return 'review: ' . $e->getMessage();
     }
@@ -244,11 +249,11 @@ function slackai_ship_notify(PDO $pdo, int $now, array $cfg, int $jobId, string 
 function slackai_ship_note(PDO $pdo, array $p, array $ship): string {
     $pb = slackai_ship_playbook($pdo, $p);
     $files = array_values(array_filter(array_column($p['files'], 'file')));
-    $who = !empty($ship['auto']) ? '처리 지침이 자동으로 실행(곧바로 운영 서버에 적용)' : '승인: ' . (string)($ship['by'] ?? '');
+    $who = !empty($ship['auto']) ? '처리 지침이 자동으로 실행' : '승인: ' . (string)($ship['by'] ?? '');
     $lines = [];
     if (($ship['state'] ?? '') === 'dry') {
         $r = $ship['result'] ?? [];
-        $lines[] = '**[시험 실행] 코드 수정 커밋·배포 — 실제 저장소와 운영 서버에는 아무것도 하지 않았습니다**';
+        $lines[] = '**[테스트] 코드 수정 커밋·배포 시험 실행 — 실제 저장소와 운영 서버에는 아무것도 하지 않았습니다**';
         $lines[] = '- 확인 결과: ' . (!empty($r['ok']) ? '패치가 지금 소스에 그대로 들어갑니다' : '실패 — ' . (string)($r['summary'] ?? ''));
         if (!empty($r['ok']) && ($r['summary'] ?? '') !== '') $lines[] = '- ' . $r['summary'];
         $lines[] = '- 실제였다면: ' . strtoupper((string)$p['vcs']) . ' 저장소에 커밋' . (!empty($ship['deploy_on']) ? ' → safepush 로 아래 파일만 운영 서버에 배포' : '(운영 배포는 꺼져 있음)');
@@ -262,7 +267,7 @@ function slackai_ship_note(PDO $pdo, array $p, array $ship): string {
         $missing = (array)(($ship['deploy'] ?? [])['missing'] ?? []);
         if ($missing) $lines[] = '- 배포 계획에 없는 파일: ' . implode(', ', $missing);
     }
-    $lines[] = '- 처리 지침: ' . ($pb ? $pb['name'] . ' (' . ($pb['auto'] ? '곧바로 운영 서버에 적용' : '개발자 확인 후 진행') . ')' : '-');
+    $lines[] = '- 처리 지침: ' . ($pb ? $pb['name'] . ' (' . ($pb['auto'] ? '자동화' : '테스트') . ')' : '-');
     $lines[] = '- 실행: ' . $who;
     $lines[] = '- 커밋 메시지: ' . str_replace("\n", ' / ', (string)$p['commit_msg']);
     $lines[] = '- 파일(' . count($files) . '): ' . implode(', ', array_slice($files, 0, 10));

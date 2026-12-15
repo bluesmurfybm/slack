@@ -69,9 +69,11 @@ function slackai_playbook_save(PDO $pdo, int $now, array $in, string $by) {
     if (strlen($doc) > SLACKAI_PLAYBOOK_DOC_MAX) throw new SlackAiError('자동화 문서(md)가 너무 큽니다(100KB 이하)');
     if ($kind === 'reply' && $tpl === '') throw new SlackAiError('안내 답변의 틀을 적어 주세요');
     if ($kind === 'action') {
-        if ($script === '') throw new SlackAiError('실행할 스크립트 경로를 적어 주세요');
+        // 꺼 둔 지침(AI 가 등록한 초안 등)은 경로가 비어 있어도 된다. 켜려면 적어야 한다
+        $off = isset($in['enabled']) && empty($in['enabled']);
+        if ($script === '' && !$off) throw new SlackAiError('실행할 스크립트 경로를 적어 주세요(경로 없이 두려면 사용을 끕니다)');
         // 경로만 받는다. 공백·따옴표·셸 기호가 들어가면 명령을 덧붙일 수 있다
-        if (!preg_match('~^[A-Za-z0-9_./\\\\:-]+$~', $script)) throw new SlackAiError('스크립트 경로에는 공백이나 기호를 쓸 수 없습니다');
+        if ($script !== '' && !preg_match('~^[A-Za-z0-9_./\\\\:-]+$~', $script)) throw new SlackAiError('스크립트 경로에는 공백이나 기호를 쓸 수 없습니다');
         if (strpos($script, '..') !== false) throw new SlackAiError('스크립트 경로에 .. 은 쓸 수 없습니다');
         if (strncmp($script, 'builtin:', 8) === 0 && slackai_action_builtin($script) === '') {
             throw new SlackAiError('내장 조치는 builtin:' . implode(' · builtin:', SLACKAI_ACTION_BUILTINS) . ' 뿐입니다');
@@ -84,7 +86,7 @@ function slackai_playbook_save(PDO $pdo, int $now, array $in, string $by) {
     preg_match_all('/\{([a-z][a-z0-9_]*)\}/', $tpl, $m);
     $unknown = array_diff(array_unique($m[1]), $names, ['result']);
     if ($unknown) throw new SlackAiError('답변 틀에 인자 규칙에 없는 자리가 있습니다: {' . implode('}, {', $unknown) . '}');
-    // fix 의 auto 는 적용 방식이다: 0 = 개발자 확인 후 진행(승인하면 커밋·배포), 1 = 곧바로 운영 서버에 적용(lib/ship.php)
+    // 설정은 세 가지다: 미사용(enabled=0) · 테스트(enabled=1, auto=0 — 실제로 하지 않고 시험 채널에 알린다) · 자동화(enabled=1, auto=1)
     $auto = (int)!empty($in['auto']);
     $vals = [$kind, $name, $hint, $tpl ?: null, $script ?: null, $topic !== '' ? $topic : null, json_encode($args, JSON_UNESCAPED_UNICODE), $guide ?: null, $doc !== '' ? $doc : null,
              $auto, (int)(!isset($in['enabled']) || !empty($in['enabled'])), slackai_cut($by, 190), slackai_dt($now)];
@@ -174,7 +176,7 @@ function slackai_playbook_for_analysis(PDO $pdo, ?array $analysis, ?array $schoo
     $conf = (float)($analysis['playbook_conf'] ?? 0);
     $applied = slackai_playbook_apply($pb, json_decode((string)($analysis['playbook_args'] ?? ''), true) ?: []);
     $why = [];
-    if (!$pb['auto']) $why[] = '자동이 꺼져 있음';
+    if (!$pb['auto']) $why[] = '테스트로 설정돼 있음';
     if (!$applied['ok']) $why[] = '인자 확인 실패';
     if ($conf < SLACKAI_PLAYBOOK_MIN_CONF) $why[] = '매칭 신뢰도 낮음';
     if ($pb['kind'] === 'action') {

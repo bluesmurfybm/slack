@@ -103,10 +103,10 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         <div data-for="action fix">
           <select id="topic"></select>
           <div class="note" data-for="action">새 티켓이 이 주제의 "서버 조치" 처리 기록과 같은 건으로 대조되면 이 지침이 그 티켓에 붙고, 인자를 문의에서 뽑아 미리 보기가 걸립니다.
-            사람 없이 실행되려면 그 주제가 처리 기록 화면에서 "자동화하기로 함" 으로 판정돼 있고, 이 지침의 자동과 실행 설정이 모두 켜져 있어야 합니다.</div>
+            사람 없이 실행되려면 그 주제가 처리 기록 화면에서 "자동화하기로 함" 으로 판정돼 있고, 이 지침이 자동화로 설정돼 있고 실행 설정이 켜져 있어야 합니다.</div>
           <div class="note" data-for="fix">새 티켓이 이 주제의 소스·문구 수정 처리 기록과 같은 건으로 대조되면, 그 기록의 패치를 문의한 대학의 소스에 맞춰 옮겨 <b>바뀔 내용(diff)</b>을 만듭니다
             (무들 버전이 같은 기록의 패치를 먼저 씁니다). 아래 수정 지침과 자동화 문서가 옮길 때의 절차가 됩니다 — 대상 확인 조건과 소스 형태별 차이를 적어 두세요.
-            그 뒤는 아래 설정의 <b>적용 방식</b>대로 합니다 — 확인 후 진행이면 티켓 화면에서 승인할 때, 곧바로 적용이면 바로 커밋하고 운영 서버에 올립니다(svn · git 대학 모두).
+            그 뒤는 아래 <b>설정</b>대로 합니다 — 테스트면 패치가 들어가는지만 확인해 슬랙 시험 채널에 알리고, 자동화면 커밋하고 운영 서버에 올립니다(svn · git 대학 모두).
             커밋·배포에는 <code>slackai_commit_enabled</code> · <code>slackai_deploy_enabled</code> 와 작업기의 <code>SLACKAI_SHIP_ALLOW</code> 도 필요합니다. <code>slackai_fix_enabled</code> 와 작업기의 <code>SLACKAI_PORT_ALLOW</code> 가 켜져 있어야 합니다.</div>
         </div>
 
@@ -136,13 +136,10 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
         <label>설정</label>
         <div>
-          <div class="checks">
-            <label><input type="checkbox" id="enabled" checked>사용</label>
-            <label data-for="reply action"><input type="checkbox" id="auto">자동(조건이 맞으면 봇이 스스로 답변)</label>
-          </div>
-          <div class="checks" data-for="fix" role="radiogroup" aria-label="적용 방식">
-            <label><input type="radio" name="fixmode" id="fixReview" value="0" checked>개발자 확인 후 진행 (승인하면 커밋 및 배포)</label>
-            <label><input type="radio" name="fixmode" id="fixAuto" value="1">곧바로 운영 서버에 적용 (커밋 및 배포까지)</label>
+          <div class="checks" role="radiogroup" aria-label="설정">
+            <label><input type="radio" name="pbmode" id="modeOff" value="off">미사용</label>
+            <label><input type="radio" name="pbmode" id="modeTest" value="test" checked>테스트 (슬랙 채널에 보고)</label>
+            <label><input type="radio" name="pbmode" id="modeAuto" value="auto">자동화</label>
           </div>
           <div class="note" id="autoNote"></div>
         </div>
@@ -188,7 +185,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
       return `<tr class="pick${editing === p.id ? " on" : ""}" data-id="${p.id}">
         <td class="main"><b>${h(p.name)}</b><div class="sub">${h(String(p.match_hint).slice(0, 90))}</div></td>
         <td class="nw">${h(KIND[p.kind] || p.kind)}</td>
-        <td><div class="chips">${p.enabled ? '<span class="chip on">사용</span>' : '<span class="chip">꺼짐</span>'}${p.kind === "fix" ? (p.auto ? '<span class="chip ready" title="사람 확인 없이 커밋·운영 배포">곧바로 적용</span>' : '<span class="chip" title="승인하면 커밋·운영 배포">확인 후 진행</span>') : p.auto ? '<span class="chip ready">자동</span>' : ""}${p.doc_md ? '<span class="chip" title="자동화 문서(md)가 붙어 있음">md</span>' : ""}${p.topic_key ? `<span class="chip" title="처리 기록 주제 ${h(p.topic_key)} 에 이어져 있음">주제 연결</span>` : ""}</div></td>
+        <td><div class="chips">${!p.enabled ? '<span class="chip" title="쓰지 않습니다">미사용</span>' : p.auto ? '<span class="chip ready" title="조건이 맞으면 사람 확인 없이 실제로 처리합니다">자동화</span>' : '<span class="chip on" title="실제로는 하지 않고 결과를 슬랙 시험 채널에 알립니다">테스트</span>'}${p.source === "ai" && !p.enabled ? '<span class="chip ready" title="AI 가 처리 기록을 바탕으로 등록한 초안입니다. 내용을 확인하고 테스트나 자동화로 바꿔야 쓰입니다">AI 등록 · 확인 필요</span>' : ""}${p.doc_md ? '<span class="chip" title="자동화 문서(md)가 붙어 있음">md</span>' : ""}${p.topic_key ? `<span class="chip" title="처리 기록 주제 ${h(p.topic_key)} 에 이어져 있음">주제 연결</span>` : ""}</div></td>
         <td>등록 ${ad.posted}건 · 연속 그대로 ${ad.unedited_streak}건 ${ready ? '<span class="chip warn">자동으로 바꿀 수 있음</span>' : ""}</td>
         <td class="nw">${h(String(p.updated_by || "").split("@")[0])}<div class="sub">${h(String(p.updated_at || "").slice(0, 16))}</div></td>
       </tr>`;
@@ -222,13 +219,17 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     fillTopics(kind);
     document.querySelectorAll("#editor [data-for]").forEach(el => { el.hidden = !el.dataset.for.split(" ").includes(kind); });
     const p = data.playbooks.find(x => x.id === editing);
-    const can = (p && p.auto) || data.promote_after === 0 || (editing && streak(editing) >= data.promote_after);
-    $("auto").disabled = !can;
-    if (!can) $("auto").checked = false;
-    $("autoNote").textContent = kind === "fix" ? "적용 방식 — 확인 후 진행: 티켓 화면에서 바뀐 내용을 보고 [승인] 하면 그 대학 저장소에 커밋하고 운영 서버에 올립니다. "
-        + "곧바로 적용: 문법 검사를 통과하고 타 업체 플러그인을 건드리지 않으면 사람 확인 없이 커밋·배포합니다(config.php 의 slackai_fix_auto 가 켜져 있어야 하고, 꺼져 있으면 확인 후 진행으로 동작합니다). "
-        + "실패하거나 배포할 파일 목록이 다르면 티켓 화면에 내용을 남기고, 자동으로 실행한 것이면 그 주제의 자동 처리를 끕니다."
-      : can ? "" : `초안이 연속 ${data.promote_after}건 고치지 않고 등록되면 켤 수 있습니다(지금 ${editing ? streak(editing) : 0}건).`;
+    // 안내 답변 · 조치 지침의 자동화는 초안이 기준 횟수만큼 그대로 채택된 뒤에 고를 수 있다
+    const can = kind === "fix" || (p && p.auto) || data.promote_after === 0 || (editing && streak(editing) >= data.promote_after);
+    $("modeAuto").disabled = !can;
+    if (!can && $("modeAuto").checked) $("modeTest").checked = true;
+    $("autoNote").textContent = "미사용: 쓰지 않습니다. 테스트: 실제로는 하지 않고, 했을 내용을 슬랙 시험 채널에 알립니다 — "
+        + (kind === "fix" ? "고칠 내용을 만들어 지금 소스에 들어가는지만 확인합니다(저장소와 운영 서버는 건드리지 않습니다). "
+            + "자동화: 문법 검사를 통과하고 타 업체 플러그인을 건드리지 않으면 사람 확인 없이 그 대학 저장소에 커밋하고 운영 서버에 올립니다. 조건을 못 채우면 티켓 화면에서 [승인] 할 때 합니다. "
+            + "실패하거나 배포할 파일 목록이 다르면 티켓 화면에 내용을 남기고, 자동으로 실행한 것이면 그 주제의 자동 처리를 끕니다."
+          : kind === "action" ? "미리 보기까지만 하고 결과를 알립니다. 자동화: 미리 보기에 문제가 없으면 사람 확인 없이 실행하고 답변을 답니다(주제의 판정과 실행 설정도 켜져 있어야 합니다)."
+          : "답변 초안만 만들고 그 답변을 알립니다. 자동화: 조건이 맞으면 봇이 스스로 답변을 답니다.")
+        + (can ? "" : ` 자동화는 초안이 연속 ${data.promote_after}건 고치지 않고 등록되면 고를 수 있습니다(지금 ${editing ? streak(editing) : 0}건).`);
   }
 
   // 자주 쓰는 처리 방법의 틀. 눌러서 채운 뒤 고쳐 저장한다
@@ -254,9 +255,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     $("tpl").value = p.reply_tpl || "";
     $("guide").value = p.guide || "";
     $("doc").value = p.doc_md || ""; $("docView").hidden = true; docInfo();
-    $("enabled").checked = !!p.enabled;
-    $("auto").checked = !!p.auto && p.kind !== "fix";
-    $(p.kind === "fix" && p.auto ? "fixAuto" : "fixReview").checked = true;
+    $(!p.enabled ? "modeOff" : p.auto ? "modeAuto" : "modeTest").checked = true;
     $("args").innerHTML = "";
     (p.args || []).forEach(argRow);
     $("del").hidden = !id;
@@ -284,7 +283,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     return {
       id: editing || 0, kind, name: $("name").value, match_hint: $("hint").value, args,
       reply_tpl: kind === "fix" ? "" : $("tpl").value, script: kind === "action" ? $("script").value.trim() : "", topic_key: kind === "action" || kind === "fix" ? $("topic").value : "",
-      guide: kind === "fix" ? $("guide").value : "", doc_md: $("doc").value, enabled: $("enabled").checked ? 1 : 0, auto: (kind === "fix" ? $("fixAuto").checked : $("auto").checked) ? 1 : 0,
+      guide: kind === "fix" ? $("guide").value : "", doc_md: $("doc").value, enabled: $("modeOff").checked ? 0 : 1, auto: $("modeAuto").checked ? 1 : 0,
     };
   }
 

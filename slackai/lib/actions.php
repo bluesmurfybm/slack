@@ -73,12 +73,24 @@ function slackai_action_resolve(PDO $pdo, array $cfg, string $rid) {
             'conf' => (float)$row['playbook_conf'], 'topic' => $topic];
 }
 
+/** 테스트로 둔 조치 지침의 미리 보기 결과를 시험 채널에 알리는 글(md) */
+function slackai_action_test_note(array $res, array $cur): string {
+    $pv = (array)($cur['preview'] ?? []);
+    $lines = ['**[테스트] 서버 조치 미리 보기 — 실제로는 실행하지 않았습니다**',
+              '- 처리 지침: ' . $res['playbook']['name'] . ' (테스트)',
+              '- 대학: ' . (string)($res['school']['name'] ?? '-') . ((string)($pv['server'] ?? '') !== '' ? ' · 서버: ' . $pv['server'] : ''),
+              '- 미리 보기: ' . (!empty($pv['changed']) ? '자동화였다면 아래 내용을 실행했을 것입니다' : '바꿀 것이 없습니다')];
+    if ((string)($pv['summary'] ?? '') !== '') $lines[] = '- ' . str_replace("\n", ' / ', (string)$pv['summary']);
+    foreach (array_slice((array)($pv['notes'] ?? []), 0, 5) as $n) $lines[] = '- 확인 필요: ' . $n;
+    return implode("\n", $lines);
+}
+
 /** 사람 없이 실행해도 되는가(플랜의 자동 실행 조건). @return string[] 안 되는 이유. 비어 있으면 된다 */
 function slackai_action_auto_blockers(array $cfg, array $res) {
     $why = [];
     if (empty($cfg['action_auto'])) $why[] = '자동 실행이 꺼져 있음(slackai_action_auto)';
     if (($cfg['action_mode'] ?? 'off') !== 'apply') $why[] = '실행이 허용되지 않음(slackai_action_mode)';
-    if (!$res['playbook']['auto']) $why[] = '처리 지침의 자동이 꺼져 있음';
+    if (!$res['playbook']['auto']) $why[] = '처리 지침이 테스트로 설정돼 있음';
     if ($res['conf'] < SLACKAI_PLAYBOOK_MIN_CONF) $why[] = '매칭 신뢰도 낮음';
     if ($res['builtin'] === 'cronfix' && ($cfg['action_target'] ?? 'test') !== 'ops') $why[] = '운영 서버 실행이 허용되지 않음(slackai_action_target)';
     // 주제에 이어 둔 지침은 사람이 그 주제를 "자동화하기로 함"(또는 완료)으로 판정했고, 자동 처리가 꺼지지 않았을 때만
@@ -268,7 +280,16 @@ function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string
         $auto = !slackai_action_auto_blockers($cfg, $res);
 
         if ($cur['state'] === 'previewed') {
-            if (!$auto || empty($cur['preview']['changed']) || !empty($cur['preview']['notes'])) return 'wait_human';
+            if (!$auto || empty($cur['preview']['changed']) || !empty($cur['preview']['notes'])) {
+                // 테스트로 둔 조치 지침: 실행하지 않고 미리 보기 결과를 시험 채널에 알린다
+                if (!$res['playbook']['auto'] && ($job['kind'] === 'action')) {
+                    try {
+                        slackai_notify_note($pdo, $now, $cfg, $rid, slackai_action_test_note($res, $cur), $listUrl, $jobId, $post);
+                    } catch (Throwable $e) {
+                    }
+                }
+                return 'wait_human';
+            }
             slackai_action_request($pdo, $now, $cfg, $rid, 'apply', 'scan');
             return 'apply';
         }

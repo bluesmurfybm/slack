@@ -14,6 +14,7 @@ require_once __DIR__ . '/triage.php';
 require_once __DIR__ . '/match.php';
 require_once __DIR__ . '/notify.php';
 require_once __DIR__ . '/stats.php';
+require_once __DIR__ . '/draft.php';
 
 const SLACKAI_RUNNER_KINDS = ['triage'];
 const SLACKAI_RUNNER_NAME  = 'server';
@@ -81,6 +82,7 @@ function slackai_runner_lock() {
  *   clock      fn(): int  기본 time
  *   post · find · get  슬랙 호출(기본 slackPost · slackFindRecordThread · slackGet)
  *   lock       false 면 잠금 없이 돈다(테스트)
+ *   draft      false 면 처리 지침 초안 자동 등록(lib/draft.php)을 하지 않는다(테스트)
  * @return array{ran:int, done:int, failed:int, queued:int, skipped:string}
  */
 function slackai_runner_pass(PDO $pdo, array $cfg, array $opt = []): array {
@@ -116,6 +118,13 @@ function slackai_runner_pass(PDO $pdo, array $cfg, array $opt = []): array {
 
         $s = slackai_settings_get($pdo);
         $models = ['triage' => (string)($s['model_triage'] ?? 'sonnet'), 'rerank' => (string)($s['model_rerank'] ?? 'haiku')];
+
+        // 자동화 후보로 분류된 주제에 처리 지침이 없으면 초안을 꺼진 상태로 등록한다(패스마다 한 주제)
+        try {
+            if (($opt['draft'] ?? true) !== false) slackai_draft_scan($pdo, $now, $cfg, $generate, $post, $listUrl, $models['triage']);
+        } catch (Throwable $e) {
+            $log('slackai draft: ' . $e->getMessage());
+        }
 
         while ($out['ran'] < $max && $clock() < $until) {
             $job = slackai_claim($pdo, $cfg, $clock(), SLACKAI_RUNNER_NAME, SLACKAI_RUNNER_KINDS);

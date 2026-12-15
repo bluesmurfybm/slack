@@ -110,6 +110,14 @@ function slackai_coach_migrate(PDO $pdo) {
             UNIQUE KEY `uq_ticket_commit` (`ticket_id`, `commit_id`)
         ) $E COMMENT='티켓에 붙인 커밋(ai-coach 기록 없이 처리한 티켓용)'
     ");
+    // 이 주제의 처리 지침 초안을 AI 가 이미 만들었는지(lib/draft.php). 주제마다 한 번만 만든다
+    if (!in_array('pb_drafted', $pdo->query("SHOW COLUMNS FROM `slackai_coach_topics`")->fetchAll(PDO::FETCH_COLUMN), true)) {
+        try {
+            $pdo->exec("ALTER TABLE `slackai_coach_topics` ADD COLUMN `pb_drafted` TINYINT NOT NULL DEFAULT 0 COMMENT '처리 지침 초안을 AI 가 만들었다'");
+        } catch (PDOException $e) {
+            if ($e->getCode() !== '42S21') throw $e;
+        }
+    }
     // 실제 커밋의 변경 내용(AI 가 제안한 수정 diff 와 비교한다)과 누가 언제 붙였는지
     $have = $pdo->query("SHOW COLUMNS FROM `slackai_coach_runs`")->fetchAll(PDO::FETCH_COLUMN);
     foreach ([

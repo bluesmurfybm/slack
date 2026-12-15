@@ -188,6 +188,11 @@ function slackai_migrate(PDO $pdo) {
         $pdo->exec("ALTER TABLE `slackai_playbooks` ADD COLUMN `topic_key` VARCHAR(60) NULL COMMENT 'action: 이어 둔 처리 기록 주제(slackai_coach_topics.topic_key)' AFTER `script`");
     }
 
+    // AI 가 처리 기록을 바탕으로 등록한 초안 표시(lib/draft.php). 꺼진 상태로 등록되고 사람이 확인해 켠다
+    if (!in_array('source', $pdo->query("SHOW COLUMNS FROM `slackai_playbooks`")->fetchAll(PDO::FETCH_COLUMN), true)) {
+        $pdo->exec("ALTER TABLE `slackai_playbooks` ADD COLUMN `source` VARCHAR(10) NOT NULL DEFAULT '' COMMENT 'ai: AI 가 등록한 초안'");
+    }
+
     // 운영 조치(action 지침 실행). 티켓당 1행: 미리 보기 → 실행 → 확인
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `slackai_actions` (
