@@ -449,7 +449,8 @@
         title="${h("처리 기록(" + (pt.baseline || "-") + ")의 패치를 이 대학 소스에 맞춰 옮겨 수정안으로 올립니다. 커밋은 하지 않습니다")}">${label}</button>` : "";
     const portLine = pj && pj.status !== "done" ? jobLine(pj, "port") : "";
     if (!st.fix_show) {
-      const why = st.fix_why ? `<p class="sa-footnote">수정안 없음 — ${h(st.fix_why)}</p>` : "";
+      const why = (st.fix_why ? `<p class="sa-footnote">수정안 없음 — ${h(st.fix_why)}</p>` : "")
+        + (!pt.can && pt.why && !busy(pj) ? `<p class="sa-footnote">수정안 만들기를 걸 수 없음 — ${h(pt.why)}</p>` : "");
       if (!portLine && !pt.can) return why;
       return card("fix", "수정안", pt.can ? `<span class="sa-note">수정 지침: ${h(pt.playbook || "")} · 기준 ${h(pt.baseline || "-")}${pt.same_ver ? " (같은 무들 버전)" : ""}</span><span class="sa-push">${portBtn(st.fix_why ? "다시 만들기" : "수정안 만들기")}</span>` : "",
                   portLine + why + (!portLine && !why ? `<div class="sa-line sa-why">같은 건을 처리한 기록의 패치를 이 대학 소스에 맞춰 옮길 수 있습니다. 옮긴 결과는 수정안으로 올라오고, 승인하기 전에는 소스에 반영되지 않습니다.</div>` : ""));

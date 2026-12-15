@@ -25,6 +25,7 @@ const SLACKAI_PORT_BYTES_MAX = 600000;   // 모델에게 주는 소스 크기 �
 const SLACKAI_PORT_EDITS_MAX = 40;
 const SLACKAI_PORT_REFS_MAX = 8;         // 수정 지침의 "같이 볼 파일" 수 한도
 const SLACKAI_PORT_STATES = ['same', 'ported', 'applied_already', 'not_applicable'];
+const SLACKAI_PORT_NO_TOPIC = '이 티켓은 코드 수정 처리 기록과 같은 건으로 잡히지 않았습니다';
 const SLACKAI_PORT_THIRD_PARTY = ['csmsibt', 'csmsmedia', 'ruauth', 'talk'];   // 타 업체 플러그인 폴더. 고치지 않는다
 
 const SLACKAI_PORT_SCHEMA = [
@@ -93,7 +94,7 @@ function slackai_port_playbook(PDO $pdo, string $topicKey): ?array {
 
 /**
  * 기준 패치로 쓸 처리 기록. 틀림 표시가 없고 패치가 있는 것 중에서: 무들 버전이 같은 것 → 대조에서 맞은 기록 → 가장 최근 것.
- * 이 티켓 자신의 기록은 쓰지 않는다(이미 그 대학에서 처리한 것이다).
+ * $exceptTicket 을 주면 그 티켓 자신의 기록은 쓰지 않는다(자동으로 걸 때. 이미 그 대학에서 사람이 처리한 것이다).
  * @return array|null {id, school, ver, same_ver, title, summary, cause, resolution, steps, diff}
  */
 function slackai_port_baseline(PDO $pdo, string $topicKey, string $ver, int $preferId = 0, string $exceptTicket = ''): ?array {
@@ -119,10 +120,12 @@ function slackai_port_baseline(PDO $pdo, string $topicKey, string $ver, int $pre
 
 /**
  * 이 티켓에 패치 옮기기를 걸 수 있는지 보고, 필요한 것을 모아 준다. 안 되면 SlackAiError(이유).
- * 주제는 (1) [분석 요청] 의 분석이 고른 수정 지침에 이어 둔 주제, 없으면 (2) 접수 대조에서 코드·문구 수정 갈래로 맞은 기록의 주제다.
+ * 주제는 (1) [분석 요청] 의 분석이 고른 수정 지침에 이어 둔 주제, 없으면 (2) 접수 대조에서 코드·문구 수정 갈래로 맞은 기록의 주제,
+ * 그것도 없으면 (3) 이 티켓을 사람이 ai-coach 로 처리한 기록(코드·문구 수정)의 주제다. (3) 은 사람이 버튼을 눌렀을 때만 쓴다($own) —
+ * 그때는 이 티켓 자신의 기록도 기준 패치가 된다(이미 반영돼 있으면 작업기가 알아보고 그만둔다).
  * @return array{playbook: array, topic: string, baseline: array, school: array, request: array, files: string[], refs: string[]}
  */
-function slackai_port_resolve(PDO $pdo, array $cfg, string $rid): array {
+function slackai_port_resolve(PDO $pdo, array $cfg, string $rid, bool $own = true): array {
     if (empty($cfg['fix_enabled'])) throw new SlackAiError('수정안 기능이 꺼져 있습니다(slackai_fix_enabled)');
     $st = $pdo->prepare("SELECT playbook_id, playbook_conf, match_run_id, match_route FROM slackai_analysis WHERE request_id = ?");
     $st->execute([$rid]);
@@ -143,7 +146,13 @@ function slackai_port_resolve(PDO $pdo, array $cfg, string $rid): array {
             if ($topic === (string)$run['topic_key']) $prefer = (int)$run['id'];
         }
     }
-    if ($topic === '') throw new SlackAiError('이 티켓은 코드 수정 처리 기록과 같은 건으로 잡히지 않았습니다');
+    if ($topic === '' && $own) {
+        $st = $pdo->prepare("SELECT id, topic_key FROM slackai_coach_runs WHERE ticket_id = ? AND wrong = 0 AND handling IN ('code_common', 'code_school', 'text')
+                               AND (COALESCE(commit_diff, '') <> '' OR COALESCE(diff, '') <> '') ORDER BY updated_at DESC, id DESC LIMIT 1");
+        $st->execute([$rid]);
+        if ($run = $st->fetch()) { $topic = (string)$run['topic_key']; $prefer = (int)$run['id']; }
+    }
+    if ($topic === '') throw new SlackAiError(SLACKAI_PORT_NO_TOPIC);
     $pb = $pb ?: slackai_port_playbook($pdo, $topic);
     if (!$pb) throw new SlackAiError('이 주제에 이어 둔 수정 지침이 없습니다(처리 지침 화면에서 수정 지침을 만들고 처리 기록 주제를 고르세요)');
 
@@ -155,7 +164,7 @@ function slackai_port_resolve(PDO $pdo, array $cfg, string $rid): array {
     if ($p && in_array($p['status'], ['committing', 'approved', 'committed'], true)) throw new SlackAiError('이미 승인·반영에 들어간 수정안이 있습니다');
 
     $in = slackai_school_input($pdo, $rid);   // 대학이 하나로 정해지고 저장소 주소가 있어야 한다
-    $base = slackai_port_baseline($pdo, $topic, (string)$in['school']['ver'], $prefer, $rid);
+    $base = slackai_port_baseline($pdo, $topic, (string)$in['school']['ver'], $prefer, $own ? '' : $rid);
     if (!$base) throw new SlackAiError('이 주제의 처리 기록에 쓸 수 있는 패치가 없습니다');
     $files = slackai_port_diff_files($base['diff']);
     if (!$files) throw new SlackAiError('기준 패치에서 고친 파일을 읽지 못했습니다');
@@ -174,13 +183,14 @@ function slackai_port_can(PDO $pdo, array $cfg, string $rid): array {
         return ['can' => true, 'why' => '', 'playbook' => $r['playbook']['name'],
                 'baseline' => trim($r['baseline']['school'] . ' ' . $r['baseline']['ver']), 'same_ver' => $r['baseline']['same_ver']];
     } catch (SlackAiError $e) {
-        return ['can' => false, 'why' => $e->getMessage()];
+        // 같은 건으로 잡히지 않은 티켓(대부분)은 이유를 보이지 않는다. 잡혔는데 못 거는 경우만 이유를 알린다
+        return ['can' => false, 'why' => $e->getMessage() === SLACKAI_PORT_NO_TOPIC ? '' : $e->getMessage()];
     }
 }
 
 /** 패치 옮기기를 일감으로 등록한다. @return array{id:int, created:bool} */
 function slackai_port_request(PDO $pdo, int $now, array $cfg, string $rid, string $by): array {
-    $r = slackai_port_resolve($pdo, $cfg, $rid);
+    $r = slackai_port_resolve($pdo, $cfg, $rid, $by !== 'scan');   // 자동으로 걸 때는 이 티켓 자신의 기록을 쓰지 않는다
     $job = slackai_enqueue($pdo, $now, 'port', $rid, ['source' => $by === 'scan' ? 'auto' : 'user'], $by, 4);
     if ($job['created']) {
         slackai_event($pdo, $now, $by, 'port.requested', $rid, $job['id'],

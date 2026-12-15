@@ -1567,6 +1567,7 @@ final class ai_jobs_test extends TestCase
         $this->refuses(fn() => slackai_port_resolve($this->pdo, self::CFG, 'Rec1'), 'slackai_fix_enabled');
         $this->refuses(fn() => slackai_port_resolve($this->pdo, self::PORT_ON, 'Rec1'), '수정 지침이 없습니다');
         $this->assertSame(['can' => false, 'why' => ''], slackai_port_can($this->pdo, self::CFG, 'Rec1'));
+        $this->assertStringContainsString('수정 지침이 없습니다', slackai_port_can($this->pdo, self::PORT_ON, 'Rec1')['why']);   // 잡혔는데 못 거는 이유는 화면에 알린다
 
         // 수정 지침에도 처리 기록 주제를 이어 둘 수 있다(답변 지침에는 남지 않는다)
         $pb = $this->playbook(['kind' => 'fix', 'name' => 'IBT 비밀번호 검증', 'guide' => '검증을 넣는다', 'reply_tpl' => '', 'args' => [], 'topic_key' => ' IBT quiz_password-bypass ']);
@@ -1692,6 +1693,26 @@ final class ai_jobs_test extends TestCase
         })();
         foreach (['참고 파일(절차가 같이 보라고 한 것', 'class Ibt {}', '이 대학 소스에 없는 참고 파일: mod/quiz/view.php'] as $needle) $this->assertStringContainsString($needle, $asked['user']);
         $this->assertSame(['mod/quiz/startattempt.php'], array_column(slackai_port_llm_poll($this->pdo, self::NOW, $body)['data']['edits'], 'file'));
+    }
+
+    /** 사람이 ai-coach 로 처리한 그 티켓: 대조에는 잡히지 않지만 버튼으로는 자기 기록의 패치를 수정안으로 올릴 수 있다 */
+    public function test_사람이_처리한_티켓은_버튼으로만_자기_기록의_패치를_쓴다(): void
+    {
+        $this->envhub();
+        $this->ticket('RecOWN00001', ['title' => '[가나대] 시험 비밀번호 검증 오류']);
+        $this->ticket('RecOTHER001', ['title' => '[가나대] 다른 문의']);
+        $runId = $this->coachRun(['ticket_id' => 'RecOWN00001', 'handling' => 'code_school', 'topic_key' => 'ibt-quiz-password-bypass', 'moodle_ver' => '3.9', 'diff' => self::PORT_DIFF]);
+        $this->playbook(['kind' => 'fix', 'name' => 'IBT 비밀번호 검증', 'guide' => '검증을 넣는다', 'reply_tpl' => '', 'args' => [], 'topic_key' => 'ibt-quiz-password-bypass']);
+
+        $r = slackai_port_resolve($this->pdo, self::PORT_ON, 'RecOWN00001');
+        $this->assertSame(['ibt-quiz-password-bypass', $runId], [$r['topic'], $r['baseline']['id']]);
+        $this->assertTrue(slackai_port_can($this->pdo, self::PORT_ON, 'RecOWN00001')['can']);
+        // 같은 건으로 잡히지 않은 다른 티켓에는 이유도 버튼도 없다
+        $this->assertSame(['can' => false, 'why' => ''], slackai_port_can($this->pdo, self::PORT_ON, 'RecOTHER001'));
+        // 자동으로는 걸지 않는다
+        $this->pdo->exec("INSERT INTO slackai_jobs (kind, request_id, status, priority, created_at, finished_at) VALUES ('triage', 'RecOWN00001', 'done', 5, NOW(), NOW())");
+        $this->assertStringStartsWith('skip', slackai_port_after($this->pdo, self::NOW, self::PORT_ON, (int)$this->pdo->lastInsertId()));
+        $this->assertTrue(slackai_port_request($this->pdo, self::NOW, self::PORT_ON, 'RecOWN00001', 'dev@example.com')['created']);
     }
 
     public function test_옮긴_패치는_검토_대기_수정안이_되고_못_옮기면_이유만_남는다(): void
