@@ -1,13 +1,15 @@
 """슬랙 티켓 AI 의 작업기. iWorks 에서 일감을 가져와 사무실 안에서만 할 수 있는 일을 하고 결과를 올린다.
 
     action  조치 지침 실행: 대학 서버에서 등록된 스크립트·내장 조치를 실행한다           (.env 의 SLACKAI_ACTION_ALLOW)
-    port    패치 옮기기: 대학 저장소에서 파일을 읽어 처리 기록의 패치를 넣어 보고 수정안을 만든다  (.env 의 SLACKAI_PORT_ALLOW)
+    port    패치 옮기기: 대학 저장소에서 파일을 읽어 처리 기록의 패치를 이 대학 소스에 맞춰 옮긴다   (.env 의 SLACKAI_PORT_ALLOW)
+    ship    커밋 · 운영 배포: 확인된 패치를 대학 저장소에 커밋하고 safepush 로 운영에 올린다       (.env 의 SLACKAI_SHIP_ALLOW)
 
-모델은 부르지 않는다(접수 분석과 패치를 옮길 때의 판단은 포털 서버가 돌린다). 저장소에 커밋·push 하지 않는다.
+모델은 부르지 않는다(접수 분석과 패치를 옮길 때의 판단은 포털 서버가 돌린다). 커밋·push 는 ship 일감에서만 한다.
 
 따로 띄우지 않는다 — EnvLog 엔진(envlog/daemon/envlogd.py)이 시작할 때 start_in_thread() 를 불러 같은 프로세스의
 스레드로 돌린다. 사무실 중계(office_relay) 하나만 실행하면 EnvLog·비밀번호 정기 변경·이 작업기가 같이 돈다.
-이 폴더에 .env 가 있고 SLACKAI_ACTION_ALLOW(preview · apply) 나 SLACKAI_PORT_ALLOW 가 켜져 있을 때만 켜진다(.env.example 참고).
+이 폴더에 .env 가 있고 SLACKAI_ACTION_ALLOW(preview · apply) · SLACKAI_PORT_ALLOW · SLACKAI_SHIP_ALLOW 중
+하나라도 켜져 있을 때만 켜진다(.env.example 참고).
 
     python slackai_worker.py --selftest     설정과 iWorks 연결 점검
     python slackai_worker.py --once         일감 하나만 처리
@@ -61,6 +63,15 @@ def kinds(settings) -> list[str]:
     if getattr(settings, "ship_allow", ""):
         out.append("ship")
     return out
+
+
+SHIP_TEXT = {"dry": "dry(시험 실행만)", "commit": "commit(커밋까지)", "deploy": "deploy(운영 배포까지)"}
+
+
+def allow_text(settings) -> str:
+    """시작 로그·점검에 적는 허용 범위."""
+    return (f"조치: {settings.action_allow or '꺼짐'}, 패치 옮기기: {'켜짐' if getattr(settings, 'port_allow', False) else '꺼짐'}, "
+            f"커밋·배포: {SHIP_TEXT.get(getattr(settings, 'ship_allow', ''), '꺼짐')}")
 
 
 def check_settings(settings) -> list[str]:
@@ -139,8 +150,7 @@ def serve(settings) -> None:
     setup_log(settings)
     api = Api(settings.api_url, settings.iworks_token, settings.http_timeout_sec)
     worker = f"{socket.gethostname()}:{os.getpid()}"
-    LOG.info("작업기 시작 %s → %s (조치: %s, 패치 옮기기: %s)", worker, settings.api_url, settings.action_allow or "꺼짐",
-             "켜짐" if settings.port_allow else "꺼짐")
+    LOG.info("작업기 시작 %s → %s (%s)", worker, settings.api_url, allow_text(settings))
     if settings.port_allow:
         try:
             removed = port.prune_repos(settings)
@@ -207,8 +217,7 @@ def main(argv=None) -> int:
     try:
         if "--selftest" in argv:
             api.poll("selftest")
-            print(f"[확인] iWorks 연결 정상 ({settings.iworks_url}), 조치 허용: {settings.action_allow or '꺼짐'}, "
-                  f"패치 옮기기: {'켜짐' if settings.port_allow else '꺼짐'}")
+            print(f"[확인] iWorks 연결 정상 ({settings.iworks_url}), {allow_text(settings)}")
             return 0
         if "--once" in argv:
             setup_log(settings)

@@ -856,3 +856,9 @@ def test_dry_check_leaves_real_repositories_untouched(tmp_path):
     assert sh([git, "-C", str(bare), "rev-parse", "main"]).strip() == head
     assert sh([git, "-C", str(gc.root), "status", "--porcelain"]) == ""
     assert sh([git, "-C", str(gc.root), "rev-parse", "HEAD"]).strip() == head
+
+
+def test_start_log_tells_what_the_worker_is_allowed_to_do():
+    on = SimpleNamespace(action_allow="preview", port_allow=True, ship_allow="dry")
+    assert slackai_worker.allow_text(on) == "조치: preview, 패치 옮기기: 켜짐, 커밋·배포: dry(시험 실행만)"
+    assert slackai_worker.allow_text(SimpleNamespace(action_allow="", port_allow=False)).endswith("커밋·배포: 꺼짐")
