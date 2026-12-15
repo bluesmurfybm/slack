@@ -63,17 +63,22 @@ $slackaiAfter = null;
 /** 처리 지침 목록 + 고친 사람의 이름(updated_name). 포털 계정의 이름을 쓰고, AI 가 등록한 것은 'AI' 다 */
 function slackai_playbooks_named(PDO $pdo): array {
     $list = slackai_playbooks($pdo);
-    $emails = array_values(array_unique(array_filter(array_map(fn($p) => (string)($p['updated_by'] ?? ''), $list), fn($e) => strpos($e, '@') !== false)));
-    $names = [];
-    if ($emails) {
-        try {
-            $st = portal_db()->prepare("SELECT email, name FROM portal_users WHERE email IN (" . implode(',', array_fill(0, count($emails), '?')) . ")");
-            $st->execute($emails);
-            foreach ($st->fetchAll() as $r) $names[(string)$r['email']] = (string)$r['name'];
-        } catch (Throwable $e) {
+    // 이메일이 그대로 맞는 계정을 먼저, 없으면 아이디(@ 앞)가 같은 계정의 이름을 쓴다(계정의 도메인이 다른 환경)
+    $byEmail = []; $byId = [];
+    try {
+        foreach (portal_db()->query("SELECT email, name FROM portal_users ORDER BY id")->fetchAll() as $r) {
+            $email = strtolower(trim((string)$r['email']));
+            $byEmail[$email] = (string)$r['name'];
+            $byId[explode('@', $email)[0]] ??= (string)$r['name'];
         }
+    } catch (Throwable $e) {
+        error_log('slackai playbooks names: ' . $e->getMessage());
     }
-    foreach ($list as &$p) $p['updated_name'] = ($p['updated_by'] ?? '') === 'ai' ? 'AI' : ($names[(string)($p['updated_by'] ?? '')] ?? '');
+    foreach ($list as &$p) {
+        $by = strtolower(trim((string)($p['updated_by'] ?? '')));
+        $p['updated_name'] = $by === 'ai' ? 'AI' : ($byEmail[$by] ?? $byId[explode('@', $by)[0]] ?? '');
+    }
+    unset($p);
     return $list;
 }
 
