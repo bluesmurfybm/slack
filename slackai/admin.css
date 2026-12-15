@@ -178,3 +178,4 @@ pre.mono { margin:8px 0 0; padding:10px 12px; max-height:320px; overflow:auto; b
   table.t th:first-child, table.t td:first-child { padding-left:14px; }
   table.t th:last-child, table.t td:last-child { padding-right:14px; }
 }
+.t td.dim { color:var(--hint); }

@@ -1300,7 +1300,7 @@ final class ai_jobs_test extends TestCase
         $this->assertSame(0, slackai_inbox($this->pdo, self::CFG, 'todo', '', slackai_inbox_filters(['board' => '와이오즈']))['counts']['todo']);
     }
 
-    public function test_설정_화면의_모델과_상한은_config_와_워커_env_보다_우선한다(): void
+    public function test_설정_화면의_모델과_하루_상한은_기본값보다_우선한다(): void
     {
         $by = 'dev@example.com';
         $base = self::CFG + ['daily_usd' => 10.0];
@@ -1311,10 +1311,9 @@ final class ai_jobs_test extends TestCase
         }
         $this->assertSame([], slackai_settings_get($this->pdo));
 
-        $changed = slackai_settings_save($this->pdo, self::NOW, ['daily_usd' => '25', 'model_rerank' => 'claude-opus-5-5', 'budget_triage_usd' => '1.5', 'model_triage' => ''], $by);
-        $this->assertEqualsCanonicalizing(['daily_usd', 'model_rerank', 'budget_triage_usd'], $changed);
+        $changed = slackai_settings_save($this->pdo, self::NOW, ['daily_usd' => '25', 'model_rerank' => 'claude-opus-5-5', 'model_triage' => ''], $by);
+        $this->assertEqualsCanonicalizing(['daily_usd', 'model_rerank'], $changed);
         $this->assertSame(25.0, slackai_settings_apply($this->pdo, $base)['daily_usd']);
-        $this->assertEquals(['model_rerank' => 'claude-opus-5-5', 'budget_triage_usd' => 1.5], slackai_settings_worker($this->pdo));   // 하루 상한은 워커에 주지 않는다
         $this->assertSame(1, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'settings.saved'"));
 
         // 상한을 낮추면 바로 일감을 주지 않는다
@@ -1325,12 +1324,19 @@ final class ai_jobs_test extends TestCase
         $this->assertTrue(slackai_over_budget($this->pdo, slackai_settings_apply($this->pdo, $base), self::NOW));
         // 비우면 원래 값으로
         slackai_settings_save($this->pdo, self::NOW, ['daily_usd' => '', 'model_rerank' => ''], $by);
-        $this->assertSame([10.0, ['budget_triage_usd' => 1.5]], [slackai_settings_apply($this->pdo, $base)['daily_usd'], slackai_settings_worker($this->pdo)]);
+        $this->assertSame([10.0, []], [slackai_settings_apply($this->pdo, $base)['daily_usd'], slackai_settings_get($this->pdo)]);
         $v = slackai_settings_view($this->pdo, $base, self::NOW);
-        $this->assertSame([6, 10.0, 1.5], [count($v['spec']), $v['fallback']['daily_usd'], $v['values']['budget_triage_usd']]);
+        // 칸을 비웠을 때 쓰이는 기본값을 함께 준다
+        $this->assertSame([4, ['daily_usd' => 10.0, 'model_triage' => 'sonnet', 'model_rerank' => 'haiku', 'model_port' => 'opus']],
+                          [count($v['spec']), array_column($v['spec'], 'default', 'key')]);
         // config.php 값은 보기 전용으로 주고, 토큰은 값 대신 있는지만 알린다
-        $rows = array_column(slackai_settings_config(slackai_cfg(['slackai_enabled' => true, 'slackai_post_token' => 'xoxb-secret', 'slackai_deploy_enabled' => true, 'slackai_boards' => ['F1', 'F2']]),
-                                                     ['slackai_deploy_enabled' => true]), 'value', 'key');
+        $rows = slackai_settings_config(slackai_cfg(['slackai_enabled' => true, 'slackai_post_token' => 'xoxb-secret', 'slackai_deploy_enabled' => true, 'slackai_boards' => ['F1', 'F2']]));
+        $base2 = array_column($rows, null, 'key');
+        // 기본값과, 기본값과 다르게 설정했는지
+        $this->assertSame([['꺼짐', true], ['꺼짐', false], ['켜짐', false], ['7', false], ['10', false], ['없음', true]],
+                          array_map(fn($k) => [$base2[$k]['default'], $base2[$k]['changed']],
+                                    ['slackai_deploy_enabled', 'slackai_commit_enabled', 'slackai_ticket_mark', 'slackai_new_days', 'slackai_daily_usd', 'slackai_post_token']));
+        $rows = array_column($rows, 'value', 'key');
         $this->assertSame(['켜짐', '설정됨 (값은 보이지 않음)', '없음', 'F1, F2', '꺼짐', '켜짐'],
                           [$rows['slackai_enabled'], $rows['slackai_post_token'], $rows['slackai_slack_token'], $rows['slackai_boards'], $rows['slackai_commit_enabled'], $rows['slackai_deploy_enabled']]);
         $this->assertStringNotContainsString('xoxb-secret', json_encode($rows));

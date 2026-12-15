@@ -172,7 +172,7 @@ try {
     }
 
     if ($method === 'GET') {
-        if ($route === 'settings') slackai_out(slackai_settings_view($pdo, $baseCfg, $now, require __DIR__ . '/../config.php'));
+        if ($route === 'settings') slackai_out(slackai_settings_view($pdo, $baseCfg, $now));
         if ($route === 'inbox') slackai_out(slackai_inbox($pdo, $cfg, in_array($_GET['filter'] ?? '', ['todo', 'unasg', 'open', 'done', 'all'], true) ? $_GET['filter'] : 'todo', (string)($_GET['q'] ?? ''),
                                                            slackai_inbox_filters(json_decode((string)($_GET['f'] ?? ''), true))));
         if ($route === 'state') slackai_out(slackai_view($pdo, $cfg, $ticketId($_GET['id'] ?? '')));
@@ -245,7 +245,7 @@ try {
         case 'settings':
             // 설정 화면: 모델·비용 상한 저장. 준 키만 바꾸고, 빈 값은 원래 값(config.php · 워커 .env)으로 되돌린다
             slackai_settings_save($pdo, $now, is_array($body['values'] ?? null) ? $body['values'] : [], $user['email']);
-            slackai_out(['ok' => true] + slackai_settings_view($pdo, $baseCfg, $now, require __DIR__ . '/../config.php'));
+            slackai_out(['ok' => true] + slackai_settings_view($pdo, $baseCfg, $now));
 
         case 'mykey':
             // 내 개인 Anthropic API 키 등록·삭제. EnvLog 의 AI 상자와 같은 칸(portal_users.anthropic_key_enc)에 암호화해 둔다. 키는 화면으로 다시 내려가지 않는다
@@ -432,8 +432,7 @@ try {
             }
             slackai_out(['job' => ['id' => (int)$job['id'], 'kind' => $job['kind'], 'request_id' => $rid,
                                    'attempts' => (int)$job['attempts'], 'params' => json_decode((string)$job['params'], true) ?: [],
-                                   'input' => $input, 'llm_key' => $jk['key'], 'llm_owner' => $jk['owner'],
-                                   'settings' => slackai_settings_worker($pdo)]]);   // 설정 화면에서 바꾼 모델·상한(없으면 워커 .env)
+                                   'input' => $input, 'llm_key' => $jk['key'], 'llm_owner' => $jk['owner']]]);
 
         case 'worker/report':
             $out = slackai_report($pdo, $now, $body);
