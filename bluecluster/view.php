@@ -60,7 +60,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     <div class="prompt-box"><?= h($job['instructions']) ?></div>
     <?php if ($job['summary'] !== null): ?>
       <h2 class="sec-h">리더 요약</h2>
-      <div class="prompt-box"><?= h($job['summary']) ?></div>
+      <div class="prompt-box"><pre class="md-src"><?= h($job['summary']) ?></pre></div>
     <?php endif; ?>
   </section>
 
@@ -157,5 +157,9 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     </section>
   <?php endif; ?>
 </div>
+<?php if ($job['summary'] !== null): ?>
+<script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+<?php endif; ?>
 <?php
 bcl_page_foot();

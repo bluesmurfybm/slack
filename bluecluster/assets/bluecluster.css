@@ -79,6 +79,8 @@ a{color:var(--blue)}
 
 .md-src{white-space:pre-wrap;font-family:var(--sans);font-size:14px;margin:0}
 .md{font-size:14px;overflow-wrap:anywhere}
+.prompt-box .md{white-space:normal}
+.prompt-box .md>:last-child{margin-bottom:0}
 .md h1,.md h2,.md h3{color:var(--navy);margin:14px 0 6px;line-height:1.35}
 .md h1{font-size:19px} .md h2{font-size:17px} .md h3{font-size:15px}
 .md p,.md ul,.md ol{margin:0 0 10px}
