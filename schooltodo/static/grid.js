@@ -48,8 +48,27 @@ function visibleRows() {
     && (!q || schoolLabel(r).toLowerCase().includes(q) || r.note.toLowerCase().includes(q)));
 }
 
-function sortBy(key, dir) {
-  APP.sort = { key, dir: dir || (APP.sort.key === key ? -APP.sort.dir : 1) };
+function clickSortHead(key) {
+  const found = APP.sort.find((s) => s.key === key);
+  if (found && found.dir < 0) return removeSort(key);
+  return setSort(key, found ? -1 : 1);
+}
+
+function setSort(key, dir) {
+  const found = APP.sort.find((s) => s.key === key);
+  if (found) found.dir = dir;
+  else APP.sort.push({ key, dir });
+  return reloadRows();
+}
+
+function removeSort(key) {
+  APP.sort = APP.sort.filter((s) => s.key !== key);
+  if (!APP.sort.length) APP.sort = defaultSort();
+  return reloadRows();
+}
+
+function resetSort() {
+  APP.sort = defaultSort();
   return reloadRows();
 }
 
@@ -69,7 +88,7 @@ async function reloadRows() {
 }
 
 function sortParam() {
-  return (APP.sort.dir < 0 ? "-" : "") + APP.sort.key;
+  return APP.sort.map((s) => (s.dir < 0 ? "-" : "") + s.key).join(",");
 }
 
 function sheetPath(id) {
@@ -105,9 +124,12 @@ function writeUrl() {
 
 function readUrl() {
   const p = new URLSearchParams(location.search);
-  const sort = p.get("sort") || "";
-  const key = sort.replace(/^-/, "");
-  if (APP.boot.sorts.includes(key)) APP.sort = { key, dir: sort.startsWith("-") ? -1 : 1 };
+  const sort = [];
+  for (const item of (p.get("sort") || "").split(",")) {
+    const key = item.replace(/^-/, "");
+    if (APP.boot.sorts.includes(key) && !sort.some((s) => s.key === key)) sort.push({ key, dir: item.startsWith("-") ? -1 : 1 });
+  }
+  if (sort.length) APP.sort = sort;
   for (const col of URL_FILTERS) {
     const values = p.getAll(col);
     APP.filters[col] = values.length ? new Set(values) : null;
@@ -120,9 +142,9 @@ function readUrl() {
 function renderHeads() {
   document.querySelectorAll(".grid th[data-col]").forEach((th) => {
     const col = th.dataset.col;
-    const on = col === APP.sort.key;
-    th.classList.toggle("sorted", on);
-    th.querySelector(".arrow").textContent = on ? (APP.sort.dir > 0 ? "▲" : "▼") : "";
+    const i = APP.sort.findIndex((s) => s.key === col);
+    th.classList.toggle("sorted", i >= 0);
+    th.querySelector(".arrow").textContent = i < 0 ? "" : (APP.sort[i].dir > 0 ? "▲" : "▼") + (APP.sort.length > 1 ? i + 1 : "");
     th.querySelector(".colbtn").classList.toggle("filtered", !!APP.filters[col]);
   });
 }
@@ -213,8 +235,8 @@ function renderGrid() {
     body.innerHTML = `<tr><td class="none" colspan="7">${APP.rows.length ? "조건에 맞는 대학이 없어요" : "등록된 대학이 없어요"}</td></tr>`;
     return;
   }
-  // 버전 정렬일 때만 버전으로 묶는다. 다른 열은 묶으면 버전 안에서만 정렬된다.
-  if (APP.sort.key !== "ver") {
+  // 첫 정렬 기준이 버전일 때만 버전으로 묶는다. 다른 열이 첫 기준이면 묶는 순간 그 정렬이 버전 안에서만 통한다.
+  if (APP.sort[0].key !== "ver") {
     body.innerHTML = rowsHTML(rows, 0);
     return;
   }
@@ -309,8 +331,14 @@ function renderColMenu() {
   const col = APP.menuCol;
   if (!col) return;
   const n = visibleRows().length;
-  let html = `<button type="button" class="cm-item" onclick="sortBy('${col}', 1); closeColMenu()">▲ 오름차순 정렬</button>
-    <button type="button" class="cm-item" onclick="sortBy('${col}', -1); closeColMenu()">▼ 내림차순 정렬</button>`;
+  let html = `<button type="button" class="cm-item" onclick="setSort('${col}', 1); closeColMenu()">▲ 오름차순 정렬</button>
+    <button type="button" class="cm-item" onclick="setSort('${col}', -1); closeColMenu()">▼ 내림차순 정렬</button>`;
+  if (APP.sort.length > 1 && APP.sort.some((s) => s.key === col)) {
+    html += `<button type="button" class="cm-item" onclick="removeSort('${col}'); closeColMenu()">✕ 정렬 기준에서 빼기</button>`;
+  }
+  if (sortParam() !== "ver") {
+    html += `<button type="button" class="cm-item" onclick="resetSort(); closeColMenu()">↺ 정렬 초기화</button>`;
+  }
 
   if (FILTER_COLS.includes(col)) {
     const f = APP.filters[col];

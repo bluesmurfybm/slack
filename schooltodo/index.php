@@ -114,7 +114,8 @@ $bootJson = json_encode([
             <tr>
               <th class="c-no"></th>
               <?php foreach (['name' => '대학', 'ver' => '버전', 'vpn' => 'VPN', 'status' => '상태', 'note' => '메모', 'updated_at' => '갱신'] as $col => $label): ?>
-              <th class="c-<?= $col === 'updated_at' ? 'by' : $col ?>" data-col="<?= $col ?>" onclick="sortBy('<?= $col ?>')">
+              <th class="c-<?= $col === 'updated_at' ? 'by' : $col ?>" data-col="<?= $col ?>" onclick="clickSortHead('<?= $col ?>')"
+                title="누를 때마다 오름차순 → 내림차순 → 정렬에서 빠짐. 여러 열을 누르면 누른 순서대로 정렬 기준이 됨">
                 <span class="th-in"><span><?= $label ?> <span class="arrow"></span></span>
                   <button type="button" class="colbtn" onclick="openColMenu(event, '<?= $col ?>')" aria-label="<?= $label ?> 열 메뉴">▾</button></span>
               </th>

@@ -8,12 +8,16 @@ const APP = {
   menuVer: null,
   menuSheetId: null,
   historySchool: null,
-  sort: { key: "ver", dir: 1 },
+  sort: defaultSort(),
   editingSheetId: null,
   deletingSheetId: null,
   access: null,
-  school: { on: false, pick: null, list: null, archived: false, filter: "", sort: { key: "", dir: 1 }, seq: 0 },
+  school: { on: false, pick: null, list: null, archived: false, filter: "", sort: [], seq: 0 },
 };
+
+function defaultSort() {
+  return [{ key: "ver", dir: 1 }];
+}
 
 async function api(path, opts) {
   const [p, qs] = String(path).split("?");

@@ -173,20 +173,28 @@ function schooltodo_sheet_detail($ctx, $id, $status, $sort = null) {
 /**
  * 대학 행을 정렬한다.
  * @param array[] $rows
- * @param string $sort
+ * @param string $sort 쉼표로 이은 정렬 열(내림차순은 앞에 -)
  * @param string[] $stages 시트의 단계
  * @return array[]
  */
 function schooltodo_rows_sort($rows, $sort, $stages) {
-    $desc = str_starts_with($sort, '-');
-    $key = $desc ? substr($sort, 1) : $sort;
-    if (!in_array($key, SCHOOLTODO_SORTS, true)) {
-        throw new SchooltodoError('sort 는 ' . implode(', ', SCHOOLTODO_SORTS) . ' 중 하나여야 합니다(내림차순은 앞에 -)', 422);
+    $dirs = [];
+    foreach (explode(',', $sort) as $item) {
+        $desc = str_starts_with($item, '-');
+        $key = $desc ? substr($item, 1) : $item;
+        if (!in_array($key, SCHOOLTODO_SORTS, true) || isset($dirs[$key])) {
+            throw new SchooltodoError('sort 는 ' . implode(', ', SCHOOLTODO_SORTS) . ' 중에서 골라 쉼표로 잇고, 같은 열은 한 번만 씁니다(내림차순은 앞에 -)', 422);
+        }
+        $dirs[$key] = $desc ? -1 : 1;
     }
-    $value = $key === 'status' ? fn($r) => array_search($r['status'], $stages, true) : fn($r) => $r[$key];
-    usort($rows, fn($a, $b) => ($desc ? -1 : 1) * strnatcmp((string)$value($a), (string)$value($b))
-        ?: strnatcmp($a['ver'], $b['ver'])
-        ?: strnatcmp($a['name'], $b['name']));
+    $value = fn($r, $key) => $key === 'status' ? array_search($r['status'], $stages, true) : $r[$key];
+    usort($rows, function ($a, $b) use ($dirs, $value) {
+        foreach ($dirs as $key => $dir) {
+            $c = strnatcmp((string)$value($a, $key), (string)$value($b, $key));
+            if ($c) return $dir * $c;
+        }
+        return strnatcmp($a['ver'], $b['ver']) ?: strnatcmp($a['name'], $b['name']);
+    });
     return $rows;
 }
 

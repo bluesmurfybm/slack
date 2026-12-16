@@ -33,9 +33,12 @@ function setSchoolFilter(value) {
 
 /** @param {string|number} key name·ver·left 또는 시트 id */
 function setSchoolSort(key) {
-  const sort = APP.school.sort;
-  if (sort.key === key) sort.dir = -sort.dir;
-  else APP.school.sort = { key, dir: key === "left" ? -1 : 1 };
+  const sv = APP.school;
+  const first = key === "left" ? -1 : 1;
+  const found = sv.sort.find((s) => s.key === key);
+  if (!found) sv.sort.push({ key, dir: first });
+  else if (found.dir === first) found.dir = -first;
+  else sv.sort = sv.sort.filter((s) => s !== found);
   renderSchoolMatrix();
 }
 
@@ -50,13 +53,16 @@ function schoolSortValue(s, key) {
 }
 
 function sortSchools(rows) {
-  const { key, dir } = APP.school.sort;
-  if (!key) return rows;
+  const sort = APP.school.sort;
+  if (!sort.length) return rows;
   return rows.slice().sort((a, b) => {
-    const x = schoolSortValue(a, key);
-    const y = schoolSortValue(b, key);
-    const c = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "ko", { numeric: true });
-    return c * dir;
+    for (const { key, dir } of sort) {
+      const x = schoolSortValue(a, key);
+      const y = schoolSortValue(b, key);
+      const c = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "ko", { numeric: true });
+      if (c) return c * dir;
+    }
+    return 0;
   });
 }
 
@@ -101,15 +107,20 @@ function renderSchoolMatrix() {
     class="chip pick${sv.filter === value ? " on" : ""}" onclick="setSchoolFilter('${value}')">${label} <span class="n">${counts[value]}</span></button>`).join("");
 
   const cols = schoolColumns().filter((c) => sv.list.some((s) => s.byId.has(c.id)));
-  const sorted = (key) => (sv.sort.key === key ? " sorted" : "");
-  const arrow = (key) => `<span class="arrow">${sv.sort.key === key ? (sv.sort.dir > 0 ? "▲" : "▼") : ""}</span>`;
+  const at = (key) => sv.sort.findIndex((s) => s.key === key);
+  const sorted = (key) => (at(key) >= 0 ? " sorted" : "");
+  const arrow = (key) => {
+    const i = at(key);
+    return `<span class="arrow">${i < 0 ? "" : (sv.sort[i].dir > 0 ? "▲" : "▼") + (sv.sort.length > 1 ? i + 1 : "")}</span>`;
+  };
+  const tip = "누를 때마다 오름차순 → 내림차순 → 정렬에서 빠짐. 여러 열을 누르면 누른 순서대로 정렬 기준이 됨";
   head.innerHTML = `<tr>
-    <th class="c-name${sorted("name")}" onclick="setSchoolSort('name')">대학 ${arrow("name")}</th>
-    <th class="c-ver${sorted("ver")}" onclick="setSchoolSort('ver')">버전 ${arrow("ver")}</th>
-    ${cols.map((c) => `<th class="mx-col${sorted(c.id)}" onclick="setSchoolSort(${c.id})" title="누르면 상태 순으로 정렬">
+    <th class="c-name${sorted("name")}" onclick="setSchoolSort('name')" title="${tip}">대학 ${arrow("name")}</th>
+    <th class="c-ver${sorted("ver")}" onclick="setSchoolSort('ver')" title="${tip}">버전 ${arrow("ver")}</th>
+    ${cols.map((c) => `<th class="mx-col${sorted(c.id)}" onclick="setSchoolSort(${c.id})" title="단계 순서로 정렬. ${tip}">
       ${isArchived(c) ? "📦 " : ""}${lockMark(c)}${esc(c.title)} ${arrow(c.id)}
       <span class="n">${c.done}/${c.target} <button type="button" class="mx-go" onclick="event.stopPropagation(); selectSheet(${c.id})" title="이 할일 탭으로">↗</button></span></th>`).join("")}
-    <th class="mx-left${sorted("left")}" onclick="setSchoolSort('left')">남은 ${arrow("left")}</th>
+    <th class="mx-left${sorted("left")}" onclick="setSchoolSort('left')" title="누를 때마다 많은 순 → 적은 순 → 정렬에서 빠짐. 여러 열을 누르면 누른 순서대로 정렬 기준이 됨">남은 ${arrow("left")}</th>
   </tr>`;
 
   const q = document.getElementById("svQ").value.trim().toLowerCase();

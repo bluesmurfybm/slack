@@ -289,6 +289,59 @@ final class sheet_test extends TestCase
         $this->assertSame([3, 2, 1], array_column($res['data']['rows'], 'school_id'));
     }
 
+    /** @return array<string, array{string, int[]}> */
+    public static function multiSorts(): array
+    {
+        return [
+            'status,note' => ['status,note', [2, 1, 3, 4]],
+            'status,-note' => ['status,-note', [2, 4, 3, 1]],
+            'status,ver,-name' => ['status,ver,-name', [2, 3, 4, 1]],
+        ];
+    }
+
+    /** schooltodo_sheet_detail: 쉼표로 이은 sort 순 rows 조회 */
+    #[DataProvider('multiSorts')]
+    public function test_상세_sort_여러_열($sort, $schoolIds): void
+    {
+        $this->pdo->exec("INSERT INTO schools (id, name, ver, active) VALUES (1, '가대', '4.5', 1), (2, '나대', '3.9', 1), (3, '다대', '3.9', 1), (4, '라대', '4.5', 1)");
+        $this->pdo->exec("INSERT INTO schooltodo_sheets (id, title) VALUES (10, 'jQuery')");
+        $this->pdo->exec("INSERT INTO schooltodo_cells (sheet_id, school_id, status, note) VALUES
+            (10, 1, '개발반영', 'a'), (10, 2, '진행중', 'z'), (10, 3, '개발반영', 'b'), (10, 4, '개발반영', 'c')");
+
+        $res = schooltodo_handle(
+            ['config' => $this->config, 'pdo' => $this->pdo, 'identity' => ['email' => 'user1@bluesoft.co.kr', 'name' => '사용자', 'color' => '']],
+            ['method' => 'GET', 'seg' => ['sheets', '10'], 'body' => [], 'query' => ['sort' => $sort]]
+        );
+
+        $this->assertSame(200, $res['status']);
+        $this->assertSame($schoolIds, array_column($res['data']['rows'], 'school_id'));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function badMultiSorts(): array
+    {
+        return [
+            'status,code' => ['status,code'],
+            'status,' => ['status,'],
+            'status,status' => ['status,status'],
+            'status,-status' => ['status,-status'],
+        ];
+    }
+
+    /** schooltodo_sheet_detail: sort 목록에 없는 조건·빈 항목·같은 열 반복 오류 */
+    #[DataProvider('badMultiSorts')]
+    public function test_상세_sort_여러_열_잘못되면_422($sort): void
+    {
+        $this->pdo->exec("INSERT INTO schooltodo_sheets (id, title) VALUES (10, 'jQuery')");
+
+        $res = schooltodo_handle(
+            ['config' => $this->config, 'pdo' => $this->pdo, 'identity' => ['email' => 'user1@bluesoft.co.kr', 'name' => '사용자', 'color' => '']],
+            ['method' => 'GET', 'seg' => ['sheets', '10'], 'body' => [], 'query' => ['sort' => $sort]]
+        );
+
+        $this->assertSame(422, $res['status']);
+    }
+
     /** schooltodo_sheet_detail: 목록에 없는 sort 조건 오류 */
     public function test_상세_sort_잘못되면_422(): void
     {
