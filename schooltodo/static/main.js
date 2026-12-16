@@ -9,15 +9,16 @@ async function loadSheets() {
   const params = new URLSearchParams(location.search);
   const linked = parseInt(params.get("sheet") || "", 10);
   const school = parseInt(params.get("school") || "", 10);
+  const bySchool = params.get("view") === "schools" || !isNaN(school);
   if (!isNaN(linked) && !APP.sheets.some((s) => s.id === linked)) showToast("없는 시트입니다");
   const first = APP.sheets.find((s) => s.id === linked) || activeSheets()[0];
   if (first) await selectSheet(first.id, first.id === linked);
   else renderTabs();
-  if (!isNaN(school)) openSchoolView(school);
+  if (first && bySchool) openSchoolView(isNaN(school) ? null : school);
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { closeSheetForm(); closeAccessForm(); closeConfirm(); closeColMenu(); closeTabMenu(); closeArchive(); closeHistory(); closeVerBulk(); closeCelebrate(); closeSchoolView(); }
+  if (e.key === "Escape") { closeSheetForm(); closeAccessForm(); closeConfirm(); closeColMenu(); closeTabMenu(); closeArchive(); closeHistory(); closeVerBulk(); closeCelebrate(); }
 });
 
 loadSheets();

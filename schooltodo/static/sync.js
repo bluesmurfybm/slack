@@ -52,6 +52,7 @@ function editingGrid() {
 
 async function syncNow(manual) {
   if (syncBusy || (document.hidden && !manual)) return;
+  if (APP.school.on) { syncLeft = SYNC_EVERY_S; loadSchoolView(); return; }
   syncBusy = true;
   syncLeft = SYNC_EVERY_S;
   clearTimeout(syncFreshT); syncFreshT = null;

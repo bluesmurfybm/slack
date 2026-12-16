@@ -132,19 +132,23 @@ div.tab{padding:0 0 0 14px}
 .arc-act{display:flex;gap:6px;flex:none}
 
 /* 대학별 보기 */
-.sheet.sv{max-width:760px}
-.sv-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:14px 24px 4px}
-.sv-tools .search{flex-basis:100%}
-.sv-sum{font-size:13px;font-weight:600;color:var(--tx-tertiary);font-variant-numeric:tabular-nums;margin-right:auto}
-.sv-foot{justify-content:flex-start;padding-top:12px;padding-bottom:14px}
+.tab.school{margin-right:10px}
+.sv-area{display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;align-items:start;padding-top:16px}
+.sv-side{display:flex;flex-direction:column;gap:10px;position:sticky;top:72px}
+.sv-side .search{flex:none;min-width:0}
+.sv-list{background:var(--bg-card);border:1px solid var(--gray80);border-radius:var(--r8);padding:4px;max-height:calc(100vh - 250px);overflow:auto}
+.sv-list .arc-row{padding:8px 10px}
 .sv-left{color:var(--warn30)}
-.sv-meter{flex:none;width:96px;height:6px;border-radius:999px;background:var(--gray90);overflow:hidden}
+.sv-meter{flex:none;width:64px;height:6px;border-radius:999px;background:var(--gray90);overflow:hidden}
 .sv-meter i{display:block;height:100%;background:var(--xl50)}
-.sv-group{padding:12px 12px 4px;font-size:12px;font-weight:700;color:var(--tx-quaternary)}
-.sv-group .n{font-weight:500;color:var(--tx-quinary);font-variant-numeric:tabular-nums}
-.sv-row .hist-st{flex:none;min-width:64px;text-align:center}
-.sv-note{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sv-by{flex:none;font-size:12px;color:var(--tx-quinary);font-variant-numeric:tabular-nums}
+.sv-empty{padding:80px 12px;text-align:center;color:var(--tx-quaternary);font-size:13.5px;background:var(--bg-card);border:1px dashed var(--gray80);border-radius:var(--r8)}
+.sv-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.sv-head h2{margin:0 6px 0 0;font-size:18px;font-weight:700;letter-spacing:-.01em}
+.sv-main .progress{margin-bottom:14px}
+.sv-grid tbody tr.sv-tr{cursor:pointer}
+.sv-grid .c-task{font-weight:600}
+.sv-grid .c-st{width:110px}
+.sv-grid .c-memo{width:40%;max-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--tx-secondary)}
 .school-link{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:pointer;text-align:left}
 .school-link:hover{color:var(--xl50);text-decoration:underline}
 .sync-ind{
@@ -431,4 +435,7 @@ div.tab{padding:0 0 0 14px}
   .brand h1{font-size:22px}
   .sheet-info{flex-direction:column}
   .grid .c-by,.grid .c-ver,.grid .c-vpn{display:none}
+  .sv-area{grid-template-columns:1fr}
+  .sv-side{position:static}
+  .sv-list{max-height:40vh}
 }

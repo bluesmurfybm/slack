@@ -7,11 +7,12 @@ const lockMark = (s) => (s.visibility === "members" ? "🔒 " : "");
 function renderTabs() {
   // 보관한 탭은 줄에 넣지 않는다. 다만 보관한 것을 보는 중이면 그것만 끝에 노란 탭으로 보인다.
   const cur = currentSheet();
+  const bySchool = APP.school.on;
   const active = activeSheets();
   const shown = active.filter((s) => s.favorite).concat(active.filter((s) => !s.favorite), cur && isArchived(cur) ? [cur] : []);
   const tab = (s) => {
     const complete = isComplete(s);
-    const on = s.id === APP.sheetId;
+    const on = s.id === APP.sheetId && !bySchool;
     const archived = isArchived(s);
     return `<div class="tab${on ? " on" : ""}${complete ? " complete" : ""}${s.favorite ? " fav" : ""}${archived ? " archived" : ""}" data-sheet="${s.id}">
       <button type="button" class="tab-main" onclick="selectSheet(${s.id})">${archived ? "📦 " : ""}${lockMark(s)}${esc(s.title)} <span class="n">${s.done}/${s.target}</span></button>
@@ -19,7 +20,10 @@ function renderTabs() {
       <button type="button" class="tab-more" onclick="openTabMenu(event, ${s.id})" aria-label="${esc(s.title)} 메뉴" title="메뉴">⋮</button>
     </div>`;
   };
-  document.getElementById("tabs").innerHTML = shown.map(tab).join("")
+  const has = APP.sheets.length > 0;
+  const schoolTab = has ? `<button type="button" class="tab school${bySchool ? " on" : ""}" onclick="openSchoolView()"
+    title="대학 하나를 골라 모든 할일의 상태를 봅니다">🏫 대학별</button>` : "";
+  document.getElementById("tabs").innerHTML = schoolTab + shown.map(tab).join("")
     + `<button type="button" class="tab add" onclick="openSheetForm()" title="새 할일">+</button>`;
 
   const nArchived = archivedSheets().length;
@@ -27,13 +31,14 @@ function renderTabs() {
   box.querySelector(".n").textContent = nArchived;
   box.classList.toggle("empty", !nArchived);
 
-  const has = APP.sheets.length > 0;
   document.getElementById("emptyAll").style.display = has ? "none" : "block";
-  document.getElementById("sheetArea").style.display = has && APP.sheetId ? "block" : "none";
-  document.getElementById("csvBtn").style.display = has && APP.sheetId ? "" : "none";
+  document.getElementById("sheetArea").style.display = has && APP.sheetId && !bySchool ? "block" : "none";
+  document.getElementById("schoolArea").style.display = has && bySchool ? "" : "none";
+  document.getElementById("csvBtn").style.display = has && APP.sheetId && !bySchool ? "" : "none";
 }
 
 async function selectSheet(id, fromUrl) {
+  APP.school.on = false;
   APP.sheetId = id;
   APP.filters = { ver: null, status: null };
   closeColMenu();

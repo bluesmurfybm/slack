@@ -81,8 +81,13 @@ const URL_FILTERS = ["ver", "vpn", "status"];
 
 function writeUrl() {
   const p = new URLSearchParams();
+  if (APP.school.on) {
+    p.set("view", "schools");
+    if (APP.school.id) p.set("school", APP.school.id);
+    history.replaceState(null, "", "?" + p);
+    return;
+  }
   if (APP.sheetId) p.set("sheet", APP.sheetId);
-  if (APP.school.open && APP.school.id) p.set("school", APP.school.id);
   if (sortParam() !== "ver") p.set("sort", sortParam());
   for (const col of URL_FILTERS) {
     for (const v of APP.filters[col] || []) p.append(col, v);
