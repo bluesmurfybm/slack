@@ -98,7 +98,8 @@ return <<<'JSON'
           "name": {"type": "string"}, "ver": {"type": "string"}, "dev": {"type": "string"}, "ops": {"type": "string"},
           "test_srv": {"type": "string", "example": "10.0.0.12:22\nubion / 비밀번호", "description": "1줄 `아이피[:포트]`, 2줄 `아이디 / 비밀번호`, 3줄 프로젝트 폴더 위치(생략 가능) 순서로 적습니다. `--` 로 시작하는 줄은 메모입니다."},
           "ops_db_srv": {"type": "string", "example": "10.0.0.20:22\nubion / 비밀번호", "description": "운영 DB 서버 SSH 접속 정보입니다. 1줄 `아이피[:포트]`, 2줄 `아이디 / 비밀번호` 순서로 적습니다. `--` 로 시작하는 줄은 메모입니다."},
-          "cache_srv": {"type": "string", "example": "10.0.0.21:22\nubion / 비밀번호", "description": "캐시(redis) 서버 SSH 접속 정보입니다. 형식은 `ops_db_srv` 와 같습니다."}
+          "cache_srv": {"type": "string", "example": "10.0.0.21:22\nubion / 비밀번호", "description": "캐시(redis) 서버 SSH 접속 정보입니다. 형식은 `ops_db_srv` 와 같습니다."},
+          "session_srv": {"type": "string", "example": "10.0.0.22:22\nubion / 비밀번호", "description": "세션(redis) 서버 SSH 접속 정보입니다. 형식은 `ops_db_srv` 와 같습니다. 캐시 서버와 같으면 비워 둡니다."}
         }, "additionalProperties": {"type": "string", "description": "`create`·`save` 에서는 AccessRow 의 다른 칸(`repo`, `vpn`, `deploy`, `note` 등)도 같은 이름으로 보냅니다."}}}}},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {
@@ -578,6 +579,7 @@ return <<<'JSON'
           "test_srv": {"type": "string", "description": "`아이피:포트`, `아이디 / 비밀번호`, 프로젝트 폴더"},
           "ops_db_srv": {"type": "string", "description": "운영 DB 서버 SSH 접속 정보. `아이피:포트`, `아이디 / 비밀번호`"},
           "cache_srv": {"type": "string", "description": "캐시(redis) 서버 SSH 접속 정보. `아이피:포트`, `아이디 / 비밀번호`"},
+          "session_srv": {"type": "string", "description": "세션(redis) 서버 SSH 접속 정보. `아이피:포트`, `아이디 / 비밀번호`"},
           "login_dev_id": {"type": "string"},
           "login_dev": {"type": "string"},
           "login_ops_id": {"type": "string"},
@@ -614,7 +616,8 @@ return <<<'JSON'
             }
           },
           "ops_db_server": {"$ref": "#/components/schemas/SshServer"},
-          "cache_server": {"$ref": "#/components/schemas/SshServer"}
+          "cache_server": {"$ref": "#/components/schemas/SshServer"},
+          "session_server": {"$ref": "#/components/schemas/SshServer"}
         }
       },
       "Stages": {

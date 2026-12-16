@@ -98,6 +98,7 @@ function access_db() {
             `ops_db_ver` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '운영 DB 종류·버전',
             `ops_db_srv` TEXT NULL COMMENT '운영 DB 서버 SSH 접속 정보(암호화)',
             `cache_srv` TEXT NULL COMMENT '캐시(redis) 서버 SSH 접속 정보(암호화)',
+            `session_srv` TEXT NULL COMMENT '세션(redis) 서버 SSH 접속 정보(암호화)',
             `haksa_db`    TEXT         NULL COMMENT '학사 DB 정보',
             `deploy`      TEXT         NULL COMMENT '배포 방법 (배포 계정 포함)',
             `note`        TEXT         NULL COMMENT '비고 (etc·기타·plink 통합)',
@@ -223,7 +224,7 @@ function access_db() {
             add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `{$col}` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '{$comment}' AFTER `{$after}`");
         }
     }
-    foreach (['ops_db_srv' => ['ops_db_ver', '운영 DB 서버 SSH 접속 정보(암호화)'], 'cache_srv' => ['ops_db_srv', '캐시(redis) 서버 SSH 접속 정보(암호화)']] as $col => [$after, $comment]) {
+    foreach (['ops_db_srv' => ['ops_db_ver', '운영 DB 서버 SSH 접속 정보(암호화)'], 'cache_srv' => ['ops_db_srv', '캐시(redis) 서버 SSH 접속 정보(암호화)'], 'session_srv' => ['cache_srv', '세션(redis) 서버 SSH 접속 정보(암호화)']] as $col => [$after, $comment]) {
         if (!access_has_column($pdo, $col)) {
             add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `{$col}` TEXT NULL COMMENT '{$comment}' AFTER `{$after}`");
         }
@@ -697,7 +698,7 @@ function access_rich_text($v) {
 function access_secret_cols() {
     // 비밀번호뿐 아니라 서버·DB 접속 정보가 통째로 들어가는 칸까지 모두 암호화한다.
     // 화면에 뿌릴 때 API 가 풀어서 내려보내므로 쓰는 쪽은 달라지는 게 없다.
-    return ['login_ops', 'login_dev', 'dev_db', 'ops_db', 'haksa_db', 'note', 'deploy', 'test_srv', 'ops_db_srv', 'cache_srv'];
+    return ['login_ops', 'login_dev', 'dev_db', 'ops_db', 'haksa_db', 'note', 'deploy', 'test_srv', 'ops_db_srv', 'cache_srv', 'session_srv'];
 }
 
 function access_key() {
@@ -950,7 +951,7 @@ function access_sso_split($p) {
 function access_cols() {
     return ['os','ops_os','ops_cnt','opened','vpn','vpn_note','repo','test_srv','deploy','note',
             'login_dev_id','login_dev','dev_note','dev_db','dev_db_ver',
-            'login_ops_id','login_ops','ops_sso','ops_note','ops_db','ops_db_ver','ops_db_srv','cache_srv','haksa_db'];
+            'login_ops_id','login_ops','ops_sso','ops_note','ops_db','ops_db_ver','ops_db_srv','cache_srv','session_srv','haksa_db'];
 }
 
 /**
@@ -1017,7 +1018,10 @@ function access_field_groups() {
             ['key' => 'ops_db_srv', 'label' => '운영 DB 서버', 'type' => 'area', 'copy' => 1, 'rows' => 3,
              'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n-- 로 시작하는 줄은 주석"],
             ['key' => 'cache_srv', 'label' => '캐시 서버', 'type' => 'area', 'copy' => 1, 'rows' => 3,
-             'hint' => '세션·캐시(redis) 서버',
+             'hint' => '캐시(redis) 서버',
+             'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n-- 로 시작하는 줄은 주석"],
+            ['key' => 'session_srv', 'label' => '세션 서버', 'type' => 'area', 'copy' => 1, 'rows' => 3,
+             'hint' => '세션(redis) 서버. 캐시 서버와 같으면 비워 둔다',
              'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n-- 로 시작하는 줄은 주석"],
             ['key' => 'haksa_db',     'label' => '학사 DB',   'type' => 'rich',  'copy' => 1],
         ]],
