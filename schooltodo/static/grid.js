@@ -82,6 +82,7 @@ const URL_FILTERS = ["ver", "vpn", "status"];
 function writeUrl() {
   const p = new URLSearchParams();
   if (APP.sheetId) p.set("sheet", APP.sheetId);
+  if (APP.school.open && APP.school.id) p.set("school", APP.school.id);
   if (sortParam() !== "ver") p.set("sort", sortParam());
   for (const col of URL_FILTERS) {
     for (const v of APP.filters[col] || []) p.append(col, v);
@@ -224,7 +225,8 @@ function schoolLabel(r) {
 function rowsHTML(rows, offset) {
   return rows.map((r, i) => `<tr class="${rowClass(r)}" data-school="${r.school_id}">
     <td class="c-no">${offset + i + 1}</td>
-    <td class="c-name">${esc(schoolLabel(r))}</td>
+    <td class="c-name"><button type="button" class="school-link" onclick="openSchoolView(${r.school_id})"
+      title="이 대학의 할일 전부 보기">${esc(schoolLabel(r))}</button></td>
     <td class="c-ver">${esc(r.ver)}</td>
     <td class="c-vpn">${r.vpn ? `<span class="vpn" title="${esc(r.vpn)}">${esc(r.vpn)}</span>` : ""}</td>
     <td class="c-status">

@@ -84,6 +84,7 @@ function schooltodo_route($ctx, $req) {
     return match ($req['seg'][0] ?? '') {
         'sheets' => schooltodo_route_sheets($ctx, $req),
         'members' => schooltodo_route_members($ctx, $req),
+        'schools' => schooltodo_route_schools($ctx, $req),
         default => throw new SchooltodoError('없는 API 입니다', 404),
     };
 }

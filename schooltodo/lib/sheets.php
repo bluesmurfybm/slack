@@ -17,15 +17,29 @@ function schooltodo_sheets_all($ctx, $withArchived = false) {
 
     $favorites = schooltodo_favorite_ids($pdo, schooltodo_my_id($ctx['identity']));
     $sheets = [];
-    $where = $withArchived ? '' : "WHERE archived_at = ''";
-    foreach ($pdo->query("SELECT * FROM schooltodo_sheets {$where} ORDER BY id") as $r) {
-        if (!schooltodo_can_view($pdo, $ctx['identity'], $r)) continue;
+    foreach (schooltodo_sheets_visible($ctx, $withArchived) as $r) {
         $stages = schooltodo_stages($r);
         $rows = [];
         foreach ($envs as $schoolId => $env) {
             $rows[] = schooltodo_stage_row($stages, $env, $cells[(int)$r['id']][$schoolId] ?? schooltodo_status_unset($r, $created[$schoolId]));
         }
         $sheets[] = schooltodo_sheet_out($r, schooltodo_summary($stages, $rows), $favorites);
+    }
+    return $sheets;
+}
+
+/**
+ * 요청한 사람이 볼 수 있는 시트.
+ * @param array{config: array<string, mixed>, pdo: PDO, identity: array<string, mixed>|null} $ctx
+ * @param bool $withArchived
+ * @return array<string, mixed>[] schooltodo_sheets 행
+ */
+function schooltodo_sheets_visible($ctx, $withArchived) {
+    $pdo = $ctx['pdo'];
+    $where = $withArchived ? '' : "WHERE archived_at = ''";
+    $sheets = [];
+    foreach ($pdo->query("SELECT * FROM schooltodo_sheets {$where} ORDER BY id") as $r) {
+        if (schooltodo_can_view($pdo, $ctx['identity'], $r)) $sheets[] = $r;
     }
     return $sheets;
 }
@@ -81,14 +95,7 @@ function schooltodo_sheet_rows($pdo, $sheet) {
     $rows = [];
     foreach ($st as $r) {
         $a = $access[(int)$r['school_id']] ?? ['vpn' => [], 'repo' => '', 'test_srv' => false];
-        sort($a['vpn']);
-        $rows[] = [
-            'school_id' => (int)$r['school_id'],
-            'name' => (string)$r['name'],
-            'code' => schooltodo_school_code($a['repo'], (string)$r['dev']),
-            'ver' => (string)$r['ver'],
-            'vpn' => implode(', ', array_unique($a['vpn'])),
-        ] + schooltodo_stage_row($stages, schooltodo_school_env($r, $a), $r['status'] ?? schooltodo_status_unset($sheet, (string)$r['created_at'])) + [
+        $rows[] = schooltodo_school_out(['id' => $r['school_id']] + $r, $a) + schooltodo_stage_row($stages, schooltodo_school_env($r, $a), $r['status'] ?? schooltodo_status_unset($sheet, (string)$r['created_at'])) + [
             'note' => (string)($r['note'] ?? ''),
             'updated_by' => (string)($r['updated_by'] ?? ''),
             'updated_at' => (string)($r['updated_at'] ?? ''),

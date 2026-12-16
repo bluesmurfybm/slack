@@ -130,6 +130,23 @@ div.tab{padding:0 0 0 14px}
 .arc-title:hover{color:var(--xl50);text-decoration:underline}
 .arc-sub{font-size:12px;color:var(--tx-quaternary);margin-top:2px;font-variant-numeric:tabular-nums}
 .arc-act{display:flex;gap:6px;flex:none}
+
+/* 대학별 보기 */
+.sheet.sv{max-width:760px}
+.sv-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:14px 24px 4px}
+.sv-tools .search{flex-basis:100%}
+.sv-sum{font-size:13px;font-weight:600;color:var(--tx-tertiary);font-variant-numeric:tabular-nums;margin-right:auto}
+.sv-foot{justify-content:flex-start;padding-top:12px;padding-bottom:14px}
+.sv-left{color:var(--warn30)}
+.sv-meter{flex:none;width:96px;height:6px;border-radius:999px;background:var(--gray90);overflow:hidden}
+.sv-meter i{display:block;height:100%;background:var(--xl50)}
+.sv-group{padding:12px 12px 4px;font-size:12px;font-weight:700;color:var(--tx-quaternary)}
+.sv-group .n{font-weight:500;color:var(--tx-quinary);font-variant-numeric:tabular-nums}
+.sv-row .hist-st{flex:none;min-width:64px;text-align:center}
+.sv-note{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sv-by{flex:none;font-size:12px;color:var(--tx-quinary);font-variant-numeric:tabular-nums}
+.school-link{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:pointer;text-align:left}
+.school-link:hover{color:var(--xl50);text-decoration:underline}
 .sync-ind{
   flex:none;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;
   font-family:var(--sans);font-size:12px;font-weight:600;color:var(--tx-tertiary);
