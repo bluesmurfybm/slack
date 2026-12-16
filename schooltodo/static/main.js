@@ -15,7 +15,17 @@ async function loadSheets() {
   if (first) await selectSheet(first.id, first.id === linked);
   else renderTabs();
   if (first && bySchool) openSchoolView(isNaN(school) ? undefined : school);
+  urlBooting = false;
 }
+
+/* 뒤로가기·앞으로가기로 바뀐 주소에 맞춰 화면을 다시 그린다 */
+window.addEventListener("popstate", () => {
+  const p = new URLSearchParams(location.search);
+  if (p.get("view") === "schools") { openSchoolView(); return; }
+  const id = parseInt(p.get("sheet") || "", 10);
+  const s = APP.sheets.find((x) => x.id === id) || activeSheets()[0];
+  if (s) selectSheet(s.id, s.id === id);
+});
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { closeSheetForm(); closeAccessForm(); closeConfirm(); closeColMenu(); closeTabMenu(); closeArchive(); closeHistory(); closeVerBulk(); closeCelebrate(); }

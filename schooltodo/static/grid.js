@@ -79,22 +79,28 @@ function sheetPath(id) {
 /* 정렬·거르기·검색어를 주소에 남겨 새로고침해도 그대로 보이게 한다 */
 const URL_FILTERS = ["ver", "vpn", "status"];
 
+/* 탭이나 대학별 화면을 옮길 때만 방문 기록을 쌓는다. 처음 여는 동안에 쌓으면 첫 화면이 기록에 두 번 남는다 */
+let urlBooting = true;
+
 function writeUrl() {
   const p = new URLSearchParams();
   if (APP.school.on) {
     p.set("view", "schools");
-    history.replaceState(null, "", "?" + p);
-    return;
+  } else {
+    if (APP.sheetId) p.set("sheet", APP.sheetId);
+    if (sortParam() !== "ver") p.set("sort", sortParam());
+    for (const col of URL_FILTERS) {
+      for (const v of APP.filters[col] || []) p.append(col, v);
+    }
+    const q = document.getElementById("q").value.trim();
+    if (q) p.set("q", q);
   }
-  if (APP.sheetId) p.set("sheet", APP.sheetId);
-  if (sortParam() !== "ver") p.set("sort", sortParam());
-  for (const col of URL_FILTERS) {
-    for (const v of APP.filters[col] || []) p.append(col, v);
-  }
-  const q = document.getElementById("q").value.trim();
-  if (q) p.set("q", q);
   const qs = p.toString();
-  history.replaceState(null, "", qs ? "?" + qs : location.pathname);
+  const url = qs ? "?" + qs : location.pathname;
+  const page = APP.school.on ? "schools" : `sheet:${APP.sheetId}`;
+  const cur = history.state && history.state.page;
+  if (!urlBooting && cur && cur !== page) history.pushState({ page }, "", url);
+  else history.replaceState({ page }, "", url);
 }
 
 function readUrl() {
