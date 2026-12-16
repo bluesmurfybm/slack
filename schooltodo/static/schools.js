@@ -31,9 +31,33 @@ function setSchoolFilter(value) {
   renderSchoolMatrix();
 }
 
-function toggleSchoolSort() {
-  APP.school.sortLeft = !APP.school.sortLeft;
+/** @param {string|number} key name·ver·left 또는 시트 id */
+function setSchoolSort(key) {
+  const sort = APP.school.sort;
+  if (sort.key === key) sort.dir = -sort.dir;
+  else APP.school.sort = { key, dir: key === "left" ? -1 : 1 };
   renderSchoolMatrix();
+}
+
+/* 할일 열은 단계 순서(미조치 → … → 해당없음)로 정렬한다 */
+function schoolSortValue(s, key) {
+  if (key === "name") return schoolLabel(s);
+  if (key === "ver") return s.ver;
+  if (key === "left") return schoolLeft(s);
+  const cell = s.byId.get(key);
+  const sheet = APP.sheets.find((x) => x.id === key);
+  return cell && sheet ? sheet.stages.indexOf(cell.status) : 99;
+}
+
+function sortSchools(rows) {
+  const { key, dir } = APP.school.sort;
+  if (!key) return rows;
+  return rows.slice().sort((a, b) => {
+    const x = schoolSortValue(a, key);
+    const y = schoolSortValue(b, key);
+    const c = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "ko", { numeric: true });
+    return c * dir;
+  });
 }
 
 async function loadSchoolView() {
@@ -77,19 +101,21 @@ function renderSchoolMatrix() {
     class="chip pick${sv.filter === value ? " on" : ""}" onclick="setSchoolFilter('${value}')">${label} <span class="n">${counts[value]}</span></button>`).join("");
 
   const cols = schoolColumns().filter((c) => sv.list.some((s) => s.byId.has(c.id)));
+  const sorted = (key) => (sv.sort.key === key ? " sorted" : "");
+  const arrow = (key) => `<span class="arrow">${sv.sort.key === key ? (sv.sort.dir > 0 ? "▲" : "▼") : ""}</span>`;
   head.innerHTML = `<tr>
-    <th class="c-name">대학</th>
-    <th class="c-ver">버전</th>
-    ${cols.map((c) => `<th class="mx-col" onclick="selectSheet(${c.id})" title="이 할일 탭으로">
-      ${isArchived(c) ? "📦 " : ""}${lockMark(c)}${esc(c.title)}<span class="n">${c.done}/${c.target}</span></th>`).join("")}
-    <th class="mx-left${sv.sortLeft ? " sorted" : ""}" onclick="toggleSchoolSort()" title="남은 할일이 많은 순으로">남은 <span class="arrow">${sv.sortLeft ? "▼" : ""}</span></th>
+    <th class="c-name${sorted("name")}" onclick="setSchoolSort('name')">대학 ${arrow("name")}</th>
+    <th class="c-ver${sorted("ver")}" onclick="setSchoolSort('ver')">버전 ${arrow("ver")}</th>
+    ${cols.map((c) => `<th class="mx-col${sorted(c.id)}" onclick="setSchoolSort(${c.id})" title="누르면 상태 순으로 정렬">
+      ${isArchived(c) ? "📦 " : ""}${lockMark(c)}${esc(c.title)} ${arrow(c.id)}
+      <span class="n">${c.done}/${c.target} <button type="button" class="mx-go" onclick="event.stopPropagation(); selectSheet(${c.id})" title="이 할일 탭으로">↗</button></span></th>`).join("")}
+    <th class="mx-left${sorted("left")}" onclick="setSchoolSort('left')">남은 ${arrow("left")}</th>
   </tr>`;
 
   const q = document.getElementById("svQ").value.trim().toLowerCase();
-  let rows = sv.list.filter((s) => (!q || schoolName(s).toLowerCase().includes(q))
+  const rows = sortSchools(sv.list.filter((s) => (!q || schoolName(s).toLowerCase().includes(q))
     && (sv.filter !== "left" || schoolLeft(s) > 0)
-    && (sv.filter !== "clear" || schoolLeft(s) === 0));
-  if (sv.sortLeft) rows = rows.slice().sort((a, b) => schoolLeft(b) - schoolLeft(a));
+    && (sv.filter !== "clear" || schoolLeft(s) === 0)));
   if (!rows.length) { body.innerHTML = `<tr><td class="none" colspan="${cols.length + 3}">조건에 맞는 대학이 없어요</td></tr>`; return; }
 
   body.innerHTML = rows.map((s) => `<tr>

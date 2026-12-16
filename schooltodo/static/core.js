@@ -12,7 +12,7 @@ const APP = {
   editingSheetId: null,
   deletingSheetId: null,
   access: null,
-  school: { on: false, pick: null, list: null, archived: false, filter: "", sortLeft: false, seq: 0 },
+  school: { on: false, pick: null, list: null, archived: false, filter: "", sort: { key: "", dir: 1 }, seq: 0 },
 };
 
 async function api(path, opts) {

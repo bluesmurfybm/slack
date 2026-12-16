@@ -34,6 +34,7 @@ function renderTabs() {
   document.getElementById("emptyAll").style.display = has ? "none" : "block";
   document.getElementById("sheetArea").style.display = has && APP.sheetId && !bySchool ? "block" : "none";
   document.getElementById("schoolArea").style.display = has && bySchool ? "" : "none";
+  document.body.classList.toggle("by-school", has && bySchool);
   document.getElementById("csvBtn").style.display = has && APP.sheetId && !bySchool ? "" : "none";
 }
 
