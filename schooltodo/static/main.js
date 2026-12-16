@@ -14,7 +14,7 @@ async function loadSheets() {
   const first = APP.sheets.find((s) => s.id === linked) || activeSheets()[0];
   if (first) await selectSheet(first.id, first.id === linked);
   else renderTabs();
-  if (first && bySchool) openSchoolView(isNaN(school) ? null : school);
+  if (first && bySchool) openSchoolView(isNaN(school) ? undefined : school);
 }
 
 document.addEventListener("keydown", (e) => {

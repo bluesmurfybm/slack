@@ -1,10 +1,10 @@
 <?php
 
 /**
- * 대학별 완료·대상 시트 수.
+ * 대학 목록. 대학마다 시트별 상태와 완료·대상 시트 수가 들어 있다.
  * @param array{config: array<string, mixed>, pdo: PDO, identity: array<string, mixed>|null} $ctx
  * @param bool $withArchived
- * @return array{school_id: int, name: string, code: string, ver: string, vpn: string, total: int, done: int, excluded: int, target: int}[]
+ * @return array{school_id: int, name: string, code: string, ver: string, vpn: string, total: int, done: int, excluded: int, target: int, sheets: array{id: int, status: string, done: bool, note: string}[]}[]
  */
 function schooltodo_schools_list($ctx, $withArchived) {
     $pdo = $ctx['pdo'];
@@ -12,8 +12,8 @@ function schooltodo_schools_list($ctx, $withArchived) {
     $envs = schooltodo_school_envs($pdo);
     $access = schooltodo_school_access($pdo);
     $cells = [];
-    foreach ($pdo->query("SELECT sheet_id, school_id, `status` FROM schooltodo_cells") as $r) {
-        $cells[(int)$r['school_id']][(int)$r['sheet_id']] = $r['status'];
+    foreach ($pdo->query("SELECT sheet_id, school_id, `status`, note FROM schooltodo_cells") as $r) {
+        $cells[(int)$r['school_id']][(int)$r['sheet_id']] = $r;
     }
 
     $out = [];
@@ -21,10 +21,11 @@ function schooltodo_schools_list($ctx, $withArchived) {
         $id = (int)$s['id'];
         $rows = [];
         foreach ($sheets as $sheet) {
-            $status = $cells[$id][(int)$sheet['id']] ?? schooltodo_status_unset($sheet, (string)$s['created_at']);
-            $rows[] = schooltodo_stage_row(schooltodo_stages($sheet), $envs[$id], $status);
+            $cell = $cells[$id][(int)$sheet['id']] ?? null;
+            $row = schooltodo_stage_row(schooltodo_stages($sheet), $envs[$id], $cell['status'] ?? schooltodo_status_unset($sheet, (string)$s['created_at']));
+            $rows[] = ['id' => (int)$sheet['id'], 'status' => $row['status'], 'done' => $row['done'], 'note' => (string)($cell['note'] ?? '')];
         }
-        $out[] = schooltodo_school_out($s, $access[$id] ?? null) + schooltodo_school_counts($rows);
+        $out[] = schooltodo_school_out($s, $access[$id] ?? null) + schooltodo_school_counts($rows) + ['sheets' => $rows];
     }
     return $out;
 }

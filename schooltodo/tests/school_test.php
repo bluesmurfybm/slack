@@ -8,14 +8,14 @@ require_once __DIR__ . '/Support/TestCase.php';
 
 final class school_test extends TestCase
 {
-    /** schooltodo_schools_list: 대학별 total, done, excluded, target 조회 */
+    /** schooltodo_schools_list: 대학별 total, done, excluded, target, sheets 조회 */
     public function test_목록_counts(): void
     {
         $this->pdo->exec("INSERT INTO schools (id, name, ver, active) VALUES
             (1, '가대', '3.9', 1), (2, '나대', '4.5', 1), (3, '다대', '4.5', 0)");
         $this->pdo->exec("INSERT INTO schooltodo_sheets (id, title) VALUES (10, 'jQuery'), (11, 'MFA'), (12, 'XSS')");
-        $this->pdo->exec("INSERT INTO schooltodo_cells (sheet_id, school_id, status) VALUES
-            (10, 1, '운영반영'), (11, 1, '해당없음'), (10, 2, '진행중')");
+        $this->pdo->exec("INSERT INTO schooltodo_cells (sheet_id, school_id, status, note) VALUES
+            (10, 1, '운영반영', 'r3210'), (11, 1, '해당없음', ''), (10, 2, '진행중', '')");
 
         $res = schooltodo_handle(
             ['config' => $this->config, 'pdo' => $this->pdo, 'identity' => ['email' => 'user1@bluesoft.co.kr', 'name' => '사용자', 'color' => '']],
@@ -25,10 +25,14 @@ final class school_test extends TestCase
         $this->assertSame(200, $res['status']);
         $this->assertSame(['가대', '나대'], array_column($res['data'], 'name'));
         $this->assertSame(
-            ['school_id' => 1, 'name' => '가대', 'code' => '', 'ver' => '3.9', 'vpn' => '', 'total' => 3, 'done' => 1, 'excluded' => 1, 'target' => 2],
+            ['school_id' => 1, 'name' => '가대', 'code' => '', 'ver' => '3.9', 'vpn' => '', 'total' => 3, 'done' => 1, 'excluded' => 1, 'target' => 2, 'sheets' => [
+                ['id' => 10, 'status' => '운영반영', 'done' => true, 'note' => 'r3210'],
+                ['id' => 11, 'status' => '해당없음', 'done' => false, 'note' => ''],
+                ['id' => 12, 'status' => '미조치', 'done' => false, 'note' => ''],
+            ]],
             $res['data'][0]
         );
-        $this->assertSame(['total' => 3, 'done' => 0, 'excluded' => 0, 'target' => 3], array_slice($res['data'][1], 5));
+        $this->assertSame(['total' => 3, 'done' => 0, 'excluded' => 0, 'target' => 3], array_slice($res['data'][1], 5, 4));
     }
 
     /** schooltodo_schools_list: all 조건별 보관한 시트 포함 여부 조회 */
@@ -166,6 +170,7 @@ final class school_test extends TestCase
         );
 
         $this->assertSame(1, $res['data'][0]['total']);
+        $this->assertSame([10], array_column($res['data'][0]['sheets'], 'id'));
     }
 
     /** schooltodo_school_sheets: 즐겨찾기한 시트의 favorite 조회 */

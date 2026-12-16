@@ -133,22 +133,27 @@ div.tab{padding:0 0 0 14px}
 
 /* 대학별 보기 */
 .tab.school{margin-right:10px}
-.sv-area{display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;align-items:start;padding-top:16px}
-.sv-side{display:flex;flex-direction:column;gap:10px;position:sticky;top:72px}
-.sv-side .search{flex:none;min-width:0}
-.sv-list{background:var(--bg-card);border:1px solid var(--gray80);border-radius:var(--r8);padding:4px;max-height:calc(100vh - 250px);overflow:auto}
-.sv-list .arc-row{padding:8px 10px}
-.sv-left{color:var(--warn30)}
-.sv-meter{flex:none;width:64px;height:6px;border-radius:999px;background:var(--gray90);overflow:hidden}
-.sv-meter i{display:block;height:100%;background:var(--xl50)}
-.sv-empty{padding:80px 12px;text-align:center;color:var(--tx-quaternary);font-size:13.5px;background:var(--bg-card);border:1px dashed var(--gray80);border-radius:var(--r8)}
-.sv-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
-.sv-head h2{margin:0 6px 0 0;font-size:18px;font-weight:700;letter-spacing:-.01em}
-.sv-main .progress{margin-bottom:14px}
-.sv-grid tbody tr.sv-tr{cursor:pointer}
-.sv-grid .c-task{font-weight:600}
-.sv-grid .c-st{width:110px}
-.sv-grid .c-memo{width:40%;max-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--tx-secondary)}
+/* 대학 × 할일 표. 머리 줄과 대학 열은 스크롤해도 남는다 */
+.mx-wrap{max-height:calc(100vh - 150px);overflow:auto}
+.grid.mx .c-name{position:sticky;left:0;z-index:1;background:var(--bg-card)}
+.grid.mx thead th{z-index:2}
+.grid.mx thead th.c-name{z-index:3;background:var(--gray95)}
+.grid.mx th.mx-col{white-space:normal;min-width:88px;max-width:150px;padding:6px 8px;line-height:1.3;vertical-align:bottom;text-align:center;cursor:pointer}
+.grid.mx th.mx-col:hover,.grid.mx th.mx-left:hover{background:var(--gray90)}
+.grid.mx th.mx-col .n{display:block;font-weight:500;font-size:11.5px;color:var(--tx-quaternary);font-variant-numeric:tabular-nums}
+.grid.mx th.mx-left{width:56px;cursor:pointer}
+.grid.mx th.mx-left.sorted{color:var(--xl50)}
+.grid.mx td.mx-left{text-align:right;font-weight:700;color:var(--warn30);font-variant-numeric:tabular-nums}
+.grid.mx td.mx-cell{text-align:center;font-size:12.5px;font-weight:700;cursor:pointer;position:relative}
+.grid.mx td.mx-cell:hover{outline:2px solid var(--xl50);outline-offset:-2px}
+.grid.mx td.mx-cell.st-todo{background:var(--warn90);color:var(--warn30)}
+.grid.mx td.mx-cell.st-doing{background:var(--info93);color:var(--info40)}
+.grid.mx td.mx-cell.st-dev{background:var(--dev95);color:var(--dev40)}
+.grid.mx td.mx-cell.st-done{background:var(--posi95);color:var(--posi40)}
+.grid.mx td.mx-cell.st-excluded{background:var(--gray95);color:var(--tx-quinary);font-weight:500}
+.grid.mx td.mx-cell.st-custom{background:var(--xl95);color:var(--xl40)}
+/* 메모가 있는 칸. 엑셀 메모처럼 오른쪽 위에 세모가 붙는다 */
+.grid.mx td.has-note::after{content:"";position:absolute;top:0;right:0;border:4px solid transparent;border-top-color:var(--nega50);border-right-color:var(--nega50)}
 .school-link{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:pointer;text-align:left}
 .school-link:hover{color:var(--xl50);text-decoration:underline}
 .sync-ind{
@@ -435,7 +440,4 @@ div.tab{padding:0 0 0 14px}
   .brand h1{font-size:22px}
   .sheet-info{flex-direction:column}
   .grid .c-by,.grid .c-ver,.grid .c-vpn{display:none}
-  .sv-area{grid-template-columns:1fr}
-  .sv-side{position:static}
-  .sv-list{max-height:40vh}
 }

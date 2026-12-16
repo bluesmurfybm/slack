@@ -83,7 +83,6 @@ function writeUrl() {
   const p = new URLSearchParams();
   if (APP.school.on) {
     p.set("view", "schools");
-    if (APP.school.id) p.set("school", APP.school.id);
     history.replaceState(null, "", "?" + p);
     return;
   }

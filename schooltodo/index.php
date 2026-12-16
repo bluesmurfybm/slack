@@ -126,21 +126,27 @@ $bootJson = json_encode([
       </div>
     </div>
 
-    <div class="sv-area" id="schoolArea" style="display:none">
-      <aside class="sv-side">
+    <div id="schoolArea" style="display:none">
+      <div class="toolbar">
         <div class="search">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="11" cy="11" r="7" />
             <path d="M21 21l-4.3-4.3" />
           </svg>
-          <input id="svQ" type="text" placeholder="대학 이름·코드·버전 검색" oninput="renderSchoolList()" autocomplete="off">
+          <input id="svQ" type="text" placeholder="대학 이름·코드·버전 검색" oninput="renderSchoolMatrix()" autocomplete="off">
         </div>
         <div class="chips" id="svFilter"></div>
-        <div class="sv-list" id="svList"></div>
-        <label class="hide-ex" title="보관한 할일도 목록과 개수에 넣습니다">
-          <input type="checkbox" id="svArchived" onchange="setSchoolArchived(this.checked)"> 보관한 할일 포함</label>
-      </aside>
-      <section class="sv-main" id="svMain"></section>
+        <div class="toolbar-right">
+          <label class="hide-ex" title="보관한 할일도 열과 개수에 넣습니다">
+            <input type="checkbox" id="svArchived" onchange="setSchoolArchived(this.checked)"> 보관한 할일 포함</label>
+        </div>
+      </div>
+      <div class="grid-wrap mx-wrap">
+        <table class="grid mx">
+          <thead id="mxHead"></thead>
+          <tbody id="mxBody"></tbody>
+        </table>
+      </div>
     </div>
   </div>
 

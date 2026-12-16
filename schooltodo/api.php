@@ -13,7 +13,7 @@
  *   PUT    /sheets/{id}/favorite  내 즐겨찾기 켜고 끄기 {favorite: true|false}
  *   PUT    /sheets/{id}/status    대학별 상태 변경 {items: [{school_id | school[, ver], status, note}]}
  *                                 — status 는 영문 코드·한글 둘 다
- *   GET    /schools               대학 목록 + 대학별 완료·대상 시트 수 (?all=1 이면 보관한 시트도)
+ *   GET    /schools               대학 목록 + 대학별 시트 상태, 완료·대상 시트 수 (?all=1 이면 보관한 시트도)
  *   GET    /schools/{school_id}   그 대학의 시트별 상태·메모 (?all=1 이면 보관한 시트도)
  *
  * 모든 경로가 로그인 세션 또는 Authorization: Bearer <개인 API 토큰> 을 받는다.
