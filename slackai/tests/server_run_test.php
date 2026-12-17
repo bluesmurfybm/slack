@@ -380,6 +380,25 @@ final class server_run_test extends TestCase
                           [(int)$a['playbook_id'], $a['playbook_args'], $a['playbook_conf'], $a['reply_md'], (int)$a['can_answer'], $a['needs_dev_reason'], $a['match_route']]);
         // 테스트 지침이므로 실제로 답하지 않고 시험 채널에 "달았을 답변" 을 알린다
         $this->assertStringContainsString('[테스트] 안내 답변', end($posts)[2]['text']);
+        $this->assertStringContainsString(':warning: *테스트 실행입니다 — 실제 작업은 하지 않았고, 티켓에도 아무것도 전송하지 않았습니다.*', end($posts)[2]['text']);
+
+
+        // 답변 틀에 실행 결과 자리({result})가 있는 지침: 실행하지 않았어도 모델이 지침 문서의 틀로 채운 예상 결과물을 보고에 넣는다
+        $this->pdo->prepare("UPDATE slackai_playbooks SET reply_tpl = ? WHERE id = ?")->execute(["안녕하세요. 아래 주소에서 받으실 수 있습니다.\n\n{result}", $pb]);
+        $this->ticket('RecNEW013', ['title' => '[가나대] 대용량 과제 다운로드 링크 생성 요청 3']);
+        $posts = [];
+        $this->pass(['generate' => $this->model($calls, ['direct' => $direct + ['playbook_result' => "https://lms.example.ac.kr/_assigndownload/217816.zip\nhttps://lms.example.ac.kr/_assigndownload/217822.zip"]]),
+                     'post' => $this->posts($posts)]);
+        $body = (string)$this->one("SELECT body_md FROM slackai_results WHERE request_id = 'RecNEW013'");
+        $this->assertStringNotContainsString('{result}', $body);
+        $this->assertStringContainsString("[예상 결과 — 실제로 만들지는 않았습니다]\nhttps://lms.example.ac.kr/_assigndownload/217816.zip\nhttps://lms.example.ac.kr/_assigndownload/217822.zip", $body);
+        $this->assertStringContainsString('예상 결과: https://lms.example.ac.kr/_assigndownload/217816.zip', end($posts)[2]['text']);
+        // 모델이 결과물을 쓰지 못했으면 자리 표시 대신 비어 있다고 적는다
+        $this->ticket('RecNEW014', ['title' => '[가나대] 대용량 과제 다운로드 링크 생성 요청 4']);
+        $this->pass(['generate' => $this->model($calls, ['direct' => $direct]), 'post' => $this->posts($posts)]);
+        $body = (string)$this->one("SELECT body_md FROM slackai_results WHERE request_id = 'RecNEW014'");
+        $this->assertStringContainsString('[실행 결과가 들어갈 자리 — 실행하지 않아 비어 있습니다]', $body);
+        $this->pdo->prepare("UPDATE slackai_playbooks SET reply_tpl = ? WHERE id = ?")->execute(['안녕하세요. 과제 {cmids} 의 다운로드 주소를 만들었습니다.', $pb]);
 
         // 맞는 지침이 없다고 하면 예전처럼 분석을 남기지 않는다
         $calls = [];

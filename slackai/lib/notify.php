@@ -183,7 +183,7 @@ function slackai_notify_job(PDO $pdo, int $now, array $cfg, int $jobId, string $
     if (!$job || $job['kind'] !== 'triage' || $job['status'] !== 'done') return ['posted' => false, 'reason' => 'not_done'];
 
     $rid = (string)$job['request_id'];
-    $st = $pdo->prepare("SELECT can_answer, reply_md, playbook_id, match_run_id, match_conf, match_route, match_reason, action_md FROM slackai_analysis WHERE request_id = ? AND job_id = ?");
+    $st = $pdo->prepare("SELECT can_answer, reply_md, playbook_id, playbook_result, match_run_id, match_conf, match_route, match_reason, action_md FROM slackai_analysis WHERE request_id = ? AND job_id = ?");
     $st->execute([$rid, $jobId]);
     $a = $st->fetch();
     if (!$a) return ['posted' => false, 'reason' => 'no_analysis'];
@@ -207,9 +207,17 @@ function slackai_notify_job(PDO $pdo, int $now, array $cfg, int $jobId, string $
     if ($pb && $pb['enabled'] && !$pb['auto'] && $pb['kind'] === 'reply' && trim((string)$a['reply_md']) !== '') {
         require_once __DIR__ . '/results.php';
         $reply = trim((string)$a['reply_md']);
+        // 실행 결과가 들어갈 자리({result})는 실행하지 않아 비어 있다. 모델이 지침 문서의 틀로 채운 예상 결과물(주소·경로)이 있으면 그것을 보여 준다
+        $expect = trim((string)($a['playbook_result'] ?? ''));
+        $pending = strpos($reply, '{result}') !== false;
+        if ($pending) {
+            $reply = str_replace('{result}', $expect !== '' ? "[예상 결과 — 실제로 만들지는 않았습니다]\n{$expect}" : '[실행 결과가 들어갈 자리 — 실행하지 않아 비어 있습니다]', $reply);
+        }
         $title = '[테스트] 안내 답변 — 실제 티켓에는 답변을 달지 않았습니다';
-        $id = slackai_result_add($pdo, $now, $rid, $pb, 'reply', 'test', true, $title, '자동화였다면 이 답변을 달았을 것입니다', $reply, $jobId);
-        $text = slackai_result_note($pdo, $cfg, $id, $title, ["처리 지침: {$pb['name']} (테스트)", '달았을 답변: ' . slackai_cut($reply, 150)]);
+        $id = slackai_result_add($pdo, $now, $rid, $pb, 'reply', 'test', true, $title,
+                                 $pending ? '실행 결과가 들어가야 하는 답변입니다. 실제로 실행하지는 않았습니다' : '자동화였다면 이 답변을 달았을 것입니다', $reply, $jobId);
+        $text = slackai_result_note($pdo, $cfg, $id, $title, ["처리 지침: {$pb['name']} (테스트)",
+                                    $pending && $expect !== '' ? '예상 결과: ' . slackai_cut($expect, 150) : '달았을 답변: ' . slackai_cut($reply, 150)]);
         return slackai_notify_note($pdo, $now, $cfg, $rid, $text, $listUrl, $jobId, $post);
     }
     // 처리 기록과 같은 건으로 본 티켓(서버 조치 · 같은 코드 수정 · 문구 수정)은 시험 채널에 "자동화 후보" 로만 알린다. 실행하지 않는다

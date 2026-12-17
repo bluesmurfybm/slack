@@ -78,9 +78,10 @@ const SLACKAI_T_RESOLVE_SCHEMA = [
                                         'properties' => ['name' => ['type' => 'string'], 'value' => ['type' => 'string']],
                                         'required' => ['name', 'value'], 'additionalProperties' => false]],
         'playbook_confidence' => ['type' => 'number', 'minimum' => 0, 'maximum' => 1],
+        'playbook_result' => ['type' => 'string', 'description' => '고른 처리 지침을 실행했다면 나올 결과물(주소·경로 등)을 문의의 값으로 적은 것. 지침에 결과물의 형태가 없으면 빈 문자열'],
     ],
     'required' => ['cause_md', 'action_md', 'can_answer', 'can_answer_reason', 'reply',
-                   'ask', 'playbook_id', 'playbook_args', 'playbook_confidence'],
+                   'ask', 'playbook_id', 'playbook_args', 'playbook_confidence', 'playbook_result'],
     'additionalProperties' => false,
 ];
 
@@ -147,6 +148,9 @@ function slackai_t_resolve_system(): string {
    - playbook_args: 그 처리 지침의 인자를 문의 글에서 **그대로** 찾아 {name, value} 로 넣는다.
      문의에 없는 값은 넣지 않는다(추측·기본값 금지).
    - playbook_confidence: 맞는 정도 0~1. 인자를 하나라도 못 찾았으면 0.5 이하.
+   - playbook_result: 그 처리 지침의 "자동화 문서" 에 결과물의 형태(예: 주소·파일 경로의 틀)가 적혀 있으면, 실행했을 때 나올 결과물을
+     문의 글의 값(도메인, 번호 등)으로 채워 한 줄에 하나씩 적는다. 실제로 실행한 것이 아니므로 틀을 채우는 것만 한다.
+     문서에 결과물의 형태가 없거나 채울 값이 문의에 없으면 빈 문자열(지어내지 않는다).
 
 
 TXT . SLACKAI_T_FENCE_RULE . "\n마지막 출력은 스키마에 맞는 JSON 하나다.";
@@ -273,7 +277,7 @@ function slackai_t_clean_analysis(array $d, $contentHash): array {
 
 /** 모델이 고른 처리 지침. 목록에 없는 id 는 버리고, 인자는 그 처리 지침의 이름만 남긴다(값의 규칙은 저장할 때 다시 확인한다) */
 function slackai_t_clean_playbook(array $d, array $playbooks): array {
-    $none = ['playbook_id' => 0, 'playbook_args' => (object)[], 'playbook_conf' => 0.0];
+    $none = ['playbook_id' => 0, 'playbook_args' => (object)[], 'playbook_conf' => 0.0, 'playbook_result' => ''];
     $pid = is_numeric($d['playbook_id'] ?? null) ? (int)$d['playbook_id'] : 0;
     $pb = null;
     foreach ($playbooks as $p) if (is_array($p) && (int)($p['id'] ?? 0) === $pid) { $pb = $p; break; }
@@ -286,7 +290,8 @@ function slackai_t_clean_playbook(array $d, array $playbooks): array {
         if (in_array($name, $names, true) && trim((string)($a['value'] ?? '')) !== '' && !isset($args[$name])) $args[$name] = slackai_t_ellipsis($a['value'], 300);
     }
     $conf = is_numeric($d['playbook_confidence'] ?? null) ? min(1.0, max(0.0, (float)$d['playbook_confidence'])) : 0.0;
-    return ['playbook_id' => $pid, 'playbook_args' => $args ?: (object)[], 'playbook_conf' => round($conf, 3)];
+    return ['playbook_id' => $pid, 'playbook_args' => $args ?: (object)[], 'playbook_conf' => round($conf, 3),
+            'playbook_result' => slackai_t_cap(trim((string)($d['playbook_result'] ?? '')), 2000)];
 }
 
 /** 처리 방안. 답변이 비었으면 바로 답변할 수 없는 것으로 본다. 바로 답변할 수 있으면 묻지 않는다 */

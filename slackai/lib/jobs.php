@@ -290,6 +290,7 @@ function slackai_save_triage(PDO $pdo, int $now, array $job, array $result, arra
         $canAnswer = (int)($view && $view['auto_ready'] && $reply !== '');
     }
     $at = slackai_dt($now);
+    $pbResult = $pbId ? slackai_cut(trim((string)($a['playbook_result'] ?? '')), 2000) : '';
 
     $pdo->prepare("INSERT INTO slackai_analysis
             (request_id, version, summary_md, summary_short, customer, problem_type, urgency, affected_area, difficulty, difficulty_reason,
@@ -312,6 +313,8 @@ function slackai_save_triage(PDO $pdo, int $now, array $job, array $result, arra
                    $canAnswer, slackai_cut($a['can_answer_reason'] ?? '', 300) ?: null,
                    slackai_cut($a['ask_md'] ?? '', 1500) ?: null, $pbId, $pbArgs, $pbConf,
                    $hash, $usage[0], $usage[3], (int)$job['id'], $at, $at]);
+    // 지침을 실행했다면 나올 결과물(모델이 지침 문서의 틀을 문의의 값으로 채운 것). 테스트 보고에 쓴다
+    $pdo->prepare("UPDATE slackai_analysis SET playbook_result = ? WHERE request_id = ?")->execute([$pbResult !== '' ? $pbResult : null, $rid]);
 
     // 처리 기록 대조 결과(대조하지 않은 분석이면 모두 비운다). 기록 id 는 실제로 있는 것만
     $m = is_array($a['match'] ?? null) ? $a['match'] : null;

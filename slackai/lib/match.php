@@ -197,9 +197,10 @@ const SLACKAI_MATCH_DIRECT_SCHEMA = [
                             'items' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'value' => ['type' => 'string']],
                                         'required' => ['name', 'value'], 'additionalProperties' => false]],
         'playbook_confidence' => ['type' => 'number', 'minimum' => 0, 'maximum' => 1],
+        'playbook_result' => ['type' => 'string', 'description' => '고른 처리 지침을 실행했다면 나올 결과물(주소·경로 등)을 문의의 값으로 적은 것. 지침에 결과물의 형태가 없으면 빈 문자열'],
         'reason' => ['type' => 'string', 'description' => '고른(또는 고르지 않은) 근거 한두 문장'],
     ],
-    'required' => ['summary_md', 'customer', 'problem_type', 'urgency', 'affected_area', 'difficulty', 'playbook_id', 'playbook_args', 'playbook_confidence', 'reason'],
+    'required' => ['summary_md', 'customer', 'problem_type', 'urgency', 'affected_area', 'difficulty', 'playbook_id', 'playbook_args', 'playbook_confidence', 'playbook_result', 'reason'],
     'additionalProperties' => false,
 ];
 
@@ -215,7 +216,10 @@ function slackai_match_direct_system(): string {
    - 댓글까지 읽고 판단한다(이미 처리된 건, 조건이 붙은 건을 가려낸다).
 3. playbook_args: 그 처리 지침의 인자를 문의 글에서 **그대로** 찾아 {name, value} 로 넣는다. 문의에 없는 값은 넣지 않는다(추측·기본값 금지).
 4. playbook_confidence: 맞는 정도 0~1. 인자를 하나라도 못 찾았으면 0.5 이하.
-5. reason: 근거를 한두 문장으로.
+5. playbook_result: 그 처리 지침의 "자동화 문서" 에 결과물의 형태(예: 주소·파일 경로의 틀)가 적혀 있으면, 실행했을 때 나올 결과물을
+   문의 글의 값(도메인, 번호 등)으로 채워 한 줄에 하나씩 적는다. 실제로 실행한 것이 아니므로 틀을 채우는 것만 한다.
+   문서에 결과물의 형태가 없거나 채울 값이 문의에 없으면 빈 문자열(지어내지 않는다).
+6. reason: 근거를 한두 문장으로.
 
 
 TXT . SLACKAI_T_FENCE_RULE . "\n마지막 출력은 스키마에 맞는 JSON 하나다.";

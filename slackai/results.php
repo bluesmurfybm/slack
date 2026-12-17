@@ -75,7 +75,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         <td class="main"><div class="chips">${ok}</div><div>${h(r.title)}</div><div class="sub">${h(r.summary || "")}</div></td>
       </tr>`;
       if (open === r.id) {
-        tr += `<tr class="detail"><td colspan="5"><pre class="res-body">${h(r.body_md || "(내용 없음)")}</pre>
+        tr += `<tr class="detail"><td colspan="5">${r.mode === "test" ? '<div class="banner warn">⚠ 테스트 실행입니다 — 실제 작업은 하지 않았고, 티켓에도 아무것도 전송하지 않았습니다. 실행 방식을 자동화로 바꾸면 아래 내용대로 처리되고 전송됩니다.</div>' : ""}<pre class="res-body">${h(r.body_md || "(내용 없음)")}</pre>
           <div class="res-links"><a href="index.php#${encodeURIComponent(r.request_id)}">티켓 화면에서 보기 →</a>${r.playbook_id ? '<a href="playbooks.php">처리 지침 관리 →</a>' : ""}</div></td></tr>`;
       }
       return tr;

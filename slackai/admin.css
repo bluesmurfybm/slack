@@ -150,6 +150,7 @@ pre.mono { margin:8px 0 0; padding:10px 12px; max-height:320px; overflow:auto; b
 .dlg-h .sub { margin-top:5px; }
 .dlg-b { flex:1; min-height:0; overflow:auto; padding:18px 20px 20px; }
 .dlg-f { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 20px; border-top:1px solid var(--line); background:var(--sunken); }
+.banner.warn { background:var(--warn-bg); color:var(--warn); }
 .banner { margin:0 0 14px; padding:10px 14px; border-radius:10px; background:var(--bad-bg); color:var(--bad); font-size:13px; font-weight:600; }
 .rows { display:grid; }
 .row { display:grid; grid-template-columns:132px minmax(0, 1fr); gap:6px 16px; padding:13px 0; border-top:1px solid var(--line); }

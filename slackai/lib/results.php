@@ -65,8 +65,12 @@ function slackai_portal_url_learn(PDO $pdo, int $now): void {
 }
 
 /** 시험 채널에 올릴 짧은 글(md): 제목 + 몇 줄 + 처리 결과 화면의 주소 */
+const SLACKAI_TEST_NOTICE = ':warning: **테스트 실행입니다 — 실제 작업은 하지 않았고, 티켓에도 아무것도 전송하지 않았습니다.** 실행 방식을 자동화로 바꾸면 아래 내용대로 처리되고 전송됩니다.';
+
 function slackai_result_note(PDO $pdo, array $cfg, int $id, string $title, array $lines): string {
     $out = ["**{$title}**"];
+    // 테스트 보고는 실제로 한 일이 아니라는 것을 첫머리에 눈에 띄게 적는다
+    if (str_starts_with($title, '[테스트]')) $out[] = SLACKAI_TEST_NOTICE;
     foreach (array_slice(array_values(array_filter($lines, fn($l) => trim((string)$l) !== '')), 0, 4) as $l) {
         $out[] = '- ' . slackai_cut(str_replace(["\r", "\n"], ['', ' '], (string)$l), 200);
     }
