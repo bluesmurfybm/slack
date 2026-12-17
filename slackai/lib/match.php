@@ -93,6 +93,8 @@ function slackai_match_input(PDO $pdo, string $rid, ?callable $comments = null) 
     $in = slackai_triage_input($pdo, $rid, $comments, 0);
     if (!$in) return null;
     return ['request' => $in['request'], 'topics' => slackai_match_topics($pdo, $rid), 'playbooks' => slackai_playbooks_by_topic($pdo),
+            // 처리 기록에 맞는 것이 없을 때 "어떤 문의에 쓰는지" 로 직접 맞춰 볼 처리 지침(켜져 있는 것 전부)
+            'direct' => slackai_playbooks_for_worker($pdo),
             'auto_off' => $pdo->query("SELECT topic_key FROM slackai_coach_topics WHERE auto_off = 1")->fetchAll(PDO::FETCH_COLUMN)];
 }
 
@@ -180,6 +182,49 @@ function slackai_match_system(): string {
 TXT . SLACKAI_T_FENCE_RULE . "\n마지막 출력은 스키마에 맞는 JSON 하나다.";
 }
 
+// 처리 기록에 맞는 것이 없을 때: 켜져 있는 처리 지침의 "어떤 문의에 쓰는지" 와 문의를 직접 맞춰 본다
+const SLACKAI_MATCH_DIRECT_SCHEMA = [
+    'type' => 'object',
+    'properties' => [
+        'summary_md' => ['type' => 'string', 'description' => '요약 3~5줄, 마크다운 불릿'],
+        'customer' => ['type' => ['string', 'null'], 'description' => '문의한 대학·고객사 이름. 알 수 없으면 null'],
+        'problem_type' => ['type' => 'string', 'enum' => SLACKAI_PROBLEM_TYPES],
+        'urgency' => ['type' => 'string', 'enum' => SLACKAI_URGENCIES],
+        'affected_area' => ['type' => 'string'],
+        'difficulty' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 5],
+        'playbook_id' => ['type' => 'integer', 'description' => '이 문의에 맞는 등록된 처리 지침의 id. 맞는 것이 없으면 0'],
+        'playbook_args' => ['type' => 'array', 'maxItems' => 10,
+                            'items' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'value' => ['type' => 'string']],
+                                        'required' => ['name', 'value'], 'additionalProperties' => false]],
+        'playbook_confidence' => ['type' => 'number', 'minimum' => 0, 'maximum' => 1],
+        'reason' => ['type' => 'string', 'description' => '고른(또는 고르지 않은) 근거 한두 문장'],
+    ],
+    'required' => ['summary_md', 'customer', 'problem_type', 'urgency', 'affected_area', 'difficulty', 'playbook_id', 'playbook_args', 'playbook_confidence', 'reason'],
+    'additionalProperties' => false,
+];
+
+function slackai_match_direct_system(): string {
+    return SLACKAI_T_ROLE . <<<'TXT'
+
+
+임무: 새 문의 1건이 "등록된 처리 지침" 중 하나에 맞는지 본다. 소스·DB·서버는 보지 않는다.
+
+1. 문의를 요약한다(summary_md 3~5줄 불릿, customer, problem_type, urgency, affected_area, difficulty 1~5).
+2. playbook_id: 목록에서 이 문의에 맞는 처리 지침의 id, 없으면 0.
+   - "쓰는 경우" 설명의 [맞는 문의] 에 분명히 해당하고 [맞지 않는 문의] 의 어느 것에도 해당하지 않을 때만 고른다. 비슷해 보이는 정도면 0.
+   - 댓글까지 읽고 판단한다(이미 처리된 건, 조건이 붙은 건을 가려낸다).
+3. playbook_args: 그 처리 지침의 인자를 문의 글에서 **그대로** 찾아 {name, value} 로 넣는다. 문의에 없는 값은 넣지 않는다(추측·기본값 금지).
+4. playbook_confidence: 맞는 정도 0~1. 인자를 하나라도 못 찾았으면 0.5 이하.
+5. reason: 근거를 한두 문장으로.
+
+
+TXT . SLACKAI_T_FENCE_RULE . "\n마지막 출력은 스키마에 맞는 JSON 하나다.";
+}
+
+function slackai_match_direct_user(array $req, array $playbooks): string {
+    return slackai_t_request_block($req) . "\n" . slackai_t_playbooks_block($playbooks) . "\n## 요구 출력\n처리 지침 id 는 위에 있는 것만 쓴다. 스키마에 맞는 JSON 하나.";
+}
+
 function slackai_match_user(array $req, array $records, string $note = '', array $playbooks = []): string {
     $lines = [slackai_t_request_block($req), '## 처리 기록 후보 (비슷한 순)'];
     foreach ($records as $r) {
@@ -229,7 +274,40 @@ function slackai_match_run(array $input, array $params, callable $llm, array $mo
         $usage['tokens_out'] += (int)($r['tokens_out'] ?? 0);
         $usage['cost_usd'] = round($usage['cost_usd'] + (float)($r['cost_usd'] ?? 0), 6);
     };
-    $skip = fn(string $why) => ['result' => ['skip' => true, 'reason' => $why], 'usage' => ['cost_usd' => round($usage['cost_usd'], 4)] + $usage, 'warnings' => []];
+    $direct = array_values(array_filter((array)($input['direct'] ?? []), fn($p) => is_array($p) && !empty($p['id'])));
+    /**
+     * 처리 지침을 직접 맞춰 본다. 맞는 것이 있으면 분석에 그 지침을 붙여 돌려주고, 없으면 null.
+     * $base 가 없으면(대조할 기록조차 없던 티켓) 여기서 쓴 요약으로 분석을 만든다
+     */
+    $tryDirect = function (?array $base, string $why) use ($direct, $llm, $models, $req, $progress, $add) {
+        if (!$direct) return null;
+        $progress('처리 지침 ' . count($direct) . '개와 대조');
+        $r = $llm(slackai_match_direct_system(), slackai_match_direct_user($req, $direct), SLACKAI_MATCH_DIRECT_SCHEMA, (string)($models['triage'] ?? 'sonnet'), 'medium');
+        $add($r);
+        $d = (array)$r['data'];
+        $pb = slackai_t_clean_playbook($d, $direct);
+        if (!$pb['playbook_id']) return null;
+        if ($base === null) {
+            $base = slackai_t_clean_analysis($d + ['needs_dev' => true], $req['content_hash'] ?? null);
+            if ($base['summary_md'] === '') return null;
+            $base = array_merge($base, ['cause_md' => '', 'action_md' => '', 'reply_md' => '', 'can_answer' => false, 'can_answer_reason' => '',
+                                        'match' => ['run_id' => 0, 'conf' => 0.0, 'route' => 'none', 'reason' => slackai_t_ellipsis($why, 300)]]);
+        }
+        $name = '';
+        foreach ($direct as $p) if ((int)$p['id'] === $pb['playbook_id']) $name = (string)($p['name'] ?? '');
+        return array_merge($base, $pb, ['needs_dev' => true, 'needs_dev_reason' => slackai_t_ellipsis('처리 지침에 맞는 문의: ' . $name, 200)]);
+    };
+    $skip = function (string $why) use (&$usage, $tryDirect) {
+        $found = null;
+        try {
+            $found = $tryDirect(null, $why);
+        } catch (SlackAiLlmError $e) {
+            // 처리 지침 대조만 실패한 것이면 예전처럼 건너뛴다
+        }
+        $u = ['cost_usd' => round($usage['cost_usd'], 4)] + $usage;
+        if ($found) return ['result' => ['analysis' => $found, 'similar' => []], 'usage' => $u, 'warnings' => []];
+        return ['result' => ['skip' => true, 'reason' => $why], 'usage' => $u, 'warnings' => []];
+    };
     if (!$topics) return $skip('처리 기록이 없습니다');
 
     $progress('주제 ' . count($topics) . '개에서 선별');
@@ -285,6 +363,16 @@ function slackai_match_run(array $input, array $params, callable $llm, array $mo
             if (is_array($a) && in_array($a['name'] ?? null, $names, true) && is_string($a['value'] ?? null) && trim($a['value']) !== '') $vals[$a['name']] = trim($a['value']);
         }
         $analysis = array_merge($analysis, ['playbook_id' => (int)$pb['id'], 'playbook_args' => $vals ?: (object)[], 'playbook_conf' => $conf]);
+    }
+    // 맞는 처리 기록이 없으면(또는 사람에게 넘길 건이면) 처리 지침의 "어떤 문의에 쓰는지" 로 직접 맞춰 본다
+    if (!$pb && in_array($route, ['none', 'manual'], true)) {
+        try {
+            $found = $tryDirect($analysis, '');
+            if ($found) $analysis = $found;
+        } catch (SlackAiLlmError $e) {
+            // 대조 결과는 그대로 쓴다
+        }
+        $usage['cost_usd'] = round($usage['cost_usd'], 4);
     }
     return ['result' => ['analysis' => $analysis, 'similar' => []], 'usage' => $usage, 'warnings' => []];
 }

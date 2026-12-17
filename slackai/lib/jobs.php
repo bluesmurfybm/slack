@@ -66,7 +66,7 @@ function slackai_enqueue(PDO $pdo, int $now, string $kind, string $rid, array $p
  *  - 그 뒤로는 slackai_boards 에 든 리스트의 티켓 중 slackai_seen 에 없는 것이 새 티켓이다.
  *  - 제목이 비었거나 보관됐거나 new_days 보다 오래된 것은 분석하지 않고 본 것으로만 적는다.
  *  - 새 티켓은 전체 분석이 아니라 ai-coach 처리 기록과의 대조 일감으로 올린다(lib/match.php: 가벼운 모델로 주제 선별 → 맞을 때만 대조).
- *    처리 기록이 하나도 없으면 'nomatch' 로 적고 일감을 만들지 않는다(모델을 부르지 않는다). 화면에서 [분석 요청] 을 누르면 전체 분석을 한다.
+ *    처리 기록도 켜져 있는 처리 지침도 없으면 'nomatch' 로 적고 일감을 만들지 않는다(모델을 부르지 않는다). 화면에서 [분석 요청] 을 누르면 전체 분석을 한다.
  * @return int 새로 등록한 일감 수
  */
 function slackai_scan_new(PDO $pdo, array $cfg, int $now) {
@@ -82,7 +82,8 @@ function slackai_scan_new(PDO $pdo, array $cfg, int $now) {
 
     $in = implode(',', array_fill(0, count($cfg['boards']), '?'));
     require_once __DIR__ . '/match.php';
-    $hasRecords = (bool)slackai_match_topics($pdo);
+    // 대조할 것: 처리 기록의 주제, 또는 켜져 있는 처리 지침("어떤 문의에 쓰는지" 로 직접 맞춘다)
+    $hasRecords = (bool)slackai_match_topics($pdo) || (bool)slackai_playbooks($pdo, true);
     $st = $pdo->prepare("SELECT r.id, r.title, r.archived, r.created FROM requests r
                          LEFT JOIN slackai_seen s ON s.request_id = r.id
                          WHERE s.request_id IS NULL AND r.list_id IN ($in) ORDER BY r.created LIMIT 200");

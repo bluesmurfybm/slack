@@ -265,12 +265,13 @@ final class server_run_test extends TestCase
     private function model(array &$calls, array $o = []): callable
     {
         return function (string $key, array $opt) use (&$calls, $o) {
-            $step = str_contains($opt['system'], '후보만 추린다') ? 'pick' : (str_contains($opt['system'], '후보들과 대조한다') ? 'match'
-                  : (str_contains($opt['system'], '접수 분석한다') ? 'triage' : (str_contains($opt['system'], '상위 5건') ? 'rerank' : 'resolve')));
+            $step = str_contains($opt['system'], '중 하나에 맞는지 본다') ? 'direct' : (str_contains($opt['system'], '후보만 추린다') ? 'pick' : (str_contains($opt['system'], '후보들과 대조한다') ? 'match'
+                  : (str_contains($opt['system'], '접수 분석한다') ? 'triage' : (str_contains($opt['system'], '상위 5건') ? 'rerank' : 'resolve'))));
             $calls[] = [$key, $step, $opt['model']];
             if (isset($o['throw'][$step])) throw $o['throw'][$step];
-            if ($step === 'match' || $step === 'pick') $calls[count($calls) - 1][] = $opt['user'];
-            $data = ['triage' => self::TRIAGE, 'rerank' => ['top' => []], 'resolve' => ($o['resolve'] ?? []) + self::RESOLVE,
+            if ($step === 'match' || $step === 'pick' || $step === 'direct') $calls[count($calls) - 1][] = $opt['user'];
+            $data = ['direct' => ($o['direct'] ?? []) + ['playbook_id' => 0, 'playbook_args' => [], 'playbook_confidence' => 0, 'reason' => '맞는 지침 없음'] + self::TRIAGE,
+                     'triage' => self::TRIAGE, 'rerank' => ['top' => []], 'resolve' => ($o['resolve'] ?? []) + self::RESOLVE,
                      'pick' => ($o['pick'] ?? []) + ['topic_keys' => ['assign-submit', 'assign-button', 'no-such-topic'], 'reason' => '과제 제출 문제'],
                      'match' => ($o['match'] ?? []) + ['match_id' => 1, 'same_issue' => true, 'confidence' => 0.9, 'match_reason' => '같은 증상과 원인',
                                                        'cause_md' => '- 제출 용량 제한', 'action_md' => '- 과제 설정에서 최대 용량을 올린다',
@@ -355,6 +356,46 @@ final class server_run_test extends TestCase
         $calls = [];
         $this->assertSame(0, $this->pass(['generate' => $this->model($calls)])['ran']);
         $this->assertSame([], $calls);
+    }
+
+    public function test_처리_기록에_맞는_것이_없어도_처리_지침에_직접_맞으면_그_지침으로_처리한다(): void
+    {
+        $this->ticket('RecOLD001');
+        $calls = [];
+        $this->pass(['generate' => $this->model($calls)]);   // 첫 패스: 지금 있는 티켓은 이미 본 것으로
+        // 처리 기록은 없고, 테스트로 둔 안내 지침만 있다
+        $pb = slackai_playbook_save($this->pdo, self::NOW, ['kind' => 'reply', 'name' => '대용량 과제 다운로드 주소 생성', 'auto' => 0,
+            'match_hint' => "[맞는 문의]\n- 과제 제출 파일을 압축해서 다운로드 링크로 달라는 요청", 'reply_tpl' => '안녕하세요. 과제 {cmids} 의 다운로드 주소를 만들었습니다.',
+            'args' => [['name' => 'cmids', 'regex' => '[0-9]+(,[0-9]+)*', 'desc' => '과제 주소 id']]], 'dev@example.com');
+        $this->ticket('RecNEW010', ['title' => '[가나대] 대용량 과제 다운로드 링크 생성 요청']);
+        $posts = [];
+        $direct = ['playbook_id' => $pb, 'playbook_args' => [['name' => 'cmids', 'value' => '217816,217822']], 'playbook_confidence' => 0.95, 'reason' => '링크 생성 요청'];
+        $r = $this->pass(['generate' => $this->model($calls, ['direct' => $direct]), 'post' => $this->posts($posts)]);
+        $this->assertSame([1, 1, 0], [$r['ran'], $r['done'], $r['failed']]);
+        // 주제가 없으니 선별·대조 없이 처리 지침과만 대조한다. 지침의 "쓰는 경우" 가 모델에 간다
+        $this->assertSame([['sk-test', 'direct', 'sonnet']], array_map(fn($c) => array_slice($c, 0, 3), $calls));
+        $this->assertStringContainsString('과제 제출 파일을 압축해서 다운로드 링크로 달라는 요청', $calls[0][3]);
+        $a = $this->pdo->query("SELECT playbook_id, playbook_args, playbook_conf, reply_md, can_answer, needs_dev_reason, match_route FROM slackai_analysis WHERE request_id = 'RecNEW010'")->fetch();
+        $this->assertSame([$pb, '{"cmids":"217816,217822"}', '0.950', '안녕하세요. 과제 217816,217822 의 다운로드 주소를 만들었습니다.', 0, '처리 지침에 맞는 문의: 대용량 과제 다운로드 주소 생성', 'none'],
+                          [(int)$a['playbook_id'], $a['playbook_args'], $a['playbook_conf'], $a['reply_md'], (int)$a['can_answer'], $a['needs_dev_reason'], $a['match_route']]);
+        // 테스트 지침이므로 실제로 답하지 않고 시험 채널에 "달았을 답변" 을 알린다
+        $this->assertStringContainsString('[테스트] 안내 답변', end($posts)[2]['text']);
+
+        // 맞는 지침이 없다고 하면 예전처럼 분석을 남기지 않는다
+        $calls = [];
+        $this->ticket('RecNEW011', ['title' => '[가나대] 성적표 출력 양식 변경']);
+        $r = $this->pass(['generate' => $this->model($calls)]);
+        $this->assertSame([1, ['direct']], [$r['ran'], array_column($calls, 1)]);
+        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_analysis WHERE request_id = 'RecNEW011'"));
+
+        // 처리 기록과 맞지 않은 티켓(갈래 none)도 처리 지침과 한 번 더 대조한다
+        $calls = [];
+        $this->coachRun();
+        $this->ticket('RecNEW012', ['title' => '[가나대] 대용량 과제 다운로드 링크 생성 요청 2']);
+        $posts = [];
+        $this->pass(['generate' => $this->model($calls, ['match' => ['match_id' => 0, 'same_issue' => false, 'reply' => ''], 'direct' => $direct]), 'post' => $this->posts($posts)]);
+        $this->assertSame(['pick', 'match', 'direct'], array_column($calls, 1));
+        $this->assertSame($pb, (int)$this->one("SELECT playbook_id FROM slackai_analysis WHERE request_id = 'RecNEW012'"));
     }
 
     public function test_대조의_갈래는_서버가_정하고_코드_수정은_후보로만_알린다(): void
