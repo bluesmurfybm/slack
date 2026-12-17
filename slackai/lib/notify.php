@@ -197,8 +197,9 @@ function slackai_notify_job(PDO $pdo, int $now, array $cfg, int $jobId, string $
         $auto = (int)$a['playbook_id'] ? slackai_playbook($pdo, (int)$a['playbook_id']) : null;
         if ($auto) {
             require_once __DIR__ . '/results.php';
-            slackai_result_add($pdo, $now, $rid, $auto, 'reply', 'auto', !empty($r['posted']), '안내 답변 — ' . (!empty($r['posted']) ? '봇이 답변을 달았습니다' : '답변을 달지 못했습니다'),
+            $resId = slackai_result_add($pdo, $now, $rid, $auto, 'reply', 'auto', !empty($r['posted']), '안내 답변 — ' . (!empty($r['posted']) ? '봇이 답변을 달았습니다' : '답변을 달지 못했습니다'),
                                !empty($r['posted']) ? '' : (string)($r['reason'] ?? ''), trim((string)$a['reply_md']), $jobId);
+            slackai_result_auto_note($pdo, $now, $cfg, $rid, $resId, '안내 답변', $auto, $r, trim((string)$a['reply_md']), $listUrl, $jobId, $post);
         }
         return $r;
     }

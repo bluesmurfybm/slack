@@ -313,8 +313,9 @@ function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string
             $r = slackai_notify_reply($pdo, $now, $cfg, $rid, (string)$cur['reply_md'], $listUrl, 'bot',
                                       ['auto' => true, 'job_id' => $jobId, 'playbook_id' => $cur['playbook_id']], $post, $find);
             require_once __DIR__ . '/results.php';
-            slackai_result_add($pdo, $now, $rid, $res['playbook'], 'action', 'auto', (bool)$r['posted'], '서버 조치 — 실행하고 ' . ($r['posted'] ? '답변을 달았습니다' : '답변을 달지 못했습니다'),
+            $resId = slackai_result_add($pdo, $now, $rid, $res['playbook'], 'action', 'auto', (bool)$r['posted'], '서버 조치 — 실행하고 ' . ($r['posted'] ? '답변을 달았습니다' : '답변을 달지 못했습니다'),
                                (string)(($cur['result'] ?? [])['summary'] ?? ''), (string)$cur['reply_md'], $jobId);
+            slackai_result_auto_note($pdo, $now, $cfg, $rid, $resId, '서버 조치', $res['playbook'], $r, (string)$cur['reply_md'], $listUrl, $jobId, $post);
             return $r['posted'] ? 'replied' : 'reply_failed';
         }
     } catch (SlackAiError $e) {

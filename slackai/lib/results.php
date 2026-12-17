@@ -65,6 +65,19 @@ function slackai_portal_url_learn(PDO $pdo, int $now): void {
 }
 
 /** 시험 채널에 올릴 짧은 글(md): 제목 + 몇 줄 + 처리 결과 화면의 주소 */
+/**
+ * 자동화 지침이 실제로 처리한 건을 시험 채널에 알린다(답변이 실제 티켓에 나가면 시험 채널에는 아무 흔적이 없으므로).
+ * @param array  $r    slackai_notify_reply() 의 결과
+ * @param string $what 한 일의 이름: '안내 답변' | '서버 조치'
+ */
+function slackai_result_auto_note(PDO $pdo, int $now, array $cfg, string $rid, int $resultId, string $what, array $pb, array $r, string $reply,
+                                  string $listUrl, ?int $jobId, callable $post): array {
+    $where = empty($r['posted']) ? '답변을 달지 못했습니다' . ((string)($r['reason'] ?? '') !== '' ? " ({$r['reason']})" : '')
+           : (($r['mode'] ?? '') === 'ticket' ? '실제 티켓에 답변을 달았습니다' : '답변을 실제 티켓이 아니라 이 시험 채널에 달았습니다(실제 티켓에 답하는 리스트가 아님)');
+    $text = slackai_result_note($pdo, $cfg, $resultId, "[자동화] {$what} — {$where}", ["처리 지침: {$pb['name']} (자동화)", '답변: ' . slackai_cut($reply, 150)]);
+    return slackai_notify_note($pdo, $now, $cfg, $rid, $text, $listUrl, $jobId, $post);
+}
+
 const SLACKAI_TEST_NOTICE = ':warning: **테스트 실행입니다 — 실제 작업은 하지 않았고, 티켓에도 아무것도 전송하지 않았습니다.** 실행 방식을 자동화로 바꾸면 아래 내용대로 처리되고 전송됩니다.';
 
 function slackai_result_note(PDO $pdo, array $cfg, int $id, string $title, array $lines): string {
