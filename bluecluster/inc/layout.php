@@ -34,6 +34,25 @@ function bcl_page_head($me, $title)
 <?php
 }
 
+/**
+ * 조각 진행 막대.
+ * @param array{total: int, succeeded: int, failed: int, running: int} $progress
+ * @return string HTML
+ */
+function bcl_progress_html($progress)
+{
+    if (!$progress['total']) return '<span class="prog-none">나누기 전</span>';
+
+    $parts = ['ok' => $progress['succeeded'], 'bad' => $progress['failed'], 'run' => $progress['running']];
+    $title = "성공 {$progress['succeeded']} · 실패 {$progress['failed']} · 실행 중 {$progress['running']} · 전체 {$progress['total']}";
+    $html = '<span class="prog" title="' . h($title) . '"><span class="prog-track">';
+    foreach ($parts as $class => $n) {
+        if ($n) $html .= '<i class="' . $class . '" style="width:' . round($n * 100 / $progress['total'], 2) . '%"></i>';
+    }
+
+    return $html . '</span><span class="prog-n">' . ($progress['succeeded'] + $progress['failed']) . '/' . $progress['total'] . '</span></span>';
+}
+
 function bcl_page_foot()
 {
     ?>

@@ -131,13 +131,37 @@ function bcl_page_time($ts)
 }
 
 /**
- * 퍼센트 값을 화면 표기로 바꾼다.
- * @param int|float $value
+ * unix 시각을 '얼마 전' 표기로 바꾼다.
+ * @param int|null $ts
+ * @param int $now
  * @return string
  */
-function bcl_page_percent($value)
+function bcl_page_ago($ts, $now)
 {
-    return round($value) . ' %';
+    if ($ts === null) return '-';
+
+    $seconds = $now - $ts;
+    if ($seconds < 60) return '방금';
+    if ($seconds < 3600) return intdiv($seconds, 60) . '분 전';
+    if ($seconds < 86400) return intdiv($seconds, 3600) . '시간 전';
+
+    return intdiv($seconds, 86400) . '일 전';
+}
+
+/**
+ * 조각을 상태별로 센다.
+ * @param array{state: string, ok: bool|null}[] $pieces
+ * @return array{total: int, succeeded: int, failed: int, running: int}
+ */
+function bcl_page_piece_progress($pieces)
+{
+    $progress = ['total' => count($pieces), 'succeeded' => 0, 'failed' => 0, 'running' => 0];
+    foreach ($pieces as $piece) {
+        if ($piece['state'] === 'running') $progress['running']++;
+        elseif ($piece['state'] === 'done') $progress[$piece['ok'] === false ? 'failed' : 'succeeded']++;
+    }
+
+    return $progress;
 }
 
 /**
@@ -156,7 +180,7 @@ function bcl_page_attempt_key($key)
  * 클러스터 요약 숫자와 PC별 카드 데이터.
  * @param PDO $pdo
  * @param int $now
- * @return array{tiles: array{live_nodes: int, running_pieces: int, pending_pieces: int, open_jobs: int}, cards: array{node_id: string, account: string, live: bool, leading: string[], pieces: array{job_id: string, piece_id: string}[], used_cpu: int, used_mem: int, last_seen: string, idle: bool}[]}
+ * @return array{tiles: array{live_nodes: int, running_pieces: int, pending_pieces: int, open_jobs: int}, cards: array{node_id: string, account: string, addr: string, live: bool, leading: string[], pieces: array{job_id: string, piece_id: string}[], used_cpu: int, used_mem: int, last_seen: string, idle: bool}[]}
  */
 function bcl_page_cluster($pdo, $now)
 {
@@ -171,6 +195,7 @@ function bcl_page_cluster($pdo, $now)
         $cards[] = [
             'node_id' => $node['node_id'],
             'account' => $node['account'],
+            'addr' => $node['addr'],
             'live' => $node['live'],
             'leading' => $leading,
             'pieces' => $pieces,
@@ -190,6 +215,19 @@ function bcl_page_cluster($pdo, $now)
         ],
         'cards' => $cards,
     ];
+}
+
+/**
+ * 사용률의 부하 단계.
+ * @param int $used 사용 퍼센트
+ * @return string lo·mid·hi
+ */
+function bcl_page_load_level($used)
+{
+    if ($used >= 85) return 'hi';
+    if ($used >= 60) return 'mid';
+
+    return 'lo';
 }
 
 /**

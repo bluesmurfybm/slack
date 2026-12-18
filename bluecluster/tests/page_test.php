@@ -404,12 +404,88 @@ final class page_test extends TestCase
         $this->assertSame('-', bcl_page_time(null));
     }
 
-    /** bcl_page_percent: free_cpu·free_mem 퍼센트를 반올림한 정수 % 로 */
-    public function test_percent()
+    /**
+     * 지난 초와 그 표기.
+     * @return array<string, array{0: int|null, 1: string}>
+     */
+    public static function ago_values()
     {
-        $this->assertSame('37 %', bcl_page_percent(37));
-        $this->assertSame('38 %', bcl_page_percent(37.5));
-        $this->assertSame('0 %', bcl_page_percent(0.0));
+        return [
+            '미래' => [1700000000 + 30, '방금'],
+            '59초' => [1700000000 - 59, '방금'],
+            '60초' => [1700000000 - 60, '1분 전'],
+            '59분' => [1700000000 - 3599, '59분 전'],
+            '1시간' => [1700000000 - 3600, '1시간 전'],
+            '23시간' => [1700000000 - 86399, '23시간 전'],
+            '1일' => [1700000000 - 86400, '1일 전'],
+            '3일' => [1700000000 - 86400 * 3 - 5, '3일 전'],
+            'null' => [null, '-'],
+        ];
+    }
+
+    /**
+     * 사용률과 그 부하 단계.
+     * @return array<string, array{0: int, 1: string}>
+     */
+    public static function load_level_values()
+    {
+        return [
+            '0' => [0, 'lo'],
+            '59' => [59, 'lo'],
+            '60' => [60, 'mid'],
+            '84' => [84, 'mid'],
+            '85' => [85, 'hi'],
+            '100' => [100, 'hi'],
+        ];
+    }
+
+    /** bcl_page_load_level: used 값마다 lo·mid·hi */
+    #[DataProvider('load_level_values')]
+    public function test_page_load_level($used, $expected)
+    {
+        $this->assertSame($expected, bcl_page_load_level($used));
+    }
+
+    /** bcl_page_ago: 지난 시간을 방금·분·시간·일 전으로, null 은 - */
+    #[DataProvider('ago_values')]
+    public function test_page_ago($ts, $expected)
+    {
+        $this->assertSame($expected, bcl_page_ago($ts, 1700000000));
+    }
+
+    /**
+     * 조각 목록과 상태별 개수.
+     * @return array<string, array{0: array{state: string, ok: bool|null}, 1: array{total: int, succeeded: int, failed: int, running: int}}>
+     */
+    public static function piece_progress_values()
+    {
+        return [
+            'pending' => [['state' => 'pending', 'ok' => null], ['total' => 1, 'succeeded' => 0, 'failed' => 0, 'running' => 0]],
+            'running' => [['state' => 'running', 'ok' => null], ['total' => 1, 'succeeded' => 0, 'failed' => 0, 'running' => 1]],
+            'done ok true' => [['state' => 'done', 'ok' => true], ['total' => 1, 'succeeded' => 1, 'failed' => 0, 'running' => 0]],
+            'done ok false' => [['state' => 'done', 'ok' => false], ['total' => 1, 'succeeded' => 0, 'failed' => 1, 'running' => 0]],
+            'done ok null' => [['state' => 'done', 'ok' => null], ['total' => 1, 'succeeded' => 1, 'failed' => 0, 'running' => 0]],
+        ];
+    }
+
+    /** bcl_page_piece_progress: state·ok 값마다 succeeded·failed·running 수 */
+    #[DataProvider('piece_progress_values')]
+    public function test_page_piece_progress($piece, $expected)
+    {
+        $this->assertSame($expected, bcl_page_piece_progress([$piece]));
+    }
+
+    /** bcl_page_piece_progress: 여러 조각을 합친 total */
+    public function test_page_piece_progress_여러_조각()
+    {
+        $pieces = [
+            ['state' => 'done', 'ok' => true],
+            ['state' => 'done', 'ok' => false],
+            ['state' => 'running', 'ok' => null],
+            ['state' => 'pending', 'ok' => null],
+        ];
+
+        $this->assertSame(['total' => 4, 'succeeded' => 1, 'failed' => 1, 'running' => 1], bcl_page_piece_progress($pieces));
     }
 
     /** bcl_page_download_path: files_dir 안의 result·patch·log 경로를 돌려줌 */
@@ -878,6 +954,7 @@ final class page_test extends TestCase
         $card = $cards[0];
         $this->assertSame('PC-A', $card['node_id']);
         $this->assertSame('acct1', $card['account']);
+        $this->assertSame('', $card['addr']);
         $this->assertTrue($card['live']);
         $this->assertSame([$key], $card['leading']);
         $this->assertSame([['job_id' => 'job-1', 'piece_id' => 'recon']], $card['pieces']);
