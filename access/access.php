@@ -647,6 +647,7 @@ function rowParts(r) {
     r.dev ? `<a class="link" href="${escA(r.dev)}" target="_blank" rel="noopener">개발 ↗</a>` : "",
     r.ops ? `<a class="link" href="${escA(r.ops)}" target="_blank" rel="noopener">운영 ↗</a>` : "",
   ].filter(Boolean).join("");
+  const school = `<a class="link" href="../slack/schools/schools_admin.php?school=${r.school_id}" target="_blank" rel="noopener">학교 정보 ↗</a>`;
 
   // 사이트 주소는 복사 대상이 아니다 — '사이트' 칸의 링크를 누르면 되기 때문
   // 계정 칩은 서버(운영/테스트)별 색이라 계정이 같아도 버튼마다 따로 붙인다
@@ -664,7 +665,7 @@ function rowParts(r) {
       `</span>`
     : "";
 
-  return { site, quick, repoCell, repoTitle: r.repo || "" };
+  return { site, school, quick, repoCell, repoTitle: r.repo || "" };
 }
 
 function cardHtml(r) {
@@ -679,7 +680,7 @@ function cardHtml(r) {
     </div>
     <div class="card-nm">${esc(r.name)}${isEnded(r) ? '<span class="etag">유지보수 종료</span>' : ""}</div>
     ${r.access_id ? "" : '<div class="sub warn">접속정보 없음</div>'}
-    <div class="card-site">${p.site || '<span class="muted">사이트 주소 없음</span>'}</div>
+    <div class="card-site">${p.site || '<span class="muted">사이트 주소 없음</span>'}${p.school}</div>
     <div class="card-cp">${p.quick || '<span class="muted">복사할 계정 정보 없음</span>'}</div>
     <div class="card-foot"><button class="more" type="button">${openKey === key ? "접기" : "상세"}</button></div>
   </div>`;
@@ -698,7 +699,7 @@ function rowHtml(r) {
     <td class="c-ver">${r.ver ? `<span class="vtag">${esc(r.ver)}</span>` : ""}</td>
     <td class="c-vpn">${r.vpn ? `<span class="ptag" title="${escA(r.vpn_note || r.vpn)}">${esc(r.vpn)}</span>` : dash}</td>
     <td class="c-repo" title="${escA(p.repoTitle)}">${p.repoCell || dash}</td>
-    <td class="c-site">${p.site || dash}</td>
+    <td class="c-site">${p.site || dash}${p.school}</td>
     <td class="c-copy"><div class="cpwrap">${p.quick || dash}</div></td>
     <td class="c-act"><button class="more" type="button">${openKey === key ? "접기" : "상세"}</button></td>
   </tr>`;
