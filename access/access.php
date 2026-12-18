@@ -37,6 +37,14 @@ $__bwCurrent = 'access';
 <body>
 <?php include __DIR__ . '/../slack/header.php'; ?>
 
+<aside class="rv" id="rv" aria-label="최근 본 학교">
+  <div class="rv-head"><span>최근 본 학교</span><button id="rvClose" type="button" title="닫기" aria-label="닫기">✕</button></div>
+  <div class="rv-list" id="rvList"></div>
+  <div class="rv-foot"><button id="rvClear" type="button">전체 지우기</button></div>
+</aside>
+<button class="rv-handle" id="rvHandle" type="button" title="최근 본 학교" aria-label="최근 본 학교 열기/닫기" aria-expanded="false">›</button>
+<div class="rv-back" id="rvBack"></div>
+
 <div class="wrap">
   <div class="head">
     <h1>🔑 Coursemos EnvHub <span class="badge" id="count"></span></h1>
@@ -960,7 +968,137 @@ function noticeSeen(key) {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "notice_seen", school_id: r.school_id }),
   }).catch(() => {});
+  recentTouch(r);
 }
+
+/* ── 최근 본 학교 메뉴 ─────────────────────────────────────── */
+let RECENT = [];
+let rvOpen = false;
+try { rvOpen = localStorage.getItem("access_recent_open") === "1"; } catch (e) {}
+
+function relTime(s) {
+  const t = new Date(String(s).replace(" ", "T"));
+  if (isNaN(t)) return "";
+  const now = new Date(), sec = (now - t) / 1000;
+  if (sec < 60) return "방금";
+  if (sec < 3600) return Math.floor(sec / 60) + "분 전";
+  const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((day(now) - day(t)) / 86400000);
+  if (days <= 0) return Math.floor(sec / 3600) + "시간 전";
+  if (days === 1) return "어제";
+  const p = n => String(n).padStart(2, "0");
+  return t.getFullYear() + "-" + p(t.getMonth() + 1) + "-" + p(t.getDate());
+}
+
+function nowStr() {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " +
+         p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+
+function renderRecent() {
+  const box = $("rvList");
+  $("rvClear").hidden = !RECENT.length;
+  if (!RECENT.length) {
+    box.innerHTML = `<div class="rv-empty">아직 본 학교가 없습니다.<br>학교를 펼쳐 보면 여기에 남습니다.</div>`;
+    return;
+  }
+  box.innerHTML = RECENT.map(x => {
+    const off = !Number(x.active);
+    return `<div class="rv-item${off ? " off" : ""}" data-id="${escA(x.school_id)}">
+      <div class="rv-main">
+        <div class="rv-name">${esc(x.name)}${x.ver ? `<span class="vtag">${esc(x.ver)}</span>` : ""}${off ? `<span class="rv-off">미사용</span>` : ""}</div>
+        <div class="rv-time">${esc(relTime(x.last_viewed_at))}</div>
+      </div>
+      <button class="rv-x" type="button" title="기록 삭제" aria-label="기록 삭제">✕</button>
+    </div>`;
+  }).join("");
+}
+
+async function loadRecent() {
+  try {
+    const j = await (await fetch("access_api.php?recent=1", { cache: "no-store" })).json();
+    RECENT = j && j.ok && Array.isArray(j.rows) ? j.rows : [];
+  } catch (e) { RECENT = []; }
+  renderRecent();
+}
+
+function recentTouch(r) {
+  RECENT = RECENT.filter(x => x.school_id !== r.school_id);
+  RECENT.unshift({
+    school_id: r.school_id, name: r.name, ver: r.ver,
+    active: isEnded(r) ? 0 : 1, last_viewed_at: nowStr(),
+  });
+  RECENT = RECENT.slice(0, 30);
+  renderRecent();
+}
+
+function setRecentOpen(v) {
+  rvOpen = v;
+  document.body.classList.toggle("rv-open", v);
+  $("rvHandle").setAttribute("aria-expanded", v ? "true" : "false");
+  $("rvHandle").textContent = v ? "‹" : "›";
+  try { localStorage.setItem("access_recent_open", v ? "1" : "0"); } catch (e) {}
+}
+
+async function openRecent(id) {
+  if (window.matchMedia("(max-width:760px)").matches) setRecentOpen(false);
+  let r = DATA.find(x => x.school_id === id);
+  if (!r) {
+    const off = $("showOff");
+    if (!off.checked) { off.checked = true; await load(); }
+    r = DATA.find(x => x.school_id === id);
+  }
+  if (!r) { toast("학교를 찾을 수 없습니다"); return; }
+  openKey = rowKey(r);
+  render();
+  if (ROWEL.get(openKey).classList.contains("hid")) { clearFilters(); applyFilter(); }
+  const el = ROWEL.get(openKey);
+  if (el) el.scrollIntoView({ block: "center" });
+  noticeSeen(openKey);
+}
+
+function clearFilters() {
+  $("search").value = "";
+  $("searchClear").hidden = true;
+  fver = "all"; fos.os = "all"; fos.ops_os = "all";
+  fvpn = "all"; fsso = "all";
+  $("fvpn").value = "all"; $("fsso").value = "all";
+  $("onlyMissing").checked = false;
+  buildVers(); buildOsFilter();
+}
+
+function postViewClear(id) {
+  const body = { action: "view_clear" };
+  if (id) body.school_id = id;
+  return fetch("access_api.php", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(r => r.json()).catch(() => ({ ok: false }));
+}
+
+$("rvList").addEventListener("click", async e => {
+  const item = e.target.closest(".rv-item");
+  if (!item) return;
+  const id = parseInt(item.dataset.id, 10);
+  if (e.target.closest(".rv-x")) {
+    const j = await postViewClear(id);
+    if (!j.ok) { toast("지우지 못했습니다"); return; }
+    RECENT = RECENT.filter(x => x.school_id !== id);
+    renderRecent();
+    return;
+  }
+  openRecent(id);
+});
+$("rvClear").addEventListener("click", async () => {
+  if (!confirm("최근 본 학교 기록을 모두 지울까요?")) return;
+  const j = await postViewClear(0);
+  if (!j.ok) { toast("지우지 못했습니다"); return; }
+  RECENT = [];
+  renderRecent();
+});
+$("rvHandle").addEventListener("click", () => setRecentOpen(!rvOpen));
+$("rvClose").addEventListener("click", () => setRecentOpen(false));
+$("rvBack").addEventListener("click", () => setRecentOpen(false));
 
 /* 알림이 연 학교(?school=N) — 펼쳐서 보여 준다 */
 function openLinked() {
@@ -1419,6 +1557,9 @@ $("fsso").addEventListener("change", () => { fsso = $("fsso").value; applyFilter
 $("onlyMissing").addEventListener("change", applyFilter);
 $("showOff").addEventListener("change", load);
 
+/* 좁은 화면에서는 본문을 가리므로 저장된 열림 상태로 시작하지 않는다 */
+setRecentOpen(rvOpen && !window.matchMedia("(max-width:760px)").matches);
+loadRecent();
 load().then(openLinked);
 </script>
 </body>

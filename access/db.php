@@ -18,12 +18,21 @@ require_once __DIR__ . '/../core/sqlite_compat.php';   // db_connect() — 로�
  */
 
 require_once __DIR__ . '/../core/db.php';   // add_column_if_missing() 재사용
+require_once __DIR__ . '/view_lib.php';
 
 /** 서버 OS 기본값 — 새로 등록하는 학교와 가져오기에 이 값이 들어간다 */
 const ACCESS_OS_DEFAULT = 'Rocky 8';
 
 /** 테스트 서버 정보 기본값을 채웠다는 표시 — 컬럼 주석에 남긴다(access_db() 참고) */
 const ACCESS_TEST_SRV_MARK = '테스트 서버 정보(암호화) · 기본값 채움';
+
+/**
+ * 연결의 세션 시간대를 KST 로 맞춘다.
+ * @param PDO $pdo
+ */
+function access_db_set_time_zone($pdo) {
+    $pdo->exec("SET time_zone = '+09:00'");
+}
 
 function access_db() {
     static $pdo = null;
@@ -42,6 +51,7 @@ function access_db() {
     $pdo->exec("CREATE DATABASE IF NOT EXISTS `{$d['name']}`
                 CHARACTER SET {$d['charset']} COLLATE {$d['charset']}_unicode_ci");
     $pdo->exec("USE `{$d['name']}`");
+    access_db_set_time_zone($pdo);
 
     // 마스터. slack/db.php 의 DDL 과 동일 — slack 모듈을 한 번도 안 띄운 설치본에서도
     // access 만으로 동작하도록 여기서도 보장한다(이미 있으면 아무 일도 안 일어남).
@@ -109,6 +119,8 @@ function access_db() {
             KEY `ix_school` (`school_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     ");
+    access_view_ensure($pdo);
+
     // 예전 설치본에 있던 유일 제약 제거. 둘 다 한 학교에 접속정보가 두 벌인 경우를 못 담는다.
     // (인덱스는 add_column_if_missing() 을 쓸 수 없다 — 중복 오류코드가 42S21 이 아니라
     //  그대로 예외가 터진다. 정보스키마로 있는지 보고 판단한다.)
