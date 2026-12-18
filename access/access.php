@@ -1559,6 +1559,9 @@ $("showOff").addEventListener("change", load);
 
 /* 좁은 화면에서는 본문을 가리므로 저장된 열림 상태로 시작하지 않는다 */
 setRecentOpen(rvOpen && !window.matchMedia("(max-width:760px)").matches);
+const placeRecent = () => document.body.style.setProperty("--rv-top", document.querySelector(".topbar").offsetHeight + "px");
+placeRecent();
+window.addEventListener("resize", placeRecent);
 loadRecent();
 load().then(openLinked);
 </script>
