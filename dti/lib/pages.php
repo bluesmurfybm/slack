@@ -11,7 +11,7 @@ const DTI_PAGES = [
 ];
 
 // 클래식 스크립트라 인라인 onclick 이 전역에서 함수를 찾는다. 앞 파일의 최상위 코드가 뒤 파일을 부르지 않는 한 순서는 자유다
-const DTI_LIST_SCRIPTS = ['material', 'related', 'drawer', 'claim'];
+const DTI_LIST_SCRIPTS = ['material', 'pdfview', 'related', 'drawer', 'claim'];
 const DTI_ADMIN_LIST_SCRIPTS = [...DTI_LIST_SCRIPTS, 'form', 'assign', 'admin'];
 const DTI_PAGE_SCRIPTS = [
     'list' => [...DTI_LIST_SCRIPTS, 'schedule'],

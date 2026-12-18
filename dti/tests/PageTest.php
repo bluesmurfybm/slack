@@ -53,6 +53,9 @@ final class PageTest extends TestCase
         $this->assertContains('drawer', dti_page('list')['scripts']);
         $this->assertNotContains('form', dti_page('list')['scripts']);
         $this->assertContains('form', dti_page('archive')['scripts']);
+        $this->assertContains('pdfview', dti_page('list')['scripts']);
+        $this->assertContains('pdfview', dti_page('archive')['scripts']);
+        $this->assertNotContains('pdfview', dti_page('rounds')['scripts']);
         $this->assertContains('schedule', dti_page('list')['scripts']);
         $this->assertNotContains('schedule', dti_page('articles')['scripts']);
     }
