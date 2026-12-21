@@ -977,7 +977,7 @@ final class ai_jobs_test extends TestCase
         $job = $this->actionJob();
         $this->assertSame(['action', 'preview'], [$job['kind'], json_decode($job['params'], true)['step']]);
         $in = slackai_action_input($this->pdo, $cfg, 'Rec1', json_decode($job['params'], true));
-        $this->assertSame(['preview', 'ops', ['builtin' => 'cronfix'], 1], [$in['step'], $in['target'], $in['spec'], $in['school']['id']]);
+        $this->assertSame(['preview', 'ops', ['builtin' => 'cronfix', 'args' => []], 1], [$in['step'], $in['target'], $in['spec'], $in['school']['id']]);
         $hash = str_repeat('a', 64);
         $this->done($job, ['action' => ['ok' => true, 'changed' => true, 'hash' => $hash, 'server' => '운영서버 1 10.0.0.1', 'summary' => '줄 1개를 되살립니다',
                                         'lines' => [['no' => 2, 'target' => 'cron', 'active' => false, 'restore' => true, 'text' => '#*/15 * * * * …']]]]);
