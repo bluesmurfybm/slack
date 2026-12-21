@@ -237,7 +237,7 @@ a{color:var(--blue)}
 
 
 /* 실시간 출력. 터미널처럼 어두운 바탕에 고정폭 글자로 보여 준다 */
-.live{border:1px solid #1B2740;border-radius:12px;overflow:hidden;background:#0B1220}
+.live[data-attempt]{border:1px solid #1B2740;border-radius:12px;overflow:hidden;background:#0B1220}
 .live-bar{display:flex;align-items:center;gap:10px;padding:9px 14px;background:#111B30;border-bottom:1px solid #1B2740;color:#9FB0CC;font-size:12.5px}
 .live-dot{width:8px;height:8px;border-radius:50%;background:#5B6B86;flex:none}
 .live.on .live-dot{background:#34D399;box-shadow:0 0 0 3px rgba(52,211,153,.18);animation:bclpulse 1.6s ease-in-out infinite}
