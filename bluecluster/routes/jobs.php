@@ -5,7 +5,7 @@
 
 /**
  * @param array $ctx
- * @param array $req ['method' => 메서드, 'seg' => 경로 조각, 'body' => 본문, 'raw' => 본문 원문]
+ * @param array $req ['method' => 메서드, 'seg' => 경로 태스크, 'body' => 본문, 'raw' => 본문 원문]
  * @return array 응답 본문
  * @throws BclApiError
  */
@@ -29,6 +29,7 @@ function bcl_route_jobs($ctx, $req)
         'POST /jobs/{id}/finish' => bcl_route_job_finish($ctx, $id, $body),
         'POST /jobs/{id}/fail' => bcl_route_job_fail($ctx, $id, $body),
         'POST /jobs/{id}/pieces/{pid}/start' => bcl_route_piece_start($ctx, $id, $pid, $body),
+        'POST /jobs/{id}/pieces/{pid}/progress' => bcl_route_piece_progress($ctx, $id, $pid, $body),
         'POST /jobs/{id}/pieces/{pid}/finish' => bcl_route_piece_finish($ctx, $id, $pid, $req),
         'GET /jobs/{id}/pieces/{pid}/result' => bcl_route_piece_result($ctx, $id, $pid),
         'POST /jobs/{id}/pieces/{pid}/close' => bcl_route_piece_close($ctx, $id, $pid, $body),
@@ -135,7 +136,7 @@ function bcl_route_job_pieces($ctx, $id, $body)
 }
 
 /**
- * 등록할 조각 목록이 올바른지 확인한다.
+ * 등록할 태스크 목록이 올바른지 확인한다.
  * @param mixed $pieces
  * @throws BclApiError
  */
@@ -160,8 +161,8 @@ function bcl_route_pieces_check($pieces)
 }
 
 /**
- * 조각들의 after 에서 문제를 찾는다. 이름은 대소문자를 구분한다.
- * @param array[] $pieces piece_id 가 올바른 조각들
+ * 태스크들의 after 에서 문제를 찾는다. 이름은 대소문자를 구분한다.
+ * @param array[] $pieces piece_id 가 올바른 태스크들
  * @return string|null 문제가 없으면 null, 있으면 400 에 실을 문구
  */
 function bcl_pieces_after_error($pieces)
@@ -178,7 +179,7 @@ function bcl_pieces_after_error($pieces)
         if ($duplicates) return 'after 중복: ' . reset($duplicates);
         if (in_array($key, $after, true)) return 'after 에 자기 자신: ' . $key;
         $unknown = array_diff($after, $names);
-        if ($unknown) return 'after 에 없는 조각: ' . reset($unknown);
+        if ($unknown) return 'after 에 없는 태스크: ' . reset($unknown);
         $graph[$key] = $after;
     }
 
@@ -241,6 +242,29 @@ function bcl_route_piece_start($ctx, $id, $pid, $body)
     bcl_api_require($body, ['node_id', 'account']);
     bcl_api_check_node_id($body['node_id']);
     return bcl_piece_start($ctx['pdo'], $ctx['files_dir'], $id, $pid, $body['node_id'], $body['account'], $ctx['user']['email'], $ctx['now']);
+}
+
+/**
+ * @param array $ctx
+ * @param string $id
+ * @param string $pid
+ * @param array|null $body
+ * @return array
+ */
+function bcl_route_piece_progress($ctx, $id, $pid, $body)
+{
+    bcl_api_require($body, ['node_id', 'attempt_no', 'offset', 'text']);
+    bcl_api_check_node_id($body['node_id']);
+    if (!is_int($body['offset']) || $body['offset'] < 0) throw bcl_api_bad_value('offset', $body['offset']);
+    if (!is_string($body['text']) || $body['text'] === '' || strlen($body['text']) > BCL_LIVE_CHUNK_MAX_BYTES) throw bcl_api_bad_value('text', '');
+
+    return bcl_piece_progress($ctx['pdo'], $ctx['files_dir'], $id, $pid, [
+        'node_id' => $body['node_id'],
+        'token_user' => $ctx['user']['email'],
+        'attempt_no' => $body['attempt_no'],
+        'offset' => $body['offset'],
+        'text' => $body['text'],
+    ]);
 }
 
 /**

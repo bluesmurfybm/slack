@@ -22,17 +22,22 @@ const BCL_RESERVED_NAME_PATTERN = '/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|
 /** node_id 최대 글자 수(bcl_nodes.node_id 길이) */
 const BCL_NODE_ID_MAX = 80;
 
-/** 조각 finish 가 받는 status */
+/** 태스크 finish 가 받는 status */
 const BCL_FINISH_STATUSES = ['done', 'stopped_by_owner', 'lost'];
-/** 조각 close 가 받는 status */
+/** 태스크 close 가 받는 status */
 const BCL_CLOSE_STATUSES = ['lost'];
 /** 작업 fail_reason 최대 글자 수(bcl_jobs.fail_reason 길이) */
 const BCL_FAIL_REASON_MAX = 200;
 /** 작업 취소의 fail_reason */
 const BCL_CANCEL_REASON = '취소됨';
 
-/** 조각 결과 API 가 주는 본문 최대 바이트 */
+/** 태스크 결과 API 가 주는 본문 최대 바이트 */
 const BCL_RESULT_MAX_BYTES = 65536;
+
+/** 실시간 출력을 한 번에 받는 최대 바이트 */
+const BCL_LIVE_CHUNK_MAX_BYTES = 65536;
+/** 시도 하나에 쌓는 실시간 출력 최대 바이트 */
+const BCL_LIVE_MAX_BYTES = 1048576;
 
 /** 작업 봇 임시 토큰 유지 시간(초). 12시간 */
 const BCL_BOT_TOKEN_TTL_S = 43200;

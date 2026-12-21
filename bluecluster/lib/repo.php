@@ -1,6 +1,6 @@
 <?php
 /**
- * 작업·조각·시도·노드 조회와 작업 등록.
+ * 작업·태스크·시도·노드 조회와 작업 등록.
  */
 
 /**
@@ -44,7 +44,7 @@ function bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model 
 }
 
 /**
- * 작업 하나를 조각·시도와 함께 가져온다.
+ * 작업 하나를 태스크·시도와 함께 가져온다.
  * @param PDO $pdo
  * @param string $job_key
  * @return array|null
@@ -300,7 +300,7 @@ function bcl_jobs_led_by_node($pdo, $now)
 }
 
 /**
- * 열린 작업의 실행 중·대기 조각 수와 열린 작업 수.
+ * 열린 작업의 실행 중·대기 태스크 수와 열린 작업 수.
  * @param PDO $pdo
  * @return array{running: int, pending: int, open_jobs: int}
  */

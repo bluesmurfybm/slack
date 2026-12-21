@@ -100,6 +100,7 @@ function access_db() {
             `ops_note`    TEXT         NULL COMMENT '운영 URL 칸 원문 — 위와 동일',
             `login_ops_id` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '운영 계정 ID (대부분 csmsathena/admin)',
             `login_ops`   TEXT         NULL COMMENT '운영 사이트 비밀번호',
+            `ops_srv` TEXT NULL COMMENT '운영 서버 SSH 접속 정보(암호화)',
             `login_dev_id` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '테스트 계정 ID',
             `login_dev`   TEXT         NULL COMMENT '테스트(개발) 사이트 비밀번호',
             `dev_db`      TEXT         NULL COMMENT '개발(테스트) DB 정보',
@@ -235,6 +236,9 @@ function access_db() {
         if (!access_has_column($pdo, $col)) {
             add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `{$col}` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '{$comment}' AFTER `{$after}`");
         }
+    }
+    if (!access_has_column($pdo, 'ops_srv')) {
+        add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `ops_srv` TEXT NULL COMMENT '운영 서버 SSH 접속 정보(암호화)' AFTER `login_ops`");
     }
     foreach (['ops_db_srv' => ['ops_db_ver', '운영 DB 서버 SSH 접속 정보(암호화)'], 'cache_srv' => ['ops_db_srv', '캐시(redis) 서버 SSH 접속 정보(암호화)'], 'session_srv' => ['cache_srv', '세션(redis) 서버 SSH 접속 정보(암호화)']] as $col => [$after, $comment]) {
         if (!access_has_column($pdo, $col)) {
@@ -536,6 +540,20 @@ function access_norm_ssh_srv($v, $label) {
 }
 
 /**
+ * 저장된 계정 글에서 아이디와 비밀번호를 꺼낸다.
+ * @param string $v 저장된 값
+ * @return array{username: string, password: string}
+ */
+function access_parse_account($v) {
+    foreach (explode("\n", str_replace("\r", '', (string)$v)) as $l) {
+        if (strncmp(trim($l), '--', 2) !== 0 && preg_match('#^\s*([^/\s]+)\s*/\s*(.+?)\s*$#', $l, $a)) {
+            return ['username' => $a[1], 'password' => $a[2]];
+        }
+    }
+    return ['username' => '', 'password' => ''];
+}
+
+/**
  * 저장된 서버 SSH 접속 정보를 항목별로 나눈다.
  * @param string $v 저장된 값
  * @return array{ip: string, port: int|null, username: string, password: string}
@@ -710,7 +728,7 @@ function access_rich_text($v) {
 function access_secret_cols() {
     // 비밀번호뿐 아니라 서버·DB 접속 정보가 통째로 들어가는 칸까지 모두 암호화한다.
     // 화면에 뿌릴 때 API 가 풀어서 내려보내므로 쓰는 쪽은 달라지는 게 없다.
-    return ['login_ops', 'login_dev', 'dev_db', 'ops_db', 'haksa_db', 'note', 'deploy', 'test_srv', 'ops_db_srv', 'cache_srv', 'session_srv'];
+    return ['login_ops', 'login_dev', 'dev_db', 'ops_db', 'haksa_db', 'note', 'deploy', 'test_srv', 'ops_srv', 'ops_db_srv', 'cache_srv', 'session_srv'];
 }
 
 function access_key() {
@@ -963,7 +981,7 @@ function access_sso_split($p) {
 function access_cols() {
     return ['os','ops_os','ops_cnt','opened','vpn','vpn_note','repo','test_srv','deploy','note',
             'login_dev_id','login_dev','dev_note','dev_db','dev_db_ver',
-            'login_ops_id','login_ops','ops_sso','ops_note','ops_db','ops_db_ver','ops_db_srv','cache_srv','session_srv','haksa_db'];
+            'login_ops_id','login_ops','ops_srv','ops_sso','ops_note','ops_db','ops_db_ver','ops_db_srv','cache_srv','session_srv','haksa_db'];
 }
 
 /**
@@ -998,9 +1016,6 @@ function access_field_groups() {
              'short' => '대수', 'text' => '대'],
             ['key' => 'opened',   'label' => '최초 오픈',      'type' => 'input'],
             ['key' => 'repo',     'label' => 'svn / git 주소', 'type' => 'area',  'copy' => 1],
-            ['key' => 'test_srv', 'label' => '테스트 서버 정보', 'type' => 'area',  'copy' => 1,
-             'rows' => 4,   // 안내 넷째 줄(주석)까지 보이게
-             'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n프로젝트 폴더 위치 (한 서버에 여러 사이트일 때)\n-- 로 시작하는 줄은 주석 (예: -- 2025.3 서버 교체)"],
             ['key' => 'vpn',      'label' => 'VPN 프로그램',   'type' => 'input'],
             ['key' => 'vpn_note', 'label' => 'VPN 접속 방법',  'type' => 'rich'],
             ['key' => 'deploy',   'label' => '배포 방법',      'type' => 'rich',  'copy' => 1],
@@ -1010,20 +1025,24 @@ function access_field_groups() {
             ['key' => 'dev',          'label' => '개발 URL',  'type' => 'url',   'copy' => 1],
             ['key' => 'login_dev_id', 'label' => '아이디',    'type' => 'input'],
             ['key' => 'login_dev',    'label' => '비밀번호',  'type' => 'pw',    'copy' => 1],
-            ['key' => 'dev_note',     'label' => '메모',      'type' => 'rich'],
+            ['key' => 'test_srv', 'label' => 'SSH 접속 정보', 'type' => 'area',  'copy' => 1,
+             'rows' => 4,   // 안내 넷째 줄(주석)까지 보이게
+             'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n프로젝트 폴더 위치 (한 서버에 여러 사이트일 때)\n-- 로 시작하는 줄은 주석 (예: -- 2025.3 서버 교체)"],
             ['key' => 'dev_db_ver', 'label' => '개발 DB 종류·버전', 'type' => 'input', 'suggest' => 1, 'in' => 'dev_db',
              'short' => '종류·버전', 'placeholder' => '예: MariaDB 10.5'],
             ['key' => 'dev_db',       'label' => '개발 DB',   'type' => 'rich',  'copy' => 1],
+            ['key' => 'dev_note',     'label' => '메모',      'type' => 'rich'],
         ]],
         ['title' => '운영 서버', 'fields' => [
             ['key' => 'ops',          'label' => '운영 URL',  'type' => 'url',   'copy' => 1],
             ['key' => 'login_ops_id', 'label' => '아이디',    'type' => 'input'],
             ['key' => 'login_ops',    'label' => '비밀번호',  'type' => 'pw',    'copy' => 1],
+            ['key' => 'ops_srv', 'label' => 'SSH 접속 정보', 'type' => 'area', 'copy' => 1, 'rows' => 2,
+             'placeholder' => "아이디 / 비밀번호"],
             // SSO 는 운영에만 붙는다 — 테스트 서버 묶음에는 이 칸이 없다
             // suggest: 다른 학교에 적힌 값을 자동 완성 후보로 띄운다(표기가 갈리지 않게)
             ['key' => 'ops_sso',      'label' => 'SSO 제품',  'type' => 'input', 'suggest' => 1,
              'hint' => "업체명 (실제 구현된 폴더 및 파일) 형태로 적습니다\n예: 케이사인 (ksign)"],
-            ['key' => 'ops_note',     'label' => '메모',      'type' => 'rich'],
             ['key' => 'ops_db_ver', 'label' => '운영 DB 종류·버전', 'type' => 'input', 'suggest' => 1, 'in' => 'ops_db',
              'short' => '종류·버전', 'placeholder' => '예: MariaDB 10.5'],
             ['key' => 'ops_db',       'label' => '운영 DB',   'type' => 'rich',  'copy' => 1],
@@ -1036,6 +1055,7 @@ function access_field_groups() {
              'hint' => '세션(redis) 서버. 캐시 서버와 같으면 비워 둔다',
              'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n-- 로 시작하는 줄은 주석"],
             ['key' => 'haksa_db',     'label' => '학사 DB',   'type' => 'rich',  'copy' => 1],
+            ['key' => 'ops_note',     'label' => '메모',      'type' => 'rich'],
         ]],
     ];
 }

@@ -20,7 +20,7 @@
     });
   }
 
-  // 작업 상세의 조각 그래프. 서버가 준 JSON 으로 SVG 를 그린다
+  // 작업 상세의 태스크 그래프. 서버가 준 JSON 으로 SVG 를 그린다
   var graphData = document.getElementById("bcl-graph");
   if (graphData) {
     (function () {
@@ -32,7 +32,7 @@
       var paneGraph = document.getElementById("bcl-pane-graph");
       var paneTable = document.getElementById("bcl-pane-table");
       var tabButtons = document.querySelectorAll("[data-gtab]");
-      var STATES = [["succeeded", "성공"], ["failed", "실패"], ["running", "실행 중"], ["waiting", "대기"], ["blocked", "앞 조각 대기"], ["skipped", "실행 안 함"]];
+      var STATES = [["succeeded", "성공"], ["failed", "실패"], ["running", "실행 중"], ["waiting", "대기"], ["blocked", "앞 태스크 대기"], ["skipped", "실행 안 함"]];
       var pieces = Object.create(null);
       data.pieces.forEach(function (piece) { pieces[piece.id] = piece; });
 
@@ -111,7 +111,7 @@
           width: layout.width * ui.zoom,
           height: layout.height * ui.zoom,
           role: "img",
-          "aria-label": "조각 순서 그래프"
+          "aria-label": "태스크 순서 그래프"
         });
         var defs = svg("defs");
         var arrow = svg("marker", { id: "bcl-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: "auto" });
@@ -173,7 +173,7 @@
 
         var list = html("dl", "kv");
         [["상태", piece.label], ["실행 PC", piece.pc || "-"], ["시도 횟수", piece.attempts + "회"], ["시작", piece.started || "-"],
-          ["종료", piece.ended || "-"], ["걸린 시간", duration(piece.seconds)], ["먼저 끝날 조각", piece.after.length ? piece.after.join(", ") : "-"]
+          ["종료", piece.ended || "-"], ["걸린 시간", duration(piece.seconds)], ["먼저 끝날 태스크", piece.after.length ? piece.after.join(", ") : "-"]
         ].forEach(function (row) {
           list.appendChild(html("dt", "", row[0]));
           list.appendChild(html("dd", "", row[1]));
@@ -183,6 +183,11 @@
         panel.appendChild(html("h4", "", "결과"));
         panel.appendChild(piece.result ? html("pre", "gp-result", piece.result) : html("p", "small muted", "결과가 아직 없습니다."));
         var links = html("div", "links");
+        if (piece.state === "running" && piece.attempt_url) {
+          var peek = html("a", "btn small peek", "실시간 보기");
+          peek.href = piece.attempt_url + "&tab=live";
+          links.appendChild(peek);
+        }
         if (piece.result_more && piece.attempt_url) {
           var more = html("a", "btn small", "전체 보기");
           more.href = piece.attempt_url;
@@ -224,12 +229,73 @@
     })();
   }
 
-  // data-refresh="초" 가 붙은 본문은 그 간격으로 새로 불러 진행 상황을 따라간다
+  // 시도의 실시간 출력. 받은 자리부터 이어 받아 끝에 붙인다
+  document.querySelectorAll(".live[data-attempt]").forEach(function (live) {
+    var out = live.querySelector(".live-out");
+    var empty = live.querySelector(".live-empty");
+    var follow = live.querySelector(".live-follow input");
+    var next = 0;
+    var rest = "";
+
+    var append = function (text) {
+      var lines = (rest + text).split("\n");
+      // 줄이 끝나지 않은 꼬리는 다음에 받은 것과 이어 붙인다
+      rest = lines.pop();
+      lines.forEach(function (line) {
+        var row = document.createElement("span");
+        if (line.indexOf("▶") === 0) row.className = "lt";
+        else if (line.indexOf("  ↳") === 0) row.className = "lr";
+        row.textContent = line + "\n";
+        out.appendChild(row);
+      });
+      if (out.childNodes.length) empty.hidden = true;
+      if (follow.checked) out.scrollTop = out.scrollHeight;
+    };
+
+    // 위로 올려 읽는 동안에는 따라가지 않는다
+    out.addEventListener("scroll", function () {
+      follow.checked = out.scrollHeight - out.scrollTop - out.clientHeight < 40;
+    });
+    follow.addEventListener("change", function () {
+      if (follow.checked) out.scrollTop = out.scrollHeight;
+    });
+
+    var poll = function () {
+      fetch("live.php?attempt=" + live.getAttribute("data-attempt") + "&from=" + next, { credentials: "same-origin" })
+        .then(function (res) { return res.ok ? res.json() : Promise.reject(res.status); })
+        .then(function (data) {
+          next = data.next;
+          if (data.text) append(data.text);
+          if (data.running) return setTimeout(poll, 2000);
+          if (rest) append("\n");
+          live.classList.remove("on");
+          if (live.hasAttribute("data-reload-on-end")) location.reload();
+        })
+        .catch(function () { setTimeout(poll, 5000); });
+    };
+    poll();
+  });
+
+  // data-refresh="초" 가 붙은 본문은 그 간격으로 새로 불러 진행 상황을 따라간다.
+  // data-sig 가 있으면 그 값이 바뀌었을 때만 새로 부른다. 읽고 있던 출력 창이 매번 비워지지 않게 한다
   var main = document.querySelector("[data-refresh]");
   if (main) {
-    setTimeout(function () {
+    var every = parseInt(main.getAttribute("data-refresh"), 10) * 1000;
+    var sig = main.getAttribute("data-sig");
+    var reload = function () {
       if (!document.hidden) location.reload();
       else document.addEventListener("visibilitychange", function () { location.reload(); }, { once: true });
-    }, parseInt(main.getAttribute("data-refresh"), 10) * 1000);
+    };
+    var watch = function () {
+      fetch(location.href, { credentials: "same-origin" })
+        .then(function (res) { return res.text(); })
+        .then(function (page) {
+          var found = /data-sig="([0-9a-f]+)"/.exec(page);
+          if (!found || found[1] !== sig) reload();
+          else setTimeout(watch, every);
+        })
+        .catch(function () { setTimeout(watch, every); });
+    };
+    setTimeout(sig ? watch : reload, every);
   }
 })();

@@ -51,7 +51,7 @@
 - **비밀번호와 서버·DB 정보는 DB에 암호화해 둔다.** 복사 버튼이 있어야 하니 되돌릴 수 있어야
   해서, 포털이 슬랙 토큰에 쓰는 것과 같은 AES-256-GCM + `config.php` 의 `key` 를 쓴다
   (`access_enc()`/`access_dec()`). 대상은 `access_secret_cols()` 한 곳에서 정한다 —
-  `login_ops`·`login_dev`·`dev_db`·`ops_db`·`haksa_db`·`note`·`deploy`·`test_srv`·`ops_db_srv`·`cache_srv`·`session_srv`. 저장 형태는
+  `login_ops`·`login_dev`·`dev_db`·`ops_db`·`haksa_db`·`note`·`deploy`·`test_srv`·`ops_srv`·`ops_db_srv`·`cache_srv`·`session_srv`. 저장 형태는
   `enc:v1:<base64(iv|tag|cipher)>` 이고, 접두사가 없으면 아직 안 옮긴 평문으로 보고 그대로
   돌려주므로 마이그레이션을 여러 번 돌려도 안전하다. API가 내려줄 때 풀어서 보내므로
   **응답 본문에는 평문이 실린다** — 운영에서는 HTTPS 로 서비스해야 한다.
@@ -65,9 +65,9 @@
 
   | 묶음 | 칸 |
   |---|---|
-  | 공통 정보 | 학교명 · 사용 여부(한 칸) · 테스트 서버 OS 버전 · 운영 서버 OS 버전 · 대수(한 칸) · 최초 오픈 · svn/git 주소 · 테스트 서버 정보 · VPN 프로그램 · VPN 접속 방법 · 배포 방법 · 비고 |
-  | 테스트 서버 | 개발 URL · 아이디 · 비밀번호 · 메모 · 개발 DB · 종류·버전(한 칸) |
-  | 운영 서버 | 운영 URL · 아이디 · 비밀번호 · SSO 제품 · 메모 · 운영 DB · 종류·버전(한 칸) · 학사 DB |
+  | 공통 정보 | 학교명 · 사용 여부(한 칸) · 테스트 서버 OS 버전 · 운영 서버 OS 버전 · 대수(한 칸) · 최초 오픈 · svn/git 주소 · VPN 프로그램 · VPN 접속 방법 · 배포 방법 · 비고 |
+  | 테스트 서버 | 개발 URL · 아이디 · 비밀번호 · SSH 접속 정보 · 개발 DB · 종류·버전(한 칸) · 메모 |
+  | 운영 서버 | 운영 URL · 아이디 · 비밀번호 · SSH 접속 정보 · SSO 제품 · 운영 DB · 종류·버전(한 칸) · 학사 DB · 메모 |
 
   로그 관리 URL(`schools.log`)은 접속 정보 관리에 필요 없어서 보이지 않는다(상세·추가/수정 모달 모두).
   값은 slack 학교 관리에서만 고친다. 그래서 이 화면의 저장(save · save_field · create)은 `log` 를 아예
@@ -100,7 +100,7 @@
   못 담으므로 공백으로 펴서 보여 주고, 손대지 않았으면 원본을 그대로 둔다(비밀번호 칸과 같은 처리).
 - 필드 `type` 이 화면을 정한다 — `input`(한 줄) · `area`(여러 줄) · `pw`(가림) · `rich`(Editor.js) ·
   `url`(마스터인 schools 값이라 편집은 '학교 정보'에서).
-- **테스트 서버 정보(`test_srv`)는 형식을 정한 두 줄 textarea 다** — `아이피[:포트]` ⏎
+- **테스트 서버 정보(`test_srv`, 화면 이름 'SSH 접속 정보')는 형식을 정한 두 줄 textarea 다** — `아이피[:포트]` ⏎
   `아이디 / 비밀번호`, 한 서버에서 여러 사이트를 돌리면 셋째 줄에 `프로젝트 폴더 위치`
   (`/`·`~`·`C:\` 로 시작하는 경로만 — 메모가 섞이지 않게). 서버의 `access_norm_test_srv()` 가
   칸 저장·추가·수정 모든 경로에서 DB 를 건드리기 전에 검사하고, 공백을 정리한 값
@@ -203,6 +203,9 @@
   건드리기 전에 검사하며, 오류 문구에 칸 이름('운영 DB 서버'·'캐시 서버'·'세션 서버')이 들어간다. 암호화 칸이고
   기존 값은 채우지 않아 빈 칸으로 시작한다. 엑셀 가져오기에는 없는 칸이다. 세션 서버가 캐시 서버와 같거나
   따로 없는 대학은 `session_srv` 를 비워 둔다.
+- **운영 서버의 SSH 접속 정보(`ops_srv`)에는 `아이디 / 비밀번호` 만 적는다** — 운영 서버는 보통 여러 대라
+  주소는 적지 않고 공통 계정만 둔다(주소는 배포 방법·비고에). 형식 검사는 하지 않고, 암호화 칸이다.
+  외부 조회 API 는 적힌 첫 `아이디 / 비밀번호` 줄을 나눠 `ops_server:{username, password}` 로 싣는다.
 - 엑셀의 나머지 시트(표절 · 보안취약점조치 · 참고 사이트)는 아직 안 가져온다.
 - **최근 본 학교는 사용자·학교마다 한 행만 남긴다**(`school_access_view` — `user_id`, `school_id`,
   `last_viewed_at`, `UNIQUE(user_id, school_id)`). 다시 보면 시각만 갱신하므로 행 수가
@@ -235,7 +238,7 @@ curl -H "Authorization: Bearer <개인 API 토큰>" https://<포털>/access/api_
 - **인증**: 포털 공통 개인 API 토큰(마이페이지 → API 토큰, 루트 `readme.md` 의 "개인 API 토큰")이나 로그인 세션.
   둘 다 없으면 401. 예전 공용 토큰(`config.php` 의 공용 키)은 없앴다 — 누가 비밀번호를 받아 갔는지 남지 않았다.
   서버·봇처럼 사람이 아닌 호출자는 봇 계정을 만들어 그 계정의 토큰을 쓴다.
-- **응답**: `{ok, count, rows:[{name, ver, repo, test_server:{ip, port, username, password, project_root}, ops_db_server:{ip, port, username, password}, cache_server:{…}, session_server:{…}}]}`.
+- **응답**: `{ok, count, rows:[{name, ver, repo, test_server:{ip, port, username, password, project_root}, ops_server:{username, password}, ops_db_server:{ip, port, username, password}, cache_server:{…}, session_server:{…}}]}`.
   `test_server` 는 `test_srv` 칸(아이피[:포트] ⏎ 아이디 / 비밀번호 ⏎ 폴더)을 `access_parse_test_srv()` 로
   나눈 것이다. `--` 주석 줄은 버리고, 비었거나 형식이 안 맞는 칸은 `''`, 포트를 안 적었으면 `null`
   (기본값 22 는 쓰는 쪽이 정한다). `ops_db_server`·`cache_server`·`session_server` 는 `ops_db_srv`·`cache_srv`·`session_srv` 칸을
