@@ -540,6 +540,20 @@ function access_norm_ssh_srv($v, $label) {
 }
 
 /**
+ * 저장된 계정 글에서 아이디와 비밀번호를 꺼낸다.
+ * @param string $v 저장된 값
+ * @return array{username: string, password: string}
+ */
+function access_parse_account($v) {
+    foreach (explode("\n", str_replace("\r", '', (string)$v)) as $l) {
+        if (strncmp(trim($l), '--', 2) !== 0 && preg_match('#^\s*([^/\s]+)\s*/\s*(.+?)\s*$#', $l, $a)) {
+            return ['username' => $a[1], 'password' => $a[2]];
+        }
+    }
+    return ['username' => '', 'password' => ''];
+}
+
+/**
  * 저장된 서버 SSH 접속 정보를 항목별로 나눈다.
  * @param string $v 저장된 값
  * @return array{ip: string, port: int|null, username: string, password: string}
