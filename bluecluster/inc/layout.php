@@ -35,7 +35,7 @@ function bcl_page_head($me, $title)
 }
 
 /**
- * 조각 진행 막대.
+ * 태스크 진행 막대.
  * @param array{total: int, succeeded: int, failed: int, running: int} $progress
  * @return string HTML
  */

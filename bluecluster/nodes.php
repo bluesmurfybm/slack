@@ -14,8 +14,8 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 $cluster = bcl_page_cluster(bcl_db(), time());
 $tiles = [
     'live_nodes' => '살아 있는 PC',
-    'running_pieces' => '실행 중 조각',
-    'pending_pieces' => '대기 조각',
+    'running_pieces' => '실행 중 태스크',
+    'pending_pieces' => '대기 태스크',
     'open_jobs' => '열린 작업',
 ];
 

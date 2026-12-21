@@ -1,6 +1,6 @@
 <?php
 /**
- * ClusterAgent — 작업 상세. 조각별 시도 목록과 결과 내려받기.
+ * ClusterAgent — 작업 상세. 태스크별 시도 목록과 결과 내려받기.
  */
 require_once __DIR__ . '/inc/bootstrap.php';
 require_once __DIR__ . '/inc/layout.php';
@@ -24,7 +24,7 @@ if (!$job) {
 
 bcl_page_head($me, $job['title'] . ' · ClusterAgent');
 ?>
-<div class="wrap" <?= $job['state'] === 'open' ? 'data-refresh="5"' : '' ?>>
+<div class="wrap" <?= $job['state'] === 'open' ? 'data-refresh="5" data-sig="' . h(bcl_page_job_sig($job)) . '"' : '' ?>>
   <div class="crumb"><a href="index.php">ClusterAgent</a> <span>›</span> <span><?= h($job['job_id']) ?></span></div>
 
   <header class="vhead card">
@@ -52,6 +52,28 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     <div class="banner bad" role="status"><span>실패 이유: <?= h($job['fail_reason']) ?></span></div>
   <?php endif; ?>
 
+  <?php $running_attempts = bcl_page_running_attempts($job); ?>
+  <?php if ($running_attempts): ?>
+    <section class="card" style="margin-bottom:12px">
+      <h2 class="sec-h">지금 실행 중 <span class="muted"><?= count($running_attempts) ?>개</span></h2>
+      <div class="live-grid">
+      <?php foreach ($running_attempts as $run): ?>
+        <div class="live compact on" data-attempt="<?= (int)$run['attempt_id'] ?>">
+          <div class="live-bar">
+            <span class="live-dot"></span>
+            <span class="live-state"><?= h($run['piece_id']) ?></span>
+            <span class="live-pc"><?= h($run['node_id']) ?></span>
+            <label class="live-follow"><input type="checkbox" checked> 따라가기</label>
+            <a class="live-open" href="attempt.php?id=<?= (int)$run['attempt_id'] ?>&amp;tab=live">크게 보기</a>
+          </div>
+          <pre class="live-out" tabindex="0"></pre>
+          <p class="live-empty">아직 받은 출력이 없습니다. 노드가 보내는 대로 여기에 나옵니다.</p>
+        </div>
+      <?php endforeach; ?>
+      </div>
+    </section>
+  <?php endif; ?>
+
   <section class="card" style="margin-bottom:12px">
     <?php if ($job['repos']): ?>
       <h2 class="sec-h">저장소 <span class="muted"><?= count($job['repos']) ?>개</span></h2>
@@ -68,7 +90,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
   <?php $graph = bcl_page_job_graph($job); ?>
   <section class="card">
     <div class="gtop">
-      <h2 class="sec-h">조각 <span class="muted"><?= count($job['pieces']) ?>개</span></h2>
+      <h2 class="sec-h">태스크 <span class="muted"><?= count($job['pieces']) ?>개</span></h2>
       <?php if ($graph): ?>
         <div class="tabs" role="tablist">
           <button type="button" class="tab on" data-gtab="graph">그래프</button>
@@ -86,13 +108,13 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
       </div>
     <?php endif; ?>
     <div id="bcl-pane-table">
-    <?php if (!$job['pieces']): ?><p class="muted">리더 PC 가 아직 조각을 나누지 않았습니다.</p><?php endif; ?>
+    <?php if (!$job['pieces']): ?><p class="muted">리더 PC 가 아직 태스크를 나누지 않았습니다.</p><?php endif; ?>
     <?php foreach ($job['pieces'] as $piece): ?>
       <?php $ok_label = bcl_page_piece_ok_label($piece); ?>
       <div class="piece" id="piece-<?= h($piece['piece_id']) ?>">
         <h3><?= h($piece['piece_id']) ?> <span class="muted"><?= $piece['repo'] === '' ? '' : '· ' . h($piece['repo']) . ' ' ?></span> <span class="pill st-<?= h($piece['state']) ?>"><?= h(bcl_page_status_label($piece['state'])) ?></span>
           <?php if ($ok_label !== ''): ?><span class="pill <?= $piece['ok'] ? 'st-done' : 'st-failed' ?>"><?= h($ok_label) ?></span><?php endif; ?>
-          <?php if ($piece['after']): ?><span class="small muted">먼저 끝날 조각: <?= h(implode(', ', $piece['after'])) ?></span><?php endif; ?>
+          <?php if ($piece['after']): ?><span class="small muted">먼저 끝날 태스크: <?= h(implode(', ', $piece['after'])) ?></span><?php endif; ?>
         </h3>
         <p class="small muted" style="margin:0 0 6px"><?= h($piece['desc']) ?></p>
         <?php if (!$piece['attempts']): ?><p class="small muted">시도가 아직 없습니다.</p><?php else: ?>
@@ -117,7 +139,11 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
               <td><?= h(bcl_page_time($attempt['ended'])) ?></td>
               <td>
                 <?php if ($attempt['attempt_id'] === null): ?>-<?php else: ?>
-                  <a class="btn small" href="attempt.php?id=<?= (int)$attempt['attempt_id'] ?>">보기</a>
+                  <?php if ($attempt['status'] === 'running'): ?>
+                    <a class="btn small peek" href="attempt.php?id=<?= (int)$attempt['attempt_id'] ?>&amp;tab=live">실시간 보기</a>
+                  <?php else: ?>
+                    <a class="btn small" href="attempt.php?id=<?= (int)$attempt['attempt_id'] ?>">보기</a>
+                  <?php endif; ?>
                 <?php endif; ?>
               </td>
             </tr>

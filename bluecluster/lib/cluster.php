@@ -1,6 +1,6 @@
 <?php
 /**
- * 리더·조각·시도·노드 상태 바꾸기.
+ * 리더·태스크·시도·노드 상태 바꾸기.
  */
 
 /**
@@ -73,14 +73,14 @@ function bcl_node_is_live_of($pdo, $node_id, $token_user, $now)
  * @param array $job bcl_jobs 행
  * @param string $piece_key
  * @return array bcl_pieces 행
- * @throws BclApiError 없는 조각
+ * @throws BclApiError 없는 태스크
  */
 function bcl_piece_row($pdo, $job, $piece_key)
 {
     $st = $pdo->prepare("SELECT * FROM bcl_pieces WHERE job_id = ? AND piece_key = ?");
     $st->execute([$job['id'], $piece_key]);
     $piece = $st->fetch();
-    if (!$piece) throw new BclApiError(404, '없는 조각');
+    if (!$piece) throw new BclApiError(404, '없는 태스크');
     return $piece;
 }
 
@@ -112,7 +112,7 @@ function bcl_attempt_end($pdo, $piece, $attempt, $status, $now)
 {
     $pdo->prepare("UPDATE bcl_attempts SET status = ?, ended = ? WHERE id = ?")->execute([$status, $now, $attempt['id']]);
 
-    // 지난 시도가 늦게 끝나도 지금 실행 중인 시도의 조각 상태는 건드리지 않는다
+    // 지난 시도가 늦게 끝나도 지금 실행 중인 시도의 태스크 상태는 건드리지 않는다
     $st = $pdo->prepare("SELECT MAX(attempt_no) FROM bcl_attempts WHERE piece_id = ?");
     $st->execute([$piece['id']]);
     if ((int)$st->fetchColumn() !== (int)$attempt['attempt_no']) return;
@@ -183,7 +183,7 @@ function bcl_job_lease($pdo, $job_key, $node_id, $epoch, $token_user, $now)
 }
 
 /**
- * 조각 목록을 한 번만 등록한다.
+ * 태스크 목록을 한 번만 등록한다.
  * @param PDO $pdo
  * @param string $job_key
  * @param string $node_id
@@ -210,7 +210,7 @@ function bcl_job_pieces($pdo, $job_key, $node_id, $epoch, $token_user, $pieces)
 }
 
 /**
- * 조각 시도를 시작한다.
+ * 태스크 시도를 시작한다.
  * @param PDO $pdo
  * @param string $files_dir
  * @param string $job_key
@@ -242,7 +242,7 @@ function bcl_piece_start($pdo, $files_dir, $job_key, $piece_key, $node_id, $acco
 }
 
 /**
- * 끝난 조각의 결과 본문을 준다.
+ * 끝난 태스크의 결과 본문을 준다.
  * @param PDO $pdo
  * @param string $files_dir
  * @param string $job_key
@@ -250,7 +250,7 @@ function bcl_piece_start($pdo, $files_dir, $job_key, $piece_key, $node_id, $acco
  * @param string $email 요청한 토큰 주인 이메일
  * @param int $now
  * @return array{piece_id: string, attempt_no: int, ok: bool|null, result: string, truncated: bool}
- * @throws BclApiError 없는 작업·조각, 볼 수 없는 주인, 끝난 시도 없음
+ * @throws BclApiError 없는 작업·태스크, 볼 수 없는 주인, 끝난 시도 없음
  */
 function bcl_piece_result($pdo, $files_dir, $job_key, $piece_key, $email, $now)
 {
@@ -281,7 +281,7 @@ function bcl_piece_result($pdo, $files_dir, $job_key, $piece_key, $email, $now)
 }
 
 /**
- * 노드가 조각 시도를 끝낸다.
+ * 노드가 태스크 시도를 끝낸다.
  * @param PDO $pdo
  * @param string $files_dir
  * @param string $job_key
@@ -310,7 +310,30 @@ function bcl_piece_finish($pdo, $files_dir, $job_key, $piece_key, $finish, $now)
 }
 
 /**
- * 리더가 조각 시도를 닫는다.
+ * 실행 중인 시도의 실시간 출력을 이어 받는다.
+ * @param PDO $pdo
+ * @param string $files_dir
+ * @param string $job_key
+ * @param string $piece_key
+ * @param array{node_id: string, token_user: string, attempt_no: int, offset: int, text: string} $progress
+ * @return array{ok: bool, size: int, full: bool}
+ * @throws BclApiError 받을 수 없는 시도일 때
+ */
+function bcl_piece_progress($pdo, $files_dir, $job_key, $piece_key, $progress)
+{
+    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $files_dir, $piece_key, $progress) {
+        $piece = bcl_piece_row($pdo, $job, $piece_key);
+        $attempt = bcl_attempt_row($pdo, $piece, $progress['attempt_no']);
+        if ($attempt['token_user'] !== $progress['token_user']) throw new BclApiError(403, '다른 사용자의 시도');
+        if ($attempt['status'] !== 'running' || $attempt['node_id'] !== $progress['node_id']) throw new BclApiError(409, '실행 중인 시도가 아님');
+
+        $path = bcl_files_live_path($files_dir, $job['job_key'], $piece['piece_key'], (int)$attempt['attempt_no']);
+        return ['ok' => true] + bcl_files_live_append($path, $progress['offset'], $progress['text']);
+    });
+}
+
+/**
+ * 리더가 태스크 시도를 닫는다.
  * @param PDO $pdo
  * @param string $job_key
  * @param string $piece_key

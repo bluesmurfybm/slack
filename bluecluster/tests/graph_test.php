@@ -21,8 +21,8 @@ final class graph_test extends TestCase
         $this->assertSame([['a'], ['b'], ['c']], bcl_graph_layers($pieces));
     }
 
-    /** bcl_graph_layers: 관계 없는 조각은 0층에 목록 순서로 */
-    public function test_bcl_graph_layers_무관한_조각()
+    /** bcl_graph_layers: 관계 없는 태스크는 0층에 목록 순서로 */
+    public function test_bcl_graph_layers_무관한_태스크()
     {
         $pieces = [
             ['piece_id' => 'a', 'after' => []],
@@ -33,8 +33,8 @@ final class graph_test extends TestCase
         $this->assertSame([['a', 'n'], ['b']], bcl_graph_layers($pieces));
     }
 
-    /** bcl_graph_layers: 앞 조각이 여럿이면 가장 깊은 층 다음 */
-    public function test_bcl_graph_layers_가장_깊은_앞_조각()
+    /** bcl_graph_layers: 앞 태스크가 여럿이면 가장 깊은 층 다음 */
+    public function test_bcl_graph_layers_가장_깊은_앞_태스크()
     {
         $pieces = [
             ['piece_id' => 'a', 'after' => []],
@@ -45,7 +45,7 @@ final class graph_test extends TestCase
         $this->assertSame([['a'], ['b'], ['c']], bcl_graph_layers($pieces));
     }
 
-    /** bcl_graph_layers: after 키가 없는 조각은 0층 */
+    /** bcl_graph_layers: after 키가 없는 태스크는 0층 */
     public function test_bcl_graph_layers_after_없음()
     {
         $pieces = [['piece_id' => 'a'], ['piece_id' => 'b']];
@@ -81,7 +81,7 @@ final class graph_test extends TestCase
         $this->assertSame([['b'], ['a']], bcl_graph_layers($pieces));
     }
 
-    /** bcl_graph_state: 조각·작업 상태와 앞 조각에 따른 화면 상태 */
+    /** bcl_graph_state: 태스크·작업 상태와 앞 태스크에 따른 화면 상태 */
     #[DataProvider('stateCases')]
     public function test_bcl_graph_state_값마다($pieces, $target, $jobState, $expected)
     {
@@ -151,7 +151,7 @@ final class graph_test extends TestCase
         $this->assertSame(2 * 220 + 40 + 2 * 24, $layout['width']);
     }
 
-    /** bcl_graph_layout: 시작에서 0층 조각으로, 나가는 선 없는 조각에서 끝으로 */
+    /** bcl_graph_layout: 시작에서 0층 태스크로, 나가는 선 없는 태스크에서 끝으로 */
     public function test_bcl_graph_layout_시작_끝_선()
     {
         $pieces = [

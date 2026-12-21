@@ -5,13 +5,13 @@
 
 require_once __DIR__ . '/graph.php';
 
-/** 조각 그래프 상태의 한글 이름 */
+/** 태스크 그래프 상태의 한글 이름 */
 const BCL_GRAPH_LABELS = [
     'succeeded' => '성공',
     'failed' => '실패',
     'running' => '실행 중',
     'waiting' => '대기',
-    'blocked' => '앞 조각 대기',
+    'blocked' => '앞 태스크 대기',
     'skipped' => '실행 안 함',
 ];
 
@@ -29,7 +29,7 @@ const BCL_DOWNLOAD_KINDS = [
 const BCL_VIEW_MAX_BYTES = 1048576;
 
 /** 시도 보기 화면 탭 */
-const BCL_ATTEMPT_TABS = ['result' => '결과', 'chat' => '리더와 문답', 'patch' => '변경 내용'];
+const BCL_ATTEMPT_TABS = ['live' => '실시간 출력', 'result' => '결과', 'chat' => '리더와 문답', 'patch' => '변경 내용'];
 
 /**
  * 목록 탭 값.
@@ -45,11 +45,14 @@ function bcl_page_tab($raw)
 /**
  * 시도 보기 화면 탭 값.
  * @param mixed $raw 주소의 tab 값
- * @return string result·chat·patch
+ * @param bool $running 시도가 실행 중인지
+ * @return string 시도 보기 화면 탭
  */
-function bcl_page_attempt_tab($raw)
+function bcl_page_attempt_tab($raw, $running = false)
 {
-    return is_string($raw) && isset(BCL_ATTEMPT_TABS[$raw]) ? $raw : 'result';
+    if (is_string($raw) && isset(BCL_ATTEMPT_TABS[$raw])) return $raw;
+
+    return $running ? 'live' : 'result';
 }
 
 /**
@@ -149,7 +152,7 @@ function bcl_page_ago($ts, $now)
 }
 
 /**
- * 조각을 상태별로 센다.
+ * 태스크를 상태별로 센다.
  * @param array{state: string, ok: bool|null}[] $pieces
  * @return array{total: int, succeeded: int, failed: int, running: int}
  */
@@ -165,7 +168,7 @@ function bcl_page_piece_progress($pieces)
 }
 
 /**
- * 시도 키를 작업 번호와 조각 이름으로 나눈다.
+ * 시도 키를 작업 번호와 태스크 이름으로 나눈다.
  * @param string $key
  * @return array{job_id: string, piece_id: string}|null
  */
@@ -522,7 +525,62 @@ function bcl_page_attempt($pdo, $attempt_id, $files_dir = null)
 }
 
 /**
- * 조각의 성공·실패 글.
+ * 작업에서 지금 실행 중인 시도.
+ * @param array $job bcl_page_job 결과
+ * @return array{piece_id: string, node_id: string, attempt_id: int}[]
+ */
+function bcl_page_running_attempts($job)
+{
+    $running = [];
+    foreach ($job['pieces'] as $piece) {
+        foreach ($piece['attempts'] as $attempt) {
+            if ($attempt['status'] === 'running' && $attempt['attempt_id'] !== null) {
+                $running[] = ['piece_id' => $piece['piece_id'], 'node_id' => $attempt['node_id'], 'attempt_id' => $attempt['attempt_id']];
+            }
+        }
+    }
+
+    return $running;
+}
+
+/**
+ * 작업의 진행 상태가 바뀌면 달라지는 값.
+ * @param array $job bcl_page_job 결과
+ * @return string
+ */
+function bcl_page_job_sig($job)
+{
+    $pieces = array_map(fn($piece) => [$piece['piece_id'], $piece['state'], $piece['ok'], array_column($piece['attempts'], 'status')], $job['pieces']);
+
+    return md5(json_encode([$job['state'], $job['leader'], $pieces]));
+}
+
+/**
+ * 시도의 실시간 출력에서 $from 바이트 뒤쪽.
+ * @param PDO $pdo
+ * @param int $attempt_id bcl_attempts.id
+ * @param int $from 이미 받은 바이트 수
+ * @param string|null $files_dir 시도 결과 폴더
+ * @return array{text: string, next: int, running: bool}|null 시도가 없으면 null
+ */
+function bcl_page_live($pdo, $attempt_id, $from, $files_dir = null)
+{
+    $st = $pdo->prepare("SELECT j.job_key, p.piece_key, a.attempt_no, a.status
+                         FROM bcl_attempts a JOIN bcl_pieces p ON p.id = a.piece_id JOIN bcl_jobs j ON j.id = p.job_id
+                         WHERE a.id = ?");
+    $st->execute([$attempt_id]);
+    $row = $st->fetch();
+    if (!$row) return null;
+
+    $path = bcl_files_live_path($files_dir ?? bcl_files_dir(), $row['job_key'], $row['piece_key'], (int)$row['attempt_no']);
+    $from = max(0, min($from, bcl_files_live_size($path)));
+    $text = is_file($path) ? (string)@file_get_contents($path, false, null, $from) : '';
+
+    return ['text' => mb_scrub($text, 'UTF-8'), 'next' => $from + strlen($text), 'running' => $row['status'] === 'running'];
+}
+
+/**
+ * 태스크의 성공·실패 글.
  * @param array{state: string, ok: bool|null} $piece
  * @return string
  */
@@ -534,7 +592,7 @@ function bcl_page_piece_ok_label($piece)
 }
 
 /**
- * 조각 그래프 데이터를 화면에 싣는 JSON 글로 바꾼다.
+ * 태스크 그래프 데이터를 화면에 싣는 JSON 글로 바꾼다.
  * @param array{layout: array, pieces: array[]} $graph
  * @return string
  */
@@ -544,7 +602,7 @@ function bcl_page_graph_json($graph)
 }
 
 /**
- * 작업 상세의 조각 그래프 데이터.
+ * 작업 상세의 태스크 그래프 데이터.
  * @param array{state: string, pieces: array[]} $job
  * @param string|null $files_dir 시도 결과 폴더
  * @return array{layout: array, pieces: array[]}|null

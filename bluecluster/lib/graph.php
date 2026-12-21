@@ -1,9 +1,9 @@
 <?php
 /**
- * 작업 상세의 조각 그래프 계산. DB 와 파일을 쓰지 않는 순수 함수다.
+ * 작업 상세의 태스크 그래프 계산. DB 와 파일을 쓰지 않는 순수 함수다.
  */
 
-/** 조각 상자 폭·높이 */
+/** 태스크 상자 폭·높이 */
 const BCL_GRAPH_BOX_W = 220;
 const BCL_GRAPH_BOX_H = 60;
 /** 상자 사이 가로·세로 간격 */
@@ -15,8 +15,8 @@ const BCL_GRAPH_PAD = 24;
 const BCL_GRAPH_MARK_H = 28;
 
 /**
- * 조각 사이의 화살표를 구한다.
- * @param array[] $pieces piece_id 와 after(없을 수 있음)를 가진 조각 목록
+ * 태스크 사이의 화살표를 구한다.
+ * @param array[] $pieces piece_id 와 after(없을 수 있음)를 가진 태스크 목록
  * @return array{from: string, to: string}[] from 이 먼저 끝나야 to 를 한다
  */
 function bcl_graph_edges($pieces)
@@ -40,8 +40,8 @@ function bcl_graph_edges($pieces)
 }
 
 /**
- * 화살표를 따라 한 조각에서 다른 조각에 닿는지.
- * @param array<string, string[]> $next 조각 => 바로 뒤 조각들
+ * 화살표를 따라 한 태스크에서 다른 태스크에 닿는지.
+ * @param array<string, string[]> $next 태스크 => 바로 뒤 태스크들
  * @param string $start
  * @param string $goal
  * @return bool
@@ -64,7 +64,7 @@ function bcl_graph_reaches($next, $start, $goal)
 }
 
 /**
- * 조각 이름 => 바로 앞 조각 이름들.
+ * 태스크 이름 => 바로 앞 태스크 이름들.
  * @param array[] $pieces
  * @return array<string, string[]>
  */
@@ -79,15 +79,15 @@ function bcl_graph_before($pieces)
 }
 
 /**
- * 조각을 놓을 층을 구한다.
+ * 태스크를 놓을 층을 구한다.
  * @param array[] $pieces
- * @return string[][] 층마다 조각 이름(조각 목록 순서)
+ * @return string[][] 층마다 태스크 이름(태스크 목록 순서)
  */
 function bcl_graph_layers($pieces)
 {
     $before = bcl_graph_before($pieces);
     $depth = [];
-    // 고리를 버린 뒤라 앞 조각을 거슬러 가면 반드시 끝난다
+    // 고리를 버린 뒤라 앞 태스크를 거슬러 가면 반드시 끝난다
     $depth_of = function ($name) use (&$depth_of, &$depth, $before) {
         if (!isset($depth[$name])) {
             $depth[$name] = 0;
@@ -109,9 +109,9 @@ function bcl_graph_layers($pieces)
 }
 
 /**
- * 조각 하나의 화면 상태.
+ * 태스크 하나의 화면 상태.
  * @param array $piece piece_id, after, state, ok
- * @param array[] $pieces 같은 작업의 조각 목록
+ * @param array[] $pieces 같은 작업의 태스크 목록
  * @param string $job_state 작업 상태(open|done|failed)
  * @return string succeeded|failed|running|waiting|blocked|skipped
  */
@@ -144,7 +144,7 @@ function bcl_graph_state($piece, $pieces, $job_state)
 }
 
 /**
- * 조각 자신의 상태만으로 정한 화면 상태. 아직 시작 전이면 pending.
+ * 태스크 자신의 상태만으로 정한 화면 상태. 아직 시작 전이면 pending.
  * @param array $piece state, ok
  * @return string succeeded|failed|running|pending
  */
@@ -179,7 +179,7 @@ function bcl_graph_layout($pieces)
             $x += BCL_GRAPH_BOX_W + BCL_GRAPH_GAP_X;
         }
     }
-    // 노드는 조각 목록 순서로 준다
+    // 노드는 태스크 목록 순서로 준다
     foreach ($pieces as $piece) {
         $nodes[] = $placed[$piece['piece_id']];
     }

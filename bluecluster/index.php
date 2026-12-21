@@ -24,7 +24,7 @@ bcl_page_head($me, 'ClusterAgent');
   <div class="hero">
     <div>
       <h1><span class="hero-ic"><?= file_get_contents(BCL_PORTAL_ROOT . '/styles/icons/bluecluster.svg') ?></span>ClusterAgent</h1>
-      <p>PC 여러 대가 나눠 맡는 코딩 작업. 작업을 올리면 리더 PC 가 조각으로 나누고 각 PC 가 시도합니다.</p>
+      <p>컴퓨팅 자원이 부족하신가요? 밤새 돌아가는 작업을 예약해 두고 싶나요? 지금 작업을 올려보세요!</p>
     </div>
     <div class="hero-links">
       <a class="btn" href="nodes.php">PC 목록</a>
@@ -35,8 +35,8 @@ bcl_page_head($me, 'ClusterAgent');
 
   <a class="strip" href="nodes.php">
     <span class="strip-item<?= $tiles['live_nodes'] ? ' live' : '' ?>"><b><?= h($tiles['live_nodes']) ?></b> 살아 있는 PC</span>
-    <span class="strip-item"><b><?= h($tiles['running_pieces']) ?></b> 실행 중 조각</span>
-    <span class="strip-item"><b><?= h($tiles['pending_pieces']) ?></b> 대기 조각</span>
+    <span class="strip-item"><b><?= h($tiles['running_pieces']) ?></b> 실행 중 태스크</span>
+    <span class="strip-item"><b><?= h($tiles['pending_pieces']) ?></b> 대기 태스크</span>
     <span class="strip-item"><b><?= h($tiles['open_jobs']) ?></b> 열린 작업</span>
     <span class="strip-go">PC 목록 →</span>
   </a>
@@ -58,7 +58,7 @@ bcl_page_head($me, 'ClusterAgent');
   <div class="tbl-wrap">
   <table class="tbl">
     <thead>
-      <tr><th>작업</th><th>상태</th><th>조각 진행</th><th class="col-opt">리더 PC</th><th class="col-opt">등록</th><th class="col-opt">완료</th></tr>
+      <tr><th>작업</th><th>상태</th><th>태스크 진행</th><th class="col-opt">리더 PC</th><th class="col-opt">등록</th><th class="col-opt">완료</th></tr>
     </thead>
     <tbody>
     <?php foreach ($jobs as $job): ?>
