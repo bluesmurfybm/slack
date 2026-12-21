@@ -125,7 +125,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         <label for="tpl" data-for="reply action">답변 틀</label>
         <div data-for="reply action">
           <textarea id="tpl" rows="6" maxlength="3000" placeholder="안녕하세요. {course} 강좌의 …"></textarea>
-          <div class="note"><code>{인자이름}</code> 자리에 값이 들어갑니다. 스크립트 결과가 들어갈 자리는 <code>{result}</code> 로 남깁니다(이 경우 자동 답변은 하지 않습니다).</div>
+          <div class="note"><code>{인자이름}</code> 자리에 값이 들어갑니다. 스크립트 결과가 들어갈 자리는 <code>{result}</code> 로 남깁니다(이 경우 자동 답변은 하지 않습니다).<br>정해진 안내에 <code>{result}</code> 와 자동화 문서(md)가 함께 있으면 <b>지침 문서대로 실행</b>합니다 — 문서의 순서대로 대학 서버에서 처리한 뒤 답변합니다(조치 지침과 같은 설정을 씁니다: <code>slackai_action_mode</code> 와 워커의 <code>SLACKAI_ACTION_ALLOW</code>. 테스트로 두면 서버를 조회만 합니다).</div>
         </div>
 
         <label for="guide" data-for="fix">수정 지침</label>

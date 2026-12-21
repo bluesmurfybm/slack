@@ -207,6 +207,8 @@ function slackai_notify_job(PDO $pdo, int $now, array $cfg, int $jobId, string $
     $pb = (int)$a['playbook_id'] ? slackai_playbook($pdo, (int)$a['playbook_id']) : null;
     if ($pb && $pb['enabled'] && !$pb['auto'] && $pb['kind'] === 'reply' && trim((string)$a['reply_md']) !== '') {
         require_once __DIR__ . '/results.php';
+        // 문서대로 실행할 지침이면 그 실행(조회만 하는 테스트)이 끝난 뒤에 결과를 알린다 — 여기서 "실행하지 않았습니다" 를 따로 올리지 않는다
+        if (slackai_docrun_wanted($pdo, $cfg, $rid)) return ['posted' => false, 'reason' => 'docrun'];
         $reply = trim((string)$a['reply_md']);
         // 실행 결과가 들어갈 자리({result})는 실행하지 않아 비어 있다. 모델이 지침 문서의 틀로 채운 예상 결과물(주소·경로)이 있으면 그것을 보여 준다
         $expect = trim((string)($a['playbook_result'] ?? ''));

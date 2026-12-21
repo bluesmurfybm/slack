@@ -19,12 +19,12 @@ require_once __DIR__ . '/draft.php';
 const SLACKAI_RUNNER_KINDS = ['triage'];
 const SLACKAI_RUNNER_NAME  = 'server';
 
-/** 일감이 끝난(done) 뒤 잇는 일: 시험 채널 알림 → 조치 지침 → 패치 옮기기 → 완료 답변 초안. 어느 것이 실패해도 일감은 끝난 것이다 */
+/** 일감이 끝난(done) 뒤 잇는 일: 시험 채널 알림 → 조치 지침 → 지침 문서대로 실행 → 패치 옮기기 → 완료 답변 초안. 어느 것이 실패해도 일감은 끝난 것이다 */
 function slackai_job_done_after(PDO $pdo, int $now, array $cfg, int $jobId, string $listUrl, $post = 'slackPost', $find = 'slackFindRecordThread', $log = 'error_log'): void {
     // 바로 답변할 수 있는 문의면 봇이 답변을 단다(기본은 시험 채널)
     try {
         $posted = slackai_notify_job($pdo, $now, $cfg, $jobId, $listUrl, $post, $find);
-        if (!$posted['posted'] && !in_array($posted['reason'], ['draft', 'off', 'not_done'], true)) $log('slackai notify: ' . $posted['reason']);
+        if (!$posted['posted'] && !in_array($posted['reason'], ['draft', 'off', 'not_done', 'docrun'], true)) $log('slackai notify: ' . $posted['reason']);
     } catch (Throwable $e) {
         $log('slackai notify: ' . $e->getMessage());
     }
@@ -33,6 +33,12 @@ function slackai_job_done_after(PDO $pdo, int $now, array $cfg, int $jobId, stri
         slackai_action_after($pdo, $now, $cfg, $jobId, $listUrl, $post, $find);
     } catch (Throwable $e) {
         $log('slackai action: ' . $e->getMessage());
+    }
+    // 문서대로 실행하는 지침: 일감을 걸고, 끝났으면 지침의 실행 방식대로 알린다
+    try {
+        slackai_docrun_after($pdo, $now, $cfg, $jobId, $listUrl, $post, $find);
+    } catch (Throwable $e) {
+        $log('slackai docrun: ' . $e->getMessage());
     }
     // 수정 지침을 이어 둔 주제로 잡힌 티켓이면 패치 옮기기를 건다
     try {

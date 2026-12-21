@@ -403,7 +403,7 @@ def test_step_claims_only_action_jobs_and_reports_result(monkeypatch):
     monkeypatch.setattr(action, "CoachConnector", lambda coach_dir: FakeConnector(FakeServer()))
     api = FakeApi(make_job())
     assert slackai_worker.step(api, SimpleNamespace(action_allow="preview", coach_dir="x"), "pc:1") is True
-    assert api.kinds == ["action"]
+    assert api.kinds == ["action", "docrun"]                             # 지침 문서대로 실행은 조치와 같은 허용 값을 따른다
     assert api.log[-1][0] == "done" and api.log[-1][1]["action"]["changed"] is True
     assert slackai_worker.step(api, ALLOW, "pc:1") is False            # 일감이 없으면 아무것도 하지 않는다
 
@@ -625,10 +625,10 @@ def test_worker_takes_port_jobs_only_when_allowed():
     on = SimpleNamespace(action_allow="", coach_dir="", port_allow=True, iworks_token="iwk_x")
     assert slackai_worker.kinds(on) == ["port"] and slackai_worker.check_settings(on) == []
     both = SimpleNamespace(action_allow="apply", coach_dir="", port_allow=True, iworks_token="iwk_x")
-    assert slackai_worker.kinds(both) == ["action", "port"] and "SLACKAI_COACH_DIR" in slackai_worker.check_settings(both)[0]
+    assert slackai_worker.kinds(both) == ["action", "docrun", "port"] and "SLACKAI_COACH_DIR" in slackai_worker.check_settings(both)[0]
     api = FakeApi(make_job("port"))
     slackai_worker.step(api, SimpleNamespace(action_allow="apply", coach_dir="x", port_allow=False), "pc:1")
-    assert api.kinds == ["action"] and api.log[-1][0] == "failed" and "SLACKAI_PORT_ALLOW" in api.log[-1][1]
+    assert api.kinds == ["action", "docrun"] and api.log[-1][0] == "failed" and "SLACKAI_PORT_ALLOW" in api.log[-1][1]
 
 
 # ---------------------------------------------------------------- 커밋 → 운영 배포(ship)
@@ -945,3 +945,129 @@ def test_start_log_tells_what_the_worker_is_allowed_to_do():
     on = SimpleNamespace(action_allow="preview", port_allow=True, ship_allow="dry")
     assert slackai_worker.allow_text(on) == "조치: preview, 패치 옮기기: 켜짐, 커밋·배포: dry(시험 실행만)"
     assert slackai_worker.allow_text(SimpleNamespace(action_allow="", port_allow=False)).endswith("커밋·배포: 꺼짐")
+
+
+# ── 지침 문서대로 실행 ───────────────────────────────────────────────────────
+from wk import docrun  # noqa: E402
+from wk.docrun import DocRunError  # noqa: E402
+
+
+def test_docrun_test_mode_lets_only_read_commands_through():
+    ok = [
+        'for b in /data/WebRoot /home/WebRoot; do\n  for d in "$b"/*/moodle "$b"/moodle; do\n'
+        '    [ -f "$d/config.php" ] && [ -f "$d/version.php" ] && echo "$d"\n  done\ndone',
+        r'grep -E "^\s*\\\$CFG->(wwwroot|dataroot)\s*=" /data/WebRoot/a/moodle/config.php',    # 따옴표 안의 | 와 > 는 기호가 아니다
+        'grep -rhsE "_assigndownload" /etc/httpd /etc/nginx 2>/dev/null',
+        "find /d/dl -maxdepth 1 -type f -regextype posix-extended -regex '.*/[0-9]+\\.zip' -mtime +7 -ls",
+        "df -h /data/moodledata /data/dl", "curl -sI https://lms.x.ac.kr/_assigndownload/12.zip | head -5", "sleep 30; ls -lh /data/dl",
+    ]
+    for c in ok:
+        assert docrun.read_only_problem(c) == "" and docrun.never_problem(c) == "", c
+    bad = ["touch /tmp/a", "find /d -mtime +7 -delete", "echo x > /tmp/a", "nohup php a.php cmid=1 > /tmp/l 2>&1 &",
+           "ls $(cat /etc/passwd)",
+           "ls `id`", "curl -o /tmp/x http://a", "ls; rm -f /tmp/x", "$X /tmp", "php -r 'unlink(1);'", 'echo "a']
+    for c in bad:
+        assert docrun.read_only_problem(c), c
+
+
+def test_docrun_blocks_server_level_commands_even_when_applying():
+    ok = ['MARK=/tmp/assigndown_12.mark; touch "$MARK"',
+          "nohup php /a/moodle/local/ubion/mod/assign/assigndown.php cmid=12 > /tmp/assigndown_12.log 2>&1 &",
+          "find /data/moodledata/assigndownload -mindepth 1 -maxdepth 1 -type d -regex '.*/[0-9]+' -mtime +7 -exec rm -rf {} +",
+          "mv /data/moodledata/assigndownload/12/*.zip /data/dl/12.zip", "rm -rf /data/moodledata/assigndownload/12",
+          "chmod 644 /data/dl/12.zip",
+          "cd /data/moodledata/assigndownload && zip -r -0 -q /data/dl/12.zip 12", "sudo -n -u apache php /a/assigndown.php cmid=12"]
+    for c in ok:
+        assert docrun.never_problem(c) == "", c
+    bad = ["rm -rf /", 'rm -rf "$D"/x', "rm -rf /data/*", "rm -r /data/dl", "sudo systemctl restart httpd",
+           'mysql -uroot -e "drop database x"',
+           'bash -c "rm -rf /"', "crontab -e", "find / -exec rm -rf / \\;", "echo a | xargs -n1 rm -rf", "cat /a/moodle/config.php",
+           "git reset --hard", "ls && reboot"]
+    for c in bad:
+        assert docrun.never_problem(c), c
+
+
+class DocServer:
+    label, host, user = "운영서버 1", "10.0.0.1", "moodle"
+
+    def __init__(self):
+        self.commands = []
+
+    def run(self, command, stdin=None, timeout=90):
+        self.commands.append((command, timeout))
+        return 0, "x" * 20000 if command == "ls /big" else "/data/WebRoot/a/moodle\n", "warn" if command == "ls /warn" else ""
+
+
+class DocApi:
+    """모델의 차례를 정해 둔 대로 돌려준다. 작업기가 보낸 도구 결과를 적어 둔다."""
+
+    def __init__(self, turns):
+        self.turns, self.sent = list(turns), []
+
+    def post(self, route, body):
+        if route == "worker/docrun_step":
+            self.sent.append(body["results"])
+            return {"ok": True, "state": "wait"}
+        assert route == "worker/docrun_poll"
+        return {"ok": True, **self.turns.pop(0)}
+
+
+def doc_job(mode="test", vpn=""):
+    return {"id": 9, "kind": "docrun", "input": {"mode": mode, "school": {"id": 7, "name": "가나대", "vpn": vpn}}}
+
+
+def call(i, command, **more):
+    return {"id": f"t{i}", "name": "server_command", "input": {"command": command, **more}}
+
+
+FINAL = {"state": "final", "final": {"status": "done", "summary": "끝"}}
+
+
+def test_docrun_runs_the_tools_the_model_calls_and_returns_only_the_command_log():
+    srv = DocServer()
+    conn = FakeConnector(srv, moodle_dir="/data/WebRoot/a/moodle", php="/usr/bin/php")
+    calls = [call(1, "ls /data/WebRoot"), call(2, "touch /tmp/x"), call(3, "ls /big", timeout_sec=9999)]
+    api = DocApi([{"state": "wait"}, {"state": "calls", "calls": calls},
+                  {"state": "calls", "calls": [{"id": "t4", "name": "nope", "input": {}}]}, FINAL])
+    out = docrun.run(doc_job(), SimpleNamespace(action_allow="preview", coach_dir=""), api, "pc:1", connector=conn, sleep=lambda s: None)
+
+    assert api.sent[0] == [] and conn.opened == [(7, "ops")]                     # 처음에는 결과 없이 묻고, 접속은 운영 서버 한 번
+    first, refused, big = api.sent[1]
+    assert first["content"].startswith("[접속: 운영서버 1 10.0.0.1 · 계정 moodle · 접속 코드가 찾은 무들 폴더 /data/WebRoot/a/moodle")
+    assert "exit=0" in first["content"] and first["is_error"] is False
+    assert refused["is_error"] is True and "실행하지 않았습니다" in refused["content"]   # 테스트에서 바꾸는 명령은 서버에 가지 않는다
+    assert [c for c, _ in srv.commands] == ["ls /data/WebRoot", "ls /big"] and srv.commands[1][1] == 600
+    assert len(big["content"]) < 9000 and "가운데 잘림" in big["content"] and "[접속" not in big["content"]
+    assert api.sent[2][0]["is_error"] is True and "없는 도구" in api.sent[2][0]["content"]
+    assert out["docrun"]["server"] == "운영서버 1 10.0.0.1" and out["docrun"]["status"] == "done"
+    assert [(e["command"], e["rc"]) for e in out["docrun"]["log"]] == [
+        ("ls /data/WebRoot", "exit 0"), ("touch /tmp/x", "거절"), ("ls /big", "exit 0")]
+    assert "content" not in json.dumps(out) and "xxxx" not in json.dumps(out)     # 출력은 올리지 않는다(개인정보가 섞일 수 있다)
+
+
+def test_docrun_applies_only_when_this_worker_allows_it_and_never_connects_to_vpn_schools():
+    srv = DocServer()
+    conn = FakeConnector(srv)
+    with pytest.raises(DocRunError, match="SLACKAI_ACTION_ALLOW"):
+        docrun.run(doc_job("apply"), SimpleNamespace(action_allow="preview"), DocApi([]), "pc:1", connector=conn)
+    with pytest.raises(DocRunError, match="SLACKAI_ACTION_ALLOW"):
+        docrun.run(doc_job("test"), SimpleNamespace(action_allow=""), DocApi([]), "pc:1", connector=conn)
+
+    api = DocApi([{"state": "calls", "calls": [call(1, "touch /tmp/x"), call(2, "reboot")]}, FINAL])
+    docrun.run(doc_job("apply"), SimpleNamespace(action_allow="apply"), api, "pc:1", connector=conn, sleep=lambda s: None)
+    assert [c for c, _ in srv.commands] == ["touch /tmp/x"] and api.sent[1][1]["is_error"] is True
+
+    api = DocApi([{"state": "calls", "calls": [call(1, "ls /")]}, FINAL])          # VPN 대학: 접속하지 않고 이유를 모델에게 돌려준다
+    conn = FakeConnector(DocServer())
+    out = docrun.run(doc_job("test", vpn="FortiClient"), SimpleNamespace(action_allow="preview"), api, "pc:1", connector=conn,
+                     sleep=lambda s: None)
+    assert conn.opened == [] and "VPN" in api.sent[1][0]["content"] and out["docrun"]["server"] == ""
+
+    with pytest.raises(DocRunError, match="한도"):                                  # 서버가 모델에게 묻지 못했으면 다시 시도하지 않는 실패
+        docrun.run(doc_job(), SimpleNamespace(action_allow="preview"), DocApi([{"state": "error", "error": "차례 한도"}]), "pc:1",
+                   sleep=lambda s: None)
+
+
+def test_worker_takes_docrun_jobs_only_when_allowed():
+    assert slackai_worker.kinds(SimpleNamespace(action_allow="preview")) == ["action", "docrun"]   # 조치와 같은 허용 값을 따른다
+    assert slackai_worker.kinds(SimpleNamespace(action_allow="", port_allow=True)) == ["port"]

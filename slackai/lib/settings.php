@@ -10,6 +10,7 @@ const SLACKAI_SETTINGS = [
     'daily_usd'    => ['usd', '하루 비용 상한', '오늘 쓴 비용이 이 값을 넘으면 새 분석을 돌리지 않는다. 0 이면 상한 없음', 0, 1000, 'limit', null],
     'model_triage' => ['model', '접수 분석 · 완료 답변', '문의 글만 보고 요약·분류·원인 추정·답변 초안을 쓴다', 0, 0, 'model', 'sonnet'],
     'model_rerank' => ['model', '유사 문의 비교', '과거 문의 후보 중 실제로 비슷한 것을 고른다(가벼운 모델로 충분)', 0, 0, 'model', 'haiku'],
+    'model_docrun' => ['model', '지침 문서대로 실행', '처리 지침의 자동화 문서를 읽고 그 순서대로 대학 서버에서 처리한다. 운영 서버를 다루므로 좋은 모델을 쓴다', 0, 0, 'model', 'opus'],
     'model_port'   => ['model', '패치 옮기기(코드 수정 지침)', '처리 기록의 패치를 다른 대학 소스에 맞춰 옮긴다. 소스를 읽고 고치므로 좋은 모델을 쓴다', 0, 0, 'model', 'opus'],
 ];
 // 모델 칸의 선택지: 별칭과 모델 ID. 목록에 없는 ID 도 직접 적을 수 있다
@@ -88,9 +89,7 @@ const SLACKAI_CONFIG_LABELS = [
     'post_boards' => ['slackai_post_boards', '실제 티켓 스레드에 답변을 다는 리스트', []],
     'ticket_mark' => ['slackai_ticket_mark', '자동화로 처리한 티켓의 진행상태 · 담당자 변경', true],
     'portal_url' => ['slackai_portal_url', '처리 결과 화면 주소(비우면 화면이 열릴 때 알아 둔 주소)', ''],
-    'action_mode' => ['slackai_action_mode', '조치 지침 실행', 'off'],
-    'action_target' => ['slackai_action_target', '조치가 도는 서버', 'test'],
-    'action_auto' => ['slackai_action_auto', '조치 자동 실행', false],
+    'action_mode' => ['slackai_action_mode', '서버 조치(조치 지침 · 지침 문서대로 실행)', 'off'],
     'repeats_weekly' => ['slackai_repeats_weekly', '자주 오는 유형 주간 알림', false],
     'reactions' => ['slackai_reactions', '봇 답변 반응(👍/👎) 집계', false],
 ];

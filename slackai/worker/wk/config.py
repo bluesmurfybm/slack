@@ -40,7 +40,7 @@ def read_env_file(path: Path) -> dict[str, str]:
 class Settings:
     iworks_url: str          # 포털 주소. IWORKS_URL 이 없으면 운영 주소. 로컬 시험 때만 따로 적는다
     iworks_token: str        # iWorks 개인 API 토큰(iwk_…)
-    action_allow: str        # ""(안 함) | preview(미리 보기만) | apply(실행까지)
+    action_allow: str        # ""(안 함) | preview(미리 보기만) | apply(실행까지). 지침 문서대로 실행도 이 값을 따른다
     coach_dir: str           # blue-app ai-coach 스킬 폴더(coach.py 가 있는 곳). 서버 접속 코드를 빌려 쓴다
     poll_sec: int
     http_timeout_sec: int

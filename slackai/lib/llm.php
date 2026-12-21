@@ -103,33 +103,14 @@ function slackai_llm_http(array $headers, string $body, int $timeout): array {
 }
 
 /**
- * 한 번 묻고 스키마에 맞는 JSON 을 받는다.
- * @param array $opt  model(짧은 이름이나 ID) · system · user · schema · max_tokens(기본 16000) · effort(low|medium|high) · timeout(초)
- * @param callable|null $http  fn(array $headers, string $body, int $timeout): array — 테스트에서 바꿔 끼운다
- * @param callable|null $sleep fn(int $sec): void
- * @return array{data:array, model:string, tokens_in:int, tokens_out:int, cost_usd:float}
+ * 요청 하나를 보내고 답(JSON)과 사용량을 받는다. 혼잡·일시 오류는 쉬었다 다시 부르고, 거절에 대비한 fallbacks 를 붙인다(위 설명).
+ * @return array{0: array, 1: array{model:string, tokens_in:int, tokens_out:int, cost_usd:float}}
  * @throws SlackAiLlmError
  */
-function slackai_llm_generate(string $key, array $opt, ?callable $http = null, ?callable $sleep = null): array {
-    if ($key === '') throw new SlackAiLlmError('Claude API 키가 없습니다(config.php 의 slackai_api_key)');
-    $http = $http ?? 'slackai_llm_http';
-    $sleep = $sleep ?? 'sleep';
-    $model = slackai_llm_model((string)($opt['model'] ?? 'sonnet'));
-    $dropped = [];
-    $schema = slackai_llm_schema((array)$opt['schema'], '', $dropped);
-    $system = (string)$opt['system'] . ($dropped ? "\n\n## 지켜야 할 한도\n" . implode("\n", $dropped) : '');
-
-    $body = [
-        'model' => $model,
-        'max_tokens' => max(1024, (int)($opt['max_tokens'] ?? 16000)),
-        'system' => $system,
-        'messages' => [['role' => 'user', 'content' => (string)$opt['user']]],
-        'output_config' => ['format' => ['type' => 'json_schema', 'schema' => $schema],
-                            'effort' => in_array($opt['effort'] ?? '', ['low', 'medium', 'high'], true) ? $opt['effort'] : 'medium'],
-    ];
+function slackai_llm_send(string $key, array $body, int $timeout, callable $http, callable $sleep): array {
+    $model = (string)$body['model'];
     $headers = ['Content-Type: application/json', 'x-api-key: ' . $key, 'anthropic-version: ' . SLACKAI_LLM_VERSION];
     $fallback = in_array($model, SLACKAI_LLM_FALLBACK_MODELS, true);
-    $timeout = max(30, (int)($opt['timeout'] ?? 300));
 
     $in = 0; $out = 0; $used = $model;
     for ($try = 0; ; $try++) {
@@ -155,8 +136,35 @@ function slackai_llm_generate(string $key, array $opt, ?callable $http = null, ?
         $used = (string)($d['model'] ?? $model);
         break;
     }
+    return [$d, ['model' => $used, 'tokens_in' => $in, 'tokens_out' => $out, 'cost_usd' => slackai_llm_cost($model, $in, $out)]];
+}
 
-    $usage = ['model' => $used, 'tokens_in' => $in, 'tokens_out' => $out, 'cost_usd' => slackai_llm_cost($model, $in, $out)];
+/**
+ * 한 번 묻고 스키마에 맞는 JSON 을 받는다.
+ * @param array $opt  model(짧은 이름이나 ID) · system · user · schema · max_tokens(기본 16000) · effort(low|medium|high) · timeout(초)
+ * @param callable|null $http  fn(array $headers, string $body, int $timeout): array — 테스트에서 바꿔 끼운다
+ * @param callable|null $sleep fn(int $sec): void
+ * @return array{data:array, model:string, tokens_in:int, tokens_out:int, cost_usd:float}
+ * @throws SlackAiLlmError
+ */
+function slackai_llm_generate(string $key, array $opt, ?callable $http = null, ?callable $sleep = null): array {
+    if ($key === '') throw new SlackAiLlmError('Claude API 키가 없습니다(config.php 의 slackai_api_key)');
+    $http = $http ?? 'slackai_llm_http';
+    $sleep = $sleep ?? 'sleep';
+    $model = slackai_llm_model((string)($opt['model'] ?? 'sonnet'));
+    $dropped = [];
+    $schema = slackai_llm_schema((array)$opt['schema'], '', $dropped);
+    $system = (string)$opt['system'] . ($dropped ? "\n\n## 지켜야 할 한도\n" . implode("\n", $dropped) : '');
+
+    $body = [
+        'model' => $model,
+        'max_tokens' => max(1024, (int)($opt['max_tokens'] ?? 16000)),
+        'system' => $system,
+        'messages' => [['role' => 'user', 'content' => (string)$opt['user']]],
+        'output_config' => ['format' => ['type' => 'json_schema', 'schema' => $schema],
+                            'effort' => in_array($opt['effort'] ?? '', ['low', 'medium', 'high'], true) ? $opt['effort'] : 'medium'],
+    ];
+    [$d, $usage] = slackai_llm_send($key, $body, max(30, (int)($opt['timeout'] ?? 300)), $http, $sleep);
     $stop = (string)($d['stop_reason'] ?? '');
     if ($stop === 'refusal') throw new SlackAiLlmUsageError('모델이 이 요청에 답하지 않았습니다(refusal)', $usage);
     if ($stop === 'max_tokens') throw new SlackAiLlmUsageError('답이 길이 한도에서 잘렸습니다(max_tokens)', $usage);
@@ -167,4 +175,35 @@ function slackai_llm_generate(string $key, array $opt, ?callable $http = null, ?
     $data = slackai_llm_json($text);
     if ($data === null) throw new SlackAiLlmUsageError('모델 답에서 JSON 을 읽지 못했습니다', $usage);
     return ['data' => $data] + $usage;
+}
+
+/**
+ * 도구를 쓰는 대화의 한 차례. 지금까지의 대화(messages)를 보내고 모델의 답(content 블록 그대로)을 받는다.
+ * 모델이 도구를 부르면 stop_reason 이 tool_use 다 — 부른 쪽이 도구를 실행해 tool_result 를 붙여 다시 부른다.
+ * 답의 content 는 고치지 않고 다음 차례의 assistant 글로 그대로 돌려보내야 한다(생각 블록 포함).
+ * @param array $opt model · system · messages · tools · schema(마지막 답의 JSON 틀) · max_tokens · effort · timeout
+ * @return array{content:array, stop:string, model:string, tokens_in:int, tokens_out:int, cost_usd:float}
+ * @throws SlackAiLlmError
+ */
+function slackai_llm_turn(string $key, array $opt, ?callable $http = null, ?callable $sleep = null): array {
+    if ($key === '') throw new SlackAiLlmError('Claude API 키가 없습니다(config.php 의 slackai_api_key)');
+    $dropped = [];
+    $schema = slackai_llm_schema((array)$opt['schema'], '', $dropped);
+    $body = [
+        'model' => slackai_llm_model((string)($opt['model'] ?? 'opus')),
+        'max_tokens' => max(1024, (int)($opt['max_tokens'] ?? 16000)),
+        'system' => (string)$opt['system'],
+        'messages' => array_values((array)$opt['messages']),
+        'tools' => array_values((array)$opt['tools']),
+        'cache_control' => ['type' => 'ephemeral'],   // 차례마다 앞부분이 같다: 다시 읽는 값을 줄인다
+        'output_config' => ['format' => ['type' => 'json_schema', 'schema' => $schema],
+                            'effort' => in_array($opt['effort'] ?? '', ['low', 'medium', 'high'], true) ? $opt['effort'] : 'medium'],
+    ];
+    [$d, $usage] = slackai_llm_send($key, $body, max(30, (int)($opt['timeout'] ?? 300)), $http ?? 'slackai_llm_http', $sleep ?? 'sleep');
+    $stop = (string)($d['stop_reason'] ?? '');
+    if ($stop === 'refusal') throw new SlackAiLlmUsageError('모델이 이 요청에 답하지 않았습니다(refusal)', $usage);
+    if ($stop === 'max_tokens') throw new SlackAiLlmUsageError('답이 길이 한도에서 잘렸습니다(max_tokens)', $usage);
+    $content = array_values(array_filter((array)($d['content'] ?? []), 'is_array'));
+    if (!$content) throw new SlackAiLlmUsageError('모델의 답이 비어 있습니다', $usage);
+    return ['content' => $content, 'stop' => $stop] + $usage;
 }

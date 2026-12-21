@@ -44,6 +44,8 @@
  *   POST ?r=worker/report  {job_id, worker, event…}  진행·완료·실패
  *   POST ?r=worker/port_llm {job_id, worker, files:[{file, content}], apply_error}   패치 옮기기: 현재 소스로 모델에게 묻는다(답은 나중에)
  *   POST ?r=worker/port_llm_poll {job_id, worker}                                  그 답: {state: wait|ready|error, data}
+ *   POST ?r=worker/docrun_step {job_id, worker, results:[{id, content, is_error}]}   지침 문서대로 실행: 도구 결과를 주고 모델의 다음 차례를 묻는다(답은 나중에)
+ *   POST ?r=worker/docrun_poll {job_id, worker}                                  그 답: {state: wait|calls|final|error}
  *   POST ?r=worker/preview {id}                      일감 없이 접수 분석 입력만(워커 --dry-run 용). 아무것도 저장하지 않는다
  *
  * slackai_enabled 가 꺼져 있으면 모든 경로가 404 다. POST 는 JSON 본문만 받는다(CSRF 방지).
@@ -426,6 +428,7 @@ try {
                 if ($job['kind'] === 'reply') $input = slackai_reply_input($pdo, $rid, $comments);
                 elseif ($job['kind'] === 'port') $input = slackai_port_input($pdo, $cfg, $rid);
                 elseif ($job['kind'] === 'ship') $input = slackai_ship_input($pdo, $rid, json_decode((string)$job['params'], true) ?: []);
+                elseif ($job['kind'] === 'docrun') $input = slackai_docrun_input($pdo, $cfg, $rid, json_decode((string)$job['params'], true) ?: []);
                 elseif ($job['kind'] === 'action') $input = slackai_action_input($pdo, $cfg, $rid, json_decode((string)$job['params'], true) ?: []);
                 else $input = slackai_triage_input($pdo, $rid, $comments);
                 if (!$input) throw new SlackAiError('티켓이 없습니다');
@@ -450,6 +453,12 @@ try {
             if (($body['event'] ?? '') === 'done') {
                 // 알림 → 조치 지침 → 완료 답변 초안. 어느 것이 실패해도 보고는 성공이다
                 slackai_job_done_after($pdo, $now, $cfg, (int)($body['job_id'] ?? 0), $listUrl);
+            } elseif (($body['event'] ?? '') === 'failed' && empty($out['retry'])) {
+                try {
+                    slackai_docrun_failed_after($pdo, $now, $cfg, (int)($body['job_id'] ?? 0), $listUrl, 'slackPost');
+                } catch (Throwable $e) {
+                    error_log('slackai docrun: ' . $e->getMessage());
+                }
             }
             slackai_out($out);
 
@@ -458,6 +467,15 @@ try {
             $slackaiAfter = slackai_port_llm_begin($pdo, $now, $cfg, $body);
             set_time_limit(900);
             slackai_out(['ok' => true, 'state' => 'wait']);
+
+        case 'worker/docrun_step':
+            // 지침 문서대로 실행의 한 차례: 받았다는 응답을 먼저 보내고 모델을 부른다(답은 docrun_poll 로 받아 간다)
+            $slackaiAfter = slackai_docrun_step_begin($pdo, $now, $cfg, $body, $comments);
+            set_time_limit(900);
+            slackai_out(['ok' => true, 'state' => 'wait']);
+
+        case 'worker/docrun_poll':
+            slackai_out(['ok' => true] + slackai_docrun_step_poll($pdo, $now, $body));
 
         case 'worker/port_llm_poll':
             slackai_out(['ok' => true] + slackai_port_llm_poll($pdo, $now, $body));

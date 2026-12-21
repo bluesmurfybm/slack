@@ -15,9 +15,9 @@
  *
  * 설정(config.php)
  *   slackai_action_mode    'off'(기본) | 'preview'(미리 보기만) | 'apply'(실행까지)
- *   slackai_action_target  'test'(기본, 테스트 서버) | 'ops'(운영 1번 서버). 스크립트가 도는 서버다.
- *                          cronfix 는 운영 crontab 이 대상이라 'ops' 일 때만 실행되고, 'test' 면 미리 보기까지만 된다
- *   slackai_action_auto    true 면 자동 조건(처리 지침 자동 켜짐 · 대학 확정 · 인자 통과 · 신뢰도)을 채운 조치를 사람 없이 실행한다(기본 false)
+ *   스위치는 이것 하나다. 조치는 운영 1번 서버에서 돈다.
+ *   apply 이고 자동 조건(처리 지침이 자동화 · 대학 확정 · 인자 통과 · 신뢰도 · 주제 판정)을 채우면 사람 없이 실행한다.
+ *   사람이 확인하고 실행하게 하려면 처리 지침을 테스트로 둔다(미리 보기를 시험 채널에 알리고, 화면에서 [실행] 을 누른다).
  * 워커 쪽 .env 의 SLACKAI_ACTION_ALLOW 도 같은 단계를 허용해야 한다(양쪽이 모두 허용한 것만 실행된다).
  */
 require_once __DIR__ . '/jobs.php';
@@ -61,8 +61,7 @@ function slackai_action_resolve(PDO $pdo, array $cfg, string $rid) {
     if ($school['status'] === 'ambiguous') throw new SlackAiError('대학이 하나로 정해지지 않습니다: ' . implode(', ', $school['candidates']));
     if ($school['status'] !== 'confirmed') throw new SlackAiError('티켓의 대학을 EnvHub 에서 찾지 못했습니다');
     $builtin = slackai_action_builtin($pb['script']);
-    // cronfix 는 운영 crontab 을 본다. 스크립트는 설정한 서버에서 돈다
-    $target = $builtin === 'cronfix' ? 'ops' : (($cfg['action_target'] ?? 'test') === 'ops' ? 'ops' : 'test');
+    $target = 'ops';   // 조치는 운영 1번 서버에서 돈다
     // 처리 기록의 주제에 이어 둔 지침이면 그 주제의 판정도 본다(사람 없이 실행해도 되는지)
     $topic = null;
     if ((string)($pb['topic_key'] ?? '') !== '') {
@@ -90,11 +89,9 @@ function slackai_action_test_note(array $res, array $cur): string {
 /** 사람 없이 실행해도 되는가(플랜의 자동 실행 조건). @return string[] 안 되는 이유. 비어 있으면 된다 */
 function slackai_action_auto_blockers(array $cfg, array $res) {
     $why = [];
-    if (empty($cfg['action_auto'])) $why[] = '자동 실행이 꺼져 있음(slackai_action_auto)';
     if (($cfg['action_mode'] ?? 'off') !== 'apply') $why[] = '실행이 허용되지 않음(slackai_action_mode)';
     if (!$res['playbook']['auto']) $why[] = '처리 지침이 테스트로 설정돼 있음';
     if ($res['conf'] < SLACKAI_PLAYBOOK_MIN_CONF) $why[] = '매칭 신뢰도 낮음';
-    if ($res['builtin'] === 'cronfix' && ($cfg['action_target'] ?? 'test') !== 'ops') $why[] = '운영 서버 실행이 허용되지 않음(slackai_action_target)';
     // 주제에 이어 둔 지침은 사람이 그 주제를 "자동화하기로 함"(또는 완료)으로 판정했고, 자동 처리가 꺼지지 않았을 때만
     if (!empty($res['topic'])) {
         if (!in_array($res['topic']['decision'], ['adopted', 'done'], true)) $why[] = '주제가 자동화하기로 판정되지 않음(처리 기록 화면)';
@@ -117,9 +114,6 @@ function slackai_action_request(PDO $pdo, int $now, array $cfg, string $rid, str
 
     if ($step === 'apply') {
         if ($mode !== 'apply') throw new SlackAiError('지금은 미리 보기만 허용돼 있습니다(slackai_action_mode)');
-        if ($res['builtin'] === 'cronfix' && ($cfg['action_target'] ?? 'test') !== 'ops') {
-            throw new SlackAiError('운영 서버 실행이 허용되지 않았습니다(slackai_action_target 이 ops 여야 합니다)');
-        }
         if (!$cur || $cur['state'] !== 'previewed' || $cur['playbook_id'] !== $res['playbook']['id']) {
             throw new SlackAiError('미리 보기를 먼저 해야 합니다');
         }
