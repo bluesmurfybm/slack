@@ -171,7 +171,9 @@ try {
             $st->execute([$accessId, $schoolId]);
             $old = (string)$st->fetchColumn();
         }
-        foreach (access_notice_changed([$key => $old], [$key => $plain]) as $label) access_notice_add($me, $schoolId, $label . ' 수정');
+        if (($in['notify'] ?? true) !== false) {
+            foreach (access_notice_changed([$key => $old], [$key => $plain]) as $label) access_notice_add($me, $schoolId, $label . ' 수정');
+        }
         if (in_array($key, access_secret_cols(), true)) $val = access_enc($val);
 
         if ($accessId > 0) {
