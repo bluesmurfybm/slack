@@ -5,6 +5,10 @@
  *
  *   - 항상 **꺼진 상태**(사용 안 함, 자동 아님)로 등록한다. 사람이 처리 지침 화면에서 확인하고 켜야 쓰인다.
  *   - 주제마다 한 번만 만든다(slackai_coach_topics.pb_drafted). 지우거나 고쳐도 다시 만들지 않는다.
+ *   - 같은 문의를 다루는 지침이 이미 있으면 만들지 않는다. 주제에 이어 둔 지침만 보면 안 된다 — 정해진 안내는 주제에 이을 수 없고,
+ *     사람이 주제를 고르지 않고 만든 지침도 있다. 그래서 세 가지를 본다:
+ *       ① 그 주제에 이어 둔 지침  ② 그 티켓에 이미 붙은 지침(대조가 "어떤 문의에 쓰는지" 로 직접 맞춘 것, lib/match.php)
+ *       ③ 초안을 쓰는 모델에게 지금 있는 지침 목록을 주고 같은 문의를 다루는 것이 있는지 묻는다(꺼 둔 지침도 본다)
  *   - 종류는 처리 기록의 처리 방식으로 정한다: 안내·설정 → 정해진 안내(reply), 서버 조치 → 스크립트(action, 경로는 비워 둔다),
  *     코드 수정 · 문구 수정 → 수정 지침(fix). 조치·수정 지침은 그 주제에 이어 둔다.
  *   - 글(이름 · 어떤 문의에 쓰는지 · 수정 지침 · 자동화 문서 · 답변 틀)은 모델이 처리 기록을 읽고 다른 대학에도 쓸 수 있게 일반화해 쓴다.
@@ -18,10 +22,12 @@ require_once __DIR__ . '/playbooks.php';
 
 const SLACKAI_DRAFT_ROUTES = ['answer', 'action', 'code', 'text'];
 const SLACKAI_DRAFT_BY = 'ai';
+const SLACKAI_DRAFT_EXISTING_MAX = 60;   // 같은 문의를 다루는지 모델에게 물어볼 지침 수
 const SLACKAI_DRAFT_SCHEMA = [
     'type' => 'object', 'additionalProperties' => false,
-    'required' => ['name', 'match_hint', 'guide', 'doc_md', 'reply_tpl'],
+    'required' => ['same_as', 'name', 'match_hint', 'guide', 'doc_md', 'reply_tpl'],
     'properties' => [
+        'same_as' => ['type' => 'integer', 'description' => '"이미 있는 처리 지침" 중 이 기록과 같은 문의를 다루는 지침의 id. 없으면 0'],
         'name' => ['type' => 'string', 'maxLength' => 60, 'description' => '지침 이름. 대학 이름·학기·날짜를 넣지 않는다'],
         'match_hint' => ['type' => 'string', 'maxLength' => 1200, 'description' => '어떤 문의에 쓰는지. "[맞는 문의]" 와 "[아닌 문의]" 로 나눠 줄마다 - 로 적는다'],
         'guide' => ['type' => 'string', 'maxLength' => 1500, 'description' => '코드·문구 수정일 때: 대상 파일, 바꿀 방식, 적용 범위, 주의할 점. 그 밖에는 빈 글'],
@@ -39,18 +45,18 @@ function slackai_draft_kind(string $handling): string {
 
 /**
  * 초안을 만들 차례인 것 하나: 자동화 후보로 대조된 티켓과 그 근거 기록.
- * @return array{request_id:string, run:array, label:string}|null
+ * @return array{request_id:string, run:array, label:string, playbook_id:int}|null  playbook_id: 그 티켓에 이미 붙은 처리 지침(없으면 0)
  */
 function slackai_draft_next(PDO $pdo): ?array {
     $in = "'" . implode("','", SLACKAI_DRAFT_ROUTES) . "'";
-    $row = $pdo->query("SELECT a.request_id, a.match_run_id, t.label FROM slackai_analysis a
+    $row = $pdo->query("SELECT a.request_id, a.match_run_id, a.playbook_id, t.label FROM slackai_analysis a
                         JOIN slackai_coach_runs r ON r.id = a.match_run_id
                         JOIN slackai_coach_topics t ON t.topic_key = r.topic_key
                         WHERE a.match_route IN ($in) AND t.pb_drafted = 0 AND t.decision <> 'rejected' AND r.wrong = 0
                         ORDER BY a.updated_at DESC LIMIT 1")->fetch();
     if (!$row) return null;
     $run = slackai_coach_run($pdo, (int)$row['match_run_id']);
-    return $run ? ['request_id' => (string)$row['request_id'], 'run' => $run, 'label' => (string)$row['label']] : null;
+    return $run ? ['request_id' => (string)$row['request_id'], 'run' => $run, 'label' => (string)$row['label'], 'playbook_id' => (int)$row['playbook_id']] : null;
 }
 
 function slackai_draft_system(): string {
@@ -66,10 +72,13 @@ function slackai_draft_system(): string {
 - doc_md 에는 "## 확인할 것", "## 문의에서 읽을 값", "## 처리 순서", "## 처리 뒤 확인", "## 사람에게 넘길 경우" 절을 둔다. 해당 없는 절은 뺀다.
 - reply_tpl 은 고객에게 보내는 정중한 답변 틀이다. 값이 들어갈 자리는 (요청한 학기) 처럼 소괄호로 적고 중괄호는 쓰지 않는다.
 - guide 는 지침 종류가 "수정 지침" 일 때만 쓴다. 그 밖에는 빈 글로 둔다.
+- "이미 있는 처리 지침" 목록이 주어지면 먼저 그중에 이 기록과 **같은 문의**(같은 요청을 같은 일로 처리하는 것)를 다루는 지침이 있는지 본다.
+  있으면 same_as 에 그 id 를 적고 나머지 칸은 빈 글로 둔다 — 초안을 또 만들지 않는다. 이름 · 종류 · 처리 절차의 자세함이 달라도 같은 문의를 다루면 같은 것이다.
+  같은 화면 · 같은 기능을 다룰 뿐 요청하는 일이 다르면 같은 것이 아니다. 없으면(목록이 없을 때도) same_as 는 0.
 TXT;
 }
 
-function slackai_draft_user(array $run, string $label, string $kind): string {
+function slackai_draft_user(array $run, string $label, string $kind, array $existing = []): string {
     $kinds = ['reply' => '정해진 안내', 'action' => '서버 조치(스크립트)', 'fix' => '수정 지침'];
     $cut = fn($s, $n) => mb_strcut(trim((string)$s), 0, $n, 'UTF-8');
     $lines = ["# 만들 지침의 종류\n" . $kinds[$kind],
@@ -82,7 +91,19 @@ function slackai_draft_user(array $run, string $label, string $kind): string {
               "## 자동화에 대한 판단\n" . $cut($run['auto_reason'], 500)];
     if ($run['files']) $lines[] = "## 본 파일 · 고친 파일\n- " . implode("\n- ", array_slice(array_map('strval', $run['files']), 0, 20));
     if ($run['queries']) $lines[] = "## 확인에 쓴 조회\n- " . implode("\n- ", array_map(fn($q) => $cut($q, 400), array_slice($run['queries'], 0, 8)));
+    if ($existing) {
+        $rows = [];
+        foreach ($existing as $p) {
+            $rows[] = "- id {$p['id']} | " . ($kinds[$p['kind']] ?? $p['kind']) . ' | ' . $cut($p['name'], 200) . "\n  어떤 문의에 쓰는지: " . str_replace("\n", "\n  ", $cut($p['match_hint'], 900));
+        }
+        $lines[] = "# 이미 있는 처리 지침\n" . implode("\n", $rows);
+    }
     return implode("\n\n", $lines);
+}
+
+/** 같은 문의를 다루는지 모델에게 물어볼, 지금 있는 처리 지침(꺼 둔 것 · AI 초안도). 최근에 고친 것부터 */
+function slackai_draft_existing(PDO $pdo): array {
+    return $pdo->query("SELECT id, kind, name, match_hint FROM slackai_playbooks ORDER BY updated_at DESC, id DESC LIMIT " . SLACKAI_DRAFT_EXISTING_MAX)->fetchAll(PDO::FETCH_ASSOC);
 }
 
 /** 모델을 쓰지 못할 때: 처리 기록의 글을 그대로 옮긴다 */
@@ -98,11 +119,13 @@ function slackai_draft_plain(array $run, string $label): array {
 }
 
 /**
- * 초안 하나를 등록한다. 그 주제에 이미 이어 둔 지침이 있으면 만들지 않고 표시만 한다.
+ * 초안 하나를 등록한다. 같은 문의를 다루는 지침이 이미 있으면 만들지 않고 표시만 한다(머리말의 ① ② ③).
  * @param callable|null $generate fn(string $key, array $llmOpt): array (없으면 모델을 부르지 않는다)
- * @return array{state:string, id?:int, kind?:string, name?:string, by?:string}  state: created | linked | skip
+ * @param int $attached 그 티켓에 이미 붙은 처리 지침의 id(없으면 0)
+ * @return array{state:string, id?:int, kind?:string, name?:string, by?:string}
+ *         state: created | linked(이미 있는 지침이 다룬다 — ② ③ 이면 id 가 그 지침이고 by 가 ticket | model) | skip
  */
-function slackai_draft_create(PDO $pdo, int $now, array $cfg, array $run, string $label, ?callable $generate = null, string $model = 'sonnet'): array {
+function slackai_draft_create(PDO $pdo, int $now, array $cfg, array $run, string $label, ?callable $generate = null, string $model = 'sonnet', int $attached = 0): array {
     $key = (string)$run['topic_key'];
     $mark = fn() => $pdo->prepare("UPDATE slackai_coach_topics SET pb_drafted = 1 WHERE topic_key = ?")->execute([$key]);
     $kind = slackai_draft_kind((string)$run['handling']);
@@ -110,15 +133,30 @@ function slackai_draft_create(PDO $pdo, int $now, array $cfg, array $run, string
     $st = $pdo->prepare("SELECT COUNT(*) FROM slackai_playbooks WHERE topic_key = ?");
     $st->execute([$key]);
     if ((int)$st->fetchColumn() > 0) { $mark(); return ['state' => 'linked']; }
+    // 이미 있는 지침이 이 문의를 다룬다: 초안을 만들지 않고, 왜 안 만들었는지 남긴다
+    $covered = function (array $pb, string $by, float $cost = 0.0) use ($pdo, $now, $key, $run, $mark) {
+        $mark();
+        slackai_event($pdo, $now, SLACKAI_DRAFT_BY, 'playbook.draft_skipped', null, null,
+                      ['topic' => $key, 'run_id' => (int)$run['id'], 'same_as' => (int)$pb['id'], 'name' => (string)$pb['name'], 'by' => $by, 'cost_usd' => round($cost, 4)]);
+        return ['state' => 'linked', 'id' => (int)$pb['id'], 'by' => $by];
+    };
+    $pb = $attached ? slackai_playbook($pdo, $attached) : null;
+    if ($pb) return $covered($pb, 'ticket');
 
     $d = null; $usage = null;
     if ($generate && (string)($cfg['api_key'] ?? '') !== '') {
+        $existing = slackai_draft_existing($pdo);
         try {
-            $usage = $generate((string)$cfg['api_key'], ['system' => slackai_draft_system(), 'user' => slackai_draft_user($run, $label, $kind),
+            $usage = $generate((string)$cfg['api_key'], ['system' => slackai_draft_system(), 'user' => slackai_draft_user($run, $label, $kind, $existing),
                                                           'schema' => SLACKAI_DRAFT_SCHEMA, 'model' => $model, 'effort' => 'medium', 'max_tokens' => 8000, 'timeout' => 180]);
             $d = is_array($usage['data'] ?? null) ? $usage['data'] : null;
         } catch (SlackAiLlmError $e) {
             if ($e->retryable) return ['state' => 'skip'];   // 잠깐의 오류면 다음 패스에 다시 한다
+        }
+        // 목록에 있는 id 만 믿는다
+        $same = is_numeric($d['same_as'] ?? null) ? (int)$d['same_as'] : 0;
+        if ($same > 0 && in_array($same, array_map('intval', array_column($existing, 'id')), true) && ($pb = slackai_playbook($pdo, $same))) {
+            return $covered($pb, 'model', (float)($usage['cost_usd'] ?? 0));
         }
     }
     $by = $d ? 'model' : 'record';
@@ -145,7 +183,7 @@ function slackai_draft_create(PDO $pdo, int $now, array $cfg, array $run, string
 function slackai_draft_scan(PDO $pdo, int $now, array $cfg, ?callable $generate, callable $post, string $listUrl, string $model = 'sonnet'): array {
     $next = slackai_draft_next($pdo);
     if (!$next) return ['state' => 'none'];
-    $made = slackai_draft_create($pdo, $now, $cfg, $next['run'], $next['label'], $generate, $model);
+    $made = slackai_draft_create($pdo, $now, $cfg, $next['run'], $next['label'], $generate, $model, (int)$next['playbook_id']);
     if ($made['state'] === 'created') {
         // 누군가 확인하고 켜야 하므로 시험 채널에 새 글로 알린다(티켓 스레드 안에 달면 놓친다)
         slackai_playbook_announce($pdo, $now, $cfg, (int)$made['id'], 'ai', 'AI', $post, (string)$next['label']);

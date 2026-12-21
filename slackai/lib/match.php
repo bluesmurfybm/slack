@@ -12,6 +12,8 @@
  *               단, 서버 조치는 그 주제에 사람이 조치 지침을 이어 두었으면(처리 지침 화면) 그 지침과 문의에서 뽑은 인자를 분석에 붙인다.
  *               그 뒤는 지침이 직접 맞은 티켓과 같다: 설정이 허용하면 미리 보기 → (자동 조건을 모두 채우면) 실행. lib/actions.php
  *       manual  맞는 기록은 있으나 사람이 처리할 일 · none 맞는 기록 없음 → 화면에만 남는다
+ *  4. 주제에 이어 둔 지침이 붙지 않았으면(갈래와 상관없이) 켜져 있는 처리 지침의 "어떤 문의에 쓰는지" 와 한 번 더 대조한다.
+ *     맞는 지침이 있으면 분석에 붙이고, 그 뒤는 그 지침의 설정(테스트 · 자동화)대로 간다. 등록된 지침이 처리 기록보다 먼저다.
  *  사람이 화면에서 [분석 요청] 을 누른 티켓은 대조가 아니라 전체 분석(lib/triage.php)을 한다.
  */
 require_once __DIR__ . '/coach.php';
@@ -93,7 +95,7 @@ function slackai_match_input(PDO $pdo, string $rid, ?callable $comments = null) 
     $in = slackai_triage_input($pdo, $rid, $comments, 0);
     if (!$in) return null;
     return ['request' => $in['request'], 'topics' => slackai_match_topics($pdo, $rid), 'playbooks' => slackai_playbooks_by_topic($pdo),
-            // 처리 기록에 맞는 것이 없을 때 "어떤 문의에 쓰는지" 로 직접 맞춰 볼 처리 지침(켜져 있는 것 전부)
+            // 주제에 이어 둔 지침이 붙지 않았을 때 "어떤 문의에 쓰는지" 로 직접 맞춰 볼 처리 지침(켜져 있는 것 전부)
             'direct' => slackai_playbooks_for_worker($pdo),
             'auto_off' => $pdo->query("SELECT topic_key FROM slackai_coach_topics WHERE auto_off = 1")->fetchAll(PDO::FETCH_COLUMN)];
 }
@@ -182,7 +184,7 @@ function slackai_match_system(): string {
 TXT . SLACKAI_T_FENCE_RULE . "\n마지막 출력은 스키마에 맞는 JSON 하나다.";
 }
 
-// 처리 기록에 맞는 것이 없을 때: 켜져 있는 처리 지침의 "어떤 문의에 쓰는지" 와 문의를 직접 맞춰 본다
+// 주제에 이어 둔 지침이 붙지 않았을 때: 켜져 있는 처리 지침의 "어떤 문의에 쓰는지" 와 문의를 직접 맞춰 본다
 const SLACKAI_MATCH_DIRECT_SCHEMA = [
     'type' => 'object',
     'properties' => [
@@ -368,8 +370,10 @@ function slackai_match_run(array $input, array $params, callable $llm, array $mo
         }
         $analysis = array_merge($analysis, ['playbook_id' => (int)$pb['id'], 'playbook_args' => $vals ?: (object)[], 'playbook_conf' => $conf]);
     }
-    // 맞는 처리 기록이 없으면(또는 사람에게 넘길 건이면) 처리 지침의 "어떤 문의에 쓰는지" 로 직접 맞춰 본다
-    if (!$pb && in_array($route, ['none', 'manual'], true)) {
+    // 주제에 이어 둔 지침이 붙지 않았으면 켜져 있는 처리 지침의 "어떤 문의에 쓰는지" 로 직접 맞춰 본다.
+    // 처리 기록과 같은 건으로 대조된 티켓(안내 · 서버 조치 · 코드 수정 · 문구 수정)도 본다: 정해진 안내는 주제에 이을 수 없고,
+    // 여기서 보지 않으면 그 문의의 처리 기록이 생긴 뒤로는 사람이 만든 지침이 다시는 붙지 않는다(AI 가 같은 지침을 또 등록한다 — lib/draft.php)
+    if (!$pb) {
         try {
             $found = $tryDirect($analysis, '');
             if ($found) $analysis = $found;
@@ -384,7 +388,7 @@ function slackai_match_run(array $input, array $params, callable $llm, array $mo
 /** 시험 채널에 남길 "자동화 후보" 글(마크다운). 답변이 아니라 내부 알림이다 */
 function slackai_match_note_text(PDO $pdo, array $analysis): string {
     $route = (string)($analysis['match_route'] ?? '');
-    $st = $pdo->prepare("SELECT r.id, r.title, r.school_name, r.user_name, r.handling, r.updated_at, t.label FROM slackai_coach_runs r
+    $st = $pdo->prepare("SELECT r.id, r.title, r.school_name, r.user_name, r.handling, r.updated_at, r.topic_key, t.label FROM slackai_coach_runs r
                          LEFT JOIN slackai_coach_topics t ON t.topic_key = r.topic_key WHERE r.id = ?");
     $st->execute([(int)($analysis['match_run_id'] ?? 0)]);
     $run = $st->fetch();
@@ -397,9 +401,17 @@ function slackai_match_note_text(PDO $pdo, array $analysis): string {
     ];
     if (trim((string)($analysis['match_reason'] ?? '')) !== '') $lines[] = '- 판단: ' . $analysis['match_reason'];
     if (trim((string)($analysis['action_md'] ?? '')) !== '') $lines[] = "\n조치\n" . trim((string)$analysis['action_md']);
-    $pb = $route === 'action' ? slackai_playbook($pdo, (int)($analysis['playbook_id'] ?? 0)) : null;
-    $lines[] = $pb && $pb['enabled']
-        ? "\n이 주제에 이어 둔 조치 지침: {$pb['name']}. 실행 여부는 설정과 지침의 자동 조건에 따릅니다 — 목록 화면에서 미리 보기를 확인하세요."
-        : "\n아직 자동으로 실행하지 않습니다. 담당자가 확인해 처리하세요.";
+    $pb = slackai_playbook($pdo, (int)($analysis['playbook_id'] ?? 0));
+    if ($pb && !$pb['enabled']) $pb = null;
+    if ($pb && $route === 'action' && $pb['kind'] === 'action' && (string)($pb['topic_key'] ?? '') === (string)$run['topic_key']) {
+        $lines[] = "\n이 주제에 이어 둔 조치 지침: {$pb['name']}. 실행 여부는 설정과 지침의 자동 조건에 따릅니다 — 목록 화면에서 미리 보기를 확인하세요.";
+    } elseif ($pb) {
+        // 주제에 이어 둔 것은 아니지만 "어떤 문의에 쓰는지" 로 직접 맞은 지침
+        $kinds = ['reply' => '정해진 안내', 'action' => '스크립트', 'fix' => '수정 지침'];
+        $lines[] = "\n이 문의에 맞는 처리 지침이 등록돼 있습니다: {$pb['name']} (" . ($kinds[$pb['kind']] ?? $pb['kind']) . ' · ' . ($pb['auto'] ? '자동화' : '테스트') . ').'
+                 . ' 처리는 그 지침의 설정을 따릅니다 — 티켓 화면에서 확인하세요.';
+    } else {
+        $lines[] = "\n아직 자동으로 실행하지 않습니다. 담당자가 확인해 처리하세요.";
+    }
     return implode("\n", $lines);
 }

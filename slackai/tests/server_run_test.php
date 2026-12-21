@@ -417,6 +417,53 @@ final class server_run_test extends TestCase
         $this->assertSame($pb, (int)$this->one("SELECT playbook_id FROM slackai_analysis WHERE request_id = 'RecNEW012'"));
     }
 
+    /**
+     * 사람이 만든 지침이 있는 문의를 누군가 ai-coach 로 처리해 기록이 생기면, 그 뒤의 같은 문의는 처리 기록과 대조된다(서버 조치 갈래).
+     * 그때도 지침이 붙어야 한다 — 붙지 않으면 지침은 다시는 쓰이지 않고, AI 가 같은 문의의 지침 초안을 또 등록한다.
+     */
+    public function test_처리_기록과_같은_건으로_대조된_티켓에도_직접_맞는_처리_지침을_붙인다(): void
+    {
+        $this->pdo->exec("INSERT INTO slackai_seen (request_id, reason, created_at) VALUES ('" . SLACKAI_BASELINE_ID . "', 'baseline', NOW())");
+        // 자동화로 둔 정해진 안내(주제에 이을 수 없는 종류). 답변에 실행 결과가 들어가야 해서 봇이 스스로 답하지는 않는다
+        $pb = slackai_playbook_save($this->pdo, self::NOW, ['kind' => 'reply', 'name' => '대용량 과제 다운로드 주소 생성', 'auto' => 1,
+            'match_hint' => "[맞는 문의]\n- 과제 제출 파일을 압축해서 다운로드 링크로 달라는 요청", 'reply_tpl' => "안녕하세요. 아래 주소에서 받으실 수 있습니다.\n\n{result}",
+            'args' => [['name' => 'cmids', 'regex' => '[0-9]+(,[0-9]+)*', 'desc' => '과제 주소 id']]], 'dev@example.com');
+        $run = $this->coachRun(['ticket_id' => 'RecPAST020', 'title' => '대용량 과제 다운로드 링크 생성 요청', 'handling' => 'server', 'auto_level' => 'approve']);
+        $direct = ['playbook_id' => $pb, 'playbook_args' => [['name' => 'cmids', 'value' => '217816']], 'playbook_confidence' => 0.9, 'reason' => '링크 생성 요청'];
+
+        $this->ticket('RecNEW020', ['title' => '[가나대] 대용량 과제 다운로드 링크 생성 요청']);
+        $calls = []; $posts = [];
+        $this->pass(['generate' => $this->model($calls, ['match' => ['match_id' => $run], 'direct' => $direct]), 'post' => $this->posts($posts)]);
+        $this->assertSame(['pick', 'match', 'direct'], array_column($calls, 1));
+        $a = $this->pdo->query("SELECT playbook_id, playbook_args, match_route, match_run_id, can_answer FROM slackai_analysis WHERE request_id = 'RecNEW020'")->fetch();
+        $this->assertSame([$pb, '{"cmids":"217816"}', 'action', $run, 0], [(int)$a['playbook_id'], $a['playbook_args'], $a['match_route'], (int)$a['match_run_id'], (int)$a['can_answer']]);
+        // 시험 채널의 "자동화 후보" 글에 이 문의의 지침이 등록돼 있음을 알린다
+        $this->assertStringContainsString('*자동화 후보* — 서버 조치', end($posts)[2]['text']);
+        $this->assertStringContainsString('이 문의에 맞는 처리 지침이 등록돼 있습니다: 대용량 과제 다운로드 주소 생성 (정해진 안내 · 자동화)', end($posts)[2]['text']);
+        $this->assertStringNotContainsString('아직 자동으로 실행하지 않습니다', end($posts)[2]['text']);
+        // 그래서 AI 가 같은 문의의 지침 초안을 또 만들지 않는다
+        $never = function () { $this->fail('초안을 쓰려고 모델을 불렀다'); };
+        $this->assertSame(['state' => 'linked', 'id' => $pb, 'by' => 'ticket'], slackai_draft_scan($this->pdo, self::NOW, self::CFG, $never, $this->posts($posts), ''));
+        $this->assertSame(1, (int)$this->one("SELECT COUNT(*) FROM slackai_playbooks"));
+
+        // 직접 맞는 지침이 없다고 하면 예전과 같다: 후보로만 알린다
+        $this->ticket('RecNEW021', ['title' => '[가나대] 대용량 과제 다운로드 링크 생성 요청 2']);
+        $calls = []; $posts = [];
+        $this->pass(['generate' => $this->model($calls, ['match' => ['match_id' => $run]]), 'post' => $this->posts($posts)]);
+        $this->assertSame([['pick', 'match', 'direct'], null], [array_column($calls, 1), $this->one("SELECT playbook_id FROM slackai_analysis WHERE request_id = 'RecNEW021'")]);
+        $this->assertStringContainsString('아직 자동으로 실행하지 않습니다', end($posts)[2]['text']);
+
+        // 안내 갈래(기록의 조치로 봇이 답하는 문의)도 같다: 테스트로 둔 지침이 맞으면 봇이 기록으로 답하지 않고 그 지침의 테스트 보고를 한다
+        $this->pdo->exec("UPDATE slackai_playbooks SET auto = 0, reply_tpl = '안녕하세요. 과제 {cmids} 의 다운로드 주소를 만들었습니다.' WHERE id = {$pb}");
+        $this->pdo->exec("UPDATE slackai_coach_runs SET handling = 'guide' WHERE id = {$run}");
+        $this->ticket('RecNEW022', ['title' => '[가나대] 대용량 과제 다운로드 링크 생성 요청 3']);
+        $calls = []; $posts = [];
+        $this->pass(['generate' => $this->model($calls, ['match' => ['match_id' => $run], 'direct' => $direct]), 'post' => $this->posts($posts)]);
+        $a = $this->pdo->query("SELECT playbook_id, match_route, can_answer, reply_md FROM slackai_analysis WHERE request_id = 'RecNEW022'")->fetch();
+        $this->assertSame([$pb, 'answer', 0, '안녕하세요. 과제 217816 의 다운로드 주소를 만들었습니다.'], [(int)$a['playbook_id'], $a['match_route'], (int)$a['can_answer'], $a['reply_md']]);
+        $this->assertStringContainsString('[테스트] 안내 답변', end($posts)[2]['text']);
+    }
+
     public function test_대조의_갈래는_서버가_정하고_코드_수정은_후보로만_알린다(): void
     {
         $this->pdo->exec("INSERT INTO slackai_seen (request_id, reason, created_at) VALUES ('" . SLACKAI_BASELINE_ID . "', 'baseline', NOW())");
@@ -541,7 +588,7 @@ final class server_run_test extends TestCase
         $reply = slackai_playbook_save($this->pdo, self::NOW, ['kind' => 'reply', 'name' => '안내', 'match_hint' => 'x', 'reply_tpl' => '안녕하세요.', 'topic_key' => 'assign-biglink'], 'dev@example.com');
         $this->assertNull(slackai_playbook($this->pdo, $reply)['topic_key']);
 
-        $cfg = ['action_mode' => 'apply', 'action_target' => 'test', 'action_auto' => true] + self::CFG;
+        $cfg = ['action_mode' => 'apply'] + self::CFG;
         $run = function (string $rid, array $args) use ($srv, $cfg) {
             $this->ticket($rid, ['title' => '[가나대] 대용량 과제 링크 요청', 'body' => '강좌 1234 과제에 대용량 링크를 만들어 주세요']);
             $calls = []; $posts = [];
