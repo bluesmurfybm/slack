@@ -609,6 +609,12 @@ final class server_run_test extends TestCase
         slackai_coach_decide($this->pdo, 'assign-biglink', 'adopted', '', '', '김개발', slackai_dt(self::NOW));
         $this->assertSame([], $blockers());
 
+        // 이미 끝난 티켓은 미리 보기까지만 하고 실행하지 않는다(사람이 눌러도, 자동으로도)
+        $this->pdo->exec("UPDATE requests SET status = '완료' WHERE id = 'RecNEW010'");
+        $this->assertSame(['이미 끝난 티켓(진행상태 완료)'], $blockers());
+        $this->pdo->exec("UPDATE requests SET status = '' WHERE id = 'RecNEW010'");
+        $this->assertSame([], $blockers());
+
         // 미리 보기 → 자동 실행 → 실패하면 그 주제의 자동 처리가 꺼진다
         $never = function () { $this->fail('슬랙을 불렀다'); };
         $report = function (array $action) use ($cfg, $never) {

@@ -22,6 +22,7 @@
  */
 require_once __DIR__ . '/jobs.php';
 
+const SLACKAI_ACTION_CLOSED      = ['완료', '처리불가', '작업불가'];   // 이미 끝난 티켓의 진행상태. 미리 보기는 되지만 실행하지 않는다
 const SLACKAI_ACTION_BUILTINS    = ['cronfix', 'coursesetting'];
 const SLACKAI_ACTION_VERIFY_WAIT = 960;   // 실행 뒤 확인까지 기다리는 시간(초). 크론은 15분마다 돈다
 const SLACKAI_ACTION_VERIFY_MAX  = 3;     // 확인을 다시 해 보는 횟수(학사 연동은 30분마다 돈다)
@@ -48,7 +49,7 @@ function slackai_action_get(PDO $pdo, string $rid) {
  * @return array{playbook:array, applied:array, school:array, builtin:string, target:string}
  */
 function slackai_action_resolve(PDO $pdo, array $cfg, string $rid) {
-    $st = $pdo->prepare("SELECT a.playbook_id, a.playbook_args, a.playbook_conf, r.title, r.lms, r.body
+    $st = $pdo->prepare("SELECT a.playbook_id, a.playbook_args, a.playbook_conf, r.title, r.lms, r.body, r.status
                          FROM requests r LEFT JOIN slackai_analysis a ON a.request_id = r.id WHERE r.id = ?");
     $st->execute([$rid]);
     $row = $st->fetch();
@@ -71,7 +72,8 @@ function slackai_action_resolve(PDO $pdo, array $cfg, string $rid) {
         $topic = ['key' => (string)$pb['topic_key'], 'decision' => $t ? (string)$t['decision'] : '', 'auto_off' => $t ? (int)$t['auto_off'] : 0];
     }
     return ['playbook' => $pb, 'applied' => $applied, 'school' => $school, 'builtin' => $builtin, 'target' => $target,
-            'conf' => (float)$row['playbook_conf'], 'topic' => $topic];
+            'conf' => (float)$row['playbook_conf'], 'topic' => $topic,
+            'closed' => in_array(trim((string)($row['status'] ?? '')), SLACKAI_ACTION_CLOSED, true) ? trim((string)$row['status']) : ''];
 }
 
 /** 테스트로 둔 조치 지침의 미리 보기 결과를 시험 채널에 알리는 글(md) */
@@ -92,6 +94,7 @@ function slackai_action_auto_blockers(array $cfg, array $res) {
     if (($cfg['action_mode'] ?? 'off') !== 'apply') $why[] = '실행이 허용되지 않음(slackai_action_mode)';
     if (!$res['playbook']['auto']) $why[] = '처리 지침이 테스트로 설정돼 있음';
     if ($res['conf'] < SLACKAI_PLAYBOOK_MIN_CONF) $why[] = '매칭 신뢰도 낮음';
+    if (($res['closed'] ?? '') !== '') $why[] = "이미 끝난 티켓(진행상태 {$res['closed']})";
     // 주제에 이어 둔 지침은 사람이 그 주제를 "자동화하기로 함"(또는 완료)으로 판정했고, 자동 처리가 꺼지지 않았을 때만
     if (!empty($res['topic'])) {
         if (!in_array($res['topic']['decision'], ['adopted', 'done'], true)) $why[] = '주제가 자동화하기로 판정되지 않음(처리 기록 화면)';
@@ -114,6 +117,7 @@ function slackai_action_request(PDO $pdo, int $now, array $cfg, string $rid, str
 
     if ($step === 'apply') {
         if ($mode !== 'apply') throw new SlackAiError('지금은 미리 보기만 허용돼 있습니다(slackai_action_mode)');
+        if (($res['closed'] ?? '') !== '') throw new SlackAiError("이미 끝난 티켓입니다(진행상태 {$res['closed']}). 실행하지 않습니다");
         if (!$cur || $cur['state'] !== 'previewed' || $cur['playbook_id'] !== $res['playbook']['id']) {
             throw new SlackAiError('미리 보기를 먼저 해야 합니다');
         }
