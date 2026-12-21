@@ -5,7 +5,7 @@
  *   POST {action:save_field}           → 한 칸만 저장(상세 화면의 인라인 편집)
  *   POST {action:create}               → 새 대학 등록: schools 에 넣고 그 id 로 접속 정보까지 생성
  *   POST {action:save}                 → 한 학교의 접속 정보 저장(없으면 생성) + 마스터(schools) 동기화
- *   POST {action:delete}               → 접속 정보만 삭제(학교 자체는 slack/schools 에서 관리하므로 남긴다)
+ *   POST {action:delete}              → 접속 정보만 삭제(학교 자체는 slack/schools 에서 관리하므로 남긴다)
  *   POST {action:notice_seen}          → 그 학교의 변경 알림을 읽음으로
  *   GET  ?recent=1                     → 내가 최근 본 학교 목록
  *   POST {action:view_clear}           → 내 최근 본 학교 기록 삭제(school_id 를 주면 그 학교만)
@@ -92,6 +92,9 @@ try {
         if (array_key_exists($k, $in)) $in[$k] = access_norm_ssh_srv($in[$k], $label);
         if (($in['key'] ?? '') === $k) $in['value'] = access_norm_ssh_srv($in['value'] ?? '', $label);
     }
+    // 운영 서버 SSH 접속 정보 — 계정 줄의 띄어쓰기를 맞추고 같은 서버가 두 줄이면 거절한다
+    if (array_key_exists('ops_srv', $in)) $in['ops_srv'] = access_norm_ops_srv($in['ops_srv']);
+    if (($in['key'] ?? '') === 'ops_srv') $in['value'] = access_norm_ops_srv($in['value'] ?? '');
     // 운영 서버 대수도 같은 방식 — 숫자만 받는다
     if (array_key_exists('ops_cnt', $in)) $in['ops_cnt'] = access_norm_count($in['ops_cnt']);
     if (($in['key'] ?? '') === 'ops_cnt') $in['value'] = access_norm_count($in['value'] ?? '');

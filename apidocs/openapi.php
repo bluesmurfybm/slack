@@ -620,10 +620,21 @@ return <<<'JSON'
           },
           "ops_server": {
             "type": "object",
-            "description": "운영 서버 SSH 계정입니다. 주소는 없습니다. 비어 있으면 두 칸 모두 빈 문자열입니다.",
+            "description": "테스트 서버에서 운영 서버로 들어가는 SSH 계정입니다. username·password 는 모든 운영 서버 공통 계정이고 비어 있으면 빈 문자열입니다. servers 는 비밀번호가 다른 서버만 따로 적은 것이며, 맞는 서버가 있으면 공통 계정 대신 그것을 씁니다.",
             "properties": {
               "username": {"type": "string"},
-              "password": {"type": "string"}
+              "password": {"type": "string"},
+              "servers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "server": {"type": "string", "description": "ssh 별칭이나 아이피[:포트]"},
+                    "username": {"type": "string"},
+                    "password": {"type": "string"}
+                  }
+                }
+              }
             }
           },
           "ops_db_server": {"$ref": "#/components/schemas/SshServer"},

@@ -14,7 +14,7 @@
  *   응답 {ok:true, count:N, rows:[{
  *          name, ver, repo, sso, vpn, os, ops_os,
  *          test_server: {ip, port, username, password, project_root},
- *          ops_server: {username, password},
+ *          ops_server: {username, password, servers: [{server, username, password}]},
  *          ops_db_server: {ip, port, username, password},
  *          cache_server: {ip, port, username, password},
  *          session_server: {ip, port, username, password}
@@ -24,7 +24,9 @@
  *   test_server 는 school_access.test_srv 를 칸별로 나눈 것(access_parse_test_srv()). 비어 있으면
  *   각 칸이 ''(port 는 null). 포트를 안 적은 곳도 null 이다 — 기본값(22)은 쓰는 쪽이 정한다.
  *
- *   ops_server 는 운영 서버 SSH 계정이다(주소 없음).
+ *   ops_server 는 테스트 서버에서 운영 서버로 들어가는 SSH 계정이다. username·password 는 모든 운영 서버
+ *   공통 계정이고, servers 는 비밀번호가 다른 서버만 따로 적은 것이다(server = ssh 별칭이나 아이피[:포트]).
+ *   쓰는 쪽은 servers 에 맞는 서버가 있으면 그것을, 없으면 공통 계정을 쓴다(access_parse_ops_srv()).
  *   ops_db_server·cache_server·session_server 는 운영 DB 서버·캐시(redis) 서버·세션(redis) 서버의 SSH 접속 정보다.
  *
  *   POST access/api_schools.php  {school_id: 12 또는 [12, 13], active: 0|1}
@@ -110,7 +112,7 @@ try {
             'ops_os'      => trim((string)($r['ops_os'] ?? '')),
             // test_srv 는 암호화돼 있다(access_secret_cols) — 풀고 나서 칸별로 나눈다
             'test_server' => access_parse_test_srv(access_dec((string)($r['test_srv'] ?? ''))),
-            'ops_server' => access_parse_account(access_dec((string)($r['ops_srv'] ?? ''))),
+            'ops_server' => access_parse_ops_srv(access_dec((string)($r['ops_srv'] ?? ''))),
             'ops_db_server' => access_parse_ssh_srv(access_dec((string)($r['ops_db_srv'] ?? ''))),
             'cache_server' => access_parse_ssh_srv(access_dec((string)($r['cache_srv'] ?? ''))),
             'session_server' => access_parse_ssh_srv(access_dec((string)($r['session_srv'] ?? ''))),

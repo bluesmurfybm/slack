@@ -796,7 +796,8 @@ function cellControl(f, v, r) {
   }
   if (f.type === "area") {
     const ph = f.placeholder ? ` placeholder="${escA(f.placeholder)}"` : "";
-    return `<textarea class="dedit" rows="${f.rows || 3}"${ph} data-orig="${escA(v)}">${esc(v)}</textarea>`;
+    return `<textarea class="dedit" rows="${f.rows || 3}"${ph} data-orig="${escA(v)}">${esc(v)}</textarea>`
+         + (f.hint ? `<div class="fhint">${esc(f.hint)}</div>` : "");
   }
   // 학교명 중 26곳은 엑셀에서 온 줄바꿈이 들어 있다. input 은 줄바꿈을 못 담으므로 펴서 보여 준다.
   const input = `<input class="dedit" type="text"${f.num ? ' inputmode="numeric"' : ""}${f.suggest ? ` list="dl-${escA(f.key)}" autocomplete="off"` : ""} value="${escA(flatPw(v))}" data-orig="${escA(v)}">`;

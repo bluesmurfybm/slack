@@ -553,6 +553,87 @@ function access_parse_account($v) {
     return ['username' => '', 'password' => ''];
 }
 
+/* ─────────── 운영 서버 SSH 접속 정보(ops_srv) ───────────
+ * 테스트 서버에서 운영 서버로 들어갈 때 쓰는 계정이다. 운영 서버는 여러 대이고 비밀번호가 서버마다
+ * 다른 곳이 있어서 한 칸에 줄 단위로 적는다.
+ *   아이디 / 비밀번호            모든 운영 서버 공통(첫 줄만 공통 계정으로 본다)
+ *   서버 = 아이디 / 비밀번호     그 서버만. 서버는 ssh 별칭(ksulxp-web1)이나 아이피[:포트]
+ *   -- 로 시작하는 줄            주석
+ * 그 밖의 줄은 예전에 자유롭게 적어 둔 글이라 손대지 않고 그대로 둔다.
+ */
+const ACCESS_OPS_SRV_ONE = '#^([A-Za-z0-9][A-Za-z0-9._:\-]*)\s*=\s*([^/\s=]+)\s*/\s*(.+)$#';
+const ACCESS_OPS_SRV_ALL = '#^([^/\s=]+)\s*/\s*(.+)$#';
+
+/**
+ * ops_srv 를 줄 단위로 나눈다. 빈 줄은 버린다.
+ * @param string $v 저장된 값
+ * @return array<int, array{kind: string, text: string, server?: string, username?: string, password?: string}>
+ *         kind: all(공통 계정) · one(서버별 계정) · note(주석) · text(그 밖의 글)
+ */
+function access_ops_srv_lines($v) {
+    $out = [];
+    $hasAll = false;
+    foreach (explode("\n", str_replace("\r", '', (string)$v)) as $l) {
+        $t = trim($l);
+        if ($t === '') continue;
+        if (strncmp($t, '--', 2) === 0) {
+            $out[] = ['kind' => 'note', 'text' => $t];
+        } elseif (preg_match(ACCESS_OPS_SRV_ONE, $t, $m)) {
+            $out[] = ['kind' => 'one', 'text' => $t, 'server' => $m[1], 'username' => $m[2], 'password' => $m[3]];
+        } elseif (!$hasAll && preg_match(ACCESS_OPS_SRV_ALL, $t, $m)) {
+            $hasAll = true;
+            $out[] = ['kind' => 'all', 'text' => $t, 'username' => $m[1], 'password' => $m[2]];
+        } else {
+            $out[] = ['kind' => 'text', 'text' => $t];
+        }
+    }
+    return $out;
+}
+
+/** access_ops_srv_lines() 의 결과를 저장할 글로 되돌린다(계정 줄은 띄어쓰기를 맞춘다) */
+function access_ops_srv_join(array $lines) {
+    $out = [];
+    foreach ($lines as $l) {
+        if ($l['kind'] === 'one') $out[] = $l['server'] . ' = ' . $l['username'] . ' / ' . $l['password'];
+        elseif ($l['kind'] === 'all') $out[] = $l['username'] . ' / ' . $l['password'];
+        else $out[] = $l['text'];
+    }
+    return implode("\n", $out);
+}
+
+/**
+ * ops_srv 저장 전 정리 — 계정 줄의 띄어쓰기를 맞추고, 같은 서버를 두 번 적었으면 거절한다.
+ * @throws Exception 같은 서버가 두 줄
+ */
+function access_norm_ops_srv($v) {
+    $lines = access_ops_srv_lines($v);
+    $seen = [];
+    foreach ($lines as $l) {
+        if ($l['kind'] !== 'one') continue;
+        $k = strtolower($l['server']);
+        if (isset($seen[$k])) throw new Exception('운영 서버 SSH 접속 정보에 같은 서버가 두 번 적혀 있습니다: ' . $l['server']);
+        $seen[$k] = true;
+    }
+    return access_ops_srv_join($lines);
+}
+
+/**
+ * ops_srv 를 공통 계정과 서버별 계정으로 나눈다 — 외부 API 용.
+ * @return array{username: string, password: string, servers: array<int, array{server: string, username: string, password: string}>}
+ */
+function access_parse_ops_srv($v) {
+    $out = ['username' => '', 'password' => '', 'servers' => []];
+    foreach (access_ops_srv_lines($v) as $l) {
+        if ($l['kind'] === 'all') {
+            $out['username'] = $l['username'];
+            $out['password'] = $l['password'];
+        } elseif ($l['kind'] === 'one') {
+            $out['servers'][] = ['server' => $l['server'], 'username' => $l['username'], 'password' => $l['password']];
+        }
+    }
+    return $out;
+}
+
 /**
  * 저장된 서버 SSH 접속 정보를 항목별로 나눈다.
  * @param string $v 저장된 값
@@ -1037,8 +1118,14 @@ function access_field_groups() {
             ['key' => 'ops',          'label' => '운영 URL',  'type' => 'url',   'copy' => 1],
             ['key' => 'login_ops_id', 'label' => '아이디',    'type' => 'input'],
             ['key' => 'login_ops',    'label' => '비밀번호',  'type' => 'pw',    'copy' => 1],
-            ['key' => 'ops_srv', 'label' => 'SSH 접속 정보', 'type' => 'area', 'copy' => 1, 'rows' => 2,
-             'placeholder' => "아이디 / 비밀번호"],
+            // 테스트 서버 → 운영 서버 접속 계정
+            ['key' => 'ops_srv', 'label' => 'SSH 접속 정보', 'type' => 'area', 'copy' => 1, 'rows' => 4,
+             'placeholder' => "아이디 / 비밀번호\n서버명 = 아이디 / 비밀번호\n-- 로 시작하는 줄은 주석",
+             'hint' => "테스트 서버에서 운영 서버로 접속할 때 쓰는 계정입니다.\n"
+                     . "· 모든 운영 서버의 비밀번호가 같으면 서버명 없이 한 줄 — 아이디 / 비밀번호\n"
+                     . "· 서버마다 비밀번호가 다르면 서버마다 한 줄 — 서버명 = 아이디 / 비밀번호 (예: ksulxp-web1 = ubion / 비밀번호)\n"
+                     . "· 서버명은 테스트 서버에서 ssh 로 접속할 때 쓰는 이름(~/.ssh/config 의 Host)이나 아이피[:포트]\n"
+                     . "· 두 가지를 같이 적으면 서버명을 적은 서버는 그 줄을, 나머지 서버는 서버명 없는 줄을 씁니다."],
             // SSO 는 운영에만 붙는다 — 테스트 서버 묶음에는 이 칸이 없다
             // suggest: 다른 학교에 적힌 값을 자동 완성 후보로 띄운다(표기가 갈리지 않게)
             ['key' => 'ops_sso',      'label' => 'SSO 제품',  'type' => 'input', 'suggest' => 1,

@@ -203,9 +203,17 @@
   건드리기 전에 검사하며, 오류 문구에 칸 이름('운영 DB 서버'·'캐시 서버'·'세션 서버')이 들어간다. 암호화 칸이고
   기존 값은 채우지 않아 빈 칸으로 시작한다. 엑셀 가져오기에는 없는 칸이다. 세션 서버가 캐시 서버와 같거나
   따로 없는 대학은 `session_srv` 를 비워 둔다.
-- **운영 서버의 SSH 접속 정보(`ops_srv`)에는 `아이디 / 비밀번호` 만 적는다** — 운영 서버는 보통 여러 대라
-  주소는 적지 않고 공통 계정만 둔다(주소는 배포 방법·비고에). 형식 검사는 하지 않고, 암호화 칸이다.
-  외부 조회 API 는 적힌 첫 `아이디 / 비밀번호` 줄을 나눠 `ops_server:{username, password}` 로 싣는다.
+- **운영 서버의 SSH 접속 정보(`ops_srv`)는 테스트 서버에서 운영 서버로 들어가는 계정이다** — 배포 스크립트에
+  비밀번호를 적지 않는 대학(`ssh ksulxp-web1` 처럼 테스트 서버의 `~/.ssh/config` 로 들어가는 곳)은 여기 적어 둔
+  값이 유일한 보관처다. 암호화 칸이고 줄 단위로 적는다(`access_ops_srv_lines()`).
+  - `아이디 / 비밀번호` — 모든 운영 서버 공통. 첫 줄만 공통 계정으로 본다. 주소는 적지 않는다(배포 방법·비고에).
+  - `서버 = 아이디 / 비밀번호` — 비밀번호가 다른 서버만. 서버는 ssh 별칭(`ksulxp-web1`)이나 `아이피[:포트]`.
+  - `--` 로 시작하는 줄은 주석. 그 밖의 줄은 예전에 자유롭게 적어 둔 글이라 손대지 않는다.
+  - 저장할 때 `access_norm_ops_srv()` 가 계정 줄의 띄어쓰기만 맞추고, 같은 서버가 두 줄이면 거절한다.
+    그 밖의 형식 검사는 하지 않는다(예전 값이 저장을 막지 않게).
+  - 외부 조회 API 는 `ops_server:{username, password, servers:[{server, username, password}]}` 로 싣는다
+    (`access_parse_ops_srv()`). BlueCon 은 `access_api.php` 의 `ops_srv` 원문을 같은 규칙으로 읽어, 스크립트에
+    비밀번호가 없는 운영 서버에 접속할 때 쓴다(맞는 서버 줄 → 없으면 공통 계정).
 - 엑셀의 나머지 시트(표절 · 보안취약점조치 · 참고 사이트)는 아직 안 가져온다.
 - **최근 본 학교는 사용자·학교마다 한 행만 남긴다**(`school_access_view` — `user_id`, `school_id`,
   `last_viewed_at`, `UNIQUE(user_id, school_id)`). 다시 보면 시각만 갱신하므로 행 수가
@@ -238,7 +246,7 @@ curl -H "Authorization: Bearer <개인 API 토큰>" https://<포털>/access/api_
 - **인증**: 포털 공통 개인 API 토큰(마이페이지 → API 토큰, 루트 `readme.md` 의 "개인 API 토큰")이나 로그인 세션.
   둘 다 없으면 401. 예전 공용 토큰(`config.php` 의 공용 키)은 없앴다 — 누가 비밀번호를 받아 갔는지 남지 않았다.
   서버·봇처럼 사람이 아닌 호출자는 봇 계정을 만들어 그 계정의 토큰을 쓴다.
-- **응답**: `{ok, count, rows:[{name, ver, repo, test_server:{ip, port, username, password, project_root}, ops_server:{username, password}, ops_db_server:{ip, port, username, password}, cache_server:{…}, session_server:{…}}]}`.
+- **응답**: `{ok, count, rows:[{name, ver, repo, test_server:{ip, port, username, password, project_root}, ops_server:{username, password, servers:[{server, username, password}]}, ops_db_server:{ip, port, username, password}, cache_server:{…}, session_server:{…}}]}`.
   `test_server` 는 `test_srv` 칸(아이피[:포트] ⏎ 아이디 / 비밀번호 ⏎ 폴더)을 `access_parse_test_srv()` 로
   나눈 것이다. `--` 주석 줄은 버리고, 비었거나 형식이 안 맞는 칸은 `''`, 포트를 안 적었으면 `null`
   (기본값 22 는 쓰는 쪽이 정한다). `ops_db_server`·`cache_server`·`session_server` 는 `ops_db_srv`·`cache_srv`·`session_srv` 칸을
