@@ -76,6 +76,26 @@ class Session:
         return self.server.run("sudo -S -p '' " + command, stdin=(self.password + "\n" + data).encode("utf-8"), timeout=timeout)
 
 
+def allow_old_host_keys() -> None:
+    """옛 서버(무들 2.9 세대, OpenSSH 5.x)의 호스트 키 ssh-rsa 도 받는다.
+
+    새 paramiko 는 ssh-rsa(SHA1 서명) 확인을 빼서 그런 서버에 'no acceptable host key' 로 붙지 못한다.
+    목록 맨 끝에 넣으므로 새 방식을 주는 서버는 지금처럼 새 방식으로 붙는다. 이미 받는 paramiko 면 아무것도 하지 않는다.
+    """
+    import paramiko  # noqa: PLC0415 — 접속할 때만 필요하다
+    from cryptography.hazmat.primitives import hashes  # noqa: PLC0415
+
+    transport = paramiko.Transport
+    if "ssh-rsa" in transport._key_info:
+        return
+
+    class OldRSAKey(paramiko.RSAKey):
+        HASHES = {**paramiko.RSAKey.HASHES, "ssh-rsa": hashes.SHA1}
+
+    transport._key_info = {**transport._key_info, "ssh-rsa": OldRSAKey}
+    transport._preferred_keys = (*transport._preferred_keys, "ssh-rsa")
+
+
 class CoachConnector:
     """ai-coach 의 접속 코드로 서버를 연다. coach_dir 는 ai-coach 스킬 폴더(coach.py 가 있는 곳)."""
 
@@ -88,6 +108,7 @@ class CoachConnector:
     def open(self, access_id: int, target: str) -> Session:
         from coach import cli  # noqa: PLC0415 — 경로를 넣은 뒤에야 불러올 수 있다
 
+        allow_old_host_keys()
         try:
             school = cli._school(int(access_id))
             opened, server, directory, php, _key = cli._open_target(school, "ops" if target == "ops" else "test", 0)

@@ -1071,3 +1071,26 @@ def test_docrun_applies_only_when_this_worker_allows_it_and_never_connects_to_vp
 def test_worker_takes_docrun_jobs_only_when_allowed():
     assert slackai_worker.kinds(SimpleNamespace(action_allow="preview")) == ["action", "docrun"]   # 조치와 같은 허용 값을 따른다
     assert slackai_worker.kinds(SimpleNamespace(action_allow="", port_allow=True)) == ["port"]
+
+
+def test_old_server_host_key_is_accepted_and_new_ones_stay_first(monkeypatch):
+    import paramiko
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from paramiko.message import Message
+
+    monkeypatch.setattr(paramiko.Transport, "_key_info", dict(paramiko.Transport._key_info))
+    monkeypatch.setattr(paramiko.Transport, "_preferred_keys", tuple(paramiko.Transport._preferred_keys))
+    before = tuple(k for k in paramiko.Transport._preferred_keys if k != "ssh-rsa")
+    action.allow_old_host_keys()
+    action.allow_old_host_keys()   # 두 번 불러도 한 번만 들어간다
+    keys = paramiko.Transport._preferred_keys
+    assert keys.count("ssh-rsa") == 1 and tuple(k for k in keys if k != "ssh-rsa") == before
+
+    private = paramiko.RSAKey.generate(2048)
+    host_key = paramiko.Transport._key_info["ssh-rsa"](Message(private.asbytes()))
+    sig = Message()
+    sig.add_string("ssh-rsa")
+    sig.add_string(private.key.sign(b"data", padding.PKCS1v15(), hashes.SHA1()))
+    assert host_key.verify_ssh_sig(b"data", Message(sig.asbytes()))
+    assert not host_key.verify_ssh_sig(b"other", Message(sig.asbytes()))
