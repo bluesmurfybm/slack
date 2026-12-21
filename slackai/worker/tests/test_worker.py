@@ -291,6 +291,89 @@ def test_script_action_builds_quoted_command_and_runs_only_after_same_preview():
         act("preview", srv, spec={"builtin": "other"})
 
 
+# --------------------------------------------------------------------------- 학기세팅
+CS_SPEC = {"builtin": "coursesetting", "args": [{"name": "example", "value": "9453"}, {"name": "host", "value": "cyber.oo.ac.kr"},
+                                                {"name": "numsections", "value": "0"}]}
+CS_HASH = "ab" * 32
+
+
+def cs_settings(tmp_path, allow="apply"):
+    script = tmp_path / "course-setting" / "scripts" / "cs_remote.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("", encoding="utf-8")
+    return SimpleNamespace(action_allow=allow, coach_dir=str(tmp_path / "ai-coach")), str(script)
+
+
+def cs_act(step, settings, reply, spec=CS_SPEC, previous=None, target="ops"):
+    calls = []
+
+    def call(argv, progress):
+        calls.append(argv)
+        return reply
+
+    job = {"step": step, "target": target, "school": {"id": 7, "name": "가나대"}, "spec": spec, "previous": previous or {}}
+    return action.run(job, settings, cs=call)["action"], calls
+
+
+def test_coursesetting_previews_then_applies_with_the_same_hash(tmp_path):
+    settings, script = cs_settings(tmp_path)
+    server = {"school": "가나대", "server": "ubion@10.0.0.1:22"}
+    preview = {"server": server, "exit_code": 0, "ran_as": "apache", "result": {
+        "ok": True, "summary": "처리 가능 — 17개 강좌", "preview_hash": CS_HASH, "target": {"apply_count": 17},
+        "checks": [{"key": "rows", "status": "warn", "label": "바뀔 수 있는 범위", "text": "…"},
+                   {"key": "readiness", "status": "warn", "label": "적용 준비", "text": "실행 계정…"},
+                   {"key": "site", "status": "ok", "label": "사이트", "text": "같습니다"}]}}
+    pre, calls = cs_act("preview", settings, preview)
+    # 주차 수 0 은 넘기지 않는다. 늘 나오는 안내(rows, readiness)는 사람 확인 사유가 아니다
+    assert calls == [[script, "preview", "--school", "7", "--target", "ops", "--", "--example=9453", "--host=cyber.oo.ac.kr"]]
+    assert pre["ok"] and pre["changed"] and pre["hash"] == CS_HASH and pre["notes"] == [] and "apache" in pre["server"]
+
+    applied = {"server": server, "exit_code": 0, "result": {"ok": True, "status": "applied", "summary": "적용 완료 — 17개 강좌",
+                                                               "backup_dir": "/data/moodledata/course_setting_backup/x"}}
+    out, calls = cs_act("apply", settings, applied, previous={"hash": pre["hash"]})
+    assert calls[0][1:8] == ["apply", "--school", "7", "--target", "ops", "--approve", CS_HASH]
+    assert out["ok"] and out["changed"] and out["value"] == "적용 완료 — 17개 강좌" and out["backup"].endswith("/x")
+
+
+def test_coursesetting_leaves_doubtful_cases_to_a_person(tmp_path):
+    settings, _ = cs_settings(tmp_path)
+    server = {"school": "가나대", "server": "s"}
+    # 사용 중인 강좌 경고는 사람 확인 사유로 남는다
+    warn = {"server": server, "exit_code": 0, "result": {"ok": True, "summary": "처리 가능", "preview_hash": CS_HASH, "target": {"apply_count": 2},
+            "checks": [{"key": "in_use", "status": "warn", "label": "사용 중인 강좌", "text": "활동 3개"}]}}
+    assert cs_act("preview", settings, warn)[0]["notes"] == ["사용 중인 강좌: 활동 3개"]
+    # 처리 불가(종료코드 3)와 바뀔 것 없음은 실행으로 이어지지 않는다
+    blocked = {"server": server, "exit_code": 3, "result": {"ok": False, "summary": "처리 불가 — 사이트가 다름", "reasons": ["사이트가 다름"]}}
+    pre = cs_act("preview", settings, blocked)[0]
+    assert pre["ok"] is False and pre["changed"] is False and pre["hash"] == "" and pre["notes"] == ["사이트가 다름"]
+    same = {"server": server, "exit_code": 0, "result": {"ok": True, "summary": "이미 같음", "preview_hash": CS_HASH, "target": {"apply_count": 0}}}
+    assert cs_act("preview", settings, same)[0]["changed"] is False
+
+    # 적용: 확인값 없이는 부르지 않고, 도중에 멈춘 것(5)은 실패로 알린다
+    with pytest.raises(ActionError):
+        cs_act("apply", settings, {}, previous={"hash": ""})
+    partial = {"server": server, "exit_code": 5, "result": {"ok": False, "status": "partial", "summary": "도중에 멈춤", "backup_dir": "/b"}}
+    out = cs_act("apply", settings, partial, previous={"hash": CS_HASH})[0]
+    assert out["ok"] is False and "복원" in out["summary"] and out["backup"] == "/b"
+    nochange = {"server": server, "exit_code": 0, "result": {"ok": True, "status": "no_change", "summary": "바뀔 것 없음"}}
+    assert cs_act("apply", settings, nochange, previous={"hash": CS_HASH})[0]["changed"] is False
+
+
+def test_coursesetting_rejects_bad_arguments_and_respects_allow(tmp_path):
+    settings, _ = cs_settings(tmp_path)
+    for args in ([{"name": "example", "value": "9453"}],                                                   # host 없음
+                 [{"name": "example", "value": "1; id"}, {"name": "host", "value": "a.kr"}],
+                 [{"name": "example", "value": "1"}, {"name": "host", "value": "a.kr"}, {"name": "run", "value": "1"}]):
+        with pytest.raises(ActionError):
+            cs_act("preview", settings, {}, spec={"builtin": "coursesetting", "args": args})
+    with pytest.raises(ActionError):                                                                      # 묶음이 결과를 내지 않음
+        cs_act("preview", settings, {"server": {}, "exit_code": 255, "output_tail": "PHP Fatal error"})
+    with pytest.raises(ActionError):                                                                      # 워커가 미리 보기만 허용
+        cs_act("apply", SimpleNamespace(action_allow="preview", coach_dir=settings.coach_dir), {}, previous={"hash": CS_HASH})
+    with pytest.raises(ActionError):                                                                      # 스킬이 없는 PC
+        cs_act("preview", SimpleNamespace(action_allow="apply", coach_dir=str(tmp_path / "none" / "ai-coach")), {})
+
+
 # --------------------------------------------------------------------------- 작업기
 class FakeApi:
     def __init__(self, job=None):

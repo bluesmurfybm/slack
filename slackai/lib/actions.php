@@ -2,8 +2,10 @@
 /**
  * 운영 조치(일감 종류 action): action 지침을 워커가 대학 서버에서 실제로 실행한다.
  *
- * 실행할 수 있는 것은 두 가지뿐이다.
+ * 실행할 수 있는 것은 아래뿐이다.
  *   builtin:cronfix   운영 1번 서버의 root crontab 에서 주석 처리된 무들 크론 줄을 되살린다(slackai/worker/wk/cronfix.py)
+ *   builtin:coursesetting  학기세팅. 워커가 blue-app course-setting 스킬로 미리보기 → 같은 확인값으로 적용한다.
+ *                     인자는 example(예시 강좌 ID) · host(LMS 주소) · numsections(주차 수, 0 이면 그대로)
  *   등록된 스크립트    처리 지침에 적어 둔 경로 + 정규식을 통과한 인자. 그 밖의 명령은 만들지 않는다
  *
  * 단계는 미리 보기(preview) → 실행(apply) → (cronfix 만) 확인(verify) 이다.
@@ -20,7 +22,7 @@
  */
 require_once __DIR__ . '/jobs.php';
 
-const SLACKAI_ACTION_BUILTINS    = ['cronfix'];
+const SLACKAI_ACTION_BUILTINS    = ['cronfix', 'coursesetting'];
 const SLACKAI_ACTION_VERIFY_WAIT = 960;   // 실행 뒤 확인까지 기다리는 시간(초). 크론은 15분마다 돈다
 const SLACKAI_ACTION_VERIFY_MAX  = 3;     // 확인을 다시 해 보는 횟수(학사 연동은 30분마다 돈다)
 const SLACKAI_ACTION_DONE_REPLY  = "안녕하세요. 문의 주신 건 조치 완료했습니다.\n\n{result}\n\n확인 부탁드립니다.";
@@ -160,7 +162,7 @@ function slackai_action_input(PDO $pdo, array $cfg, string $rid, array $params) 
     $st->execute([$rid]);
     return ['request' => $st->fetch(), 'step' => $step, 'target' => $cur['target'],
             'school' => ['id' => $res['school']['id'], 'name' => $res['school']['name'], 'vpn' => $res['school']['vpn']],
-            'spec' => $res['builtin'] !== '' ? ['builtin' => $res['builtin']] : ['script' => (string)$res['playbook']['script'], 'args' => $args],
+            'spec' => $res['builtin'] !== '' ? ['builtin' => $res['builtin'], 'args' => $args] : ['script' => (string)$res['playbook']['script'], 'args' => $args],
             'previous' => ['hash' => (string)($cur['preview']['hash'] ?? ''), 'baseline' => $cur['result']['baseline'] ?? null,
                            'applied_at' => $cur['result']['applied_at'] ?? null, 'restored' => $cur['result']['restored'] ?? null]];
 }

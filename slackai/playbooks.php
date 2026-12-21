@@ -105,7 +105,9 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         <div data-for="action">
           <input type="text" id="script" maxlength="300" placeholder="예: local/ubion/cli/make_upload_link.php">
           <div class="note">경로만 적습니다(공백·기호 불가). 무들 폴더 기준 상대 경로이고, 인자는 <code>--이름='값'</code> 으로 뒤에 붙습니다.
-            내장 조치는 <code>builtin:cronfix</code>(운영 1번 서버 root crontab 의 주석 처리된 무들 크론 줄 되살리기).
+            내장 조치는 <code>builtin:cronfix</code>(운영 1번 서버 root crontab 의 주석 처리된 무들 크론 줄 되살리기),
+            <code>builtin:coursesetting</code>(학기세팅: 예시 강좌의 이수/진도 설정·주차 영역명·출석 인정기간을 그 학기 강좌에 넣기.
+            인자는 <code>example</code>·<code>host</code>·<code>numsections</code>(0 이면 주차 수 그대로)).
             실행은 <code>slackai_action_mode</code> 설정과 워커의 <code>SLACKAI_ACTION_ALLOW</code> 가 모두 허용해야 됩니다.</div>
         </div>
 

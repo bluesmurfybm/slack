@@ -1,7 +1,8 @@
 """운영 조치: action 플레이북을 대학 서버에서 실행한다. 모델은 부르지 않는다.
 
-실행하는 것은 iWorks 가 준 두 가지뿐이다.
+실행하는 것은 iWorks 가 준 것뿐이다.
   builtin cronfix   운영 1번 서버의 root crontab 에서 주석 처리된 무들 크론 줄을 되살린다(wk/cronfix.py 가 고칠 글을 만든다)
+  builtin coursesetting  학기세팅. blue-app course-setting 스킬의 cs_remote.py 를 불러 미리보기 → 같은 확인값으로 적용한다
   등록된 스크립트    플레이북에 적힌 경로 + 인자. 경로와 인자는 여기서 형식을 다시 확인하고 따옴표로 감싼다
 
 단계
@@ -16,8 +17,10 @@ SLACKAI_ACTION_ALLOW 가 그 단계를 허용하지 않으면 접속하지 않�
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shlex
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -255,13 +258,124 @@ def script_apply(spec: dict, s: Session, previous: dict) -> dict:
             "value": ellipsis(lines[-1], 500) if lines else "", "summary": "스크립트를 실행했습니다"}
 
 
+# --------------------------------------------------------------------------- 학기세팅 (blue-app course-setting)
+# 묶음을 올리고·웹 서버 계정으로 다시 실행하고·지우는 일은 cs_remote.py 가 한다. 여기서는 인자를 다시 확인하고 결과만 옮긴다.
+CS_ARGS = {"example": re.compile(r"[1-9][0-9]{0,9}"), "host": re.compile(r"[A-Za-z0-9.-]{1,200}"),
+           "numsections": re.compile(r"[0-9]{1,2}")}
+CS_TIMEOUT = 1800
+CS_QUIET_CHECKS = ("rows", "readiness")   # 늘 나오는 안내(함께 바뀌는 테이블, 접속 계정). 적용은 cs_remote 가 웹 서버 계정으로 한다
+
+
+def cs_script(settings) -> Path:
+    path = Path(getattr(settings, "coach_dir", "") or "-").parent / "course-setting" / "scripts" / "cs_remote.py"
+    if not path.is_file():
+        raise ActionError("blue-app 의 course-setting 스킬을 찾지 못했습니다(SLACKAI_COACH_DIR 옆의 course-setting/scripts/cs_remote.py)")
+    return path
+
+
+def cs_bundle_args(spec: dict) -> list[str]:
+    """지침의 인자 → 묶음 인자. numsections 가 0 이면 주차 수를 바꾸지 않는다(넘기지 않는다)."""
+    out, seen = [], set()
+    for a in spec.get("args") or []:
+        name, value = str(a.get("name") or ""), str(a.get("value") or "").strip()
+        rule = CS_ARGS.get(name)
+        if not rule or name in seen or not rule.fullmatch(value):
+            raise ActionError(f"인자를 쓸 수 없습니다: {name}")
+        seen.add(name)
+        if name == "numsections" and int(value) == 0:
+            continue
+        out.append(f"--{name}={value}")
+    if "example" not in seen or "host" not in seen:
+        raise ActionError("학기세팅에는 example(예시 강좌 ID)과 host(LMS 주소) 인자가 있어야 합니다")
+    return out
+
+
+def cs_call(argv: list[str], progress=lambda text: None, popen=subprocess.Popen) -> dict:
+    """cs_remote.py 를 실행하고 JSON 결과를 돌려준다. 1분마다 진행을 알려 일감이 멈춘 것으로 보이지 않게 한다."""
+    proc = popen([sys.executable, *argv], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    started = time.time()
+    while True:
+        try:
+            out, err = proc.communicate(timeout=60)
+            break
+        except subprocess.TimeoutExpired:
+            if time.time() - started > CS_TIMEOUT:
+                proc.kill()
+                proc.communicate()
+                raise ActionError("학기세팅이 제한 시간 안에 끝나지 않았습니다. 서버 상태를 사람이 확인해야 합니다") from None
+            progress(f"학기세팅 실행 중 ({int((time.time() - started) / 60)}분)")
+    text = (out or b"").decode("utf-8", "replace")
+    start = text.find("{")
+    try:
+        data = json.loads(text[start:]) if start >= 0 else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise ActionError("학기세팅 결과를 읽지 못했습니다: " + ellipsis(text or (err or b"").decode("utf-8", "replace"), 300))
+    if data.get("error"):
+        raise ActionError(ellipsis(str(data["error"]), 500))
+    return data
+
+
+def _cs_parts(data: dict) -> tuple[int, dict, str]:
+    info = data.get("server") or {}
+    result = data.get("result")
+    if not isinstance(result, dict):
+        raise ActionError("학기세팅 묶음이 결과를 내지 않았습니다: " + ellipsis(str(data.get("output_tail") or ""), 300))
+    label = f"{info.get('school', '')} {info.get('server', '')}".strip()
+    if data.get("ran_as"):
+        label += f" ({data['ran_as']} 계정)"
+    return int(data.get("exit_code", 1)), result, label
+
+
+def _cs_reasons(result: dict) -> list[str]:
+    return [str(x) for x in (result.get("reasons") or result.get("problems") or []) if str(x).strip()]
+
+
+def cs_preview(spec: dict, school_id: int, target: str, settings, progress=lambda text: None, call=cs_call) -> dict:
+    args = cs_bundle_args(spec)
+    data = call([str(cs_script(settings)), "preview", "--school", str(int(school_id)), "--target", target, "--", *args], progress)
+    code, r, label = _cs_parts(data)
+    notes = _cs_reasons(r)
+    for c in r.get("checks") or []:
+        if isinstance(c, dict) and (c.get("status") == "block" or (c.get("status") == "warn" and c.get("key") not in CS_QUIET_CHECKS)):
+            notes.append(f"{c.get('label', '')}: {c.get('text', '')}")
+    count = int((r.get("target") or {}).get("apply_count") or 0)
+    ok = code == 0 and bool(r.get("ok"))
+    digest = str(r.get("preview_hash") or "")
+    changed = ok and count > 0 and bool(re.fullmatch(r"[0-9a-f]{64}", digest))
+    return {"ok": ok, "changed": changed, "server": label, "notes": notes, "hash": digest if changed else "",
+            "command": "course-setting " + " ".join(args),
+            "summary": str(r.get("summary") or "") or ("처리 불가" if not ok else "바꿀 것이 없습니다")}
+
+
+def cs_apply(spec: dict, school_id: int, target: str, previous: dict, settings, progress=lambda text: None, call=cs_call) -> dict:
+    digest = str(previous.get("hash") or "")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ActionError("미리 보기의 확인값이 없습니다. 미리 보기를 다시 하세요")
+    args = cs_bundle_args(spec)
+    data = call([str(cs_script(settings)), "apply", "--school", str(int(school_id)), "--target", target,
+                 "--approve", digest, "--", *args], progress)
+    code, r, label = _cs_parts(data)
+    summary = str(r.get("summary") or "")
+    backup = str(r.get("backup_dir") or "")
+    base = {"server": label, "command": "course-setting " + " ".join(args), "backup": backup}
+    if code == 0 and r.get("status") == "applied":
+        return {**base, "ok": True, "changed": True, "value": ellipsis(summary, 500), "summary": summary or "학기세팅을 적용했습니다"}
+    if code == 0:
+        return {**base, "ok": True, "changed": False, "summary": summary or "바꿀 것이 없습니다"}
+    why = " / ".join(_cs_reasons(r)) or summary
+    head = "도중에 멈춰 바뀐 값이 남았습니다. 백업으로 복원해야 합니다" if code == 5 else f"학기세팅이 종료코드 {code} 로 끝났습니다(바뀐 것 없음)"
+    return {**base, "ok": False, "changed": False, "summary": ellipsis(f"{head}: {why}", 1400)}
+
+
 # --------------------------------------------------------------------------- 일감
 def allowed(settings, step: str) -> bool:
     allow = str(getattr(settings, "action_allow", "") or "").lower()
     return allow == "apply" or (allow == "preview" and step == "preview")
 
 
-def run(job_input: dict, settings, progress=lambda text: None, connector=None) -> dict:
+def run(job_input: dict, settings, progress=lambda text: None, connector=None, cs=cs_call) -> dict:
     """조치 일감 하나. iWorks 에 올릴 결과({"action": …})를 돌려준다."""
     step = str(job_input.get("step") or "preview")
     spec = job_input.get("spec") or {}
@@ -271,10 +385,21 @@ def run(job_input: dict, settings, progress=lambda text: None, connector=None) -
     builtin = str(spec.get("builtin") or "")
     if step not in ("preview", "apply", "verify"):
         raise ActionError(f"모르는 단계입니다: {step}")
-    if builtin and builtin != "cronfix":
+    if builtin and builtin not in ("cronfix", "coursesetting"):
         raise ActionError(f"이 워커가 모르는 내장 조치입니다: {builtin}")
     if not allowed(settings, step):
         raise ActionError(f"이 워커는 조치의 {step} 단계를 허용하지 않습니다(.env 의 SLACKAI_ACTION_ALLOW)")
+
+    if builtin == "coursesetting":
+        # 서버 접속·묶음 올리기·지우기는 cs_remote.py 가 한다(여기서 서버를 열지 않는다)
+        sid = int(school.get("id") or 0)
+        if step == "preview":
+            progress(f"학기세팅 미리 보기 ({school.get('name') or '-'} {'운영' if target == 'ops' else '테스트'})")
+            return {"action": cs_preview(spec, sid, target, settings, progress, cs)}
+        if step == "apply":
+            progress(f"학기세팅 적용 ({school.get('name') or '-'} {'운영' if target == 'ops' else '테스트'})")
+            return {"action": cs_apply(spec, sid, target, previous, settings, progress, cs)}
+        raise ActionError("학기세팅에는 확인 단계가 없습니다")
 
     progress(f"서버 접속 ({school.get('name') or '-'} {'운영 1번' if target == 'ops' else '테스트'})")
     session = (connector or CoachConnector(getattr(settings, "coach_dir", ""))).open(int(school.get("id") or 0), target)
