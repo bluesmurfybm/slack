@@ -359,6 +359,32 @@ def test_coursesetting_leaves_doubtful_cases_to_a_person(tmp_path):
     assert cs_act("apply", settings, nochange, previous={"hash": CS_HASH})[0]["changed"] is False
 
 
+def test_coursesetting_compares_the_ticket_with_the_example_course(tmp_path):
+    settings, script = cs_settings(tmp_path)
+    values = [{"label": "진도처리 사용여부", "value": "예"}, {"label": "온라인출석부 사용여부", "value": "예 (인정방식: 출석인정 진도)"},
+              {"label": "지각기능 사용여부", "value": "아니오"}, {"label": "오프라인 출석부", "value": "아니오"}]
+    reply = {"server": {"school": "가나대", "server": "s"}, "exit_code": 0, "result": {
+        "ok": True, "summary": "처리 가능", "preview_hash": CS_HASH, "target": {"apply_count": 3, "year": 2026, "semester_code": "21"},
+        "operations": [{"type": "completion_setting", "values": values}]}}
+
+    def spec(**want):
+        return {"builtin": "coursesetting", "args": CS_SPEC["args"] + [{"name": k, "value": v} for k, v in want.items()]}
+
+    # 티켓과 같거나 티켓에 적혀 있지 않으면(0 · x) 그대로 진행한다. 견주는 인자는 묶음에 넘기지 않는다
+    pre, calls = cs_act("preview", settings, reply, spec=spec(year="2026", term="21", progress="x", online="y", late="n", offline="x"))
+    assert pre["notes"] == [] and pre["changed"] and calls[0][-2:] == ["--example=9453", "--host=cyber.oo.ac.kr"]
+    assert cs_act("preview", settings, reply, spec=spec(year="0", term="0"))[0]["notes"] == []
+    # 다르면 사람이 확인한다
+    notes = cs_act("preview", settings, reply, spec=spec(year="2026", term="11", online="n", late="n"))[0]["notes"]
+    assert len(notes) == 2 and "여름학기(11)" in notes[0] and "겨울학기(21)" in notes[0] and "온라인출석부 사용여부: 티켓 '아니오'" in notes[1]
+    assert "연도: 티켓 2025, 예시 강좌 2026" in cs_act("preview", settings, reply, spec=spec(year="2025"))[0]["notes"][0]
+    # 예전 묶음처럼 그 값이 미리 보기에 없으면 견주지 못했다고 알린다
+    old = {**reply, "result": {**reply["result"], "operations": [{"type": "completion_setting", "values": values[1:]}]}}
+    assert "견주지 못했습니다" in cs_act("preview", settings, old, spec=spec(progress="y"))[0]["notes"][0]
+    with pytest.raises(ActionError):
+        cs_act("preview", settings, reply, spec=spec(term="30"))
+
+
 def test_coursesetting_rejects_bad_arguments_and_respects_allow(tmp_path):
     settings, _ = cs_settings(tmp_path)
     for args in ([{"name": "example", "value": "9453"}],                                                   # host 없음

@@ -283,6 +283,11 @@ def script_apply(spec: dict, s: Session, previous: dict) -> dict:
 # 묶음을 올리고·웹 서버 계정으로 다시 실행하고·지우는 일은 cs_remote.py 가 한다. 여기서는 인자를 다시 확인하고 결과만 옮긴다.
 CS_ARGS = {"example": re.compile(r"[1-9][0-9]{0,9}"), "host": re.compile(r"[A-Za-z0-9.-]{1,200}"),
            "numsections": re.compile(r"[0-9]{1,2}")}
+# 티켓에 적힌 값(AI 가 읽은 것). 묶음에는 넘기지 않고, 미리 보기가 읽은 예시 강좌의 값과 견준다. 0 · x 는 "티켓에 적혀 있지 않음"
+CS_EXPECT = {"year": re.compile(r"0|20[0-9]{2}"), "term": re.compile(r"0|10|11|20|21"),
+             "progress": re.compile(r"[ynx]"), "online": re.compile(r"[ynx]"), "late": re.compile(r"[ynx]"), "offline": re.compile(r"[ynx]")}
+CS_TERMS = {"10": "1학기", "11": "여름학기", "20": "2학기", "21": "겨울학기"}
+CS_EXPECT_ROWS = {"progress": "진도처리 사용여부", "online": "온라인출석부 사용여부", "late": "지각기능 사용여부", "offline": "오프라인 출석부"}
 CS_TIMEOUT = 1800
 CS_QUIET_CHECKS = ("rows", "readiness")   # 늘 나오는 안내(함께 바뀌는 테이블, 접속 계정). 적용은 cs_remote 가 웹 서버 계정으로 한다
 
@@ -299,11 +304,11 @@ def cs_bundle_args(spec: dict) -> list[str]:
     out, seen = [], set()
     for a in spec.get("args") or []:
         name, value = str(a.get("name") or ""), str(a.get("value") or "").strip()
-        rule = CS_ARGS.get(name)
+        rule = CS_ARGS.get(name) or CS_EXPECT.get(name)
         if not rule or name in seen or not rule.fullmatch(value):
             raise ActionError(f"인자를 쓸 수 없습니다: {name}")
         seen.add(name)
-        if name == "numsections" and int(value) == 0:
+        if name in CS_EXPECT or (name == "numsections" and int(value) == 0):
             continue
         out.append(f"--{name}={value}")
     if "example" not in seen or "host" not in seen:
@@ -353,6 +358,36 @@ def _cs_reasons(result: dict) -> list[str]:
     return [str(x) for x in (result.get("reasons") or result.get("problems") or []) if str(x).strip()]
 
 
+def cs_mismatches(spec: dict, result: dict) -> list[str]:
+    """티켓에 적힌 값과 예시 강좌에서 읽은 값이 다른 것. 하나라도 있으면 사람이 확인한다(자동으로 실행하지 않는다)."""
+    want = {str(a.get("name") or ""): str(a.get("value") or "").strip() for a in spec.get("args") or []}
+    want = {k: v for k, v in want.items() if k in CS_EXPECT and v not in ("", "0", "x")}
+    if not want:
+        return []
+    out = []
+    target = result.get("target") or {}
+    year, term = str(target.get("year") or ""), str(target.get("semester_code") or "")
+    if "year" in want and want["year"] != year:
+        out.append(f"티켓과 예시 강좌가 다릅니다 — 연도: 티켓 {want['year']}, 예시 강좌 {year or '알 수 없음'}")
+    if "term" in want and want["term"] != term:
+        out.append(f"티켓과 예시 강좌가 다릅니다 — 학기: 티켓 {CS_TERMS[want['term']]}({want['term']}), "
+                   f"예시 강좌 {CS_TERMS.get(term, '학기 코드')}({term or '알 수 없음'})")
+    rows = {}
+    for op in result.get("operations") or []:
+        if isinstance(op, dict) and op.get("type") == "completion_setting":
+            rows = {str(v.get("label") or ""): str(v.get("value") or "") for v in op.get("values") or [] if isinstance(v, dict)}
+    for key, label in CS_EXPECT_ROWS.items():
+        if key not in want:
+            continue
+        asked = "예" if want[key] == "y" else "아니오"
+        got = rows.get(label, "")
+        if not got:
+            out.append(f"티켓에 적힌 {label}('{asked}')를 예시 강좌와 견주지 못했습니다(미리 보기에 그 값이 없음)")
+        elif got.startswith("예") != (asked == "예"):
+            out.append(f"티켓과 예시 강좌가 다릅니다 — {label}: 티켓 '{asked}', 예시 강좌대로 넣으면 '{got}'")
+    return out
+
+
 def cs_preview(spec: dict, school_id: int, target: str, settings, progress=lambda text: None, call=cs_call) -> dict:
     args = cs_bundle_args(spec)
     data = call([str(cs_script(settings)), "preview", "--school", str(int(school_id)), "--target", target, "--", *args], progress)
@@ -363,6 +398,8 @@ def cs_preview(spec: dict, school_id: int, target: str, settings, progress=lambd
             notes.append(f"{c.get('label', '')}: {c.get('text', '')}")
     count = int((r.get("target") or {}).get("apply_count") or 0)
     ok = code == 0 and bool(r.get("ok"))
+    if ok:
+        notes.extend(cs_mismatches(spec, r))
     digest = str(r.get("preview_hash") or "")
     changed = ok and count > 0 and bool(re.fullmatch(r"[0-9a-f]{64}", digest))
     return {"ok": ok, "changed": changed, "server": label, "notes": notes, "hash": digest if changed else "",
