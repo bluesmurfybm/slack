@@ -385,6 +385,30 @@ def test_coursesetting_compares_the_ticket_with_the_example_course(tmp_path):
         cs_act("preview", settings, reply, spec=spec(term="30"))
 
 
+def test_coursesetting_narrows_the_target_and_asks_a_person(tmp_path):
+    settings, _ = cs_settings(tmp_path)
+    reply = {"server": {"school": "가나대", "server": "s"}, "exit_code": 0, "result": {
+        "ok": True, "summary": "처리 가능", "preview_hash": CS_HASH,
+        "target": {"apply_count": 3, "semester_total": 17, "target_count": 6, "by_type": {"R_OFF": 8, "R_ON": 9}, "course_types": ["R_OFF"]}}}
+
+    def spec(**more):
+        return {"builtin": "coursesetting", "args": CS_SPEC["args"] + [{"name": k, "value": v} for k, v in more.items()]}
+
+    # 좁히지 않으면(0 · all) 묶음에 넘기지 않고, 확인 사유도 없다
+    pre, calls = cs_act("preview", settings, reply, spec=spec(exclude="0", scope="all"))
+    assert calls[0][-2:] == ["--example=9453", "--host=cyber.oo.ac.kr"] and pre["notes"] == []
+    # 제외 강좌 · 같은 강좌 타입만: 묶음 인자로 넘기고, 사람이 대상을 확인하게 한다. 적용 때도 같은 인자
+    pre, calls = cs_act("preview", settings, reply, spec=spec(exclude="32758,32759", scope="type"))
+    assert calls[0][-2:] == ["--exclude-ids=32758,32759", "--course-types=example"]
+    assert len(pre["notes"]) == 1 and "대상 6개" in pre["notes"][0] and "R_OFF" in pre["notes"][0] and "32758,32759" in pre["notes"][0]
+    applied = {"server": {}, "exit_code": 0, "result": {"ok": True, "status": "applied", "summary": "적용 완료"}}
+    _, calls = cs_act("apply", settings, applied, spec=spec(exclude="32758,32759", scope="type"), previous={"hash": CS_HASH})
+    assert calls[0][-2:] == ["--exclude-ids=32758,32759", "--course-types=example"]
+    for bad in ({"exclude": "1,a"}, {"exclude": "1;id"}, {"scope": "R_OFF"}):
+        with pytest.raises(ActionError):
+            cs_act("preview", settings, reply, spec=spec(**bad))
+
+
 def test_coursesetting_rejects_bad_arguments_and_respects_allow(tmp_path):
     settings, _ = cs_settings(tmp_path)
     for args in ([{"name": "example", "value": "9453"}],                                                   # host 없음

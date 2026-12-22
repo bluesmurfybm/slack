@@ -282,7 +282,9 @@ def script_apply(spec: dict, s: Session, previous: dict) -> dict:
 # --------------------------------------------------------------------------- 학기세팅 (blue-app course-setting)
 # 묶음을 올리고·웹 서버 계정으로 다시 실행하고·지우는 일은 cs_remote.py 가 한다. 여기서는 인자를 다시 확인하고 결과만 옮긴다.
 CS_ARGS = {"example": re.compile(r"[1-9][0-9]{0,9}"), "host": re.compile(r"[A-Za-z0-9.-]{1,200}"),
-           "numsections": re.compile(r"[0-9]{1,2}")}
+           "numsections": re.compile(r"[0-9]{1,2}"),
+           # 대상 좁히기. exclude: 빼는 강좌 ID(쉼표, 없으면 0). scope: all 학기 전체 / type 예시 강좌와 같은 강좌 타입만
+           "exclude": re.compile(r"0|[1-9][0-9]{0,9}(,[1-9][0-9]{0,9}){0,49}"), "scope": re.compile(r"all|type")}
 # 티켓에 적힌 값(AI 가 읽은 것). 묶음에는 넘기지 않고, 미리 보기가 읽은 예시 강좌의 값과 견준다. 0 · x 는 "티켓에 적혀 있지 않음"
 CS_EXPECT = {"year": re.compile(r"0|20[0-9]{2}"), "term": re.compile(r"0|10|11|20|21"),
              "progress": re.compile(r"[ynx]"), "online": re.compile(r"[ynx]"), "late": re.compile(r"[ynx]"), "offline": re.compile(r"[ynx]")}
@@ -309,6 +311,14 @@ def cs_bundle_args(spec: dict) -> list[str]:
             raise ActionError(f"인자를 쓸 수 없습니다: {name}")
         seen.add(name)
         if name in CS_EXPECT or (name == "numsections" and int(value) == 0):
+            continue
+        if name == "exclude":
+            if value != "0":
+                out.append(f"--exclude-ids={value}")
+            continue
+        if name == "scope":
+            if value == "type":
+                out.append("--course-types=example")
             continue
         out.append(f"--{name}={value}")
     if "example" not in seen or "host" not in seen:
@@ -388,6 +398,23 @@ def cs_mismatches(spec: dict, result: dict) -> list[str]:
     return out
 
 
+def cs_narrowed(args: list[str], result: dict) -> list[str]:
+    """대상을 좁힌 요청(제외 강좌 · 같은 강좌 타입만)은 사람이 대상을 확인한다(자동으로 실행하지 않는다)."""
+    how = []
+    for a in args:
+        if a.startswith("--exclude-ids="):
+            how.append("제외 강좌 " + a.split("=", 1)[1])
+        elif a == "--course-types=example":
+            how.append("예시 강좌와 같은 강좌 타입만")
+    if not how:
+        return []
+    target = result.get("target") or {}
+    types = ", ".join(f"{k} {v}개" for k, v in (target.get("by_type") or {}).items())
+    picked = ", ".join(str(x) for x in target.get("course_types") or [])
+    return [f"대상을 좁힌 요청입니다({' · '.join(how)}). 학기 전체 {target.get('semester_total', '?')}개 가운데 대상 {target.get('target_count', '?')}개"
+            + (f", 고른 타입 {picked}" if picked else "") + (f" (학기의 타입: {types})" if types else "") + " — 요청과 맞는지 확인하세요"]
+
+
 def cs_preview(spec: dict, school_id: int, target: str, settings, progress=lambda text: None, call=cs_call) -> dict:
     args = cs_bundle_args(spec)
     data = call([str(cs_script(settings)), "preview", "--school", str(int(school_id)), "--target", target, "--", *args], progress)
@@ -400,6 +427,7 @@ def cs_preview(spec: dict, school_id: int, target: str, settings, progress=lambd
     ok = code == 0 and bool(r.get("ok"))
     if ok:
         notes.extend(cs_mismatches(spec, r))
+        notes.extend(cs_narrowed(args, r))
     digest = str(r.get("preview_hash") or "")
     changed = ok and count > 0 and bool(re.fullmatch(r"[0-9a-f]{64}", digest))
     return {"ok": ok, "changed": changed, "server": label, "notes": notes, "hash": digest if changed else "",

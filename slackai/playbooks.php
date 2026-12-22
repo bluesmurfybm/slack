@@ -109,7 +109,8 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
             <code>builtin:coursesetting</code>(학기세팅: 예시 강좌의 이수/진도 설정·주차 영역명·출석 인정기간을 그 학기 강좌에 넣기.
             인자는 <code>example</code>·<code>host</code>·<code>numsections</code>(0 이면 주차 수 그대로).
             티켓에 적힌 값을 <code>year</code>·<code>term</code>(10·11·20·21)·<code>progress</code>·<code>online</code>·<code>late</code>·<code>offline</code>(y·n) 인자로 받으면
-            예시 강좌의 값과 견주어, 다르면 확인 필요로 남기고 자동으로 실행하지 않습니다(적혀 있지 않으면 0 · x)).
+            예시 강좌의 값과 견주어, 다르면 확인 필요로 남기고 자동으로 실행하지 않습니다(적혀 있지 않으면 0 · x).
+            <code>exclude</code>(빼는 강좌 ID, 쉼표. 없으면 0)·<code>scope</code>(all 학기 전체 / type 예시 강좌와 같은 강좌 타입만)로 대상을 좁히면 사람이 대상을 확인해야 실행됩니다).
            
             실행은 <code>slackai_action_mode</code> 설정과 워커의 <code>SLACKAI_ACTION_ALLOW</code> 가 모두 허용해야 됩니다.</div>
         </div>
