@@ -1516,6 +1516,7 @@ function closeModal() {
   document.querySelectorAll(".modal").forEach(m => m.hidden = true);
 }
 document.querySelectorAll(".modal").forEach(m => {
+  m.addEventListener("mousedown", e => { if (e.target === m) closeModal(); });
   m.addEventListener("click", e => { if (e.target.hasAttribute("data-close")) closeModal(); });
 });
 document.addEventListener("keydown", e => {
