@@ -792,7 +792,7 @@ function cellControl(f, v, r) {
   }
   if (f.type === "pw") {
     return `<input class="dedit dpw" type="password" value="${escA(flatPw(v))}"
-                   data-orig="${escA(v)}" autocomplete="off">`;
+                   data-orig="${escA(v)}" autocomplete="new-password">`;
   }
   if (f.type === "area") {
     const ph = f.placeholder ? ` placeholder="${escA(f.placeholder)}"` : "";
@@ -800,7 +800,7 @@ function cellControl(f, v, r) {
          + (f.hint ? `<div class="fhint">${esc(f.hint)}</div>` : "");
   }
   // 학교명 중 26곳은 엑셀에서 온 줄바꿈이 들어 있다. input 은 줄바꿈을 못 담으므로 펴서 보여 준다.
-  const input = `<input class="dedit" type="text"${f.num ? ' inputmode="numeric"' : ""}${f.suggest ? ` list="dl-${escA(f.key)}" autocomplete="off"` : ""} value="${escA(flatPw(v))}" data-orig="${escA(v)}">`;
+  const input = `<input class="dedit" type="text" autocomplete="off"${f.num ? ' inputmode="numeric"' : ""}${f.suggest ? ` list="dl-${escA(f.key)}"` : ""} value="${escA(flatPw(v))}" data-orig="${escA(v)}">`;
   const parts = partsOf(f);
   const hint = f.hint ? `<div class="fhint">${esc(f.hint)}</div>` : "";
   if (!parts.length) return input + hint;
@@ -819,7 +819,7 @@ function subControl(p, r) {
       <input class="dsub" type="checkbox" data-sub="${escA(p.key)}"${on ? " checked" : ""} data-orig="${on ? "1" : "0"}"> ${esc(p.text || p.label)}
     </label>`;
   }
-  const input = `<input class="dsub" type="text"${numOf(p.key)}${suggestOf(p.key)}${placeholderOf(p.key)} data-sub="${escA(p.key)}" value="${escA(v)}" data-orig="${escA(v)}">`;
+  const input = `<input class="dsub" type="text" autocomplete="off"${numOf(p.key)}${suggestOf(p.key)}${placeholderOf(p.key)} data-sub="${escA(p.key)}" value="${escA(v)}" data-orig="${escA(v)}">`;
   if (p.num) return `<label class="dnum" title="${escA(p.label)}">${input}${p.text ? " " + esc(p.text) : ""}</label>`;
   return `<label class="dtxt" title="${escA(p.label)}">${esc(p.short || p.label)} :${input}</label>`;
 }
@@ -1179,7 +1179,7 @@ function hintOf(key) {
 /* 자동 완성 칸(SSO 제품)은 후보 목록(datalist)을 붙인다 */
 function suggestOf(key) {
   const f = ALLF.find(x => x.key === key);
-  return f && f.suggest ? ` list="dl-${escA(key)}" autocomplete="off"` : "";
+  return f && f.suggest ? ` list="dl-${escA(key)}"` : "";
 }
 
 function cellHtml(key, label, type, value) {
@@ -1195,7 +1195,7 @@ function cellHtml(key, label, type, value) {
     return `<label class="ecell">
       <span>${esc(label)}</span>
       <div class="pwbox">
-        <input data-k="${escA(key)}" type="password" value="${escA(flatPw(value))}" autocomplete="off">
+        <input data-k="${escA(key)}" type="password" value="${escA(flatPw(value))}" autocomplete="new-password">
         <button type="button" class="eye" data-eye="${escA(key)}" title="표시/숨김">${EYE_OFF}</button>
       </div>
     </label>`;
@@ -1203,7 +1203,7 @@ function cellHtml(key, label, type, value) {
   return `<label class="ecell${type === "area" ? " full" : ""}">
     <span>${esc(label)}</span>
     ${type === "area" ? `<textarea data-k="${escA(key)}" rows="${(ALLF.find(x => x.key === key) || {}).rows || 3}"${placeholderOf(key)}>${v}</textarea>`
-                      : `<input data-k="${escA(key)}" type="text"${numOf(key)}${suggestOf(key)}${placeholderOf(key)} value="${escA(value || "")}">`}
+                      : `<input data-k="${escA(key)}" type="text" autocomplete="off"${numOf(key)}${suggestOf(key)}${placeholderOf(key)} value="${escA(value || "")}">`}
     ${hintOf(key)}
   </label>`;
 }
@@ -1516,7 +1516,7 @@ function closeModal() {
   document.querySelectorAll(".modal").forEach(m => m.hidden = true);
 }
 document.querySelectorAll(".modal").forEach(m => {
-  m.addEventListener("click", e => { if (e.target === m || e.target.hasAttribute("data-close")) closeModal(); });
+  m.addEventListener("click", e => { if (e.target.hasAttribute("data-close")) closeModal(); });
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
