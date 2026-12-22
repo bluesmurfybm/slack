@@ -1037,6 +1037,54 @@ def test_docrun_blocks_server_level_commands_even_when_applying():
         assert docrun.never_problem(c), c
 
 
+def test_docrun_root_runs_only_reads_and_link_making():
+    ok = ["ls -ld /data/Contents/a/assigndownload", "stat -c '%U:%G' /data/Contents/a",
+          "ln -s /data/Contents/a/assigndownload /data/WebRoot/a/moodle/_assigndownload",
+          "chown -h daemon:daemon /data/WebRoot/a/moodle/_assigndownload", "mkdir /data/Contents/a/assigndownload"]
+    for c in ok:
+        assert docrun.root_problem(c) == "", c
+    bad = ["chmod 777 /data/Contents/a/assigndownload", "rm -f /tmp/x", "php /a/assigndown.php cmid=12", "mv /a/b /c/d",
+           "chown -R daemon /data/Contents/a", "chown daemon /data/WebRoot/a/moodle/config.php", "ln /a/b /c/d",
+           "ln -s /a/b /c/d; chmod 777 /c/d", 'ln -s "$T" /c/d', "ln -s /a/* /c/d", "mkdir -p -m 777 /a/b",
+           "sudo -u daemon ls /a", "echo x > /etc/cron.d/x", "find /a -delete"]
+    for c in bad:
+        assert docrun.root_problem(c), c
+
+
+def test_docrun_runs_as_another_account_with_the_password_kept_on_the_worker():
+    class SudoServer:                                    # 비밀번호를 묻는 sudo 를 가진 서버
+        label, host, user = "운영서버 1", "10.0.0.1", "ubion"
+
+        def __init__(self):
+            self.commands = []
+
+        def run(self, command, stdin=None, timeout=90):
+            self.commands.append(command)
+            if command == "sudo -n true":
+                return 1, "", "a password is required"
+            if command.startswith("sudo -S -p '' "):
+                assert stdin == b"pw\n", "sudo 에는 비밀번호만 간다"
+            return 0, "", ""
+
+    srv = SudoServer()
+    conn = FakeConnector(srv, moodle_dir="/data/WebRoot/a/moodle", php="/usr/bin/php")
+    calls = [call(1, "mkdir -m 777 /data/Contents/a/assigndownload/12", run_as="daemon"),
+             call(2, "chown -h daemon:daemon /data/WebRoot/a/moodle/_assigndownload", run_as="root"),
+             call(3, "chmod 777 /data/Contents/a", run_as="root"), call(4, "ls /a", run_as="a b"), call(5, "id", run_as="ubion")]
+    api = DocApi([{"state": "calls", "calls": calls}, FINAL])
+    out = docrun.run(doc_job("apply"), SimpleNamespace(action_allow="apply", coach_dir=""), api, "pc:1", connector=conn, sleep=lambda s: None)
+
+    assert srv.commands == ["sudo -n true",
+                            "sudo -S -p '' sudo -u daemon sh -c 'mkdir -m 777 /data/Contents/a/assigndownload/12'",
+                            "sudo -S -p '' sh -c 'chown -h daemon:daemon /data/WebRoot/a/moodle/_assigndownload'",
+                            "id"]                         # 막힌 명령은 서버에 가지 않고, 접속 계정과 같으면 그대로 실행한다
+    sent = api.sent[1]
+    assert [r["is_error"] for r in sent] == [False, False, True, True, False]
+    assert "pw" not in json.dumps(out) and "pw" not in json.dumps(sent)
+    assert [e["command"] for e in out["docrun"]["log"]][:2] == [
+        "(daemon) mkdir -m 777 /data/Contents/a/assigndownload/12", "(root) chown -h daemon:daemon /data/WebRoot/a/moodle/_assigndownload"]
+
+
 class DocServer:
     label, host, user = "운영서버 1", "10.0.0.1", "moodle"
 

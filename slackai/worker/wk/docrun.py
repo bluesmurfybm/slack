@@ -4,12 +4,14 @@
 문서·티켓·대화·마지막 답은 iWorks 서버에 있다. 이 PC 가 올리는 것은 도구 결과와 실행한 명령의 목록뿐이다.
 
 도구
-  server_command  그 대학 운영 1번 서버에서 셸 명령 하나. 접속 계정 그대로 실행한다(비밀번호 sudo 는 하지 않는다)
+  server_command  그 대학 운영 1번 서버에서 셸 명령 하나. 접속 계정 그대로 실행한다.
+                  run_as 를 주면 그 계정(root 또는 웹서버 계정)으로 실행한다. 비밀번호는 작업기가 넣고 모델에게는 가지 않는다
   db_query        그 서버의 무들 DB 조회. ai-coach 의 조회 전용 검사와 실행기를 그대로 쓴다
 
 지키는 것
   - 테스트(mode=test)에서는 읽기 명령만 통과시킨다(허용 목록). 통과하지 못한 명령은 실행하지 않고 모델에게 이유를 돌려준다.
   - 자동화(mode=apply)에서도 서버 자체를 건드리는 명령(재시작·계정·크론·패키지·DB 직접 접속 등)과 범위가 불분명한 rm -r 은 막는다.
+  - root 로는 조회 명령과 링크 만들기(ln -s)·링크 소유자 바꾸기(chown -h)·폴더 만들기(mkdir)만 한다. 그 밖의 일은 웹서버 계정으로 한다.
   - VPN 이 필요한 대학으로 등록돼 있으면 접속하지 않는다.
   - SLACKAI_ACTION_ALLOW(조치 지침과 같은 설정)가 그 방식을 허용하지 않으면 시작하지 않는다(preview: 조회만, apply: 실제 실행까지).
 서버 접속은 조치 지침과 같은 접속 코드(wk/action.py 의 CoachConnector)를 쓴다. 접속은 모델이 처음 도구를 부를 때 한다.
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import time
 
 from wk.action import CoachConnector
@@ -42,6 +45,10 @@ mysql mysqldump mariadb psql sqlplus git svn scp sftp rsync ssh nc ncat telnet e
 WHOLE_FILE = frozenset("cat head tail less more strings nl tac od xxd base64 cp".split())
 SECRET_FILES = re.compile(r"config\.php|checkWeb\w*\.sh")       # 비밀번호가 들어 있는 파일
 PREFIXES = frozenset("nohup exec time env command nice ionice".split())
+# root 로 실행해도 되는 것: 조회 명령과 아래 셋뿐이다(권한을 넓히는 chmod, 지우는 rm 은 없다)
+ROOT_WRITES = frozenset("ln chown mkdir".split())
+ACCOUNT = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+PLAIN_PATH = re.compile(r"^/[\w.-]+(/[\w.-]+)+/?$")
 
 
 class DocRunError(Exception):
@@ -164,6 +171,42 @@ def never_problem(command: str) -> str:
     return ""
 
 
+def root_problem(command: str) -> str:
+    """root 로 실행하면 안 되는 명령이면 그 이유, 괜찮으면 ''. 조회 명령과 ln -s · chown -h · mkdir 만 된다."""
+    try:
+        skel = skeleton(command)
+    except ValueError as e:
+        return str(e)
+    if re.search(r">(?!\s*&\d|\s*/dev/null(?![\w/.-]))", re.sub(r"\d?>&\d", "", skel)):
+        return "root 로는 파일로 내보내지(>) 않습니다"
+    for words in segments(skel):
+        name = _name(words[0])
+        if name in ("sudo", *PREFIXES):
+            return f"root 로 실행할 때는 {name} 을(를) 붙이지 않습니다"
+        if name not in READ_ONLY and name not in ROOT_WRITES:
+            return f"root 로는 조회 명령과 ln -s · chown -h · mkdir 만 실행합니다({words[0]} 는 웹서버 계정으로 실행하세요)"
+        if name == "find" and FIND_WRITES.intersection(words):
+            return "root 로는 find 의 -delete · -exec 를 실행하지 않습니다"
+        if name == "curl" and any(w.startswith("-") and not CURL_READS.match(w) for w in words[1:]):
+            return "root 로는 curl 을 머리글 확인(-sI)에만 씁니다"
+        if name in ROOT_WRITES:
+            flags = [w for w in words[1:] if w.startswith("-")]
+            real = shlex.split(command) if len(segments(skel)) == 1 else []
+            paths = [w for w in real[1:] if not w.startswith("-")]
+            if not real or _name(real[0]) != name:
+                return f"root 로 실행하는 {name} 은(는) 다른 명령과 잇지 않고 한 줄에 하나만 적습니다"
+            if name == "ln" and (flags != ["-s"] or len(paths) != 2):
+                return "root 로는 ln -s <대상> <링크> 형태만 실행합니다"
+            if name == "chown" and (flags != ["-h"] or len(paths) != 2 or not re.match(r"^[a-z_][a-z0-9_-]*(:[a-z_][a-z0-9_-]*)?$", paths[0])):
+                return "root 로는 chown -h <계정>[:<그룹>] <링크> 형태만 실행합니다(링크 자신의 소유자만 바꾼다)"
+            if name == "mkdir" and (flags or len(paths) != 1):
+                return "root 로는 mkdir <폴더> 형태만 실행합니다"
+            targets = paths[1:] if name == "chown" else paths
+            if any(not PLAIN_PATH.match(t) for t in targets):
+                return f"root 로 실행하는 {name} 의 경로는 변수·별표 없이 끝까지 적은 절대 경로여야 합니다"
+    return ""
+
+
 def clip(text: str, n: int) -> str:
     text = (text or "").replace("\r\n", "\n")
     if len(text) <= n:
@@ -215,7 +258,10 @@ class Tools:
         try:
             if name == "server_command":
                 entry["command"] = str(args.get("command") or "").strip()
-                text, rc = self._command(entry["command"], args.get("timeout_sec"))
+                run_as = str(args.get("run_as") or "").strip()
+                if run_as:
+                    entry["command"] = f"({run_as}) {entry['command']}"   # 기록에 어느 계정으로 했는지 남긴다
+                text, rc = self._command(str(args.get("command") or "").strip(), args.get("timeout_sec"), run_as)
             elif name == "db_query":
                 entry["command"] = str(args.get("sql") or "").strip()
                 text, rc = self._query(entry["command"])
@@ -230,10 +276,14 @@ class Tools:
         self.log.append(entry)
         return text, rc in ("거절", "오류")
 
-    def _command(self, command: str, timeout) -> tuple[str, str]:
+    def _command(self, command: str, timeout, run_as: str = "") -> tuple[str, str]:
         if not command or len(command) > 4000 or "\x00" in command:
             raise DocRunError("명령이 비었거나 너무 깁니다")
+        if run_as and not ACCOUNT.match(run_as):
+            raise DocRunError("run_as 는 계정 이름 하나입니다(root 또는 웹서버 계정)")
         problem = never_problem(command) or (read_only_problem(command) if self.mode == "test" else "")
+        if not problem and run_as == "root":
+            problem = root_problem(command)
         if problem:
             raise DocRunError("실행하지 않았습니다: " + problem)
         try:
@@ -241,7 +291,12 @@ class Tools:
         except (TypeError, ValueError):
             seconds = TIMEOUT_DEFAULT
         s = self._open()
-        rc, out, err = s.server.run(command, timeout=seconds)
+        if not run_as or run_as == getattr(s.server, "user", ""):
+            rc, out, err = s.server.run(command, timeout=seconds)
+        else:
+            # 다른 계정으로: root 권한을 얻은 뒤(비밀번호는 접속 코드가 넣는다) 그 계정의 셸에서 실행한다
+            inner = "sh -c " + shlex.quote(command)
+            rc, out, err = s.root(inner if run_as == "root" else f"sudo -u {run_as} {inner}", timeout=seconds)
         text = self._greeting() + f"exit={rc}\n" + clip(out, OUT_MAX)
         if err.strip():
             text += "\n[stderr]\n" + clip(err, ERR_MAX)

@@ -33,7 +33,8 @@ const SLACKAI_DOCRUN_TOOLS = [
      'description' => '이 티켓 대학의 운영 서버에서 셸 명령 하나를 실행하고 종료 코드와 출력을 받는다. 호출마다 새 셸이다(변수·현재 폴더가 이어지지 않는다). 출력이 길면 가운데가 잘린다.',
      'input_schema' => ['type' => 'object', 'properties' => [
          'command' => ['type' => 'string', 'description' => '실행할 셸 명령'],
-         'timeout_sec' => ['type' => 'integer', 'description' => '기다릴 시간(초). 기본 90, 최대 600']],
+         'timeout_sec' => ['type' => 'integer', 'description' => '기다릴 시간(초). 기본 90, 최대 600'],
+         'run_as' => ['type' => 'string', 'description' => '이 계정으로 실행한다: root 또는 웹서버 계정 이름(예: daemon, apache). 비우면 접속 계정. 문서가 그렇게 하라고 한 단계에서만 쓴다']],
          'required' => ['command'], 'additionalProperties' => false]],
     ['name' => 'db_query',
      'description' => '그 서버의 무들 DB 를 조회한다. SELECT 한 문장만 된다. 표 이름은 {assign} 처럼 중괄호로 적는다. 개인정보 열은 가려져 나온다.',
@@ -124,7 +125,9 @@ function slackai_docrun_system(array $pb, string $mode): string {
 - server_command: 이 티켓 대학의 운영 서버(1번)에서 셸 명령 하나를 실행한다. 접속은 첫 호출 때 이루어지고, 첫 결과 앞에 서버 이름과 접속 코드가 찾아 둔 무들 폴더·php 경로가 붙는다.
   접속 코드는 개발 서버에 있는 그 대학의 checkWeb*.sh 를 읽어 운영 서버와 무들 폴더를 정한다. 그러므로 문서가 "개발 서버의 checkWeb 으로 운영 서버·폴더를 정한다"고 한 단계는 이 값으로 된 것이다.
   후보 폴더가 여러 개여도 이 폴더를 쓰되, 그 폴더의 wwwroot 가 티켓의 도메인과 맞는지는 문서대로 확인한다(맞지 않으면 멈춘다).
-  호출 사이에 변수와 현재 폴더는 이어지지 않는다. 비밀번호를 넣어야 하는 sudo 는 쓸 수 없다(sudo -n 만 된다).
+  호출 사이에 변수와 현재 폴더는 이어지지 않는다. 명령에 비밀번호를 넣어야 하는 sudo 를 직접 적을 수는 없다(sudo -n 만 된다).
+  다른 계정으로 실행해야 하면 명령에 sudo 를 붙이지 말고 run_as 에 계정을 적는다(비밀번호는 작업기가 넣는다). 문서가 그렇게 하라고 한 단계에서만 쓴다.
+  run_as 가 root 일 때는 조회 명령과 `ln -s <대상> <링크>` · `chown -h <계정>:<그룹> <링크>` · `mkdir <폴더>` 만 된다(한 번에 하나, 변수·별표 없는 절대 경로). 그 밖의 일은 웹서버 계정으로 한다.
   오래 걸리는 작업은 문서대로 백그라운드로 돌리고, sleep 을 섞은 짧은 명령으로 끝났는지 확인한다(명령 하나는 최대 600초).
 - db_query: 그 서버의 무들 DB 를 조회한다(SELECT 만). 문서의 SQL 은 이것으로 실행한다.
 - 문서가 말하는 다른 서버(개발 서버, 다운로드 전용 서버)에는 접속할 수 없다. 그것이 꼭 필요한 단계에 이르면 멈춘다.
