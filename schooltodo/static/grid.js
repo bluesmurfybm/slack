@@ -324,6 +324,7 @@ function openColMenu(e, col) {
 function closeColMenu() {
   APP.menuCol = null;
   APP.menuVer = null;
+  APP.menuCell = null;
   document.getElementById("colMenu").classList.remove("open");
 }
 
@@ -410,7 +411,7 @@ async function bulkApply(patch, what, rows, scope) {
 
 // 메뉴를 다시 그리면 눌린 요소가 문서에서 빠져 contains 로는 안쪽 클릭을 가릴 수 없다
 document.getElementById("colMenu").addEventListener("click", (e) => e.stopPropagation());
-document.addEventListener("click", () => { if (APP.menuCol || APP.menuVer != null) closeColMenu(); });
+document.addEventListener("click", () => { if (APP.menuCol || APP.menuVer != null || APP.menuCell) closeColMenu(); });
 
 /* ---------- 링크 복사 ---------- */
 
