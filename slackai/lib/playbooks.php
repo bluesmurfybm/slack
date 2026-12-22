@@ -30,7 +30,7 @@ function slackai_playbook_args_clean($args) {
         $seen[$name] = 1;
         $out[] = ['name' => $name, 'regex' => $regex, 'desc' => slackai_cut($a['desc'] ?? '', 200)];
     }
-    if (count($out) > 10) throw new SlackAiError('인자는 10개까지입니다');
+    if (count($out) > 12) throw new SlackAiError('인자는 12개까지입니다');
     return $out;
 }
 

@@ -73,7 +73,7 @@ const SLACKAI_T_RESOLVE_SCHEMA = [
         'reply' => ['type' => 'string', 'description' => '요청자에게 다는 답변(완료 메시지) 초안'],
         'ask' => ['type' => 'string', 'description' => '원인 파악에 꼭 필요한데 문의에 없는 정보를 요청자에게 묻는 글. 물을 것이 없으면 빈 문자열'],
         'playbook_id' => ['type' => 'integer', 'description' => '이 문의에 맞는 등록된 처리 지침의 id. 맞는 것이 없으면 0'],
-        'playbook_args' => ['type' => 'array', 'maxItems' => 10,
+        'playbook_args' => ['type' => 'array', 'maxItems' => 12,
                             'items' => ['type' => 'object',
                                         'properties' => ['name' => ['type' => 'string'], 'value' => ['type' => 'string']],
                                         'required' => ['name', 'value'], 'additionalProperties' => false]],
