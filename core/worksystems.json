@@ -37,6 +37,8 @@
   { "key": "sitehub", "emoji": "🗂️", "label": "BlueLab SiteHub", "path": "sitehub/index.php",
     "desc": "유지보수 사이트의 URL·계정·담당자·계약·처리 이력을 한곳에서 찾아 복사합니다.", "color": "#B7472A",
     "badge": "inbox" },
+  { "key": "siteblog", "emoji": "📝", "label": "SiteBlog", "path": "siteblog/index.php",
+    "desc": "사진과 주제로 블로그 초안을 AI 로 쓰고, 고쳐서 블루소프트 홈페이지에 등록합니다.", "color": "#0B7A75" },
   { "key": "schooltodo", "emoji": "✅", "label": "Coursemos TaskSheet", "path": "schooltodo/index.php",
     "desc": "대학마다 하나씩 해야 하는 일을 탭으로 만들고 대학별 조치 상태를 체크합니다.", "color": "#1D7044" },
   { "key": "csmspwdlog", "emoji": "🔐", "label": "Coursemos PwdLog", "path": "csmspwdlog/index.php",
