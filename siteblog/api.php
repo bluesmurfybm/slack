@@ -17,8 +17,8 @@
  *                                        tone(쓸 톤) · retone(참이면 지금의 글을 그 톤으로 바꿔 쓰고, 바꾸기 전 글은 제 톤으로 남긴다)
  *   POST {action:tone_view, id, ver, tone}   다른 톤으로 써 둔 글을 꺼내 보인다 (AI 를 부르지 않는다)
  *   POST {action:undo, id, ver}          AI 가 바꾸기 직전의 글로 되돌린다 (한 번)
- *   POST {action:publish, id, ver, force?}   (등록 계정) 홈페이지에 등록 · 수정.  홈페이지에서 직접 고친 글이면 409 home_conflict
- *   POST {action:print, id, on}              (등록 계정) 홈페이지 출력 켜기 · 끄기
+ *   POST {action:publish, id, ver, force?}   홈페이지에 등록 · 수정.  홈페이지에서 직접 고친 글이면 409 home_conflict
+ *   POST {action:print, id, on}              (출력 계정) 홈페이지 출력 켜기 · 끄기
  *   POST {action:delete, id}                 초안과 사진 지우기 (홈페이지 글은 그대로)
  */
 require_once __DIR__ . '/guard.php';
@@ -62,7 +62,7 @@ function sb_send(string $f, string $type): void {
 $me = current_portal_user();
 if (!$me) sb_out(['ok' => false, 'error' => '로그인이 필요합니다'], 401);
 sitehub_session_release();
-$canPublish = sb_can_publish($me);
+$canPrint = sb_can_print($me);
 
 try {
   $pdo = sb_db();
@@ -70,7 +70,7 @@ try {
   if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     if (isset($_GET['all'])) {
       sb_out(['ok' => true, 'posts' => sb_list($pdo), 'site' => sb_site_url(), 'shell' => sb_shell(), 'months' => SB_MONTHS, 'max_photos' => SB_MAX_PHOTOS,
-              'tones' => array_map(fn($t) => $t[0], SB_TONES), 'max_video' => SB_MAX_VIDEO, 'chunk' => SB_CHUNK, 'models' => sb_ai_models(), 'model' => sb_ai_model(), 'ai_ready' => sb_ai_key($me)[0] !== '', 'can_publish' => $canPublish,
+              'tones' => array_map(fn($t) => $t[0], SB_TONES), 'max_video' => SB_MAX_VIDEO, 'chunk' => SB_CHUNK, 'models' => sb_ai_models(), 'model' => sb_ai_model(), 'ai_ready' => sb_ai_key($me)[0] !== '', 'can_print' => $canPrint,
               'secret_ready' => strlen((string)sb_local('siteblog_api_secret', '')) >= 32]);
     }
     if (isset($_GET['home'])) {
@@ -105,9 +105,6 @@ try {
   }
   if (!is_array($in)) throw new Exception('요청 형식이 올바르지 않습니다.');
   $id = (int)($in['id'] ?? 0);
-  $needPublish = function () use ($canPublish) {
-    if (!$canPublish) sb_out(['ok' => false, 'error' => '홈페이지 등록 · 출력은 지정된 계정만 할 수 있습니다.'], 403);
-  };
 
   switch ((string)($in['action'] ?? '')) {
     case 'save':
@@ -152,13 +149,12 @@ try {
       sb_undo($pdo, $me, $id, (int)($in['ver'] ?? 0));
       sb_out(sb_one($pdo, $id));
     case 'publish':
-      $needPublish();
       set_time_limit(3600);   // 영상을 조각내 올리는 시간까지
       ignore_user_abort(true);
       sb_publish($pdo, $me, $id, (int)($in['ver'] ?? 0), !empty($in['force']));
       sb_out(sb_one($pdo, $id));
     case 'print':
-      $needPublish();
+      if (!$canPrint) sb_out(['ok' => false, 'error' => '홈페이지 출력은 지정된 계정만 켜고 끌 수 있습니다.'], 403);
       sb_print($pdo, $me, $id, !empty($in['on']));
       sb_out(sb_one($pdo, $id));
     case 'delete':

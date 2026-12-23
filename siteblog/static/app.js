@@ -194,8 +194,8 @@ function renderPost() {
     <span class="sb-foot-note" id="footNote"></span>
     <button type="button" class="btn-ghost" onclick="openPreview()"${p.body ? "" : " disabled"} title="홈페이지에 올라가면 어떻게 보일지 새 창으로 — 목록 카드와 글 화면">미리 보기</button>
     <button type="button" class="btn-ghost" onclick="save().then(() => showToast('저장했습니다'), fail)">저장</button>
-    ${c.can_publish ? `${p.home_id && p.state !== "changed" ? `<button type="button" class="btn-ghost" onclick="setPrint(${p.home_print ? 0 : 1})">${p.home_print ? "출력 끄기" : "홈페이지에 출력"}</button>` : ""}
-      <button type="button" class="btn-submit" onclick="publish()"${p.body ? "" : " disabled"}>${p.home_id ? "홈페이지 글 고치기" : "홈페이지에 등록"}</button>` : ""}
+    ${c.can_print && p.home_id && p.state !== "changed" ? `<button type="button" class="btn-ghost" onclick="setPrint(${p.home_print ? 0 : 1})">${p.home_print ? "출력 끄기" : "홈페이지에 출력"}</button>` : ""}
+    <button type="button" class="btn-submit" onclick="publish()"${p.body ? "" : " disabled"}>${p.home_id ? "홈페이지 글 고치기" : "홈페이지에 등록"}</button>
   </div>`;
   fillCates();
   renderPhotos();

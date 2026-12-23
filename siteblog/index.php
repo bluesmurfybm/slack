@@ -72,7 +72,7 @@ $noSecret = strlen((string)sb_local('siteblog_api_secret', '')) < 32;
   </header>
 
   <main class="wrap">
-    <?php if ($noSecret && sb_can_publish($me)): $key = bin2hex(random_bytes(32)); ?>
+    <?php if ($noSecret && sb_can_print($me)): $key = bin2hex(random_bytes(32)); ?>
     <div class="sb-setup">
       <b>홈페이지 연결이 아직 없습니다</b> — 아래 두 곳에 같은 비밀키를 넣고 새로 고침해 주세요. 이 키는 화면을 열 때마다 새로 만든 것이라 한 번에 양쪽에 붙여야 합니다.
       <p>① iworks 의 <code>config.local.php</code> 배열 안에</p>
