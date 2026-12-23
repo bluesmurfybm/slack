@@ -563,10 +563,16 @@ function sb_publish(PDO $pdo, array $me, int $id, int $ver, bool $force): void {
       $pdo->prepare("UPDATE sb_photos SET home_vurl = ? WHERE id = ?")->execute([$photos[$pid]['home_vurl'], $pid]);
     }
     $card = (int)$p['card_eim'];
-    $key = '800x500:' . $p['card_photo'] . ':' . sb_pos((string)$p['card_pos']) . ':' . $photos[$p['card_photo']]['file'];
+    $cardNote = '';
+    $key = 'card800x500:' . $p['card_photo'] . ':' . sb_pos((string)$p['card_pos']) . ':' . $photos[$p['card_photo']]['file'];
     if ($p['card_key'] !== $key || !$card) {   // 사진을 바꾸었거나, 보정했거나, 자를 위치를 옮겼다
       [$x, $y] = explode(' ', sb_pos((string)$p['card_pos']));
-      $card = (int)sb_home('card', ['eim_id' => (int)$photos[$p['card_photo']]['home_eim'], 'x' => (int)$x, 'y' => (int)$y])['eim_id'];
+      $c = sb_home('card', ['eim_id' => (int)$photos[$p['card_photo']]['home_eim'], 'x' => (int)$x, 'y' => (int)$y]);
+      $card = (int)$c['eim_id'];
+      if ((int)($c['w'] ?? 0) !== 800 || (int)($c['h'] ?? 0) !== 500) {   // 홈페이지의 blog_api.php 가 예전 판이다 — 다 된 것으로 적으면 새 판이 올라가도 다시 만들지 않는다
+        $key = '';
+        $cardNote = ' — 썸네일은 예전 크기입니다. 홈페이지의 blog_api.php 를 새 판으로 올린 뒤 다시 고쳐 주세요';
+      }
       $pdo->prepare("UPDATE sb_posts SET card_key = ?, card_eim = ? WHERE id = ?")->execute([$key, $card, $id]);
     }
     foreach (['top', 'bottom'] as $w) {   // 배경은 고른 사진에서 1920×300 으로 잘라 만든다 — 사진 · 위치 · 보정이 바뀌었을 때만 다시
@@ -583,7 +589,7 @@ function sb_publish(PDO $pdo, array $me, int $id, int $ver, bool $force): void {
     $r = $p['home_id'] ? sb_home('update', ['id' => (int)$p['home_id'], 'expect' => $force ? '' : $p['home_hash']] + $data) : sb_home('create', $data);
     $pdo->prepare("UPDATE sb_posts SET home_id = ?, home_print = ?, home_hash = ?, home_ver = ?, home_at = NOW() WHERE id = ?")
         ->execute([(int)$r['id'], (int)$r['print_yn'], $r['hash'], $ver, $id]);
-    sb_event($pdo, $id, $me, $p['home_id'] ? '홈페이지 글을 고쳤습니다' . ($force ? ' (홈페이지에서 직접 고친 내용을 덮음)' : '') : "홈페이지에 등록했습니다 (출력안함 · 글번호 {$r['id']})");
+    sb_event($pdo, $id, $me, ($p['home_id'] ? '홈페이지 글을 고쳤습니다' . ($force ? ' (홈페이지에서 직접 고친 내용을 덮음)' : '') : "홈페이지에 등록했습니다 (출력안함 · 글번호 {$r['id']})") . $cardNote);
   });
 }
 
