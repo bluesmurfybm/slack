@@ -3,7 +3,7 @@
 사진 여러 장과 주제를 넣으면 AI 가 **홈페이지에 실린 기존 글 전부**의 말투와 HTML 모양으로 초안을 쓴다.
 사람이 고친 뒤 홈페이지(bluesoft.co.kr)의 블로그에 등록하고, 확인한 다음 출력한다.
 
-- 초안은 포털에 로그인한 누구나 만든다. **홈페이지 등록 · 출력은 지정 계정만** 한다(기본은 SiteHub 관리 계정, `siteblog_publisher_emails` 로 바꾼다).
+- 초안은 포털에 로그인한 누구나 만든다. **홈페이지 등록 · 출력은 지정 계정만** 한다(기본은 SiteHub 관리 계정과 `guard.php` 의 `SB_DEFAULT_PUBLISHERS`, `siteblog_publisher_emails` 로 바꾼다).
 - 등록은 늘 **출력안함**으로 들어간다. 공개는 「홈페이지에 출력」을 따로 눌러야 한다.
 - 사진과 메모는 Anthropic API 로 나간다. 사진 속 사람의 동의와 이름 표기는 공개 전에 사람이 확인한다.
 
@@ -18,7 +18,7 @@ iworks `config.local.php` (이 파일은 사람이 고친다)
 | `anthropic_api_key` | sitequote · sitecms 와 같은 키. EnvLog AI 상자의 개인 키가 있으면 그것이 먼저 |
 | `siteblog_ai_model` | 기본 모델. 없으면 `claude-sonnet-5-6` (화면에서 글마다 고를 수 있다) |
 | `siteblog_ai_effort` | `low` · `medium` · `high` — 비우면 모델 기본값 |
-| `siteblog_publisher_emails` | 등록 · 출력을 할 수 있는 계정 목록 |
+| `siteblog_publisher_emails` | 등록 · 출력을 할 수 있는 계정 목록. 적으면 기본 계정 대신 이 목록만 쓴다 |
 
 홈페이지 저장소(`005_bluesoft.co.kr.git`)
 
