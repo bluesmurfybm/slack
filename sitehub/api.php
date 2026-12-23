@@ -1,6 +1,6 @@
 <?php
 /**
- * BlueLab SiteHub API (포털 로그인 필요). access_api.php 와 같은 모양 — GET 은 쿼리, 쓰기는 POST JSON {action}.
+ * SiteHub API (포털 로그인 필요). access_api.php 와 같은 모양 — GET 은 쿼리, 쓰기는 POST JSON {action}.
  *   GET  ?all=1                → 사이트 전체(+ 접속/담당자/계약 묶음 + 이력 건수 + 계약 상태). 보관(archived=1)도 함께 — 화면이 가른다
  *   GET  ?history=<site_id>    → 그 사이트의 이력
  *   GET  ?unmatched=1          → 사이트가 안 정해진 이력
@@ -207,7 +207,7 @@ try {
                 if (is_file($hwpx) && (!is_file($pdf) || filemtime($pdf) < filemtime(__DIR__ . '/report_pdf.php'))) sitehub_report_make_pdf($hwpx, (string)$rep['title']);
                 sitehub_report_send($pdf, sitehub_report_pdf_name($rep['file_name']));
             }
-            sitehub_out(['ok' => true, 'report' => ['id' => (int)$rep['id'], 'from' => $rep['period_from'], 'to' => $rep['period_to'], 'report_date' => $rep['report_date'],
+            sitehub_out(['ok' => true, 'report' => ['id' => (int)$rep['id'], 'from' => $rep['period_from'], 'to' => $rep['period_to'], 'report_date' => $rep['report_date'], 'title' => $rep['title'],
                          'file_name' => $rep['file_name'], 'rows' => json_decode((string)$rep['items'], true) ?: [], 'fields' => json_decode((string)$rep['fields'], true) ?: []]]);
         }
         if (isset($_GET['bill'])) {
@@ -846,7 +846,8 @@ try {
             if ((strtotime($to) - strtotime($from)) / 86400 > 400) throw new Exception('기간은 1년 남짓까지만 됩니다.');
             $s = sitehub_report_clean_settings((array)($in['settings'] ?? []), $tpl['settings'] ?? SITEHUB_REPORT_DEFAULTS);
             $out = sitehub_report_rows($pdo, $site, $from, $to, $s);
-            sitehub_out(['ok' => true] + $out + ['file_name' => sitehub_report_file_name($site, $tpl, $from, $to)]);
+            sitehub_out(['ok' => true] + $out + ['file_name' => sitehub_report_file_name($site, $tpl, $from, $to),
+                         'title' => sitehub_report_title($tpl, $from, $to)]);
         }
         if ($action === 'report_build') {
             sitehub_out(['ok' => true] + sitehub_report_build($pdo, $me, $site, $in) + ['reports' => sitehub_report_list($pdo, $siteId)]);

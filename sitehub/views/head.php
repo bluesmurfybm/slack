@@ -11,7 +11,7 @@ if (!isset($me)) {
 require_once __DIR__ . '/../../core/worksystems.php';
 require_once __DIR__ . '/../notice_lib.php';
 // 페이지마다 바꾸는 머리 — 기본은 목록 화면(index.php)
-$pageTitle = $pageTitle ?? 'BlueLab SiteHub';
+$pageTitle = $pageTitle ?? 'SiteHub';
 $pageLede  = $pageLede ?? '유지보수 사이트의 주소 · 계정 · 담당자 · 계약 · 처리 이력';
 $canStats  = $canStats ?? sitehub_can_stats($me);
 ?>

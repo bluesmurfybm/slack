@@ -529,7 +529,7 @@ final class ShPdf {
         }
         $objs[$catalog - 1] = "<< /Type /Catalog /Pages {$pagesId} 0 R >>";
         $objs[$pagesId - 1] = '<< /Type /Pages /Kids [' . implode(' ', array_map(fn($k) => "{$k} 0 R", $kids)) . '] /Count ' . count($kids) . ' >>';
-        $info = $add('<< /Title <FEFF' . strtoupper(bin2hex(mb_convert_encoding($title, 'UTF-16BE', 'UTF-8'))) . '> /Producer (BlueLab SiteHub) /CreationDate (D:' . date('YmdHis') . ') >>');
+        $info = $add('<< /Title <FEFF' . strtoupper(bin2hex(mb_convert_encoding($title, 'UTF-16BE', 'UTF-8'))) . '> /Producer (SiteHub) /CreationDate (D:' . date('YmdHis') . ') >>');
         $out = "%PDF-1.5\n%\xE2\xE3\xCF\xD3\n";
         $offs = [];
         foreach ($objs as $i => $body) { $offs[] = strlen($out); $out .= ($i + 1) . " 0 obj\n{$body}\nendobj\n"; }

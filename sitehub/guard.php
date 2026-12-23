@@ -1,6 +1,6 @@
 <?php
 /**
- * sitehub(BlueLab SiteHub) 모듈 가드.
+ * sitehub(SiteHub) 모듈 가드.
  *  - 포털(blue-iWorks) 로그인만 요구한다. slack 모듈처럼 개인 Slack 토큰까지 강제하지 않는다
  *    — 사이트 정보 조회는 슬랙과 무관해서 토큰 없는 사람이 막히면 안 된다. 토큰은 이력 동기화(sync.php)에만 쓴다.
  */

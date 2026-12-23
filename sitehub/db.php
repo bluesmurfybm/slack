@@ -1,6 +1,6 @@
 <?php
 /**
- * sitehub(BlueLab SiteHub) 모듈 DB.
+ * sitehub(SiteHub) 모듈 DB.
  *
  *  사이트 기준이다. `lab_sites` 가 마스터(1행 = 사이트 1개)이고 나머지는 전부 site_id 로 그 아래에 매달린다.
  *    - lab_sites           사이트 — 이름·고객사·URL·호스팅·스택·저장소·유지보수 방법(서술형)

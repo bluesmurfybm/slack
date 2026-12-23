@@ -2,7 +2,7 @@
 // 유지보수내역서 — 번호 붙은 세 칸: 1 양식(.hwpx 올리기 · 채우기 규칙) · 2 만들기(기간 불러오기 → 행 고치기 → hwpx·pdf) · 3 만든 내역서. report_lib.php
 // 행은 정기 점검 줄(요일마다, 달마다 마지막은 정기점검 문구) + 그 기간의 Slack 이력. 만들 때 보낸 행 그대로 양식에 채운다.
 
-const REP = { siteId: null, data: null, rows: null, stats: null, holidays: [], from: "", to: "", reportDate: "", fileName: "", fields: null, dirty: false, err: "", rulesOpen: false,
+const REP = { siteId: null, data: null, rows: null, stats: null, holidays: [], from: "", to: "", reportDate: "", title: "", fileName: "", fields: null, dirty: false, err: "", rulesOpen: false,
   sub: (() => { try { return localStorage.getItem("sh_rep_sub") === "bill" ? "bill" : "report"; } catch (e) { return "report"; } })() };
 
 // 하위 탭 — 유지보수내역서 | 청구서. 숫자는 불러온 쪽만(만든 개수)
@@ -33,7 +33,7 @@ async function loadReport(s) {
   try {
     const j = await api("?report=" + s.id);
     if (APP.open.id !== s.id || APP.open.tab !== "report" || REP.sub !== "report") return;
-    if (REP.siteId !== s.id) Object.assign(REP, { siteId: s.id, rows: null, stats: null, reportDate: "", fileName: "", fields: null, dirty: false, err: "", from: "", to: "" });
+    if (REP.siteId !== s.id) Object.assign(REP, { siteId: s.id, rows: null, stats: null, reportDate: "", title: "", fileName: "", fields: null, dirty: false, err: "", from: "", to: "" });
     REP.data = j;
     if (!REP.from) { const p = repNextPeriod() || repPresetRange("last3"); REP.from = p.from; REP.to = p.to; }
     renderReport();
@@ -144,7 +144,8 @@ function repTplSection(s) {
         <span class="muted">${kb(t.file_size)} · ${esc(String(t.updated_at || "").slice(0, 16))}${t.updated_name ? " · " + esc(t.updated_name) : ""}</span></div>
       ${t.exists ? "" : `<p class="sh-rep-err">서버에 양식 파일이 없습니다 — 다시 올려 주세요.</p>`}
       <dl class="sh-rep-found">
-        ${a.title ? `<dt>제목</dt><dd>${esc(a.title)} <span class="muted">— 기간만 바꿉니다</span></dd>` : `<dt>제목</dt><dd class="muted">기간(YYYY년 M월 ~ M월)이 든 제목을 못 찾아 그대로 둡니다</dd>`}
+        ${a.title ? `<dt>제목</dt><dd>${esc(a.title)} <span class="muted">— ${/\d\s*월/.test(a.title) ? "달은 고른 기간으로 바꿉니다" : "달 표시가 없어 그대로 씁니다"}</span></dd>` : `<dt>제목</dt><dd class="muted">제목 문단을 못 찾아 그대로 둡니다</dd>`}
+        ${a.title && t.settings.title ? `<dt>쓸 제목</dt><dd><b>${esc(t.settings.title)}</b> <span class="muted">— 채우기 규칙에서 고침</span></dd>` : ""}
         <dt>내역 표</dt><dd>${esc(head)} · 내용 행 ${a.columns}칸${a.has_result ? "(결과 칸 있음)" : "(결과는 내용 끝에 붙임)"} · 견본 ${a.sample_rows}줄</dd>
         <dt>머리 칸</dt><dd>${[["일자", f.date], ["유지보수대상", f.target], ["점검자", f.inspector]].map(([k, v]) => v == null ? `<span class="muted">${k} 없음</span>` : `${k} <b>${esc(v || "(빈칸)")}</b>`).join(" · ")}</dd>
       </dl>
@@ -178,7 +179,9 @@ function repRulesHtml(t) {
       </div>
       <label class="field"><span>이력 결과</span><input type="text" data-k="work_result" value="${esc(st.work_result)}" placeholder="${t.analysis.has_result ? "완료" : "비우면 붙이지 않음"}"></label>
       <label class="sh-rep-chk"><input type="checkbox" data-k="incidents"${Number(st.incidents) ? " checked" : ""}><span>BLUMO 장애가 있던 주는 점검 결과에 장애로 적기</span></label>
-      <p class="sh-rep-sub">머리 칸 · 글꼴</p>
+      <p class="sh-rep-sub">제목 · 머리 칸 · 글꼴</p>
+      <label class="field"><span>내역서 제목 <small class="muted">— 비우면 양식 제목. ‘9월’ · ‘1월 ~ 3월’ 같은 달은 만들 때 고른 기간으로 바뀝니다</small></span>
+        <input type="text" data-k="title" maxlength="300" value="${esc(st.title || "")}" placeholder="${esc(t.analysis.title || "양식에서 제목 문단을 찾지 못했습니다")}"${t.analysis.title ? "" : " disabled"}></label>
       <div class="two">
         <label class="field"><span>점검자</span><input type="text" data-k="inspector" value="${esc(st.inspector)}"></label>
         <label class="field"><span>유지보수대상</span><input type="text" data-k="target" value="${esc(st.target)}"></label>
@@ -256,7 +259,7 @@ async function repDeleteTpl() {
 async function repSaveRules(btn) {
   const root = $("repRules"), v = k => root.querySelector(`[data-k="${k}"]`);
   const settings = {};
-  ["weekday", "mon_text", "mon_result", "month_text", "hist_status", "hist_date", "work_result", "inspector", "target", "remark", "font", "title_grow"].forEach(k => { settings[k] = v(k).value; });
+  ["title", "weekday", "mon_text", "mon_result", "month_text", "hist_status", "hist_date", "work_result", "inspector", "target", "remark", "font", "title_grow"].forEach(k => { settings[k] = v(k).value; });
   ["month_on", "incidents", "holiday_shift"].forEach(k => { settings[k] = v(k).checked ? 1 : 0; });
   const extra = v("holiday_extra").value;
   btn.disabled = true;
@@ -294,7 +297,7 @@ async function repPreview(btn) {
     const s = siteById(REP.siteId), st = (REP.data.tpl && REP.data.tpl.settings) || REP.data.defaults;
     Object.assign(REP, {
       from, to, reportDate: to, rows: j.rows.map(r => ({ date: r.date, lines: r.lines, result: r.result, kind: r.kind, warn: r.warn, note: r.note || "" })),
-      stats: j.stats, holidays: j.holidays || [], fileName: j.file_name, dirty: false,
+      stats: j.stats, holidays: j.holidays || [], title: j.title || "", fileName: j.file_name, dirty: false,
       fields: { target: st.target || (s && s.url_ops) || "", inspector: st.inspector || "", remark: st.remark || "" },
     });
     renderReport();
@@ -314,6 +317,7 @@ function repEditorHtml() {
   const warnN = REP.rows.filter(repWarn).length;
   return `<div class="sh-rep-sum">${sum}${REP.dirty ? ` · <span class="muted">고친 내용 있음</span>` : ""}${hol}</div>
     <div class="sh-rep-form sh-rep-head">
+      ${t && t.analysis.title ? `<label class="field"><span>제목 <small class="muted">— 이번 내역서만. 늘 쓰려면 채우기 규칙에서</small></span><input type="text" maxlength="300" value="${esc(REP.title)}" oninput="REP.title=this.value"></label>` : ""}
       <div class="two">
         <label class="field"><span>일자</span><input type="date" value="${esc(REP.reportDate)}" oninput="REP.reportDate=this.value"></label>
         <label class="field"><span>점검자</span><input type="text" value="${esc(f.inspector)}" oninput="REP.fields.inspector=this.value"></label>
@@ -383,7 +387,7 @@ async function repBuild(btn) {
   if (!rows.length && !(await askConfirm("빈 내역서", "넣을 줄이 없습니다. 빈 행 하나로 만들까요?", "만들기"))) return;
   btn.disabled = true;
   try {
-    const j = await postJSON({ action: "report_build", site_id: REP.siteId, from: REP.from, to: REP.to, report_date: REP.reportDate,
+    const j = await postJSON({ action: "report_build", site_id: REP.siteId, from: REP.from, to: REP.to, report_date: REP.reportDate, title: REP.title,
       target: REP.fields.target, inspector: REP.fields.inspector, remark: REP.fields.remark, file_name: REP.fileName, rows });
     REP.data.reports = j.reports;
     REP.dirty = false;
@@ -430,7 +434,7 @@ async function repReopen(id) {
   if (REP.dirty && !(await askConfirm("불러오기", "고친 행이 사라지고 그 내역서의 행을 불러옵니다.", "불러오기"))) return;
   try {
     const r = (await api("?report_detail=" + id)).report;
-    Object.assign(REP, { from: r.from, to: r.to, reportDate: r.report_date || r.to, fileName: r.file_name, dirty: false, stats: null, holidays: [],
+    Object.assign(REP, { from: r.from, to: r.to, reportDate: r.report_date || r.to, title: r.title || "", fileName: r.file_name, dirty: false, stats: null, holidays: [],
       rows: r.rows.map(x => ({ date: x.date, lines: x.lines, result: x.result, kind: "", warn: "" })),
       fields: { target: r.fields.target || "", inspector: r.fields.inspector || "", remark: r.fields.remark || "" } });
     renderReport();
