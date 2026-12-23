@@ -6,6 +6,7 @@ const APP = {
   filters: { ver: null, status: null },
   menuCol: null,
   menuVer: null,
+  menuCell: null,
   menuSheetId: null,
   historySchool: null,
   sort: defaultSort(),

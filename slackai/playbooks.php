@@ -105,7 +105,13 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         <div data-for="action">
           <input type="text" id="script" maxlength="300" placeholder="예: local/ubion/cli/make_upload_link.php">
           <div class="note">경로만 적습니다(공백·기호 불가). 무들 폴더 기준 상대 경로이고, 인자는 <code>--이름='값'</code> 으로 뒤에 붙습니다.
-            내장 조치는 <code>builtin:cronfix</code>(운영 1번 서버 root crontab 의 주석 처리된 무들 크론 줄 되살리기).
+            내장 조치는 <code>builtin:cronfix</code>(운영 1번 서버 root crontab 의 주석 처리된 무들 크론 줄 되살리기),
+            <code>builtin:coursesetting</code>(학기세팅: 예시 강좌의 이수/진도 설정·주차 영역명·출석 인정기간을 그 학기 강좌에 넣기.
+            인자는 <code>example</code>·<code>host</code>·<code>numsections</code>(0 이면 주차 수 그대로).
+            티켓에 적힌 값을 <code>year</code>·<code>term</code>(10·11·20·21)·<code>progress</code>·<code>online</code>·<code>late</code>·<code>offline</code>(y·n) 인자로 받으면
+            예시 강좌의 값과 견주어, 다르면 확인 필요로 남기고 자동으로 실행하지 않습니다(적혀 있지 않으면 0 · x).
+            <code>exclude</code>(빼는 강좌 ID, 쉼표. 없으면 0)·<code>scope</code>(all 학기 전체 / type 예시 강좌와 같은 강좌 타입만)로 대상을 좁히면 사람이 대상을 확인해야 실행됩니다).
+           
             실행은 <code>slackai_action_mode</code> 설정과 워커의 <code>SLACKAI_ACTION_ALLOW</code> 가 모두 허용해야 됩니다.</div>
         </div>
 
@@ -123,7 +129,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         <label for="tpl" data-for="reply action">답변 틀</label>
         <div data-for="reply action">
           <textarea id="tpl" rows="6" maxlength="3000" placeholder="안녕하세요. {course} 강좌의 …"></textarea>
-          <div class="note"><code>{인자이름}</code> 자리에 값이 들어갑니다. 스크립트 결과가 들어갈 자리는 <code>{result}</code> 로 남깁니다(이 경우 자동 답변은 하지 않습니다).</div>
+          <div class="note"><code>{인자이름}</code> 자리에 값이 들어갑니다. 스크립트 결과가 들어갈 자리는 <code>{result}</code> 로 남깁니다(이 경우 자동 답변은 하지 않습니다).<br>정해진 안내에 <code>{result}</code> 와 자동화 문서(md)가 함께 있으면 <b>지침 문서대로 실행</b>합니다 — 문서의 순서대로 대학 서버에서 처리한 뒤 답변합니다(조치 지침과 같은 설정을 씁니다: <code>slackai_action_mode</code> 와 워커의 <code>SLACKAI_ACTION_ALLOW</code>. 테스트로 두면 서버를 조회만 합니다).</div>
         </div>
 
         <label for="guide" data-for="fix">수정 지침</label>

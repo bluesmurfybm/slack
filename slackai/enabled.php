@@ -14,9 +14,8 @@
  *   'slackai_post_token'   => 'xoxb-…'       그 채널에 글을 올릴 봇 토큰(chat:write). 둘 중 하나라도 없으면 올리지 않는다
  *   'slackai_post_boards'  => ['F…', …]      실제 티켓 스레드에 답변을 달아도 되는 리스트 ID. 기본은 비어 있다(시험 채널에만 올린다).
  *                                            여기에 넣은 리스트의 티켓은 시험 채널이 아니라 그 티켓의 댓글 스레드에 봇이 단다
- *   'slackai_action_mode'  => 'off'          조치 지침 실행: off(기본) | preview(미리 보기만) | apply(실행까지). slackai/lib/actions.php 참고
- *   'slackai_action_target'=> 'test'         조치가 도는 서버: test(기본, 테스트 서버) | ops(운영 1번 서버)
- *   'slackai_action_auto'  => false          자동 조건을 채운 조치를 사람 없이 실행하고 완료 답변까지 단다
+ *   'slackai_action_mode'  => 'off'          서버 조치(조치 지침 · 지침 문서대로 실행): off(기본) | preview(미리 보기·조회만) | apply(실행까지).
+ *                                            apply 면 자동화로 둔 지침은 사람 없이 운영 서버에서 실행하고 답변까지 단다. slackai/lib/actions.php · lib/docrun.php 참고
  *   'slackai_repeats_weekly' => false        처리 지침에 없는데 자주 들어오는 유형을 주 1회 slackai_post_channel 에 알린다
  *   'slackai_reactions'    => false          봇 답변에 달린 👍/👎 반응을 세어 지표에 넣는다(봇 토큰에 reactions:read 필요)
  *   'slackai_fix_enabled'  => false          수정안: ai-coach 처리 기록의 패치를 이 대학 소스에 맞춰 옮겨(패치 옮기기, lib/port.php) 화면에 올리고 승인·커밋·적용으로 잇는다. 수정 지침을 이어 둔 주제의 티켓에만 생긴다
@@ -51,8 +50,6 @@ function slackai_cfg(?array $cfg = null) {
         'post_token'   => trim((string)($cfg['slackai_post_token'] ?? '')),
         'post_boards'  => array_values(array_filter(array_map('strval', $postBoards), fn($b) => $b !== '')),
         'action_mode'  => in_array($cfg['slackai_action_mode'] ?? '', ['preview', 'apply'], true) ? $cfg['slackai_action_mode'] : 'off',
-        'action_target' => ($cfg['slackai_action_target'] ?? '') === 'ops' ? 'ops' : 'test',
-        'action_auto'  => !empty($cfg['slackai_action_auto']),
         'fix_enabled'  => !empty($cfg['slackai_fix_enabled']),
         'user_key'     => in_array($cfg['slackai_user_key'] ?? 'off', ['off', 'prefer', 'require'], true) ? ($cfg['slackai_user_key'] ?? 'off') : 'off',
         'commit_enabled' => !empty($cfg['slackai_commit_enabled']),

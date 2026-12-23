@@ -95,8 +95,10 @@ return <<<'JSON'
           "access_id": {"type": "integer", "example": 265, "description": "고칠 접속 정보 행입니다. 0 이면 행을 새로 만듭니다(`save_field`·`save`)."},
           "key": {"type": "string", "example": "test_srv", "description": "`save_field` 에서 고칠 칸 이름입니다. `name`·`ver`·`dev`·`ops`·`active` 면 `schools` 를 고칩니다."},
           "value": {"type": "string", "description": "`save_field` 에서 저장할 값입니다. 비밀번호 칸은 암호화해서 저장합니다."},
+          "notify": {"type": "boolean", "default": true, "description": "`save_field` 에서 false 면 변경 알림을 보내지 않습니다. 여러 대학을 한꺼번에 채울 때 씁니다. 학교 정보 칸(`name`·`ver`·`dev`·`ops`·`active`)에는 적용되지 않습니다."},
           "name": {"type": "string"}, "ver": {"type": "string"}, "dev": {"type": "string"}, "ops": {"type": "string"},
           "test_srv": {"type": "string", "example": "10.0.0.12:22\nubion / 비밀번호", "description": "1줄 `아이피[:포트]`, 2줄 `아이디 / 비밀번호`, 3줄 프로젝트 폴더 위치(생략 가능) 순서로 적습니다. `--` 로 시작하는 줄은 메모입니다."},
+          "ops_srv": {"type": "string", "example": "ubion / 비밀번호", "description": "운영 서버 SSH 접속 정보입니다. `아이디 / 비밀번호` 를 적습니다. 형식 검사는 하지 않습니다."},
           "ops_db_srv": {"type": "string", "example": "10.0.0.20:22\nubion / 비밀번호", "description": "운영 DB 서버 SSH 접속 정보입니다. 1줄 `아이피[:포트]`, 2줄 `아이디 / 비밀번호` 순서로 적습니다. `--` 로 시작하는 줄은 메모입니다."},
           "cache_srv": {"type": "string", "example": "10.0.0.21:22\nubion / 비밀번호", "description": "캐시(redis) 서버 SSH 접속 정보입니다. 형식은 `ops_db_srv` 와 같습니다."},
           "session_srv": {"type": "string", "example": "10.0.0.22:22\nubion / 비밀번호", "description": "세션(redis) 서버 SSH 접속 정보입니다. 형식은 `ops_db_srv` 와 같습니다. 캐시 서버와 같으면 비워 둡니다."}
@@ -577,6 +579,7 @@ return <<<'JSON'
           "repo": {"type": "string"},
           "vpn": {"type": "string"},
           "test_srv": {"type": "string", "description": "`아이피:포트`, `아이디 / 비밀번호`, 프로젝트 폴더"},
+          "ops_srv": {"type": "string", "description": "운영 서버 SSH 접속 정보. `아이디 / 비밀번호`"},
           "ops_db_srv": {"type": "string", "description": "운영 DB 서버 SSH 접속 정보. `아이피:포트`, `아이디 / 비밀번호`"},
           "cache_srv": {"type": "string", "description": "캐시(redis) 서버 SSH 접속 정보. `아이피:포트`, `아이디 / 비밀번호`"},
           "session_srv": {"type": "string", "description": "세션(redis) 서버 SSH 접속 정보. `아이피:포트`, `아이디 / 비밀번호`"},
@@ -613,6 +616,25 @@ return <<<'JSON'
               "username": {"type": "string"},
               "password": {"type": "string"},
               "project_root": {"type": "string"}
+            }
+          },
+          "ops_server": {
+            "type": "object",
+            "description": "테스트 서버에서 운영 서버로 들어가는 SSH 계정입니다. username·password 는 모든 운영 서버 공통 계정이고 비어 있으면 빈 문자열입니다. servers 는 비밀번호가 다른 서버만 따로 적은 것이며, 맞는 서버가 있으면 공통 계정 대신 그것을 씁니다.",
+            "properties": {
+              "username": {"type": "string"},
+              "password": {"type": "string"},
+              "servers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "server": {"type": "string", "description": "ssh 별칭이나 아이피[:포트]"},
+                    "username": {"type": "string"},
+                    "password": {"type": "string"}
+                  }
+                }
+              }
             }
           },
           "ops_db_server": {"$ref": "#/components/schemas/SshServer"},

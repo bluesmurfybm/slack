@@ -5,8 +5,10 @@
  *   POST {action:save_field}           → 한 칸만 저장(상세 화면의 인라인 편집)
  *   POST {action:create}               → 새 대학 등록: schools 에 넣고 그 id 로 접속 정보까지 생성
  *   POST {action:save}                 → 한 학교의 접속 정보 저장(없으면 생성) + 마스터(schools) 동기화
- *   POST {action:delete}               → 접속 정보만 삭제(학교 자체는 slack/schools 에서 관리하므로 남긴다)
+ *   POST {action:delete}              → 접속 정보만 삭제(학교 자체는 slack/schools 에서 관리하므로 남긴다)
  *   POST {action:notice_seen}          → 그 학교의 변경 알림을 읽음으로
+ *   GET  ?recent=1                     → 내가 최근 본 학교 목록
+ *   POST {action:view_clear}           → 내 최근 본 학교 기록 삭제(school_id 를 주면 그 학교만)
  *
  * 마스터는 schools 다. 대학명/버전/개발·운영 URL 은 schools 를 고쳐야 하고, 그 외 접속·배포
  * 정보만 school_access 에 들어간다.
@@ -41,6 +43,10 @@ try {
             foreach ($rows as &$r) $r['school_id'] = (int)$r['school_id'];
             unset($r);
             echo json_encode(['ok' => true, 'rows' => $rows], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if (isset($_GET['recent'])) {
+            echo json_encode(['ok' => true, 'rows' => access_view_list($pdo, (int)$me['id'], 30)], JSON_UNESCAPED_UNICODE);
             exit;
         }
         // 접속 정보가 아직 없는 학교도 보여야 한다(= 채워 넣어야 할 대상) → schools 기준 LEFT JOIN
@@ -86,6 +92,9 @@ try {
         if (array_key_exists($k, $in)) $in[$k] = access_norm_ssh_srv($in[$k], $label);
         if (($in['key'] ?? '') === $k) $in['value'] = access_norm_ssh_srv($in['value'] ?? '', $label);
     }
+    // 운영 서버 SSH 접속 정보 — 계정 줄의 띄어쓰기를 맞추고 같은 서버가 두 줄이면 거절한다
+    if (array_key_exists('ops_srv', $in)) $in['ops_srv'] = access_norm_ops_srv($in['ops_srv']);
+    if (($in['key'] ?? '') === 'ops_srv') $in['value'] = access_norm_ops_srv($in['value'] ?? '');
     // 운영 서버 대수도 같은 방식 — 숫자만 받는다
     if (array_key_exists('ops_cnt', $in)) $in['ops_cnt'] = access_norm_count($in['ops_cnt']);
     if (($in['key'] ?? '') === 'ops_cnt') $in['value'] = access_norm_count($in['value'] ?? '');
@@ -96,6 +105,17 @@ try {
 
     if ($action === 'notice_seen') {
         access_notice_seen((int)$me['id'], $schoolId);
+        try {
+            access_view_touch($pdo, (int)$me['id'], $schoolId);
+        } catch (Throwable $e) {
+            error_log('[access] 최근 본 학교 기록: ' . $e->getMessage());
+        }
+        echo json_encode(['ok' => true]);
+        exit;
+    }
+
+    if ($action === 'view_clear') {
+        access_view_clear($pdo, (int)$me['id'], access_view_clear_school_id($in));
         echo json_encode(['ok' => true]);
         exit;
     }
@@ -154,7 +174,9 @@ try {
             $st->execute([$accessId, $schoolId]);
             $old = (string)$st->fetchColumn();
         }
-        foreach (access_notice_changed([$key => $old], [$key => $plain]) as $label) access_notice_add($me, $schoolId, $label . ' 수정');
+        if (($in['notify'] ?? true) !== false) {
+            foreach (access_notice_changed([$key => $old], [$key => $plain]) as $label) access_notice_add($me, $schoolId, $label . ' 수정');
+        }
         if (in_array($key, access_secret_cols(), true)) $val = access_enc($val);
 
         if ($accessId > 0) {

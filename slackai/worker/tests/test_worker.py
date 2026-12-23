@@ -291,6 +291,139 @@ def test_script_action_builds_quoted_command_and_runs_only_after_same_preview():
         act("preview", srv, spec={"builtin": "other"})
 
 
+# --------------------------------------------------------------------------- 학기세팅
+CS_SPEC = {"builtin": "coursesetting", "args": [{"name": "example", "value": "9453"}, {"name": "host", "value": "cyber.oo.ac.kr"},
+                                                {"name": "numsections", "value": "0"}]}
+CS_HASH = "ab" * 32
+
+
+def cs_settings(tmp_path, allow="apply"):
+    script = tmp_path / "course-setting" / "scripts" / "cs_remote.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("", encoding="utf-8")
+    return SimpleNamespace(action_allow=allow, coach_dir=str(tmp_path / "ai-coach")), str(script)
+
+
+def cs_act(step, settings, reply, spec=CS_SPEC, previous=None, target="ops"):
+    calls = []
+
+    def call(argv, progress):
+        calls.append(argv)
+        return reply
+
+    job = {"step": step, "target": target, "school": {"id": 7, "name": "가나대"}, "spec": spec, "previous": previous or {}}
+    return action.run(job, settings, cs=call)["action"], calls
+
+
+def test_coursesetting_previews_then_applies_with_the_same_hash(tmp_path):
+    settings, script = cs_settings(tmp_path)
+    server = {"school": "가나대", "server": "ubion@10.0.0.1:22"}
+    preview = {"server": server, "exit_code": 0, "ran_as": "apache", "result": {
+        "ok": True, "summary": "처리 가능 — 17개 강좌", "preview_hash": CS_HASH, "target": {"apply_count": 17},
+        "checks": [{"key": "rows", "status": "warn", "label": "바뀔 수 있는 범위", "text": "…"},
+                   {"key": "readiness", "status": "warn", "label": "적용 준비", "text": "실행 계정…"},
+                   {"key": "site", "status": "ok", "label": "사이트", "text": "같습니다"}]}}
+    pre, calls = cs_act("preview", settings, preview)
+    # 주차 수 0 은 넘기지 않는다. 늘 나오는 안내(rows, readiness)는 사람 확인 사유가 아니다
+    assert calls == [[script, "preview", "--school", "7", "--target", "ops", "--", "--example=9453", "--host=cyber.oo.ac.kr"]]
+    assert pre["ok"] and pre["changed"] and pre["hash"] == CS_HASH and pre["notes"] == [] and "apache" in pre["server"]
+
+    applied = {"server": server, "exit_code": 0, "result": {"ok": True, "status": "applied", "summary": "적용 완료 — 17개 강좌",
+                                                               "backup_dir": "/data/moodledata/course_setting_backup/x"}}
+    out, calls = cs_act("apply", settings, applied, previous={"hash": pre["hash"]})
+    assert calls[0][1:8] == ["apply", "--school", "7", "--target", "ops", "--approve", CS_HASH]
+    assert out["ok"] and out["changed"] and out["value"] == "적용 완료 — 17개 강좌" and out["backup"].endswith("/x")
+
+
+def test_coursesetting_leaves_doubtful_cases_to_a_person(tmp_path):
+    settings, _ = cs_settings(tmp_path)
+    server = {"school": "가나대", "server": "s"}
+    # 사용 중인 강좌 경고는 사람 확인 사유로 남는다
+    warn = {"server": server, "exit_code": 0, "result": {"ok": True, "summary": "처리 가능", "preview_hash": CS_HASH, "target": {"apply_count": 2},
+            "checks": [{"key": "in_use", "status": "warn", "label": "사용 중인 강좌", "text": "활동 3개"}]}}
+    assert cs_act("preview", settings, warn)[0]["notes"] == ["사용 중인 강좌: 활동 3개"]
+    # 처리 불가(종료코드 3)와 바뀔 것 없음은 실행으로 이어지지 않는다
+    blocked = {"server": server, "exit_code": 3, "result": {"ok": False, "summary": "처리 불가 — 사이트가 다름", "reasons": ["사이트가 다름"]}}
+    pre = cs_act("preview", settings, blocked)[0]
+    assert pre["ok"] is False and pre["changed"] is False and pre["hash"] == "" and pre["notes"] == ["사이트가 다름"]
+    same = {"server": server, "exit_code": 0, "result": {"ok": True, "summary": "이미 같음", "preview_hash": CS_HASH, "target": {"apply_count": 0}}}
+    assert cs_act("preview", settings, same)[0]["changed"] is False
+
+    # 적용: 확인값 없이는 부르지 않고, 도중에 멈춘 것(5)은 실패로 알린다
+    with pytest.raises(ActionError):
+        cs_act("apply", settings, {}, previous={"hash": ""})
+    partial = {"server": server, "exit_code": 5, "result": {"ok": False, "status": "partial", "summary": "도중에 멈춤", "backup_dir": "/b"}}
+    out = cs_act("apply", settings, partial, previous={"hash": CS_HASH})[0]
+    assert out["ok"] is False and "복원" in out["summary"] and out["backup"] == "/b"
+    nochange = {"server": server, "exit_code": 0, "result": {"ok": True, "status": "no_change", "summary": "바뀔 것 없음"}}
+    assert cs_act("apply", settings, nochange, previous={"hash": CS_HASH})[0]["changed"] is False
+
+
+def test_coursesetting_compares_the_ticket_with_the_example_course(tmp_path):
+    settings, script = cs_settings(tmp_path)
+    values = [{"label": "진도처리 사용여부", "value": "예"}, {"label": "온라인출석부 사용여부", "value": "예 (인정방식: 출석인정 진도)"},
+              {"label": "지각기능 사용여부", "value": "아니오"}, {"label": "오프라인 출석부", "value": "아니오"}]
+    reply = {"server": {"school": "가나대", "server": "s"}, "exit_code": 0, "result": {
+        "ok": True, "summary": "처리 가능", "preview_hash": CS_HASH, "target": {"apply_count": 3, "year": 2026, "semester_code": "21"},
+        "operations": [{"type": "completion_setting", "values": values}]}}
+
+    def spec(**want):
+        return {"builtin": "coursesetting", "args": CS_SPEC["args"] + [{"name": k, "value": v} for k, v in want.items()]}
+
+    # 티켓과 같거나 티켓에 적혀 있지 않으면(0 · x) 그대로 진행한다. 견주는 인자는 묶음에 넘기지 않는다
+    pre, calls = cs_act("preview", settings, reply, spec=spec(year="2026", term="21", progress="x", online="y", late="n", offline="x"))
+    assert pre["notes"] == [] and pre["changed"] and calls[0][-2:] == ["--example=9453", "--host=cyber.oo.ac.kr"]
+    assert cs_act("preview", settings, reply, spec=spec(year="0", term="0"))[0]["notes"] == []
+    # 다르면 사람이 확인한다
+    notes = cs_act("preview", settings, reply, spec=spec(year="2026", term="11", online="n", late="n"))[0]["notes"]
+    assert len(notes) == 2 and "여름학기(11)" in notes[0] and "겨울학기(21)" in notes[0] and "온라인출석부 사용여부: 티켓 '아니오'" in notes[1]
+    assert "연도: 티켓 2025, 예시 강좌 2026" in cs_act("preview", settings, reply, spec=spec(year="2025"))[0]["notes"][0]
+    # 예전 묶음처럼 그 값이 미리 보기에 없으면 견주지 못했다고 알린다
+    old = {**reply, "result": {**reply["result"], "operations": [{"type": "completion_setting", "values": values[1:]}]}}
+    assert "견주지 못했습니다" in cs_act("preview", settings, old, spec=spec(progress="y"))[0]["notes"][0]
+    with pytest.raises(ActionError):
+        cs_act("preview", settings, reply, spec=spec(term="30"))
+
+
+def test_coursesetting_narrows_the_target_and_asks_a_person(tmp_path):
+    settings, _ = cs_settings(tmp_path)
+    reply = {"server": {"school": "가나대", "server": "s"}, "exit_code": 0, "result": {
+        "ok": True, "summary": "처리 가능", "preview_hash": CS_HASH,
+        "target": {"apply_count": 3, "semester_total": 17, "target_count": 6, "by_type": {"R_OFF": 8, "R_ON": 9}, "course_types": ["R_OFF"]}}}
+
+    def spec(**more):
+        return {"builtin": "coursesetting", "args": CS_SPEC["args"] + [{"name": k, "value": v} for k, v in more.items()]}
+
+    # 좁히지 않으면(0 · all) 묶음에 넘기지 않고, 확인 사유도 없다
+    pre, calls = cs_act("preview", settings, reply, spec=spec(exclude="0", scope="all"))
+    assert calls[0][-2:] == ["--example=9453", "--host=cyber.oo.ac.kr"] and pre["notes"] == []
+    # 제외 강좌 · 같은 강좌 타입만: 묶음 인자로 넘기고, 사람이 대상을 확인하게 한다. 적용 때도 같은 인자
+    pre, calls = cs_act("preview", settings, reply, spec=spec(exclude="32758,32759", scope="type"))
+    assert calls[0][-2:] == ["--exclude-ids=32758,32759", "--course-types=example"]
+    assert len(pre["notes"]) == 1 and "대상 6개" in pre["notes"][0] and "R_OFF" in pre["notes"][0] and "32758,32759" in pre["notes"][0]
+    applied = {"server": {}, "exit_code": 0, "result": {"ok": True, "status": "applied", "summary": "적용 완료"}}
+    _, calls = cs_act("apply", settings, applied, spec=spec(exclude="32758,32759", scope="type"), previous={"hash": CS_HASH})
+    assert calls[0][-2:] == ["--exclude-ids=32758,32759", "--course-types=example"]
+    for bad in ({"exclude": "1,a"}, {"exclude": "1;id"}, {"scope": "R_OFF"}):
+        with pytest.raises(ActionError):
+            cs_act("preview", settings, reply, spec=spec(**bad))
+
+
+def test_coursesetting_rejects_bad_arguments_and_respects_allow(tmp_path):
+    settings, _ = cs_settings(tmp_path)
+    for args in ([{"name": "example", "value": "9453"}],                                                   # host 없음
+                 [{"name": "example", "value": "1; id"}, {"name": "host", "value": "a.kr"}],
+                 [{"name": "example", "value": "1"}, {"name": "host", "value": "a.kr"}, {"name": "run", "value": "1"}]):
+        with pytest.raises(ActionError):
+            cs_act("preview", settings, {}, spec={"builtin": "coursesetting", "args": args})
+    with pytest.raises(ActionError):                                                                      # 묶음이 결과를 내지 않음
+        cs_act("preview", settings, {"server": {}, "exit_code": 255, "output_tail": "PHP Fatal error"})
+    with pytest.raises(ActionError):                                                                      # 워커가 미리 보기만 허용
+        cs_act("apply", SimpleNamespace(action_allow="preview", coach_dir=settings.coach_dir), {}, previous={"hash": CS_HASH})
+    with pytest.raises(ActionError):                                                                      # 스킬이 없는 PC
+        cs_act("preview", SimpleNamespace(action_allow="apply", coach_dir=str(tmp_path / "none" / "ai-coach")), {})
+
+
 # --------------------------------------------------------------------------- 작업기
 class FakeApi:
     def __init__(self, job=None):
@@ -320,7 +453,7 @@ def test_step_claims_only_action_jobs_and_reports_result(monkeypatch):
     monkeypatch.setattr(action, "CoachConnector", lambda coach_dir: FakeConnector(FakeServer()))
     api = FakeApi(make_job())
     assert slackai_worker.step(api, SimpleNamespace(action_allow="preview", coach_dir="x"), "pc:1") is True
-    assert api.kinds == ["action"]
+    assert api.kinds == ["action", "docrun"]                             # 지침 문서대로 실행은 조치와 같은 허용 값을 따른다
     assert api.log[-1][0] == "done" and api.log[-1][1]["action"]["changed"] is True
     assert slackai_worker.step(api, ALLOW, "pc:1") is False            # 일감이 없으면 아무것도 하지 않는다
 
@@ -542,10 +675,10 @@ def test_worker_takes_port_jobs_only_when_allowed():
     on = SimpleNamespace(action_allow="", coach_dir="", port_allow=True, iworks_token="iwk_x")
     assert slackai_worker.kinds(on) == ["port"] and slackai_worker.check_settings(on) == []
     both = SimpleNamespace(action_allow="apply", coach_dir="", port_allow=True, iworks_token="iwk_x")
-    assert slackai_worker.kinds(both) == ["action", "port"] and "SLACKAI_COACH_DIR" in slackai_worker.check_settings(both)[0]
+    assert slackai_worker.kinds(both) == ["action", "docrun", "port"] and "SLACKAI_COACH_DIR" in slackai_worker.check_settings(both)[0]
     api = FakeApi(make_job("port"))
     slackai_worker.step(api, SimpleNamespace(action_allow="apply", coach_dir="x", port_allow=False), "pc:1")
-    assert api.kinds == ["action"] and api.log[-1][0] == "failed" and "SLACKAI_PORT_ALLOW" in api.log[-1][1]
+    assert api.kinds == ["action", "docrun"] and api.log[-1][0] == "failed" and "SLACKAI_PORT_ALLOW" in api.log[-1][1]
 
 
 # ---------------------------------------------------------------- 커밋 → 운영 배포(ship)
@@ -862,3 +995,200 @@ def test_start_log_tells_what_the_worker_is_allowed_to_do():
     on = SimpleNamespace(action_allow="preview", port_allow=True, ship_allow="dry")
     assert slackai_worker.allow_text(on) == "조치: preview, 패치 옮기기: 켜짐, 커밋·배포: dry(시험 실행만)"
     assert slackai_worker.allow_text(SimpleNamespace(action_allow="", port_allow=False)).endswith("커밋·배포: 꺼짐")
+
+
+# ── 지침 문서대로 실행 ───────────────────────────────────────────────────────
+from wk import docrun  # noqa: E402
+from wk.docrun import DocRunError  # noqa: E402
+
+
+def test_docrun_test_mode_lets_only_read_commands_through():
+    ok = [
+        'for b in /data/WebRoot /home/WebRoot; do\n  for d in "$b"/*/moodle "$b"/moodle; do\n'
+        '    [ -f "$d/config.php" ] && [ -f "$d/version.php" ] && echo "$d"\n  done\ndone',
+        r'grep -E "^\s*\\\$CFG->(wwwroot|dataroot)\s*=" /data/WebRoot/a/moodle/config.php',    # 따옴표 안의 | 와 > 는 기호가 아니다
+        'grep -rhsE "_assigndownload" /etc/httpd /etc/nginx 2>/dev/null',
+        "find /d/dl -maxdepth 1 -type f -regextype posix-extended -regex '.*/[0-9]+\\.zip' -mtime +7 -ls",
+        "df -h /data/moodledata /data/dl", "curl -sI https://lms.x.ac.kr/_assigndownload/12.zip | head -5", "sleep 30; ls -lh /data/dl",
+    ]
+    for c in ok:
+        assert docrun.read_only_problem(c) == "" and docrun.never_problem(c) == "", c
+    bad = ["touch /tmp/a", "find /d -mtime +7 -delete", "echo x > /tmp/a", "nohup php a.php cmid=1 > /tmp/l 2>&1 &",
+           "ls $(cat /etc/passwd)",
+           "ls `id`", "curl -o /tmp/x http://a", "ls; rm -f /tmp/x", "$X /tmp", "php -r 'unlink(1);'", 'echo "a']
+    for c in bad:
+        assert docrun.read_only_problem(c), c
+
+
+def test_docrun_blocks_server_level_commands_even_when_applying():
+    ok = ['MARK=/tmp/assigndown_12.mark; touch "$MARK"',
+          "nohup php /a/moodle/local/ubion/mod/assign/assigndown.php cmid=12 > /tmp/assigndown_12.log 2>&1 &",
+          "find /data/moodledata/assigndownload -mindepth 1 -maxdepth 1 -type d -regex '.*/[0-9]+' -mtime +7 -exec rm -rf {} +",
+          "mv /data/moodledata/assigndownload/12/*.zip /data/dl/12.zip", "rm -rf /data/moodledata/assigndownload/12",
+          "chmod 644 /data/dl/12.zip",
+          "cd /data/moodledata/assigndownload && zip -r -0 -q /data/dl/12.zip 12", "sudo -n -u apache php /a/assigndown.php cmid=12"]
+    for c in ok:
+        assert docrun.never_problem(c) == "", c
+    bad = ["rm -rf /", 'rm -rf "$D"/x', "rm -rf /data/*", "rm -r /data/dl", "sudo systemctl restart httpd",
+           'mysql -uroot -e "drop database x"',
+           'bash -c "rm -rf /"', "crontab -e", "find / -exec rm -rf / \\;", "echo a | xargs -n1 rm -rf", "cat /a/moodle/config.php",
+           "git reset --hard", "ls && reboot"]
+    for c in bad:
+        assert docrun.never_problem(c), c
+
+
+def test_docrun_root_runs_only_reads_and_link_making():
+    ok = ["ls -ld /data/Contents/a/assigndownload", "stat -c '%U:%G' /data/Contents/a",
+          "ln -s /data/Contents/a/assigndownload /data/WebRoot/a/moodle/_assigndownload",
+          "chown -h daemon:daemon /data/WebRoot/a/moodle/_assigndownload", "mkdir /data/Contents/a/assigndownload"]
+    for c in ok:
+        assert docrun.root_problem(c) == "", c
+    bad = ["chmod 777 /data/Contents/a/assigndownload", "rm -f /tmp/x", "php /a/assigndown.php cmid=12", "mv /a/b /c/d",
+           "chown -R daemon /data/Contents/a", "chown daemon /data/WebRoot/a/moodle/config.php", "ln /a/b /c/d",
+           "ln -s /a/b /c/d; chmod 777 /c/d", 'ln -s "$T" /c/d', "ln -s /a/* /c/d", "mkdir -p -m 777 /a/b",
+           "sudo -u daemon ls /a", "echo x > /etc/cron.d/x", "find /a -delete"]
+    for c in bad:
+        assert docrun.root_problem(c), c
+
+
+def test_docrun_runs_as_another_account_with_the_password_kept_on_the_worker():
+    class SudoServer:                                    # 비밀번호를 묻는 sudo 를 가진 서버
+        label, host, user = "운영서버 1", "10.0.0.1", "ubion"
+
+        def __init__(self):
+            self.commands = []
+
+        def run(self, command, stdin=None, timeout=90):
+            self.commands.append(command)
+            if command == "sudo -n true":
+                return 1, "", "a password is required"
+            if command.startswith("sudo -S -p '' "):
+                assert stdin == b"pw\n", "sudo 에는 비밀번호만 간다"
+            return 0, "", ""
+
+    srv = SudoServer()
+    conn = FakeConnector(srv, moodle_dir="/data/WebRoot/a/moodle", php="/usr/bin/php")
+    calls = [call(1, "mkdir -m 777 /data/Contents/a/assigndownload/12", run_as="daemon"),
+             call(2, "chown -h daemon:daemon /data/WebRoot/a/moodle/_assigndownload", run_as="root"),
+             call(3, "chmod 777 /data/Contents/a", run_as="root"), call(4, "ls /a", run_as="a b"), call(5, "id", run_as="ubion")]
+    api = DocApi([{"state": "calls", "calls": calls}, FINAL])
+    out = docrun.run(doc_job("apply"), SimpleNamespace(action_allow="apply", coach_dir=""), api, "pc:1", connector=conn, sleep=lambda s: None)
+
+    assert srv.commands == ["sudo -n true",
+                            "sudo -S -p '' sudo -u daemon sh -c 'mkdir -m 777 /data/Contents/a/assigndownload/12'",
+                            "sudo -S -p '' sh -c 'chown -h daemon:daemon /data/WebRoot/a/moodle/_assigndownload'",
+                            "id"]                         # 막힌 명령은 서버에 가지 않고, 접속 계정과 같으면 그대로 실행한다
+    sent = api.sent[1]
+    assert [r["is_error"] for r in sent] == [False, False, True, True, False]
+    assert "pw" not in json.dumps(out) and "pw" not in json.dumps(sent)
+    assert [e["command"] for e in out["docrun"]["log"]][:2] == [
+        "(daemon) mkdir -m 777 /data/Contents/a/assigndownload/12", "(root) chown -h daemon:daemon /data/WebRoot/a/moodle/_assigndownload"]
+
+
+class DocServer:
+    label, host, user = "운영서버 1", "10.0.0.1", "moodle"
+
+    def __init__(self):
+        self.commands = []
+
+    def run(self, command, stdin=None, timeout=90):
+        self.commands.append((command, timeout))
+        return 0, "x" * 20000 if command == "ls /big" else "/data/WebRoot/a/moodle\n", "warn" if command == "ls /warn" else ""
+
+
+class DocApi:
+    """모델의 차례를 정해 둔 대로 돌려준다. 작업기가 보낸 도구 결과를 적어 둔다."""
+
+    def __init__(self, turns):
+        self.turns, self.sent = list(turns), []
+
+    def post(self, route, body):
+        if route == "worker/docrun_step":
+            self.sent.append(body["results"])
+            return {"ok": True, "state": "wait"}
+        assert route == "worker/docrun_poll"
+        return {"ok": True, **self.turns.pop(0)}
+
+
+def doc_job(mode="test", vpn=""):
+    return {"id": 9, "kind": "docrun", "input": {"mode": mode, "school": {"id": 7, "name": "가나대", "vpn": vpn}}}
+
+
+def call(i, command, **more):
+    return {"id": f"t{i}", "name": "server_command", "input": {"command": command, **more}}
+
+
+FINAL = {"state": "final", "final": {"status": "done", "summary": "끝"}}
+
+
+def test_docrun_runs_the_tools_the_model_calls_and_returns_only_the_command_log():
+    srv = DocServer()
+    conn = FakeConnector(srv, moodle_dir="/data/WebRoot/a/moodle", php="/usr/bin/php")
+    calls = [call(1, "ls /data/WebRoot"), call(2, "touch /tmp/x"), call(3, "ls /big", timeout_sec=9999)]
+    api = DocApi([{"state": "wait"}, {"state": "calls", "calls": calls},
+                  {"state": "calls", "calls": [{"id": "t4", "name": "nope", "input": {}}]}, FINAL])
+    out = docrun.run(doc_job(), SimpleNamespace(action_allow="preview", coach_dir=""), api, "pc:1", connector=conn, sleep=lambda s: None)
+
+    assert api.sent[0] == [] and conn.opened == [(7, "ops")]                     # 처음에는 결과 없이 묻고, 접속은 운영 서버 한 번
+    first, refused, big = api.sent[1]
+    assert first["content"].startswith("[접속: 운영서버 1 10.0.0.1 · 계정 moodle · 접속 코드가 찾은 무들 폴더 /data/WebRoot/a/moodle")
+    assert "exit=0" in first["content"] and first["is_error"] is False
+    assert refused["is_error"] is True and "실행하지 않았습니다" in refused["content"]   # 테스트에서 바꾸는 명령은 서버에 가지 않는다
+    assert [c for c, _ in srv.commands] == ["ls /data/WebRoot", "ls /big"] and srv.commands[1][1] == 600
+    assert len(big["content"]) < 9000 and "가운데 잘림" in big["content"] and "[접속" not in big["content"]
+    assert api.sent[2][0]["is_error"] is True and "없는 도구" in api.sent[2][0]["content"]
+    assert out["docrun"]["server"] == "운영서버 1 10.0.0.1" and out["docrun"]["status"] == "done"
+    assert [(e["command"], e["rc"]) for e in out["docrun"]["log"]] == [
+        ("ls /data/WebRoot", "exit 0"), ("touch /tmp/x", "거절"), ("ls /big", "exit 0")]
+    assert "content" not in json.dumps(out) and "xxxx" not in json.dumps(out)     # 출력은 올리지 않는다(개인정보가 섞일 수 있다)
+
+
+def test_docrun_applies_only_when_this_worker_allows_it_and_never_connects_to_vpn_schools():
+    srv = DocServer()
+    conn = FakeConnector(srv)
+    with pytest.raises(DocRunError, match="SLACKAI_ACTION_ALLOW"):
+        docrun.run(doc_job("apply"), SimpleNamespace(action_allow="preview"), DocApi([]), "pc:1", connector=conn)
+    with pytest.raises(DocRunError, match="SLACKAI_ACTION_ALLOW"):
+        docrun.run(doc_job("test"), SimpleNamespace(action_allow=""), DocApi([]), "pc:1", connector=conn)
+
+    api = DocApi([{"state": "calls", "calls": [call(1, "touch /tmp/x"), call(2, "reboot")]}, FINAL])
+    docrun.run(doc_job("apply"), SimpleNamespace(action_allow="apply"), api, "pc:1", connector=conn, sleep=lambda s: None)
+    assert [c for c, _ in srv.commands] == ["touch /tmp/x"] and api.sent[1][1]["is_error"] is True
+
+    api = DocApi([{"state": "calls", "calls": [call(1, "ls /")]}, FINAL])          # VPN 대학: 접속하지 않고 이유를 모델에게 돌려준다
+    conn = FakeConnector(DocServer())
+    out = docrun.run(doc_job("test", vpn="FortiClient"), SimpleNamespace(action_allow="preview"), api, "pc:1", connector=conn,
+                     sleep=lambda s: None)
+    assert conn.opened == [] and "VPN" in api.sent[1][0]["content"] and out["docrun"]["server"] == ""
+
+    with pytest.raises(DocRunError, match="한도"):                                  # 서버가 모델에게 묻지 못했으면 다시 시도하지 않는 실패
+        docrun.run(doc_job(), SimpleNamespace(action_allow="preview"), DocApi([{"state": "error", "error": "차례 한도"}]), "pc:1",
+                   sleep=lambda s: None)
+
+
+def test_worker_takes_docrun_jobs_only_when_allowed():
+    assert slackai_worker.kinds(SimpleNamespace(action_allow="preview")) == ["action", "docrun"]   # 조치와 같은 허용 값을 따른다
+    assert slackai_worker.kinds(SimpleNamespace(action_allow="", port_allow=True)) == ["port"]
+
+
+def test_old_server_host_key_is_accepted_and_new_ones_stay_first(monkeypatch):
+    import paramiko
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from paramiko.message import Message
+
+    monkeypatch.setattr(paramiko.Transport, "_key_info", dict(paramiko.Transport._key_info))
+    monkeypatch.setattr(paramiko.Transport, "_preferred_keys", tuple(paramiko.Transport._preferred_keys))
+    before = tuple(k for k in paramiko.Transport._preferred_keys if k != "ssh-rsa")
+    action.allow_old_host_keys()
+    action.allow_old_host_keys()   # 두 번 불러도 한 번만 들어간다
+    keys = paramiko.Transport._preferred_keys
+    assert keys.count("ssh-rsa") == 1 and tuple(k for k in keys if k != "ssh-rsa") == before
+
+    private = paramiko.RSAKey.generate(2048)
+    host_key = paramiko.Transport._key_info["ssh-rsa"](Message(private.asbytes()))
+    sig = Message()
+    sig.add_string("ssh-rsa")
+    sig.add_string(private.key.sign(b"data", padding.PKCS1v15(), hashes.SHA1()))
+    assert host_key.verify_ssh_sig(b"data", Message(sig.asbytes()))
+    assert not host_key.verify_ssh_sig(b"other", Message(sig.asbytes()))

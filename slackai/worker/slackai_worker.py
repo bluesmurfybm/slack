@@ -3,8 +3,9 @@
     action  조치 지침 실행: 대학 서버에서 등록된 스크립트·내장 조치를 실행한다           (.env 의 SLACKAI_ACTION_ALLOW)
     port    패치 옮기기: 대학 저장소에서 파일을 읽어 처리 기록의 패치를 이 대학 소스에 맞춰 옮긴다   (.env 의 SLACKAI_PORT_ALLOW)
     ship    커밋 · 운영 배포: 확인된 패치를 대학 저장소에 커밋하고 safepush 로 운영에 올린다       (.env 의 SLACKAI_SHIP_ALLOW)
+    docrun  지침 문서대로 실행: 포털 서버의 모델이 처리 지침 문서를 따라 부르는 명령을 대학 서버에서 실행한다 (.env 의 SLACKAI_ACTION_ALLOW)
 
-모델은 부르지 않는다(접수 분석과 패치를 옮길 때의 판단은 포털 서버가 돌린다). 커밋·push 는 ship 일감에서만 한다.
+모델은 부르지 않는다(접수 분석, 패치를 옮길 때의 판단, 지침 문서를 따르는 판단은 포털 서버가 돌린다). 커밋·push 는 ship 일감에서만 한다.
 
 따로 띄우지 않는다 — EnvLog 엔진(envlog/daemon/envlogd.py)이 시작할 때 start_in_thread() 를 불러 같은 프로세스의
 스레드로 돌린다. 사무실 중계(office_relay) 하나만 실행하면 EnvLog·비밀번호 정기 변경·이 작업기가 같이 돈다.
@@ -29,9 +30,10 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from wk import action, config, port, ship  # noqa: E402
+from wk import action, config, docrun, port, ship  # noqa: E402
 from wk.action import ActionError  # noqa: E402
 from wk.api import Api, ApiError  # noqa: E402
+from wk.docrun import DocRunError  # noqa: E402
 from wk.port import PortError  # noqa: E402
 from wk.ship import ShipError  # noqa: E402
 
@@ -57,7 +59,7 @@ def setup_log(settings) -> None:
 
 def kinds(settings) -> list[str]:
     """이 작업기가 받을 일감 종류. 비우면 서버가 다른 종류까지 내주므로, 빈 목록으로는 일감을 받지 않는다."""
-    out = ["action"] if settings.action_allow else []
+    out = ["action", "docrun"] if settings.action_allow else []   # 지침 문서대로 실행은 조치와 같은 허용 값을 따른다
     if getattr(settings, "port_allow", False):
         out.append("port")
     if getattr(settings, "ship_allow", ""):
@@ -91,7 +93,7 @@ def process(job: dict, api, settings, worker: str) -> bool:
     job_id = int(job["id"])
     job.pop("llm_key", None)   # 모델을 부르지 않는다. 서버가 실어 보냈더라도 쓰지 않고 남기지 않는다
     LOG.info("일감 %s %s %s (시도 %s)", job_id, job.get("kind"), job.get("request_id"), job.get("attempts"))
-    if job.get("kind") not in ("action", "port", "ship"):   # 허용하지 않은 종류가 오면 그 일감의 run 이 이유를 적어 거절한다
+    if job.get("kind") not in ("action", "port", "ship", "docrun"):   # 허용하지 않은 종류가 오면 그 일감의 run 이 이유를 적어 거절한다
         api.failed(job_id, worker, f"이 작업기가 모르는 일감입니다: {job.get('kind')}")
         return False
 
@@ -117,9 +119,11 @@ def process(job: dict, api, settings, worker: str) -> bool:
             result = port.run(job, settings, api, worker, progress)
         elif job.get("kind") == "ship":
             result = ship.run(job, settings, progress)
+        elif job.get("kind") == "docrun":
+            result = docrun.run(job, settings, api, worker, progress)
         else:
             result = action.run(job.get("input") or {}, settings, progress)
-    except (ActionError, PortError, ShipError) as e:       # 다시 해도 같은 결과다
+    except (ActionError, PortError, ShipError, DocRunError) as e:       # 다시 해도 같은 결과다
         LOG.warning("일감 %s 실패: %s", job_id, e)
         api.failed(job_id, worker, str(e))
         return False
@@ -132,6 +136,7 @@ def process(job: dict, api, settings, worker: str) -> bool:
     api.done(job_id, worker, result)
     done_ship = result.get("ship") or {}
     what = ((result.get("action") or {}).get("summary") or (result.get("port") or {}).get("state")
+            or (result.get("docrun") or {}).get("summary")
             or (done_ship.get("dry") or done_ship.get("deploy") or done_ship.get("commit") or {}).get("summary") or "")
     LOG.info("일감 %s 완료: %s", job_id, str(what)[:200])
     return True

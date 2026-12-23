@@ -8,10 +8,10 @@ require_once __DIR__ . '/similar.php';
 const SLACKAI_LEASE_SEC      = 900;   // 워커가 이 시간 동안 소식이 없으면 멈춘 것으로 본다
 const SLACKAI_RETRY_WAIT_SEC = 60;
 const SLACKAI_BASELINE_ID    = '__baseline__';
-// 접수 분석 · 운영 조치 · 패치 옮기기 · 커밋·운영 배포 · 완료 답변
+// 접수 분석 · 운영 조치 · 패치 옮기기 · 커밋·운영 배포 · 완료 답변 · 지침 문서대로 실행
 require_once __DIR__ . '/ticket.php';
 
-const SLACKAI_KINDS          = ['triage', 'action', 'port', 'ship', 'reply'];
+const SLACKAI_KINDS          = ['triage', 'action', 'port', 'ship', 'reply', 'docrun'];
 const SLACKAI_PROBLEM_TYPES  = ['bug', 'feature', 'question', 'data', 'ops', 'other'];
 const SLACKAI_URGENCIES      = ['low', 'normal', 'high', 'critical'];
 
@@ -233,6 +233,8 @@ function slackai_report(PDO $pdo, int $now, array $body) {
             $summary = slackai_save_ship($pdo, $now, $job, $result, $usage);
         } elseif ($job['kind'] === 'reply') {
             $summary = slackai_save_reply($pdo, $now, $job, $result, $usage);
+        } elseif ($job['kind'] === 'docrun') {
+            $summary = slackai_save_docrun($pdo, $now, $job, $result, $usage);
         }
         $pdo->prepare("UPDATE slackai_jobs SET status='done', open_key=NULL, lease_until=NULL, finished_at=?, progress=NULL, result=?,
                        model=?, tokens_in=COALESCE(tokens_in,0)+?, tokens_out=COALESCE(tokens_out,0)+?, cost_usd=COALESCE(cost_usd,0)+? WHERE id=?")
@@ -457,6 +459,7 @@ require_once __DIR__ . '/proposals.php';
 require_once __DIR__ . '/settings.php';
 require_once __DIR__ . '/port.php';
 require_once __DIR__ . '/ship.php';
+require_once __DIR__ . '/docrun.php';
 
 const SLACKAI_USER_KEY_KINDS = ['triage', 'reply'];
 

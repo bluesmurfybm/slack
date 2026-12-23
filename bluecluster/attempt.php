@@ -21,17 +21,19 @@ if (!$attempt) {
     exit;
 }
 
-$tab = bcl_page_attempt_tab($_GET['tab'] ?? null);
 $running = $attempt['status'] === 'running';
+$tab = bcl_page_attempt_tab($_GET['tab'] ?? null, $running);
+$live = bcl_page_live(bcl_db(), $attempt['attempt_id'], 0);
 $messages = $attempt['log'] === null ? [] : bcl_page_conversation($attempt['log']['text']);
 $patch_lines = $attempt['patch'] === null ? [] : bcl_page_patch_lines($attempt['patch']['text']);
 $patch_files = count(array_filter($patch_lines, fn($line) => str_starts_with($line['text'], '+++ ')));
 $has_result = $attempt['result'] !== null && $attempt['result']['text'] !== '';
 
-$counts = ['result' => null, 'chat' => $messages ? count($messages) : null, 'patch' => $patch_files ?: null];
-$filled = ['result' => $has_result, 'chat' => $messages !== [], 'patch' => $patch_lines !== []];
-$file_kind = ['result' => 'result', 'chat' => 'log', 'patch' => 'patch'];
+$counts = ['live' => null, 'result' => null, 'chat' => $messages ? count($messages) : null, 'patch' => $patch_files ?: null];
+$filled = ['live' => $running || $live['next'] > 0, 'result' => $has_result, 'chat' => $messages !== [], 'patch' => $patch_lines !== []];
+$file_kind = ['live' => '', 'result' => 'result', 'chat' => 'log', 'patch' => 'patch'];
 $notes = [
+    'live' => '작업 PC 의 Claude 가 하는 말과 도구 사용을 몇 초 간격으로 받아 보여 줍니다.',
     'result' => '작업 PC 의 Claude 가 마지막에 남긴 답입니다.',
     'chat' => '작업 PC 가 묻고(왼쪽) 리더 PC 가 답한(오른쪽) 내용입니다.',
     'patch' => '이 시도가 바꾼 코드입니다.' . ($patch_files ? " 파일 {$patch_files}개." : ''),
@@ -41,7 +43,7 @@ $download = 'download.php?attempt=' . $attempt['attempt_id'] . '&kind=' . $kind;
 
 bcl_page_head($me, "{$attempt['piece_id']} #{$attempt['attempt_no']} · {$attempt['job_title']} · ClusterAgent");
 ?>
-<div class="wrap" <?= $running ? 'data-refresh="5"' : '' ?>>
+<div class="wrap" <?= $running && $tab !== 'live' ? 'data-refresh="5"' : '' ?>>
   <div class="crumb">
     <a href="index.php">ClusterAgent</a> <span>›</span>
     <a href="view.php?id=<?= h(urlencode($attempt['job_id'])) ?>"><?= h($attempt['job_title']) ?></a> <span>›</span>
@@ -76,7 +78,18 @@ bcl_page_head($me, "{$attempt['piece_id']} #{$attempt['attempt_no']} · {$attemp
       <?php if (in_array($kind, $attempt['files'], true)): ?><a class="btn small" href="<?= h($download) ?>">원본 내려받기</a><?php endif; ?>
     </div>
 
-    <?php if ($tab === 'result'): ?>
+    <?php if ($tab === 'live'): ?>
+      <div class="live<?= $running ? ' on' : '' ?>" data-attempt="<?= (int)$attempt['attempt_id'] ?>"<?= $running ? ' data-reload-on-end' : '' ?>>
+        <div class="live-bar">
+          <span class="live-dot"></span>
+          <span class="live-state"><?= $running ? '실행 중' : '끝난 시도' ?></span>
+          <span class="live-pc"><?= h($attempt['node_id']) ?></span>
+          <label class="live-follow"><input type="checkbox" checked> 새 출력 따라가기</label>
+        </div>
+        <pre class="live-out" tabindex="0" aria-live="off"></pre>
+        <p class="live-empty"><?= $running ? '아직 받은 출력이 없습니다. 노드가 보내는 대로 여기에 나옵니다.' : '이 시도는 실시간 출력을 남기지 않았습니다. 노드 프로그램이 옛 버전이면 보내지 않습니다.' ?></p>
+      </div>
+    <?php elseif ($tab === 'result'): ?>
       <?php if ($has_result): ?>
         <pre class="md-src"><?= h($attempt['result']['text']) ?></pre>
         <?php if ($attempt['result']['cut']): ?><p class="cut-note">앞부분만 보입니다. 전체는 원본을 내려받아 확인하세요.</p><?php endif; ?>

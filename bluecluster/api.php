@@ -8,10 +8,11 @@
  * - GET /jobs/{id}: 작업 하나
  * - POST /jobs/{id}/claim: 리더 차지
  * - POST /jobs/{id}/lease: 리스 연장
- * - POST /jobs/{id}/pieces: 조각 등록
- * - POST /jobs/{id}/pieces/{pid}/start: 조각 시도 시작
- * - POST /jobs/{id}/pieces/{pid}/finish: 조각 시도 끝
- * - POST /jobs/{id}/pieces/{pid}/close: 리더가 조각 시도 닫기
+ * - POST /jobs/{id}/pieces: 태스크 등록
+ * - POST /jobs/{id}/pieces/{pid}/start: 태스크 시도 시작
+ * - POST /jobs/{id}/pieces/{pid}/progress: 태스크 시도의 실시간 출력
+ * - POST /jobs/{id}/pieces/{pid}/finish: 태스크 시도 끝
+ * - POST /jobs/{id}/pieces/{pid}/close: 리더가 태스크 시도 닫기
  * - POST /jobs/{id}/finish: 작업 끝
  * - POST /jobs/{id}/fail: 작업 실패
  * - POST /nodes/heartbeat: 노드 하트비트

@@ -136,7 +136,8 @@ function renderSchoolMatrix() {
       const cell = s.byId.get(c.id);
       if (!cell) return `<td class="mx-cell"></td>`;
       return `<td class="mx-cell ${rowClass(cell)}${cell.note ? " has-note" : ""}" onclick="goSchoolSheet(${c.id}, ${s.school_id})"
-        title="${esc(c.title)}${cell.note ? "\n" + esc(cell.note) : ""}">${esc(cell.status)}</td>`;
+        oncontextmenu="openCellMenu(event, ${c.id}, ${s.school_id})"
+        title="${esc(c.title)}${cell.note ? "\n" + esc(cell.note) : ""}\n우클릭: 단계 바꾸기">${esc(cell.status)}</td>`;
     }).join("")}
     <td class="mx-left">${schoolLeft(s) || ""}</td>
   </tr>`).join("");
@@ -153,4 +154,49 @@ async function goSchoolSheet(sheetId, schoolId) {
   document.getElementById("q").value = s.name;
   renderStatusFilter();
   renderGrid();
+}
+
+/* 칸을 우클릭하면 그 자리에서 단계를 고른다 */
+async function openCellMenu(e, sheetId, schoolId) {
+  e.preventDefault();
+  e.stopPropagation();
+  closeHistory();
+  closeColMenu();
+  const x = e.clientX;
+  const y = e.clientY;
+  let school;
+  try {
+    school = await api(`/schools/${schoolId}` + (APP.school.archived ? "?all=1" : ""));
+  } catch (err) {
+    if (err.message !== "unauthenticated") showToast(err.message);
+    return;
+  }
+  const cell = school.sheets.find((c) => c.id === sheetId);
+  if (!cell) return;
+  APP.menuCell = { sheetId, schoolId, stages: cell.stages };
+  const menu = document.getElementById("colMenu");
+  menu.innerHTML = `<div class="cm-title">${esc(schoolLabel(school))} · ${esc(cell.title)}</div><div class="cm-bulk">`
+    + cell.stages.map((st, i) => `<button type="button" class="cm-st ${statusClass(st)}${st === cell.status ? " on" : ""}" onclick="setCellStage(${i})">${esc(st)}</button>`).join("")
+    + `</div>`;
+  menu.classList.add("open");
+  menu.style.top = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + "px";
+  menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + "px";
+}
+
+async function setCellStage(index) {
+  const { sheetId, schoolId, stages } = APP.menuCell;
+  closeColMenu();
+  const before = APP.sheets.find((s) => s.id === sheetId);
+  const wasComplete = before && isComplete(before);
+  let res;
+  try {
+    res = await sendJSON("PUT", `/sheets/${sheetId}/cells`, { items: [{ school_id: schoolId, status: stages[index] }] });
+  } catch (err) {
+    if (err.message !== "unauthenticated") showToast(err.message);
+    return;
+  }
+  syncCurrentSheet(res.sheet);
+  renderTabs();
+  await loadSchoolView();
+  if (!wasComplete && isComplete(res.sheet)) celebrate(res.sheet.title);
 }

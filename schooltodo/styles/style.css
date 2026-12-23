@@ -285,7 +285,7 @@ body.by-school .wrap,body.by-school .site-inner{max-width:none}
   font-family:var(--sans);font-size:12.5px;font-weight:700;height:28px;padding:0 10px;
   border:1px solid transparent;border-radius:var(--r6);cursor:pointer;
 }
-.cm-st:hover{border-color:currentColor}
+.cm-st:hover,.cm-st.on{border-color:currentColor}
 .cm-st.st-todo,.hist-st.st-todo{background:var(--warn90);color:var(--warn30)}
 .cm-st.st-doing,.hist-st.st-doing{background:var(--info93);color:var(--info40)}
 .cm-st.st-dev,.hist-st.st-dev{background:var(--dev95);color:var(--dev40)}

@@ -132,6 +132,11 @@ async function del(id){
     await load();
   }catch(e){ alert("삭제 실패: "+e.message); }
 }
+function openLinked(){
+  const id = parseInt(new URLSearchParams(location.search).get("school")||"",10);
+  const s = id && DATA.find(x=>x.id===id); if(!s) return;
+  $("search").value = s.name; render(); startEdit(id);
+}
 async function toggle(id, to){
   try{
     const j = await (await fetch("schools.php",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"toggle",id,active:to})})).json();
@@ -146,7 +151,7 @@ $("fname").addEventListener("keydown", e=>{ if(e.key==="Enter") save(); });
 $("fops").addEventListener("keydown", e=>{ if(e.key==="Enter") save(); });
 $("flog").addEventListener("keydown", e=>{ if(e.key==="Enter") save(); });
 buildVers();
-load();
+load().then(openLinked);
 </script>
 </body>
 </html>
