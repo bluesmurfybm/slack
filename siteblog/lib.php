@@ -564,7 +564,7 @@ function sb_publish(PDO $pdo, array $me, int $id, int $ver, bool $force): void {
       $pdo->prepare("UPDATE sb_photos SET home_vurl = ? WHERE id = ?")->execute([$photos[$pid]['home_vurl'], $pid]);
     }
     $card = (int)$p['card_eim'];
-    $key = '800x800:' . $p['card_photo'] . ':' . sb_pos((string)$p['card_pos']) . ':' . $photos[$p['card_photo']]['file'];
+    $key = '800x500:' . $p['card_photo'] . ':' . sb_pos((string)$p['card_pos']) . ':' . $photos[$p['card_photo']]['file'];
     if ($p['card_key'] !== $key || !$card) {   // 사진을 바꾸었거나, 보정했거나, 자를 위치를 옮겼다
       [$x, $y] = explode(' ', sb_pos((string)$p['card_pos']));
       $card = (int)sb_home('card', ['eim_id' => (int)$photos[$p['card_photo']]['home_eim'], 'x' => (int)$x, 'y' => (int)$y])['eim_id'];

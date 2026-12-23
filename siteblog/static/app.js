@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const esc = s => (s == null ? "" : String(s)).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const num = n => Number(n || 0).toLocaleString("ko-KR");
 const STATES = { draft: "초안", hidden: "등록 · 출력안함", live: "출력 중", changed: "안 올린 수정" };
-const ROLES = [["card_photo", "썸네일", "r11", "목록 카드 800×800 (1:1)"], ["top_photo", "상단", "rbg", "제목 뒤 배경 1920×300"], ["bottom_photo", "하단", "rbg", "글 끝 배경 1920×300"]];
+const ROLES = [["card_photo", "썸네일", "rcard", "목록 카드 800×500 (8:5)"], ["top_photo", "상단", "rbg", "제목 뒤 배경 1920×300"], ["bottom_photo", "하단", "rbg", "글 끝 배경 1920×300"]];
 const toneName = t => ((APP.cfg.tones || {})[t] || t).split(" — ")[0];
 const posKey = k => k.replace("photo", "pos");
 const pv = id => { const f = APP.photos.find(x => x.id === Number(id)); return f ? f.v : ""; };   // 사진을 보정 · 교체하면 주소가 달라져야 브라우저가 새로 받는다

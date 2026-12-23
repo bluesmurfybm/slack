@@ -2,7 +2,7 @@
 /**
  * SiteBlog 미리 보기 — 저장된 글이 홈페이지에 올라가면 어떻게 보일지를 새 창 한 장으로 보여 준다(홈페이지에는 아무것도 올리지 않는다).
  * 위는 메인 화면 Blue Log 목록의 카드, 아래는 글 화면(blog_view). 홈페이지의 CSS 를 그대로 불러 쓴다.
- * 썸네일(800×800) · 상단 · 하단 배경(1920×300)은 홈페이지가 등록 때 자르는 것과 같은 자리를 이 화면의 스크립트가 잘라 보인다.
+ * 썸네일(800×500) · 상단 · 하단 배경(1920×300)은 홈페이지가 등록 때 자르는 것과 같은 자리를 이 화면의 스크립트가 잘라 보인다.
  */
 require_once __DIR__ . '/guard.php';
 $me = sb_require_login();
@@ -26,7 +26,7 @@ $site = sb_site_url();
 // 목록 카드의 요약은 홈페이지(lib/get_newdata.php)가 190바이트를 넘으면 이렇게 자른다
 $summary = strlen($p['summary']) > 190 ? mb_strcut($p['summary'], 0, 194) . '...' : $p['summary'];
 $crops = [];
-foreach (['card' => [800, 800], 'top' => [1920, 300], 'bottom' => [1920, 300]] as $k => [$w, $hh]) {
+foreach (['card' => [800, 500], 'top' => [1920, 300], 'bottom' => [1920, 300]] as $k => [$w, $hh]) {
   if ((int)$p["{$k}_photo"]) $crops[$k] = ['src' => $photo((int)$p["{$k}_photo"]), 'pos' => sb_pos((string)$p["{$k}_pos"]), 'w' => $w, 'h' => $hh];
 }
 $state = ['draft' => '아직 홈페이지에 올리지 않은 글입니다', 'changed' => '홈페이지에 올라간 글과 다릅니다 — 아직 올리지 않은 수정이 있습니다',
@@ -52,7 +52,7 @@ $state = ['draft' => '아직 홈페이지에 올리지 않은 글입니다', 'ch
   .sbp-bar .sp{flex:1}
   .sbp-h{max-width:1140px;margin:0 auto;padding:28px 15px 10px;font:700 13px/1.5 Pretendard,'Malgun Gothic',sans-serif;color:#6d767e;letter-spacing:0}
   .sbp-list{background:#fff;padding-bottom:30px;border-bottom:8px solid #f0f1f2}
-  .sbp-list .blog_img img{aspect-ratio:1/1;object-fit:cover;background:#eeeff0}
+  .sbp-list .blog_img img{aspect-ratio:8/5;object-fit:cover;background:#eeeff0}
   body.sbp-m .sbp-frame{max-width:390px;margin:0 auto;box-shadow:0 0 0 1px #dadde0}
 </style>
 </head>
