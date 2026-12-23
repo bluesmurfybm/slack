@@ -102,6 +102,9 @@ function sb_db(): PDO {
     foreach (['orig', 'edit'] as $c) add_column_if_missing($pdo, "ALTER TABLE sb_photos ADD COLUMN `{$c}` {$schema['sb_photos']['cols'][$c]}");   // 2026-12-23 사진 보정
     foreach (['tone', 'tones', 'card_pos', 'top_pos', 'bottom_pos', 'card_key', 'top_key', 'top_bg', 'bottom_key', 'bottom_bg'] as $c) add_column_if_missing($pdo, "ALTER TABLE sb_posts ADD COLUMN `{$c}` {$schema['sb_posts']['cols'][$c]}");
     add_column_if_missing($pdo, "ALTER TABLE sb_posts ADD COLUMN `undo` {$schema['sb_posts']['cols']['undo']} AFTER `ai`");   // 2026-12-23 수정 요청
+    // 2026-12-23 '가이드(info)' 톤을 포멀에 합쳤다. 톤 기능 전에 쓴 글(ai 에 tone 이 없다)은 실제로는 블루 오리지널로 쓴 것이다
+    $pdo->exec("UPDATE sb_posts SET tone = IF(ai LIKE '%\"tone\"%', 'formal', 'blue') WHERE tone = 'info'");
+    $pdo->exec("UPDATE sb_posts SET tones = REPLACE(tones, '\"info\":{', '\"formal\":{') WHERE tones LIKE '%\"info\":{%' AND tones NOT LIKE '%\"formal\":{%' AND tone <> 'formal'");
     $ready = true;
   }
   return $pdo;
