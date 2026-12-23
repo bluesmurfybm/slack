@@ -57,6 +57,12 @@ $canStats  = $canStats ?? sitehub_can_stats($me);
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>
           감시
         </a>
+<?php require_once __DIR__ . '/../renew_lib.php'; if (sitehub_can_renew($me)): ?>
+        <a class="btn-ghost sh-statlink" href="renew.php" title="유지보수 재계약 보드(임시) — 지정된 계정에만 보입니다">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6h6M20 20v-6h-6" /><path d="M20 10a8 8 0 0 0-14.5-3.5L4 10m0 4a8 8 0 0 0 14.5 3.5L20 14" /></svg>
+          재계약
+        </a>
+<?php endif; ?>
 <?php if ($canStats): ?>
         <a class="btn-ghost sh-statlink" href="stats.php" title="통계 — 지정된 계정에만 보입니다">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
