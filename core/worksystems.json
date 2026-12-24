@@ -37,7 +37,7 @@
   { "key": "sitehub", "emoji": "🗂️", "label": "SiteHub", "path": "sitehub/index.php",
     "desc": "유지보수 사이트의 URL·계정·담당자·계약·처리 이력을 한곳에서 찾아 복사합니다.", "color": "#B7472A",
     "badge": "inbox" },
-  { "key": "sitequote", "emoji": "🧮", "label": "SiteQuote", "path": "sitequote/index.php",
+  { "key": "sitequote", "emoji": "🧮", "label": "SiteQuote (초안)", "path": "sitequote/index.php",
     "desc": "홈페이지 문의 견적과 유지보수 갱신 견적·계약을 한 목록에서 처리합니다.", "color": "#8A5A00",
     "badge": "inbox" },
   { "key": "siteblog", "emoji": "📝", "label": "SiteBlog", "path": "siteblog/index.php",
