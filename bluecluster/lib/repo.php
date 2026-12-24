@@ -128,6 +128,48 @@ function bcl_job_cancel($pdo, $job_key, $email, $is_admin, $now)
 }
 
 /**
+ * 다시 시도할 수 있는 작업인지.
+ * @param array{state: string, submitter: string} $job
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @return bool
+ */
+function bcl_job_retryable($job, $email, $is_admin)
+{
+    return $job['state'] === 'failed' && ($is_admin || strtolower($job['submitter']) === strtolower($email));
+}
+
+/**
+ * 실패한 작업을 다시 시도한다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @throws InvalidArgumentException 없는 작업이거나 다시 시도할 수 없을 때
+ */
+function bcl_job_retry($pdo, $job_key, $email, $is_admin)
+{
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare("SELECT id, state, submitter FROM bcl_jobs WHERE job_key = ? FOR UPDATE");
+        $st->execute([$job_key]);
+        $job = $st->fetch();
+        if (!$job) throw new InvalidArgumentException('등록되지 않은 작업');
+        if (!bcl_job_retryable($job, $email, $is_admin)) throw new InvalidArgumentException('작업을 다시 시도할 수 없음');
+
+        $pdo->prepare("UPDATE bcl_jobs SET state = 'open', fail_reason = NULL, finished_at = NULL, lease_until = 0 WHERE id = ?")
+            ->execute([$job['id']]);
+        $pdo->prepare("UPDATE bcl_attempts a JOIN bcl_pieces p ON p.id = a.piece_id SET a.closed_by = ?
+                        WHERE p.job_id = ? AND p.state <> 'done' AND a.status = 'lost' AND a.closed_by IS NULL")
+            ->execute([BCL_RETRY_CLOSED_BY, $job['id']]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/**
  * 작업 봇 임시 토큰의 ref.
  * @param string $job_key
  * @return string

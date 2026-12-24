@@ -46,6 +46,13 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
         <button type="submit" class="btn small">작업 취소</button>
       </form>
     <?php endif; ?>
+    <?php if (bcl_job_retryable($job, $me['email'], board_is_admin($me['email']))): ?>
+      <form method="post" action="retry.php" onsubmit="return confirm('끝나지 않은 태스크만 다시 시도할까요? 끝난 태스크의 결과는 그대로 씁니다.')">
+        <input type="hidden" name="_csrf" value="<?= h(bcl_csrf_token()) ?>">
+        <input type="hidden" name="id" value="<?= h($job['job_id']) ?>">
+        <button type="submit" class="btn small">실패한 태스크 다시 시도</button>
+      </form>
+    <?php endif; ?>
   </header>
 
   <?php if ($job['fail_reason'] !== null): ?>

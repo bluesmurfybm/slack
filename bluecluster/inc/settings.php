@@ -30,6 +30,7 @@ const BCL_CLOSE_STATUSES = ['lost'];
 const BCL_FAIL_REASON_MAX = 200;
 /** 작업 취소의 fail_reason */
 const BCL_CANCEL_REASON = '취소됨';
+const BCL_RETRY_CLOSED_BY = '(재시도)';
 
 /** 태스크 결과 API 가 주는 본문 최대 바이트 */
 const BCL_RESULT_MAX_BYTES = 65536;
