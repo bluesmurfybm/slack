@@ -98,7 +98,7 @@ function lastEditLine(s) {
 function tabCount(s, k) {
   if (k === "monitor") return Number(s.monitor) ? " " + monitorDot(s.monitor_status) : "";
   const n = k === "history" ? s.history_count : (Array.isArray(s[k]) ? s[k].length : 0);
-  return n ? ` <span class="muted" style="font-size:11px">${n}</span>` : "";
+  return n ? ` <span class="muted" style="font-size:calc(11px + var(--fs-up,0px))">${n}</span>` : "";
 }
 
 function renderTab(s) {
