@@ -102,6 +102,18 @@
         return clampZoom(Math.min(most, Math.floor(room / data.layout.width * 20) / 20));
       }
 
+      var drawn = null;
+      // 범례나 단추 위에서 돌려도 브라우저가 페이지 전체를 확대하지 않게 막는다
+      view.addEventListener("wheel", function (event) {
+        if (!event.ctrlKey || !drawn) return;
+        event.preventDefault();
+        ui.zoom = clampZoom(ui.zoom + (event.deltaY < 0 ? 0.1 : -0.1));
+        drawn.root.setAttribute("width", data.layout.width * ui.zoom);
+        drawn.root.setAttribute("height", data.layout.height * ui.zoom);
+        drawn.percent.textContent = Math.round(ui.zoom * 100) + "%";
+        saveHash();
+      }, { passive: false });
+
       document.addEventListener("keydown", function (event) {
         var wrap = view.parentNode;
         if (event.key !== "Escape" || !wrap.classList.contains("gfull")) return;
@@ -187,16 +199,7 @@
           root.appendChild(group);
         });
         canvas.appendChild(root);
-        // 브라우저가 페이지 전체를 확대하지 않게 막는다
-        canvas.addEventListener("wheel", function (event) {
-          if (!event.ctrlKey) return;
-          event.preventDefault();
-          ui.zoom = clampZoom(ui.zoom + (event.deltaY < 0 ? 0.1 : -0.1));
-          root.setAttribute("width", layout.width * ui.zoom);
-          root.setAttribute("height", layout.height * ui.zoom);
-          percent.textContent = Math.round(ui.zoom * 100) + "%";
-          saveHash();
-        }, { passive: false });
+        drawn = { root: root, percent: percent };
 
         root.style.transform = "translate(" + ui.panX + "px," + ui.panY + "px)";
         var drag = null;
