@@ -11,6 +11,7 @@
  */
 
 const BQ_AI_MODELS   = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'];   // 첫 번째가 기본. config sitequote_ai_model 로 바꾼다
+const BQ_AI_CONTRACT_MODEL = 'claude-haiku-5-5';   // 유지보수 견적의 계약서 고쳐 쓰기 기본. config sitequote_ai_model_contract 로 바꾼다
 const BQ_AI_PRESETS  = __DIR__ . '/builder/presets.json';                               // 스킬의 presets.json 그대로 (양식과 같이 스킬에서 복사)
 const BQ_AI_MAX_FILE = 20 * 1024 * 1024;   // 파일 하나 상한 (API 의 문서 상한이 32MB · PDF 100쪽)
 const BQ_AI_MAX_TEXT = 60000;              // 추출한 본문 글자 수 상한 (파일당)
@@ -34,9 +35,9 @@ function bq_ai_key(array $me): array {
 
 /** 화면의 모델 고르기에 보이는 이름 — 고르지 않으면 bq_ai_model() */
 const BQ_AI_MODEL_LABELS = [
-  'claude-sonnet-5-5' => 'Sonnet 5.5 — 기본 · 품질과 속도의 균형',
+  'claude-sonnet-5-5' => 'Sonnet 5.5 — 품질과 속도의 균형',
   'claude-opus-5-5'   => 'Opus 5.5 — 가장 꼼꼼함 · 느리고 비용이 큼',
-  'claude-haiku-5-5'  => 'Haiku 5.5 — 빠르고 저렴 · 단순한 견적에',
+  'claude-haiku-5-5'  => 'Haiku 5.5 — 빠르고 저렴 · 단순한 문서에',
 ];
 
 function bq_ai_model(): string {
@@ -44,12 +45,18 @@ function bq_ai_model(): string {
   return $m !== '' ? $m : BQ_AI_MODELS[0];
 }
 
+function bq_ai_contract_model(): string {
+  $m = (string)bq_local('sitequote_ai_model_contract', '');
+  return $m !== '' ? $m : BQ_AI_CONTRACT_MODEL;
+}
+
 /** 고를 수 있는 모델 [{id, label}] — 위 셋, 그리고 config 에 다른 모델을 적어 두었으면 그것도 */
 function bq_ai_model_choices(): array {
   $out = [];
   foreach (BQ_AI_MODELS as $m) $out[$m] = BQ_AI_MODEL_LABELS[$m] ?? $m;
-  $cfg = bq_ai_model();
-  if (!isset($out[$cfg])) $out = [$cfg => $cfg . ' — 설정(config.local.php)의 모델'] + $out;
+  foreach ([bq_ai_contract_model(), bq_ai_model()] as $cfg) {
+    if (!isset($out[$cfg])) $out = [$cfg => $cfg . ' — 설정(config.local.php)의 모델'] + $out;
+  }
   return array_map(fn($id, $label) => ['id' => $id, 'label' => $label], array_keys($out), array_values($out));
 }
 
@@ -262,10 +269,10 @@ function bq_ai_request(array $in, ?array $files): array {
   return [bq_ai_body($in, bq_ai_system($pk, $presets[$pk], $budget), $content), $n];
 }
 
-function bq_ai_body(array $in, string $system, array $content): array {
+function bq_ai_body(array $in, string $system, array $content, string $default = ''): array {
   // 화면에서 고른 모델 — 고를 수 있는 것만 받는다. 없거나 모르는 이름이면 기본(설정) 모델
   $want = trim((string)($in['model'] ?? ''));
-  $model = in_array($want, array_column(bq_ai_model_choices(), 'id'), true) ? $want : bq_ai_model();
+  $model = in_array($want, array_column(bq_ai_model_choices(), 'id'), true) ? $want : ($default !== '' ? $default : bq_ai_model());
   $body = ['model' => $model, 'max_tokens' => BQ_AI_MAX_TOKENS, 'system' => $system,
            'messages' => [['role' => 'user', 'content' => $content]]];
   $effort = (string)bq_local('sitequote_ai_effort', '');
@@ -329,7 +336,7 @@ function bq_ai_renew_draft(array $me, array $in, array $refs, ?array $prev, ?cal
     $content[] = bq_ai_file_block(['name' => $r['name'], 'tmp_name' => $path, 'size' => (int)$r['size'], 'error' => UPLOAD_ERR_OK]);
   }
   $content[] = ['type' => 'text', 'text' => '위 이전 견적서를 새 계약 기간의 견적으로 옮기고 지정한 JSON 만 출력하라.'];
-  return bq_ai_run($me, bq_ai_body($in, BQ_AI_RENEW_SYSTEM, $content), count($refs), $beat);
+  return bq_ai_run($me, bq_ai_body($in, BQ_AI_RENEW_SYSTEM, $content), count($refs), $beat, false, (string)($in['job'] ?? ''));
 }
 
 /**
@@ -338,10 +345,25 @@ function bq_ai_renew_draft(array $me, array $in, array $refs, ?array $prev, ?cal
  */
 function bq_ai_draft(array $me, array $in, ?array $files, ?callable $beat = null): array {
   [$body, $n] = bq_ai_request($in, $files);
-  return bq_ai_run($me, $body, $n, $beat);
+  return bq_ai_run($me, $body, $n, $beat, false, (string)($in['job'] ?? ''));
 }
 
-function bq_ai_run(array $me, array $body, int $n, ?callable $beat, bool $raw = false): array {
+/* ── 멈춤: 화면이 작업마다 난수 job 을 붙여 부르고, 멈춤 단추는 그 이름의 표시 파일을 남긴다. 기다리는 쪽이 그것을 보고 API 연결을 끊는다 ── */
+
+function bq_ai_stop_file(string $job): string {
+  return preg_match('/^[a-f0-9]{32}$/', $job) ? bq_dir('tmp') . '/stop_' . $job : '';
+}
+
+function bq_ai_stop(string $job): void {
+  $f = bq_ai_stop_file($job);
+  if ($f === '') throw new Exception('멈출 작업을 찾을 수 없습니다.');
+  foreach (glob(bq_dir('tmp') . '/stop_*') ?: [] as $old) if ((int)@filemtime($old) < time() - 3600) @unlink($old);
+  if (@file_put_contents($f, '') === false) throw new Exception('멈추지 못했습니다 (var/sitequote 쓰기 권한).');
+}
+
+function bq_ai_run(array $me, array $body, int $n, ?callable $beat, bool $raw = false, string $job = ''): array {
+  $stop = bq_ai_stop_file($job);
+  $stopped = function () use ($stop) { if ($stop === '') return false; clearstatcache(true, $stop); return is_file($stop); };
   [$key, $src] = bq_ai_key($me);
   if ($key === '') throw new Exception('Anthropic API 키가 없습니다 — config.local.php 의 anthropic_api_key(회사 공용)를 넣거나, EnvLog 의 AI 상자에서 개인 API 키를 등록해 주세요.');
   $model = (string)$body['model'];
@@ -352,17 +374,19 @@ function bq_ai_run(array $me, array $body, int $n, ?callable $beat, bool $raw = 
     CURLOPT_HTTPHEADER => ['content-type: application/json', 'x-api-key: ' . $key, 'anthropic-version: 2023-06-01'],
     CURLOPT_TIMEOUT => BQ_AI_TIMEOUT, CURLOPT_CONNECTTIMEOUT => 15,
   ] + bq_ai_ssl_opts());
-  if ($beat) {
+  if ($beat || $stop !== '') {
     $last = time();
     curl_setopt($ch, CURLOPT_NOPROGRESS, false);
-    curl_setopt($ch, CURLOPT_PROGRESSFUNCTION, function () use (&$last, $beat) {
-      if (time() - $last >= BQ_AI_BEAT) { $last = time(); $beat(); }
-      return 0;
+    curl_setopt($ch, CURLOPT_PROGRESSFUNCTION, function () use (&$last, $beat, $stopped) {
+      if ($beat && time() - $last >= BQ_AI_BEAT) { $last = time(); $beat(); }
+      return $stopped() ? 1 : 0;   // 0 이 아니면 curl 이 연결을 끊는다
     });
   }
   $res = curl_exec($ch);
   $err = curl_error($ch); $http = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
   curl_close($ch);
+  // 답이 막 도착한 뒤에 눌렀어도 여기서 거른다 — 계약서는 이 다음에 파일을 바꾼다
+  if ($stopped()) { @unlink($stop); throw new Exception('AI 작성을 멈췄습니다.'); }
   if ($res === false) throw new Exception('Anthropic API 연결 실패: ' . $err);
   $j = json_decode((string)$res, true);
   if ($http >= 400 || !is_array($j)) {
@@ -372,13 +396,13 @@ function bq_ai_run(array $me, array $body, int $n, ?callable $beat, bool $raw = 
     throw new Exception("Anthropic API 오류({$http}): {$msg}" . ($hint !== '' ? " — {$hint}" : ''));
   }
   $usage = ['input' => (int)($j['usage']['input_tokens'] ?? 0), 'output' => (int)($j['usage']['output_tokens'] ?? 0)];
-  $stop = (string)($j['stop_reason'] ?? '');
+  $reason = (string)($j['stop_reason'] ?? '');
   // 생각이 상한을 다 쓰면 JSON 이 중간에 끊긴다 — 끊긴 것을 품목으로 읽지 않는다
-  if ($stop === 'max_tokens') {
+  if ($reason === 'max_tokens') {
     error_log("[sitequote] AI max_tokens: 출력 {$usage['output']} 토큰에서 잘림 ({$model})");
     throw new Exception('AI 응답이 길이 상한(' . number_format(BQ_AI_MAX_TOKENS) . ' 토큰)에서 잘렸습니다 — 범위를 나눠 적거나 파일을 줄여 다시 시도해 주세요.');
   }
-  if ($stop === 'refusal') throw new Exception('AI 가 이 요청에는 답하지 않았습니다 — 적은 내용과 파일 내용을 확인해 주세요.');
+  if ($reason === 'refusal') throw new Exception('AI 가 이 요청에는 답하지 않았습니다 — 적은 내용과 파일 내용을 확인해 주세요.');
   $text = '';
   foreach ($j['content'] ?? [] as $blk) if (($blk['type'] ?? '') === 'text') $text .= $blk['text'];   // thinking 블록은 건너뛴다
   // $raw: 품목 JSON 이 아닌 답(계약서 고치기) — 글 그대로 돌려주고 읽기는 부른 쪽이 한다
@@ -474,7 +498,7 @@ function bq_ai_contract_draft(array $me, array $in, array $q, array $src, ?array
   $content = [['type' => 'text', 'text' => $head], ['type' => 'text', 'text' => "[지난 계약서: {$src['name']}]"],
               bq_ai_file_block(['name' => 'contract.' . $src['ext'], 'tmp_name' => $src['path'], 'size' => (int)filesize($src['path']), 'error' => UPLOAD_ERR_OK]),
               ['type' => 'text', 'text' => '위 지난 계약서를 이번 계약에 맞게 고칠 곳을 찾아 지정한 JSON 만 출력하라.']];
-  $res = bq_ai_run($me, bq_ai_body($in, BQ_AI_CONTRACT_SYSTEM, $content), 1, $beat, true);
+  $res = bq_ai_run($me, bq_ai_body($in, BQ_AI_CONTRACT_SYSTEM, $content, bq_ai_contract_model()), 1, $beat, true, (string)($in['job'] ?? ''));
   $text = $res['text'];
   $s = strpos($text, '{'); $e = strrpos($text, '}');
   $j = ($s !== false && $e !== false && $e > $s) ? json_decode(substr($text, $s, $e - $s + 1), true) : null;

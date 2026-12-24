@@ -495,6 +495,7 @@ function renderNew(q, events, step) {
               <select id="bqAiModel">${aiModelOptions(ai.model)}</select></div>
             <div class="bq-line">
               <button type="button" class="btn-submit" id="bqAiBtn" onclick="aiDraft()">AI 로 품목 채우기</button>
+              ${stopBtn("bqAiBtn")}
               <span class="bq-dim" id="bqAiStatus" role="status">보통 1~3분 걸립니다</span>
             </div>
           </div>
@@ -640,10 +641,45 @@ function renderAiResult() {
 }
 
 /** AI 모델 고르기 — 이 견적에서 마지막으로 쓴 모델, 없으면 기본(설정) 모델이 골라져 있다 */
-function aiModelOptions(last) {
-  const list = APP.tpl.ai_models || [];
-  const pick = list.some(m => m.id === last) ? last : APP.tpl.ai_model;
-  return list.map(m => `<option value="${esc(m.id)}"${m.id === pick ? " selected" : ""}>${esc(m.label)}</option>`).join("");
+function aiModelOptions(last, dflt) {
+  const list = APP.tpl.ai_models || [], base = dflt || APP.tpl.ai_model;
+  const pick = list.some(m => m.id === last) ? last : base;
+  return list.map(m => `<option value="${esc(m.id)}"${m.id === pick ? " selected" : ""}>${esc(m.label)}${m.id === base ? " (기본)" : ""}</option>`).join("");
+}
+
+/* AI 작성 한 번 = 작업 하나. 지난 초를 보여 주고, 멈춤 단추(<단추 id>Stop)는 서버에 멈추라고 알린다.
+   화면에서 요청을 끊지 않고 서버의 답을 기다린다 — 이미 끝난 계약서를 '멈췄다'고 잘못 알리지 않게. */
+const AI_JOBS = {};
+const stopBtn = btnId => `<button type="button" class="btn-ghost" id="${btnId}Stop" onclick="stopAi('${btnId}')" hidden>멈춤</button>`;
+function startAi(btnId, statusId, label, here) {
+  const t0 = Date.now();
+  const job = { id: [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join(""), stopping: false };
+  job.secs = () => Math.round((Date.now() - t0) / 1000);
+  job.tick = () => {
+    if (!here() || !$(btnId)) return;
+    $(btnId).disabled = true;
+    $(btnId + "Stop").hidden = false;
+    $(btnId + "Stop").disabled = job.stopping;
+    $(statusId).textContent = job.stopping ? "멈추는 중…" : `${label} ${job.secs()}초`;
+  };
+  const timer = setInterval(job.tick, 1000);
+  job.end = () => {
+    clearInterval(timer);
+    delete AI_JOBS[btnId];
+    if (!here() || !$(btnId)) return;
+    $(btnId).disabled = false;
+    $(btnId + "Stop").hidden = true;
+  };
+  AI_JOBS[btnId] = job;
+  job.tick();
+  return job;
+}
+async function stopAi(btnId) {
+  const job = AI_JOBS[btnId];
+  if (!job || job.stopping) return;
+  job.stopping = true; job.tick();
+  try { await postJSON({ action: "ai_stop", job: job.id }); }
+  catch (e) { job.stopping = false; job.tick(); showToast(e.message); }
 }
 
 function fillDraft(d) {
@@ -654,7 +690,7 @@ function fillDraft(d) {
 }
 
 async function aiDraft() {
-  const btn = $("bqAiBtn"), st = $("bqAiStatus");
+  if (AI_JOBS.bqAiBtn) return;
   const preset = (document.querySelector('input[name="bqAiPreset"]:checked') || {}).value || "B";
   const scope = $("bqAiScope").value, budget = $("bqAiBudget").value;
   if (!scope.trim() && !APP.aiFiles.length) { showToast("견적 범위를 적거나 파일을 올려 주세요"); return; }
@@ -668,9 +704,11 @@ async function aiDraft() {
   fd.append("customer", $("bqCustomer").value); fd.append("subject", $("bqSubject").value); fd.append("manager", $("bqManager").value);
   for (const f of APP.aiFiles) fd.append("files[]", f);
   // 생각 + 품목 JSON 이라 1~3분 걸린다 — 멈춘 게 아님을 알게 지난 시간을 보여 준다
-  const quoteId = APP.open.id, t0 = Date.now(), tick = () => { st.textContent = `산정 중… ${Math.round((Date.now() - t0) / 1000)}초 (보통 1~3분)`; };
-  btn.disabled = true; tick();
-  const timer = setInterval(tick, 1000);
+  const quoteId = APP.open.id, here = () => APP.open && APP.open.id === quoteId && $("bqAiBtn");
+  const say = t => { if (here()) $("bqAiStatus").textContent = t; };
+  const job = startAi("bqAiBtn", "bqAiStatus", "산정 중… (보통 1~3분)", here);
+  fd.append("job", job.id);
+  let done = "";
   try {
     const r = await fetch("api.php", { method: "POST", body: fd, credentials: "same-origin" });
     const j = await r.json();
@@ -678,7 +716,7 @@ async function aiDraft() {
     if (!APP.open || APP.open.id !== quoteId || !$("bqItems")) return;   // 기다리는 동안 다른 견적을 열었으면 버린다
     const d = j.draft;
     fillDraft(d);
-    const secs = j.seconds || Math.round((Date.now() - t0) / 1000);
+    const secs = j.seconds || job.secs();
     APP.open.data = Object.assign({}, APP.open.data, { ai: { at: new Date().toLocaleString("sv-SE"), model: j.model, preset, budget: String(num(budget) || ""), scope } });
     APP.aiResult = {
       items: d.items.length, groups: new Set(d.items.map(x => x.group).filter(Boolean)).size, calc: j.calc, summary: j.summary, notes: j.notes || [],
@@ -687,10 +725,10 @@ async function aiDraft() {
     };
     sumItems();
     renderAiResult();
-    st.textContent = `${d.items.length}줄 · 총계 ${won(j.calc.total)}원 · ${secs}초`;
+    done = `${d.items.length}줄 · 총계 ${won(j.calc.total)}원 · ${secs}초`;
     showToast("품목을 채웠습니다 — 3단계에서 검토하고 저장하세요");
-  } catch (e) { st.textContent = e.message; showToast(e.message); }
-  finally { clearInterval(timer); btn.disabled = false; }
+  } catch (e) { done = e.message; showToast(e.message); }
+  finally { job.end(); say(done); }
 }
 
 /* ── 저장 · 발행 · 상태 ── */
@@ -950,12 +988,13 @@ function contractAiBlock(q) {
       </dl>
       <div class="bq-grid3">
         <div class="field"><label for="bqCSign">계약 체결일</label><input type="date" id="bqCSign" value="${esc(APP.cdraft.sign || today())}" onchange="APP.cdraft.sign = this.value"></div>
-        <div class="field bq-span2"><label for="bqCAiModel">AI 모델</label><select id="bqCAiModel">${aiModelOptions()}</select></div>
+        <div class="field bq-span2"><label for="bqCAiModel">AI 모델</label><select id="bqCAiModel" onchange="APP.cdraft.model = this.value">${aiModelOptions(APP.cdraft.model, APP.tpl.ai_model_contract)}</select></div>
       </div>
       <div class="field"><label for="bqCAsk">이번에 바꿀 내용 <span class="bq-dim">없으면 비움 · 기간 · 금액 · 날짜 · 연도만 이번 계약에 맞춥니다</span></label>
         <textarea id="bqCAsk" rows="3" oninput="APP.cdraft.ask = this.value" placeholder="예: 제5조 정기 점검을 월 1회에서 분기 1회로, 담당자를 홍길동 책임으로">${esc(APP.cdraft.ask)}</textarea></div>
       <div class="bq-line">
         <button type="button" class="btn-submit" id="bqCAiBtn" onclick="contractDraft()" ${src ? "" : "disabled"}>${q.has_contract_file ? "AI 로 계약서 다시 고쳐 쓰기" : "AI 로 계약서 고쳐 쓰기"}</button>
+        ${stopBtn("bqCAiBtn")}
         <span class="bq-dim" id="bqCAiStatus" role="status">${src ? "보통 1~2분 걸립니다 · 원본 서식은 그대로 두고 글자만 바꿉니다" : "이전 계약서를 붙이면 누를 수 있습니다"}</span>
       </div>
     </div>
@@ -1029,30 +1068,25 @@ async function removeCref(ref) {
   } catch (e) { showToast(e.message); }
 }
 
-let contractBusy = false;
 async function contractDraft() {
   const id = APP.open.id, q = APP.open;
-  if (contractBusy) return;
+  if (AI_JOBS.bqCAiBtn) return;
   if (q.has_contract_file && !await askConfirm("계약서 다시 만들기", `지금 있는 계약서(${q.contract_name})를 이전 계약서로 새로 고쳐 쓴 파일로 바꿉니다. 손본 내용이 있으면 먼저 내려받아 두세요.`, "다시 만들기")) return;
   const here = () => APP.open && APP.open.id === id && $("bqCAiBtn");
-  const t0 = Date.now(), secs = () => Math.round((Date.now() - t0) / 1000);
-  const tick = () => { if (here()) { $("bqCAiBtn").disabled = true; $("bqCAiStatus").textContent = `이전 계약서를 읽고 고치는 중… ${secs()}초 (보통 1~2분)`; } };
-  contractBusy = true; tick();
-  const timer = setInterval(tick, 1000);
+  const job = startAi("bqCAiBtn", "bqCAiStatus", "이전 계약서를 읽고 고치는 중… (보통 1~2분)", here);
   let err = "";
   try {
     await postJSON(formValues());
-    const j = await postJSON({ action: "contract_draft", id, ask: APP.cdraft.ask, sign_date: $("bqCSign") ? $("bqCSign").value : "", model: $("bqCAiModel") ? $("bqCAiModel").value : "" });
-    APP.contractAi = Object.assign({ id }, j.contract_ai, { seconds: j.contract_ai.seconds || secs() });
+    const j = await postJSON({ action: "contract_draft", id, job: job.id, ask: APP.cdraft.ask, sign_date: $("bqCSign") ? $("bqCSign").value : "", model: $("bqCAiModel") ? $("bqCAiModel").value : "" });
+    APP.contractAi = Object.assign({ id }, j.contract_ai, { seconds: j.contract_ai.seconds || job.secs() });
     putQuote(j.quote);
     if (!APP.open || APP.open.id !== id) return;
     renderQuote(j.quote, j.events, j.prev, 3);
     showToast(`계약서를 고쳐 썼습니다 · 바꾼 곳 ${j.contract_ai.done}${j.contract_ai.miss ? " · 못 찾은 곳 " + j.contract_ai.miss : ""}`);
   } catch (e) { err = e.message; showToast(err); }
   finally {
-    clearInterval(timer);
-    contractBusy = false;
-    if (err && here()) { $("bqCAiBtn").disabled = false; $("bqCAiStatus").textContent = err; }
+    job.end();
+    if (err && here()) $("bqCAiStatus").textContent = err;
   }
 }
 
@@ -1073,13 +1107,13 @@ function refBlock(d) {
       <div class="field"><label for="bqAiModel">AI 모델</label><select id="bqAiModel">${aiModelOptions((d.ai || {}).model)}</select></div>
       <div class="bq-line">
         <button type="button" class="btn-submit" id="bqRefBtn" onclick="refDraft()">이전 견적서로 내용 채우기</button>
+        ${stopBtn("bqRefBtn")}
         <span class="bq-dim" id="bqRefStatus" role="status"></span>
       </div>
     </div>
     <aside class="bq-ai-result" id="bqRefResult" aria-live="polite"></aside>
   </div>`;
 }
-let refBusy = false;
 function renderRefs() {
   const el = $("bqRefList");
   if (!el) return;
@@ -1087,7 +1121,7 @@ function renderRefs() {
   el.innerHTML = refs.map(f => `<span class="bq-file"><a href="api.php?ref=${f.id}" title="내려받기">${esc(f.name)}</a> <span class="bq-dim">${sizeText(f.size)}</span>
     <button type="button" aria-label="${esc(f.name)} 빼기" onclick="removeRef(${f.id})">✕</button></span>`).join("");
   el.hidden = !refs.length;
-  if (refBusy) return;
+  if (AI_JOBS.bqRefBtn) return;
   $("bqRefBtn").disabled = !refs.length;
   $("bqRefStatus").textContent = refs.length ? "보통 1~2분 걸립니다" : "이전 견적서를 붙이면 누를 수 있습니다";
 }
@@ -1139,29 +1173,26 @@ async function removeRef(ref) {
   } catch (e) { showToast(e.message); }
 }
 async function refDraft() {
+  if (AI_JOBS.bqRefBtn) return;
   const id = APP.open.id, ask = $("bqRefAsk").value;
   if (!$("bqFrom").value || !$("bqTo").value) { showToast("이번 견적의 계약 기간을 먼저 적어 주세요."); goRStep(2); return $("bqFrom").focus(); }
   if (readItems().length && !await askConfirm("내용 바꾸기", "지금 적혀 있는 품목 · 특기사항 · 별도 비용 · 산출 기준을 이전 견적서로 만든 초안으로 바꿉니다. 계속할까요?", "바꾸기")) return;
-  const t0 = Date.now(), secs = () => Math.round((Date.now() - t0) / 1000);
-  const tick = () => { if (refOpen(id)) { $("bqRefBtn").disabled = true; $("bqRefStatus").textContent = `이전 견적서를 읽는 중… ${secs()}초 (보통 1~2분)`; } };
-  refBusy = true; tick();
-  const timer = setInterval(tick, 1000);
+  const job = startAi("bqRefBtn", "bqRefStatus", "이전 견적서를 읽는 중… (보통 1~2분)", () => refOpen(id));
   let err = "";
   try {
-    const j = await postJSON({ action: "renew_draft", id, ask, model: $("bqAiModel").value, customer: $("bqCustomer").value, subject: $("bqSubject").value,
+    const j = await postJSON({ action: "renew_draft", id, job: job.id, ask, model: $("bqAiModel").value, customer: $("bqCustomer").value, subject: $("bqSubject").value,
                                period_from: $("bqFrom").value, period_to: $("bqTo").value, manager: $("bqManager").value });
     if (!refOpen(id)) return;
     fillDraft(j.draft);
     APP.open.data = Object.assign({}, APP.open.data, { ai: { at: new Date().toLocaleString("sv-SE"), model: j.model, scope: ask } });
-    APP.aiResult = { items: j.draft.items.length, calc: j.calc, prevTotal: j.prev_total, summary: j.summary, notes: j.notes, model: j.model, seconds: j.seconds || secs(), usage: j.usage };
+    APP.aiResult = { items: j.draft.items.length, calc: j.calc, prevTotal: j.prev_total, summary: j.summary, notes: j.notes, model: j.model, seconds: j.seconds || job.secs(), usage: j.usage };
     sumItems();
     renderRefResult();
     goRStep(2);   // 채운 품목 · 조건은 다음 화면에서 검토한다
     showToast("이전 견적서로 내용을 채웠습니다. 검토하고 저장하세요");
   } catch (e) { err = e.message; showToast(err); }
   finally {
-    clearInterval(timer);
-    refBusy = false;
+    job.end();
     if ($("bqRefList")) renderRefs();
     if (err && refOpen(id)) $("bqRefStatus").textContent = err;
   }

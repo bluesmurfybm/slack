@@ -99,7 +99,9 @@ curl_exec($ch);
 신규 견적 2단계에서 단가 기준(A·B·C 카드)을 고르고 견적 범위를 글로 적거나(문의 원문이 기본으로 들어간다) 파일을 끌어다 놓고 `AI 로 품목 채우기` 를 누르면
 `ai_lib.php` 의 `bq_ai_draft()` 가 Anthropic Messages API 를 불러 품목·할인·특기사항·기간·별도 비용·산출 기준을 **폼에 초안으로만** 채운다. 저장·발행은 사람이 한다.
 - **API 키** — envlog 와 같은 자리를 같이 쓴다: EnvLog 의 AI 상자에서 등록한 개인 키(`portal_users.anthropic_key_enc`)가 있으면 그것, 없으면 `config.local.php` 의 `anthropic_api_key`(회사 공용).
-  모델은 `sitequote_ai_model`(기본 `claude-sonnet-5-5`).
+  모델은 `sitequote_ai_model`(기본 `claude-sonnet-5-5`). 유지보수 견적의 **계약서 고쳐 쓰기만** `sitequote_ai_model_contract`(기본 `claude-haiku-5-5`). 화면에서 그때그때 바꿀 수 있다.
+- **멈춤** — AI 작성 셋(품목 채우기 · 이전 견적서로 채우기 · 계약서 고쳐 쓰기)은 작성 중에 `멈춤` 단추가 나온다. 화면이 보낸 난수 `job` 으로 `ai_stop` 을 부르면
+  `var/sitequote/tmp/stop_<job>` 이 생기고, 기다리던 요청이 1초쯤 안에 그것을 보고 API 연결을 끊는다. 폼 · 계약서 파일은 바뀌지 않는다. 멈추기 전까지 쓴 토큰은 청구될 수 있다.
 - **생각(thinking)과 길이** — 5.5 계열 모델은 생각이 기본으로 켜져 있고 끌 수 없으며, 그 토큰도 `max_tokens` 에 든다. 그래서 상한을 32,000 으로 두고
   (품목 35줄 JSON 은 4~6천 토큰) 응답의 `stop_reason` 이 `max_tokens` 면 잘린 JSON 을 읽지 않고 그렇게 알린다. 생각을 줄여 빠르게 받으려면
   `config.local.php` 에 `'sitequote_ai_effort' => 'medium'`(또는 `low`) — 비우면 모델 기본값(Sonnet 5.5 는 `high`). `temperature` 는 보내지 않는다(400).

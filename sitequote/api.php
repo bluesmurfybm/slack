@@ -17,6 +17,7 @@
  *   POST {action:contract_build, id}    → 계약서 양식 채우기
  *   POST multipart {action:cref_upload, id, file} → 이전 계약서(hwpx · docx) 붙이기 (한 건에 하나) · 빼기는 ref_delete
  *   POST {action:contract_draft, id, ask, sign_date, model} → 이전 계약서를 AI 가 이번 기간 · 금액으로 고쳐 쓴 새 계약서
+ *   POST {action:ai_stop, job} → 기다리는 AI 작성 멈추기 (job = ai_draft · renew_draft · contract_draft 를 부를 때 함께 보낸 32자 난수)
  *   POST multipart {action:contract_upload, id, file} → 손본 계약서 올려 바꾸기
  *   POST {action:contract_register, id} → 수주한 견적을 SiteHub 계약 탭에 넣기
  *   POST {action:delete, id}
@@ -47,7 +48,7 @@ try {
     if (isset($_GET['all'])) {
       $staff = $pdo->query("SELECT name, LOWER(email) AS email FROM portal_users ORDER BY name")->fetchAll();
       require_once __DIR__ . '/ai_lib.php';
-      bq_out(['ok' => true, 'quotes' => bq_list($pdo), 'staff' => $staff, 'tpl' => bq_tpl_info($pdo) + ['ai_models' => bq_ai_model_choices(), 'ai_model' => bq_ai_model()], 'renew_due' => bq_renew_due($pdo),
+      bq_out(['ok' => true, 'quotes' => bq_list($pdo), 'staff' => $staff, 'tpl' => bq_tpl_info($pdo) + ['ai_models' => bq_ai_model_choices(), 'ai_model' => bq_ai_model(), 'ai_model_contract' => bq_ai_contract_model()], 'renew_due' => bq_renew_due($pdo),
               'inbound' => strlen((string)bq_local('siteblog_api_secret', '')) >= 32]);
     }
     if (isset($_GET['quote'])) {
@@ -96,6 +97,10 @@ try {
     case 'build':
       $res = bq_build($pdo, $me, $id);
       bq_out(bq_one($pdo, $id) + ['built' => $res]);
+    case 'ai_stop':
+      require_once __DIR__ . '/ai_lib.php';
+      bq_ai_stop((string)($in['job'] ?? ''));
+      bq_out(['ok' => true]);
     case 'ai_draft':
     case 'renew_draft':
       require_once __DIR__ . '/ai_lib.php';
