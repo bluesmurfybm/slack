@@ -543,7 +543,8 @@ ul.cards li.card.sh-card{min-height:200px}
 .sh-card .card-tags{display:flex;flex-wrap:wrap;gap:6px}
 
 /* 드로어 — 탭 + 섹션 */
-.drawer{width:min(640px,100%)}
+.drawer{width:50%}
+@media (max-width:1200px){.drawer{width:100%;border-left:0}}
 .drawer .tabs{margin:14px 0 0;padding:0 22px}
 .drawer .tabs a{cursor:pointer;padding:10px 9px;margin-bottom:0;font-size:13px;white-space:nowrap;flex:none}
 .drawer .tabs{overflow-x:auto;overflow-y:hidden;border-bottom:0;box-shadow:inset 0 -1px 0 var(--bo-secondary);overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:var(--bo-tertiary) transparent}

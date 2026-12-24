@@ -102,10 +102,10 @@ $h = 'sitehub_h';
     </div>
   </main>
 
-  <div class="overlay" id="overlay" onclick="if(event.target===this)closeSheet()">
+  <div class="overlay" id="overlay" onclick="if(isBackdropClick(event))closeSheet()">
     <div class="sheet" id="sheet"></div>
   </div>
-  <div class="overlay" id="askOverlay" onclick="if(event.target===this)closeAsk(false)">
+  <div class="overlay" id="askOverlay" onclick="if(isBackdropClick(event))closeAsk(false)">
     <div class="cdialog">
       <h3 id="askTitle"></h3>
       <p id="askText"></p>
@@ -125,6 +125,7 @@ $h = 'sitehub_h';
       me: <?= json_encode(['name' => $me['name'], 'email' => strtolower($me['email'])], JSON_UNESCAPED_UNICODE) ?>,
     };
   </script>
+  <script src="../sitehub/<?= sitehub_asset('static/backdrop.js') ?>"></script>
   <script src="../sitehub/<?= sitehub_asset('static/search.js') ?>"></script>
   <script src="<?= bq_asset('static/app.js') ?>"></script>
 </body>

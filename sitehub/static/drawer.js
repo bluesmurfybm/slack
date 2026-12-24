@@ -170,7 +170,7 @@ function editCell(e, siteId, key, force) {
     ctl.focus();
     if (ctl.tagName === "INPUT" && ctl.type === "text") ctl.select();
     ctl.addEventListener("keydown", ev => {
-      if (ev.key === "Escape") { ev.preventDefault(); refreshDrawer(); }
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); refreshDrawer(); }
       if (ev.key === "Enter" && ctl.tagName !== "TEXTAREA") { ev.preventDefault(); saveCell(siteId, key, dd.querySelector(".btn-mini.primary")); }
     });
   }

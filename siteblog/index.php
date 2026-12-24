@@ -127,7 +127,7 @@ $noSecret = strlen((string)sb_local('siteblog_api_secret', '')) < 32;
       </div>
     </div>
   </div>
-  <div class="overlay" id="askOverlay" onclick="if(event.target===this)closeAsk(false)">
+  <div class="overlay" id="askOverlay" onclick="if(isBackdropClick(event))closeAsk(false)">
     <div class="cdialog">
       <h3 id="askTitle"></h3>
       <p id="askText"></p>
@@ -139,6 +139,7 @@ $noSecret = strlen((string)sb_local('siteblog_api_secret', '')) < 32;
   </div>
   <div class="toast" id="toast" role="status"></div>
 
+  <script src="../sitehub/<?= sitehub_asset('static/backdrop.js') ?>"></script>
   <script src="../sitehub/<?= sitehub_asset('static/search.js') ?>"></script>
   <script src="<?= sb_asset('static/app.js') ?>"></script>
 </body>
