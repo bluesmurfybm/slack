@@ -95,7 +95,10 @@ a{color:var(--blue)}
 .tbl-wrap{overflow-x:auto}
 
 .vhead{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
-.vtitle{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.vtop{display:flex;align-items:flex-start;justify-content:space-between;gap:10px 16px;flex-wrap:wrap}
+.vact{display:flex;gap:8px;flex-wrap:wrap}
+.vact form{margin:0}
+.vtitle{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
 .vtitle h1{font-family:var(--disp);font-size:23px;font-weight:600;margin:0;color:var(--navy)}
 .vmeta{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--muted)}
 .sec-h{font-size:14px;margin:4px 0 8px;color:var(--navy)}
@@ -112,7 +115,10 @@ a{color:var(--blue)}
 .md-src{white-space:pre-wrap;font-family:var(--sans);font-size:14px;margin:0}
 .md{font-size:14px;overflow-wrap:anywhere}
 .prompt-box .md{white-space:normal}
-.piece-desc{font-size:13px;margin:0 0 10px}
+.piece-fold{margin:0 0 10px}
+.piece-fold>summary{cursor:pointer;font-size:12.5px;color:var(--muted);padding:2px 0;user-select:none}
+.piece-fold[open]>summary{margin-bottom:6px}
+.piece-desc{font-size:13px;margin:0}
 .piece-desc .md h4{font-size:13px;margin:10px 0 4px;color:var(--accent)}
 .piece-desc .md h4:first-child{margin-top:0}
 .piece-desc .md ul,.piece-desc .md ol{margin:0 0 6px;padding-left:20px}
@@ -170,9 +176,15 @@ a{color:var(--blue)}
 .gtop .sec-h{margin:0}
 .gtop .tab{border:0;background:none;font-family:var(--sans);cursor:pointer}
 .gtop .tab.on{background:#EAF1FF}
-.gwrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start}
+.gwrap{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:14px;align-items:start}
 .gwrap:has(#bcl-graph-panel[hidden]){grid-template-columns:minmax(0,1fr)}
 .gbar{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+.ghint{margin-left:6px}
+.gfull-btn{margin-left:auto}
+.gwrap.gfull{position:fixed;inset:0;z-index:1000;background:#fff;padding:14px 18px;overflow:auto;align-items:stretch}
+.gwrap.gfull .gcanvas{height:calc(100vh - 110px)}
+body.gfull-open{overflow:hidden}
+@media (max-width:700px){.ghint{display:none}}
 .gcanvas{overflow:auto;border:1px solid var(--line-soft);border-radius:12px;background:#FBFCFF;padding:6px;text-align:center}
 .gcanvas svg{display:inline-block;max-width:none;font-family:var(--sans)}
 .gedge{fill:none;stroke:#8A97B8;stroke-width:1.5}
@@ -202,6 +214,14 @@ a{color:var(--blue)}
 .gswatch.g-failed{background:var(--hi-bg);border-color:var(--hi)}
 .gswatch.g-skipped{background:repeating-linear-gradient(45deg,#F6F7FA 0 4px,#E4E8F1 4px 8px);border-color:#C3CBDD}
 #bcl-graph-panel{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#fff;min-width:0}
+.gp-md{font-size:13px;max-height:52vh;overflow:auto;margin:0 0 8px;padding:10px 12px;background:#FBFCFF;border:1px solid var(--line-soft);border-radius:10px}
+.gp-md>:last-child{margin-bottom:0}
+.gp-md h1,.gp-md h2,.gp-md h3{font-size:14px;margin:12px 0 4px}
+.gp-md>:first-child{margin-top:0}
+.gp-md table{display:block;overflow-x:auto;font-size:12.5px}
+.gwrap.gfull{grid-template-columns:minmax(0,1fr) 520px}
+.gwrap.gfull:has(#bcl-graph-panel[hidden]){grid-template-columns:minmax(0,1fr)}
+.gwrap.gfull .gp-md{max-height:calc(100vh - 330px)}
 .gp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .gp-head h3{margin:0;font-size:15px;color:var(--navy);overflow-wrap:anywhere}
 #bcl-graph-panel h4{font-size:13px;margin:10px 0 4px;color:var(--navy)}
@@ -249,6 +269,8 @@ a{color:var(--blue)}
 .live-state{font-weight:700;color:#E2E8F5}
 .live-pc{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
 .live-follow{margin-left:auto;display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+.live-bar>*{white-space:nowrap;flex:none}
+.live-bar>.live-pc{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .live-follow input{accent-color:#34D399;margin:0}
 .live-out{margin:0;padding:14px 16px;height:min(64vh,680px);overflow:auto;white-space:pre-wrap;word-break:break-word;
   font:12.5px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,"D2Coding",monospace;color:#D7E0EE;scrollbar-color:#2A3A5C transparent}

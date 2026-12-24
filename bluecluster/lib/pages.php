@@ -152,6 +152,23 @@ function bcl_page_ago($ts, $now)
 }
 
 /**
+ * 두 unix 시각 사이를 '몇 분 몇 초' 표기로 바꾼다.
+ * @param int|null $from
+ * @param int $to
+ * @return string
+ */
+function bcl_page_duration($from, $to)
+{
+    if ($from === null) return '-';
+
+    $seconds = max(0, $to - $from);
+    if ($seconds < 60) return $seconds . '초';
+    if ($seconds < 3600) return intdiv($seconds, 60) . '분 ' . ($seconds % 60) . '초';
+
+    return intdiv($seconds, 3600) . '시간 ' . intdiv($seconds % 3600, 60) . '분';
+}
+
+/**
  * 태스크를 상태별로 센다.
  * @param array{state: string, ok: bool|null}[] $pieces
  * @return array{total: int, succeeded: int, failed: int, running: int}
@@ -638,7 +655,7 @@ function bcl_page_job_graph($job, $files_dir = null)
         $done = array_values(array_filter($piece['attempts'], fn($attempt) => $attempt['status'] === 'done'));
         $shown = $done ? end($done) : $last;
         $result = ['text' => '', 'cut' => false];
-        $path = $done ? bcl_files_safe_path(end($done)['result_path'], $base) : null;
+        $path = $shown ? bcl_files_safe_path($shown['result_path'], $base) : null;
         if ($path !== null) $result = bcl_page_read_text($path, BCL_GRAPH_RESULT_BYTES);
 
         $nodes[] = [

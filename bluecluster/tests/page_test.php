@@ -294,6 +294,26 @@ final class page_test extends TestCase
         $this->assertSame([['piece_id' => 'p1', 'node_id' => 'pc-2', 'attempt_id' => 2]], bcl_page_running_attempts($job));
     }
 
+    /**
+     * bcl_page_duration: from 부터 to 까지를 초, 분 초, 시간 분으로
+     * @dataProvider durations
+     */
+    public function test_page_duration($from, $to, $expected)
+    {
+        $this->assertSame($expected, bcl_page_duration($from, $to));
+    }
+
+    public static function durations()
+    {
+        return [
+            'from 없음' => [null, 1000, '-'],
+            '초' => [1000, 1059, '59초'],
+            '분 초' => [1000, 1000 + 3599, '59분 59초'],
+            '시간 분' => [1000, 1000 + 3600 + 125, '1시간 2분'],
+            'to 가 앞섬' => [1000, 990, '0초'],
+        ];
+    }
+
     /** bcl_page_desc_md: 줄 처음의 [제목] 을 #### 제목 줄로, 같은 줄 내용은 다음 줄로 */
     public function test_page_desc_md_제목()
     {

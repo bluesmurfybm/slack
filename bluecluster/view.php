@@ -28,9 +28,27 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
   <div class="crumb"><a href="index.php">ClusterAgent</a> <span>›</span> <span><?= h($job['job_id']) ?></span></div>
 
   <header class="vhead card">
-    <div class="vtitle">
-      <span class="pill st-<?= h($job['state']) ?>"><?= h(bcl_page_job_state_label($job['state'])) ?></span>
-      <h1><?= h($job['title']) ?></h1>
+    <div class="vtop">
+      <div class="vtitle">
+        <span class="pill st-<?= h($job['state']) ?>"><?= h(bcl_page_job_state_label($job['state'])) ?></span>
+        <h1><?= h($job['title']) ?></h1>
+      </div>
+      <div class="vact">
+        <?php if ($job['state'] === 'open' && bcl_job_cancelable($job, $me['email'], board_is_admin($me['email']))): ?>
+          <form method="post" action="cancel.php" onsubmit="return confirm('이 작업을 취소할까요? 실행 중인 PC 도 곧 멈춥니다.')">
+            <input type="hidden" name="_csrf" value="<?= h(bcl_csrf_token()) ?>">
+            <input type="hidden" name="id" value="<?= h($job['job_id']) ?>">
+            <button type="submit" class="btn small">작업 취소</button>
+          </form>
+        <?php endif; ?>
+        <?php if (bcl_job_retryable($job, $me['email'], board_is_admin($me['email']))): ?>
+          <form method="post" action="retry.php" onsubmit="return confirm('끝나지 않은 태스크만 다시 시도할까요? 끝난 태스크의 결과는 그대로 씁니다.')">
+            <input type="hidden" name="_csrf" value="<?= h(bcl_csrf_token()) ?>">
+            <input type="hidden" name="id" value="<?= h($job['job_id']) ?>">
+            <button type="submit" class="btn small">실패한 태스크 다시 시도</button>
+          </form>
+        <?php endif; ?>
+      </div>
     </div>
     <div class="vmeta">
       <span><?= h($job['submitter']) ?> 등록 · <?= h(bcl_page_time($job['created_at'])) ?></span>
@@ -39,20 +57,6 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
       <?php if ($job['finished_at']): ?><span><?= h(bcl_page_job_state_label($job['state'])) ?> <?= h(bcl_page_time($job['finished_at'])) ?></span><?php endif; ?>
     </div>
     <?php if ($job['pieces']): ?><div class="vprog"><?= bcl_progress_html(bcl_page_piece_progress($job['pieces'])) ?></div><?php endif; ?>
-    <?php if ($job['state'] === 'open' && bcl_job_cancelable($job, $me['email'], board_is_admin($me['email']))): ?>
-      <form method="post" action="cancel.php" onsubmit="return confirm('이 작업을 취소할까요? 실행 중인 PC 도 곧 멈춥니다.')">
-        <input type="hidden" name="_csrf" value="<?= h(bcl_csrf_token()) ?>">
-        <input type="hidden" name="id" value="<?= h($job['job_id']) ?>">
-        <button type="submit" class="btn small">작업 취소</button>
-      </form>
-    <?php endif; ?>
-    <?php if (bcl_job_retryable($job, $me['email'], board_is_admin($me['email']))): ?>
-      <form method="post" action="retry.php" onsubmit="return confirm('끝나지 않은 태스크만 다시 시도할까요? 끝난 태스크의 결과는 그대로 씁니다.')">
-        <input type="hidden" name="_csrf" value="<?= h(bcl_csrf_token()) ?>">
-        <input type="hidden" name="id" value="<?= h($job['job_id']) ?>">
-        <button type="submit" class="btn small">실패한 태스크 다시 시도</button>
-      </form>
-    <?php endif; ?>
   </header>
 
   <?php if ($job['fail_reason'] !== null): ?>
@@ -123,18 +127,21 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
           <?php if ($ok_label !== ''): ?><span class="pill <?= $piece['ok'] ? 'st-done' : 'st-failed' ?>"><?= h($ok_label) ?></span><?php endif; ?>
           <?php if ($piece['after']): ?><span class="small muted">먼저 끝날 태스크: <?= h(implode(', ', $piece['after'])) ?></span><?php endif; ?>
         </h3>
-        <div class="prompt-box piece-desc"><pre class="md-src"><?= h(bcl_page_desc_md($piece['desc'])) ?></pre></div>
+        <details class="piece-fold"<?= $piece['state'] === 'done' ? '' : ' open' ?>>
+          <summary>태스크 설명</summary>
+          <div class="prompt-box piece-desc"><pre class="md-src"><?= h(bcl_page_desc_md($piece['desc'])) ?></pre></div>
+        </details>
         <?php if (!$piece['attempts']): ?><p class="small muted">시도가 아직 없습니다.</p><?php else: ?>
         <div class="tbl-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>PC</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>결과</th></tr>
+            <tr><th>시도</th><th>PC</th><th>상태</th><th>모델</th><th>시작</th><th>걸린 시간</th><th>결과</th></tr>
           </thead>
           <tbody>
           <?php foreach ($piece['attempts'] as $attempt): ?>
             <tr>
-              <td><?= h($attempt['node_id']) ?></td>
-              <td><?= h($attempt['token_user'] ?: '-') ?></td>
+              <td>#<?= (int)$attempt['attempt_no'] ?></td>
+              <td><?= h($attempt['node_id']) ?><?php if ($attempt['token_user']): ?><div class="small muted"><?= h($attempt['token_user']) ?></div><?php endif; ?></td>
               <td><span class="pill st-<?= h($attempt['status']) ?>"><?= h(bcl_page_status_label($attempt['status'])) ?></span></td>
               <td>
                 <?php if ($attempt['model_used'] === null): ?>-<?php else: ?>
@@ -143,7 +150,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
                 <?php endif; ?>
               </td>
               <td><?= h(bcl_page_time($attempt['started'])) ?></td>
-              <td><?= h(bcl_page_time($attempt['ended'])) ?></td>
+              <td><?= h(bcl_page_duration($attempt['started'], $attempt['ended'] ?? time())) ?></td>
               <td>
                 <?php if ($attempt['attempt_id'] === null): ?>-<?php else: ?>
                   <?php if ($attempt['status'] === 'running'): ?>
