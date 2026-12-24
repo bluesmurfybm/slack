@@ -235,7 +235,7 @@ function slackai_playbook_for_analysis(PDO $pdo, ?array $analysis, ?array $schoo
     if ($pb['kind'] === 'fix') $why[] = '코드 수정은 답변을 자동으로 달지 않음';
     if ($applied['reply'] === '' || strpos($applied['reply'], '{result}') !== false) $why[] = '실행 결과가 들어가야 하는 답변';
     return ['id' => $pb['id'], 'kind' => $pb['kind'], 'name' => $pb['name'], 'auto' => $pb['auto'], 'topic_key' => (string)($pb['topic_key'] ?? ''), 'guide' => (string)($pb['guide'] ?? ''), 'doc_md' => (string)($pb['doc_md'] ?? ''),
-            'conf' => $conf, 'ok' => $applied['ok'], 'errors' => $applied['errors'], 'args' => $applied['args'],
+            'conf' => $conf, 'min_conf' => SLACKAI_PLAYBOOK_MIN_CONF, 'ok' => $applied['ok'], 'errors' => $applied['errors'], 'args' => $applied['args'],
             'reply' => $applied['reply'], 'command' => $applied['command'],
             'auto_ready' => !$why, 'auto_blockers' => array_values(array_unique($why))];
 }

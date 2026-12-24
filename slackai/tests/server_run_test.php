@@ -376,7 +376,7 @@ final class server_run_test extends TestCase
         $this->assertSame([['sk-test', 'direct', 'sonnet']], array_map(fn($c) => array_slice($c, 0, 3), $calls));
         $this->assertStringContainsString('과제 제출 파일을 압축해서 다운로드 링크로 달라는 요청', $calls[0][3]);
         $a = $this->pdo->query("SELECT playbook_id, playbook_args, playbook_conf, reply_md, can_answer, needs_dev_reason, match_route FROM slackai_analysis WHERE request_id = 'RecNEW010'")->fetch();
-        $this->assertSame([$pb, '{"cmids":"217816,217822"}', '0.950', '안녕하세요. 과제 217816,217822 의 다운로드 주소를 만들었습니다.', 0, '처리 지침에 맞는 문의: 대용량 과제 다운로드 주소 생성', 'none'],
+        $this->assertSame([$pb, '{"cmids":"217816,217822"}', '0.950', '안녕하세요. 과제 217816,217822 의 다운로드 주소를 만들었습니다.', 0, '처리 지침에 맞는 문의: 대용량 과제 다운로드 주소 생성 — 근거: 링크 생성 요청', 'none'],
                           [(int)$a['playbook_id'], $a['playbook_args'], $a['playbook_conf'], $a['reply_md'], (int)$a['can_answer'], $a['needs_dev_reason'], $a['match_route']]);
         // 테스트 지침이므로 실제로 답하지 않고 시험 채널에 "달았을 답변" 을 알린다
         $this->assertStringContainsString('[테스트] 안내 답변', end($posts)[2]['text']);

@@ -483,7 +483,7 @@
       const how = pb.kind === "action" ? "서버 조치: 미리 보기로 바뀔 내용을 확인한 뒤 실행합니다(문의 · 댓글 탭의 처리 지침 카드)."
         : pb.kind === "fix" ? "개발자에게 보여 주는 수정 지침입니다." : "이 지침의 답변 틀로 답변 초안을 만듭니다.";
       b += box(PB_KIND[pb.kind] || pb.kind, pb.name, `<span class="sa-chip ${pb.auto_ready ? "warn" : "ok"}">${h(mode)}</span>
-          <span class="sa-note">맞는 정도 ${Math.round((Number(pb.conf) || 0) * 100)}%</span>`,
+          ${confChip(pb)}`,
         [h(how), !pb.auto_ready && (pb.auto_blockers || []).length ? "스스로 처리하지 않는 이유: " + pb.auto_blockers.map(h).join(" · ") : ""]);
     }
     if (!b) {
@@ -634,7 +634,17 @@
     if (p.kind === "fix" && p.guide) o += `<div class="sa-line sa-why">${h(p.guide)}</div>`;
     if (p.doc_md) o += fold("pb-doc-" + p.id, "자동화 문서(md)", `<div class="sa-md">${md(p.doc_md)}</div>`, false);
     return card("playbook", `처리 지침 <small>${h(p.name)}</small>`, `<span class="sa-chip">${h(PB_KIND[p.kind] || p.kind)}</span>
-      <span class="sa-chip">맞는 정도 ${Math.round((Number(p.conf) || 0) * 100)}%</span>${p.auto_ready ? '<span class="sa-chip ok">봇이 스스로 답변</span>' : ""}`, o);
+      ${confChip(p)}${p.auto_ready ? '<span class="sa-chip ok">봇이 스스로 답변</span>' : ""}`,
+      // 지침은 맞았는데 스스로 처리하지 않을 때는 그 이유를 카드 맨 위에 적는다
+      (!p.auto_ready && p.auto && (p.auto_blockers || []).length ? `<div class="sa-job failed">자동으로 처리하지 않았습니다 — ${p.auto_blockers.map(h).join(" · ")}${confLow(p) ? ` (맞는 정도 ${pct(p.conf)}%, 기준 ${pct(p.min_conf)}% 이상)` : ""}</div>` : "") + o);
+  }
+
+  // 맞는 정도: 기준에 못 미치면 자동으로 실행하지 않으므로 눈에 띄게 표시한다
+  function pct(v) { return Math.round((Number(v) || 0) * 100); }
+  function confLow(p) { return p.min_conf != null && (Number(p.conf) || 0) < Number(p.min_conf); }
+  function confChip(p) {
+    return confLow(p) ? `<span class="sa-chip warn" title="이 값이 기준에 못 미치면 자동으로 실행하지 않습니다">맞는 정도 ${pct(p.conf)}% · 기준 ${pct(p.min_conf)}% 미만</span>`
+                      : `<span class="sa-chip">맞는 정도 ${pct(p.conf)}%</span>`;
   }
 
   // 이 티켓의 커밋 전부: 티켓에 직접 붙인 것 + ai-coach 처리 기록에만 붙어 있는 것
