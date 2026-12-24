@@ -986,6 +986,7 @@ final class ai_jobs_test extends TestCase
 
         // 자동 조건(자동 실행 켜짐 · 처리 지침 자동 · 신뢰도 · 운영 허용)을 채웠으므로 실행으로 잇는다
         $this->assertSame('apply', slackai_action_after($this->pdo, self::NOW, $cfg, (int)$job['id'], '', $this->slack($calls)));
+        $this->assertStringStartsWith('*[자동화] 서버 조치 — 진행중*', end($calls)[2]['text']);
         $job = $this->actionJob();
         $in = slackai_action_input($this->pdo, $cfg, 'Rec1', json_decode($job['params'], true));
         $this->assertSame(['apply', $hash], [$in['step'], $in['previous']['hash']]);
@@ -1010,15 +1011,20 @@ final class ai_jobs_test extends TestCase
         $this->assertSame(['done', '/root/crontab.slackai.x.bak', true], [$a['state'], $a['result']['backup'], $a['result']['verify_ok']]);
         $this->assertStringContainsString('다시 활성화', $a['reply_md']);
         $this->assertSame($a['reply_md'], slackai_state($this->pdo, 'Rec1')['analysis']['reply_md']);   // 답변 초안 자리에도 들어간다
-        $this->assertSame([], $calls);
+        $this->assertCount(2, $calls);   // 티켓 글 + 진행중 알림(실행을 시작할 때 올라간 것)
 
         $this->assertSame('replied', slackai_action_after($this->pdo, $later2, $cfg, (int)$job['id'], '', $this->slack($calls)));
-        $this->assertCount(3, $calls);   // 티켓 글 + 완료 답변 + 자동화로 처리했다는 알림
-        $this->assertStringContainsString('다시 활성화', $calls[1][2]['text']);
+        $this->assertCount(4, $calls);   // 티켓 글 + 진행중 알림 + 완료 답변 + 처리 완료 알림
+        $this->assertStringContainsString('다시 활성화', $calls[2][2]['text']);
         // 자동화로 실제 처리한 건은 시험 채널의 그 티켓 스레드에 알린다(답변이 어디에 달렸는지 함께 적는다)
-        $this->assertStringContainsString('[자동화] 서버 조치 — 답변을 실제 티켓이 아니라 이 시험 채널에 달았습니다', $calls[2][2]['text']);
-        $this->assertSame($calls[1][2]['thread_ts'], $calls[2][2]['thread_ts']);
-        $this->assertStringNotContainsString('테스트 실행입니다', $calls[2][2]['text']);
+        // 봇이 실제 티켓에 쓸 수 없는 리스트: 채널을 불러 사람이 티켓에 답변을 달게 한다. 달 답변을 통째로 적어 준다
+        $this->assertStringStartsWith('<!channel> *[자동화] 서버 조치 — 처리 완료: 아래 답변을 티켓에 달아 주세요*', $calls[3][2]['text']);
+        $this->assertStringContainsString('확인요청(운영서버반영)', $calls[3][2]['text']);
+        $this->assertStringContainsString("*티켓에 달 답변*\n" . slackai_mrkdwn_from_md($a['reply_md']), $calls[3][2]['text']);
+        $this->assertSame('true', $calls[3][2]['reply_broadcast']);
+        $this->assertArrayNotHasKey('reply_broadcast', $calls[2][2]);
+        $this->assertSame($calls[2][2]['thread_ts'], $calls[3][2]['thread_ts']);
+        $this->assertStringNotContainsString('테스트 실행입니다', $calls[3][2]['text']);
         $this->assertSame('posted_before', slackai_action_after($this->pdo, $later2, $cfg, (int)$job['id'], '', $this->slack($calls)));
         $this->assertSame(1, slackai_stats($this->pdo, $cfg, $later2)['replies']['auto']);
     }
@@ -1972,6 +1978,10 @@ final class ai_jobs_test extends TestCase
         $this->assertSame('off', slackai_docrun_after($this->pdo, self::NOW, self::CFG + ['action_mode' => 'off'], $triage, '', $this->slack($calls)));   // 기본은 꺼짐
         $this->assertSame('off', slackai_cfg([])['action_mode']);
         $this->assertSame('queued:apply', slackai_docrun_after($this->pdo, self::NOW, $cfg, $triage, '', $this->slack($calls)));
+        // 실제 처리를 시작하면 시험 채널의 그 티켓 스레드에 진행중이라고 적는다(티켓 하나에 글 하나, 진행 상황은 스레드)
+        $this->assertStringStartsWith('*[자동화] 지침 문서대로 실행 — 진행중*', end($calls)[2]['text']);
+        $this->assertNotSame('', (string)(end($calls)[2]['thread_ts'] ?? ''));
+        $this->assertArrayNotHasKey('reply_broadcast', end($calls)[2]);
 
         $job = slackai_claim($this->pdo, $cfg, self::NOW, 'pc:1', ['docrun']);
         $params = json_decode($job['params'], true);

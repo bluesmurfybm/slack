@@ -64,7 +64,9 @@ function slackai_portal_url_learn(PDO $pdo, int $now): void {
     }
 }
 
-/** 시험 채널에 올릴 짧은 글(md): 제목 + 몇 줄 + 처리 결과 화면의 주소 */
+require_once __DIR__ . '/notify.php';
+require_once __DIR__ . '/ticket.php';
+
 /**
  * 자동화 지침이 실제로 처리한 건을 시험 채널에 알린다(답변이 실제 티켓에 나가면 시험 채널에는 아무 흔적이 없으므로).
  * @param array  $r    slackai_notify_reply() 의 결과
@@ -72,14 +74,34 @@ function slackai_portal_url_learn(PDO $pdo, int $now): void {
  */
 function slackai_result_auto_note(PDO $pdo, int $now, array $cfg, string $rid, int $resultId, string $what, array $pb, array $r, string $reply,
                                   string $listUrl, ?int $jobId, callable $post): array {
-    $where = empty($r['posted']) ? '답변을 달지 못했습니다' . ((string)($r['reason'] ?? '') !== '' ? " ({$r['reason']})" : '')
-           : (($r['mode'] ?? '') === 'ticket' ? '실제 티켓에 답변을 달았습니다' : '답변을 실제 티켓이 아니라 이 시험 채널에 달았습니다(실제 티켓에 답하는 리스트가 아님)');
+    if (!empty($r['posted']) && ($r['mode'] ?? '') !== 'ticket') {
+        // 봇이 실제 티켓에 쓸 수 없는 리스트: 처리는 끝났으니 사람이 티켓에 답변을 달도록 채널을 부른다. 달 답변을 통째로 적어 준다
+        $st = $pdo->prepare("SELECT list_id FROM requests WHERE id = ?");
+        $st->execute([$rid]);
+        $url = slackai_ticket_url($listUrl, (string)$st->fetchColumn(), $rid);
+        $text = slackai_result_note($pdo, $cfg, $resultId, "[자동화] {$what} — 처리 완료: 아래 답변을 티켓에 달아 주세요",
+                                    ["처리 지침: {$pb['name']} (자동화)", $url !== '' ? "티켓: {$url}" : '',
+                                     '봇은 이 티켓에 글을 쓸 수 없습니다. 아래 답변을 티켓 댓글로 달고 진행상태를 「' . SLACKAI_MARK['done'][0] . '」으로 바꿔 주세요']);
+        return slackai_notify_note($pdo, $now, $cfg, $rid, $text . "\n\n**티켓에 달 답변**\n" . trim($reply), $listUrl, $jobId, $post, true);
+    }
+    $where = empty($r['posted']) ? '답변을 달지 못했습니다' . ((string)($r['reason'] ?? '') !== '' ? " ({$r['reason']})" : '') : '실제 티켓에 답변을 달았습니다';
     $text = slackai_result_note($pdo, $cfg, $resultId, "[자동화] {$what} — {$where}", ["처리 지침: {$pb['name']} (자동화)", '답변: ' . slackai_cut($reply, 150)]);
     return slackai_notify_note($pdo, $now, $cfg, $rid, $text, $listUrl, $jobId, $post);
 }
 
+/** 자동화 지침이 실제 처리를 시작했다: 시험 채널의 그 티켓 스레드에 진행중이라고 적는다(끝나면 같은 스레드에 결과가 달린다) */
+function slackai_result_start_note(PDO $pdo, int $now, array $cfg, string $rid, string $what, array $pb, string $listUrl, ?int $jobId, callable $post): array {
+    try {
+        return slackai_notify_note($pdo, $now, $cfg, $rid, "**[자동화] {$what} — 진행중**\n- 처리 지침: {$pb['name']} (자동화)\n"
+                                   . '- 실제 처리를 시작했습니다. 끝나면 이 스레드에 결과와 티켓에 달 답변을 올립니다', $listUrl, $jobId, $post);
+    } catch (Throwable $e) {
+        return ['posted' => false, 'reason' => $e->getMessage()];
+    }
+}
+
 const SLACKAI_TEST_NOTICE = ':warning: **테스트 실행입니다 — 실제 작업은 하지 않았고, 티켓에도 아무것도 전송하지 않았습니다.** 실행 방식을 자동화로 바꾸면 아래 내용대로 처리되고 전송됩니다.';
 
+/** 시험 채널에 올릴 짧은 글(md): 제목 + 몇 줄 + 처리 결과 화면의 주소 */
 function slackai_result_note(PDO $pdo, array $cfg, int $id, string $title, array $lines): string {
     $out = ["**{$title}**"];
     // 테스트 보고는 실제로 한 일이 아니라는 것을 첫머리에 눈에 띄게 적는다

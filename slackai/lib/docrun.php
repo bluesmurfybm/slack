@@ -25,7 +25,7 @@ require_once __DIR__ . '/school.php';
 require_once __DIR__ . '/results.php';
 require_once __DIR__ . '/notify.php';
 
-const SLACKAI_DOCRUN_MAX_TURNS = 40;      // 일감 하나에서 모델을 부르는 횟수 한도
+const SLACKAI_DOCRUN_MAX_TURNS = 120;     // 일감 하나에서 모델을 부르는 횟수 한도
 const SLACKAI_DOCRUN_RESULT_MAX = 12000;  // 도구 결과 하나의 길이 한도(글자)
 
 const SLACKAI_DOCRUN_TOOLS = [
@@ -369,7 +369,10 @@ function slackai_docrun_after(PDO $pdo, int $now, array $cfg, int $jobId, string
         $q = slackai_enqueue($pdo, $now, 'docrun', $rid, ['mode' => $res['mode'], 'playbook_id' => $res['playbook']['id']], 'scan', 6);
         if ($q['created']) {
             slackai_event($pdo, $now, 'scan', 'docrun.requested', $rid, $q['id'], ['playbook_id' => $res['playbook']['id'], 'mode' => $res['mode']]);
-            if ($res['mode'] === 'apply') slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'start');   // 사람 없이 실제로 실행한다: 티켓을 진행중으로
+            if ($res['mode'] === 'apply') {
+                slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'start');   // 사람 없이 실제로 실행한다: 티켓을 진행중으로
+                slackai_result_start_note($pdo, $now, $cfg, $rid, '지침 문서대로 실행', $res['playbook'], $listUrl, $q['id'], $post);
+            }
         }
         return 'queued:' . $res['mode'];
     }

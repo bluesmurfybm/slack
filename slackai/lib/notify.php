@@ -234,9 +234,11 @@ function slackai_notify_job(PDO $pdo, int $now, array $cfg, int $jobId, string $
 
 /**
  * 내부 알림 글을 시험 채널(slackai_post_channel)의 그 티켓 스레드에 단다. 답변이 아니므로 실제 티켓 스레드에는 어떤 설정에서도 쓰지 않는다.
+ * 티켓 하나에 글 하나이고, 진행 상황은 모두 그 글의 스레드에 달린다.
+ * @param bool $alert 사람이 이어서 할 일이 있는 글: 채널 전체를 부르고(@channel) 스레드 글을 채널에도 보이게 한다
  * @return array{posted:bool, reason?:string, thread_ts?:string, ts?:string}
  */
-function slackai_notify_note(PDO $pdo, int $now, array $cfg, string $rid, string $text, string $listUrl, ?int $jobId, callable $post) {
+function slackai_notify_note(PDO $pdo, int $now, array $cfg, string $rid, string $text, string $listUrl, ?int $jobId, callable $post, bool $alert = false) {
     $token = (string)($cfg['post_token'] ?? '');
     $channel = (string)($cfg['post_channel'] ?? '');
     if ($token === '' || $channel === '') return ['posted' => false, 'reason' => 'off'];
@@ -244,9 +246,10 @@ function slackai_notify_note(PDO $pdo, int $now, array $cfg, string $rid, string
     $st->execute([$rid]);
     $req = $st->fetch();
     if (!$req) return ['posted' => false, 'reason' => 'no_ticket'];
-    $send = function (string $t, string $threadTs = '') use ($post, $token, $channel) {
+    $send = function (string $t, string $threadTs = '') use ($post, $token, $channel, $alert) {
         $fields = ['channel' => $channel, 'text' => $t, 'unfurl_links' => 'false', 'unfurl_media' => 'false'];
         if ($threadTs !== '') $fields['thread_ts'] = $threadTs;
+        if ($threadTs !== '' && $alert) $fields['reply_broadcast'] = 'true';
         try {
             $res = $post('chat.postMessage', $token, $fields);
         } catch (Throwable $e) {
@@ -256,7 +259,9 @@ function slackai_notify_note(PDO $pdo, int $now, array $cfg, string $rid, string
         if (empty($res['ok'])) return ['', (string)($res['error'] ?? 'unknown')];
         return [(string)($res['ts'] ?? ''), ''];
     };
-    $body = slackai_mrkdwn_from_md(slackai_cut($text, SLACKAI_REPLY_MAX));
+    // 알리는 글에는 티켓에 달 답변 전문이 들어가므로 더 길게 둔다
+    $body = slackai_mrkdwn_from_md(slackai_cut($text, $alert ? SLACKAI_REPLY_MAX * 2 : SLACKAI_REPLY_MAX));
+    if ($alert) $body = "<!channel> " . $body;
     $thread = slackai_notify_thread($pdo, $rid, $channel);
     $ts = ''; $error = '';
     if ($thread !== '') {

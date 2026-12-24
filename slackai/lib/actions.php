@@ -299,6 +299,8 @@ function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string
             }
             slackai_action_request($pdo, $now, $cfg, $rid, 'apply', 'scan');
             slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'start');   // 사람 없이 실제로 실행한다: 티켓을 진행중으로
+            require_once __DIR__ . '/results.php';
+            slackai_result_start_note($pdo, $now, $cfg, $rid, '서버 조치', $res['playbook'], $listUrl, $jobId, $post);
             return 'apply';
         }
         if ($cur['state'] === 'verify_wait') {
