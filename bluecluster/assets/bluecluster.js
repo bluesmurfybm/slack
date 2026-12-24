@@ -40,7 +40,7 @@
       var pieces = Object.create(null);
       data.pieces.forEach(function (piece) { pieces[piece.id] = piece; });
 
-      var ui = { tab: "graph", piece: "", zoom: 1 };
+      var ui = { tab: "graph", piece: "", zoom: 1, panX: 0, panY: 0 };
       var saved = new URLSearchParams(location.hash.slice(1));
       if (saved.get("tab") === "table") ui.tab = "table";
       if (pieces[saved.get("piece")]) ui.piece = saved.get("piece");
@@ -108,6 +108,7 @@
         wrap.classList.remove("gfull");
         document.body.classList.remove("gfull-open");
         ui.zoom = fitZoom();
+        ui.panX = ui.panY = 0;
         saveHash();
         drawGraph();
       });
@@ -123,6 +124,7 @@
           button.title = spec[1];
           button.addEventListener("click", function () {
             ui.zoom = spec[2] === 0 ? fitZoom() : clampZoom(ui.zoom + spec[2]);
+            if (spec[2] === 0) ui.panX = ui.panY = 0;
             saveHash();
             drawGraph();
           });
@@ -130,7 +132,7 @@
         });
         var percent = html("span", "small muted", Math.round(ui.zoom * 100) + "%");
         bar.appendChild(percent);
-        bar.appendChild(html("span", "small muted ghint", "Ctrl+휠로 확대"));
+        bar.appendChild(html("span", "small muted ghint", "Ctrl+휠로 확대 · 끌어서 이동"));
         var wrap = view.parentNode;
         var full = html("button", "btn small gfull-btn", wrap.classList.contains("gfull") ? "닫기" : "크게 보기");
         full.type = "button";
@@ -138,6 +140,7 @@
           wrap.classList.toggle("gfull");
           document.body.classList.toggle("gfull-open", wrap.classList.contains("gfull"));
           ui.zoom = fitZoom();
+          ui.panX = ui.panY = 0;
           saveHash();
           drawGraph();
         });
@@ -194,6 +197,35 @@
           percent.textContent = Math.round(ui.zoom * 100) + "%";
           saveHash();
         }, { passive: false });
+
+        root.style.transform = "translate(" + ui.panX + "px," + ui.panY + "px)";
+        var drag = null;
+        canvas.addEventListener("mousedown", function (event) {
+          if (event.button !== 0) return;
+          drag = { x: event.clientX, y: event.clientY, panX: ui.panX, panY: ui.panY, moved: false };
+          event.preventDefault();
+        });
+        canvas.addEventListener("mousemove", function (event) {
+          if (!drag) return;
+          var dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+          if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+          drag.moved = true;
+          canvas.classList.add("dragging");
+          ui.panX = drag.panX + dx;
+          ui.panY = drag.panY + dy;
+          root.style.transform = "translate(" + ui.panX + "px," + ui.panY + "px)";
+        });
+        function endDrag() {
+          var moved = drag && drag.moved;
+          drag = null;
+          canvas.classList.remove("dragging");
+          return moved;
+        }
+        canvas.addEventListener("mouseleave", endDrag);
+        // 끌고 난 뒤의 클릭이 태스크를 열지 않게 한다
+        canvas.addEventListener("click", function (event) {
+          if (endDrag()) { event.stopPropagation(); event.preventDefault(); }
+        }, true);
         view.appendChild(canvas);
 
         var legend = html("div", "glegend");
