@@ -315,9 +315,9 @@ function bcl_revise_check($pieces, $change)
  */
 function bcl_pieces_insert($pdo, $job, $pieces)
 {
-    $insert = $pdo->prepare("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, after_keys) VALUES (?, ?, ?, ?, ?)");
+    $insert = $pdo->prepare("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, after_keys, model, effort) VALUES (?, ?, ?, ?, ?, ?, ?)");
     foreach ($pieces as $piece) {
-        $insert->execute([$job['id'], $piece['piece_id'], $piece['repo'], $piece['desc'], json_encode($piece['after'] ?? [])]);
+        $insert->execute([$job['id'], $piece['piece_id'], $piece['repo'], $piece['desc'], json_encode($piece['after'] ?? []), $piece['model'] ?? null, $piece['effort'] ?? null]);
     }
 }
 

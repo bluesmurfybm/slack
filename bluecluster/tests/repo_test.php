@@ -42,7 +42,7 @@ final class repo_test extends TestCase
         bcl_migrate($this->pdo);
 
         $job = bcl_job_get($this->pdo, 'job-old');
-        $this->assertSame(['sonnet', 'medium', null], [$job['model'], $job['effort'], $job['fail_reason']]);
+        $this->assertSame(['auto', 'auto', null], [$job['model'], $job['effort'], $job['fail_reason']]);
         $attempt = $job['pieces'][0]['attempts'][0];
         $this->assertSame([null, null], [$attempt['model_used'], $attempt['effort_used']]);
         $this->assertNull($this->pdo->query("SELECT peer_key FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn());
@@ -205,8 +205,8 @@ final class repo_test extends TestCase
             'submitter' => 'ljy@bluesoft.co.kr',
             'repos' => ['lms-a', 'lms-b'],
             'instructions' => '결석 표시를 고친다',
-            'model' => 'sonnet',
-            'effort' => 'medium',
+            'model' => 'auto',
+            'effort' => 'auto',
             'state' => 'open',
             'leader' => null,
             'epoch' => 0,
@@ -295,6 +295,8 @@ final class repo_test extends TestCase
                 'repo' => 'lms-a',
                 'desc' => '첫 태스크',
                 'after' => [],
+                'model' => null,
+                'effort' => null,
                 'state' => 'done',
                 'ok' => false,
                 'attempts' => [
@@ -337,6 +339,8 @@ final class repo_test extends TestCase
                 'repo' => 'lms-a',
                 'desc' => '둘째 태스크',
                 'after' => ['p1'],
+                'model' => null,
+                'effort' => null,
                 'state' => 'running',
                 'ok' => null,
                 'attempts' => [

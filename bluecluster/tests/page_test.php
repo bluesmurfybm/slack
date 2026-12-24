@@ -103,13 +103,13 @@ final class page_test extends TestCase
         $this->assertSame(['opus', 'xhigh'], [$job['model'], $job['effort']]);
     }
 
-    /** bcl_page_submit: model·effort 입력이 없으면 sonnet/medium */
+    /** bcl_page_submit: model·effort 입력이 없으면 auto */
     public function test_submit_model_effort_입력_없음()
     {
         $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시']);
 
         $job = bcl_job_get($this->pdo, $result['job_key']);
-        $this->assertSame(['sonnet', 'medium'], [$job['model'], $job['effort']]);
+        $this->assertSame(['auto', 'auto'], [$job['model'], $job['effort']]);
     }
 
     /** bcl_page_submit: model 이 목록에 없으면 오류, 작업 만들지 않음 */
@@ -136,6 +136,23 @@ final class page_test extends TestCase
     public function test_lowered_목표와_같음()
     {
         $this->assertFalse(bcl_page_lowered(['model' => 'opus', 'effort' => 'high'], ['model_used' => 'opus', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_lowered: 목표가 auto 면 false */
+    public function test_lowered_auto()
+    {
+        $this->assertFalse(bcl_page_lowered(['model' => 'auto', 'effort' => 'auto'], ['model_used' => 'opus', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_piece_target: auto 인 축만 태스크의 값 */
+    public function test_page_piece_target()
+    {
+        $piece = ['model' => 'opus', 'effort' => 'high'];
+
+        $this->assertSame(['model' => 'opus', 'effort' => 'high'], bcl_page_piece_target(['model' => 'auto', 'effort' => 'auto'], $piece));
+        $this->assertSame(['model' => 'sonnet', 'effort' => 'high'], bcl_page_piece_target(['model' => 'sonnet', 'effort' => 'auto'], $piece));
+        $this->assertSame(['model' => 'opus', 'effort' => 'low'], bcl_page_piece_target(['model' => 'auto', 'effort' => 'low'], $piece));
+        $this->assertSame(['model' => 'auto', 'effort' => 'auto'], bcl_page_piece_target(['model' => 'auto', 'effort' => 'auto'], ['model' => null, 'effort' => null]));
     }
 
     /** bcl_page_lowered: model_used 가 목표보다 낮으면 true */

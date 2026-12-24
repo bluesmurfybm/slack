@@ -52,21 +52,21 @@ bcl_page_head($me, '새 작업 · ClusterAgent');
           <div class="field">
             <label for="f_model">모델</label>
             <select id="f_model" name="model">
-              <?php foreach (BCL_MODELS as $model): ?>
-                <option value="<?= h($model) ?>"<?= $model === $input['model'] ? ' selected' : '' ?>><?= h($model) ?></option>
+              <?php foreach ([BCL_AUTO, ...BCL_MODELS] as $model): ?>
+                <option value="<?= h($model) ?>"<?= $model === $input['model'] ? ' selected' : '' ?>><?= h($model === BCL_AUTO ? '자동 (리더가 고름)' : $model) ?></option>
               <?php endforeach; ?>
             </select>
           </div>
           <div class="field">
             <label for="f_effort">추론 깊이</label>
             <select id="f_effort" name="effort">
-              <?php foreach (BCL_EFFORTS as $effort): ?>
-                <option value="<?= h($effort) ?>"<?= $effort === $input['effort'] ? ' selected' : '' ?>><?= h($effort) ?></option>
+              <?php foreach ([BCL_AUTO, ...BCL_EFFORTS] as $effort): ?>
+                <option value="<?= h($effort) ?>"<?= $effort === $input['effort'] ? ' selected' : '' ?>><?= h($effort === BCL_AUTO ? '자동 (리더가 고름)' : $effort) ?></option>
               <?php endforeach; ?>
             </select>
           </div>
         </div>
-        <p class="help">목표값입니다. PC 주인이 정한 상한보다 높으면 그 PC에서는 상한으로 낮춰 실행합니다.</p>
+        <p class="help">자동이면 리더가 태스크마다 일에 맞는 모델과 추론 깊이를 고릅니다. 직접 고르면 모든 태스크에 그 값을 씁니다. 고른 값이 PC 주인이 정한 상한보다 높으면 그 PC에서는 상한까지 낮춰 실행합니다.</p>
       </div>
     </div>
     <div class="form-foot">

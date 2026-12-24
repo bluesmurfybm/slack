@@ -52,7 +52,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     </div>
     <div class="vmeta">
       <span><?= h($job['submitter']) ?> 등록 · <?= h(bcl_page_time($job['created_at'])) ?></span>
-      <span>목표 <?= h($job['model']) ?>/<?= h($job['effort']) ?></span>
+      <span>모델 <?= h(bcl_page_target_label($job['model'])) ?> · 추론 깊이 <?= h(bcl_page_target_label($job['effort'])) ?></span>
       <span>리더 PC <?= h($job['leader'] ?? '-') ?></span>
       <?php if ($job['finished_at']): ?><span><?= h(bcl_page_job_state_label($job['state'])) ?> <?= h(bcl_page_time($job['finished_at'])) ?></span><?php endif; ?>
     </div>
@@ -129,6 +129,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
         <h3><?= h($piece['piece_id']) ?> <span class="muted"><?= $piece['repo'] === '' ? '' : '· ' . h($piece['repo']) . ' ' ?></span> <span class="pill st-<?= h($piece['state']) ?>"><?= h(bcl_page_status_label($piece['state'])) ?></span>
           <?php if ($ok_label !== ''): ?><span class="pill <?= $piece['ok'] ? 'st-done' : 'st-failed' ?>"><?= h($ok_label) ?></span><?php endif; ?>
           <?php if ($piece['after']): ?><span class="small muted">먼저 끝날 태스크: <?= h(implode(', ', $piece['after'])) ?></span><?php endif; ?>
+          <?php if ($piece['model'] !== null || $piece['effort'] !== null): ?><span class="small muted">리더가 고른 모델: <?= h($piece['model'] ?? '-') ?>/<?= h($piece['effort'] ?? '-') ?></span><?php endif; ?>
         </h3>
         <details class="piece-fold"<?= in_array($piece['state'], ['done', 'removed'], true) ? '' : ' open' ?>>
           <summary>태스크 설명</summary>
@@ -149,7 +150,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
               <td>
                 <?php if ($attempt['model_used'] === null): ?>-<?php else: ?>
                   실제 <?= h($attempt['model_used']) ?>/<?= h($attempt['effort_used']) ?>
-                  <?php if (bcl_page_lowered($job, $attempt)): ?><span class="small muted">(상한으로 낮춤)</span><?php endif; ?>
+                  <?php if (bcl_page_lowered(bcl_page_piece_target($job, $piece), $attempt)): ?><span class="small muted">(상한으로 낮춤)</span><?php endif; ?>
                 <?php endif; ?>
               </td>
               <td><?= h(bcl_page_time($attempt['started'])) ?></td>

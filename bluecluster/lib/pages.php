@@ -282,25 +282,49 @@ function bcl_page_submit($pdo, $submitter, $input)
     $errors = [];
     if ($title === '') $errors[] = '제목을 입력하세요.';
     if ($instructions === '') $errors[] = '지시를 입력하세요.';
-    if (!in_array($model, BCL_MODELS, true)) $errors[] = '모델을 목록에서 고르세요.';
-    if (!in_array($effort, BCL_EFFORTS, true)) $errors[] = '추론 깊이를 목록에서 고르세요.';
+    if (!in_array($model, [BCL_AUTO, ...BCL_MODELS], true)) $errors[] = '모델을 목록에서 고르세요.';
+    if (!in_array($effort, [BCL_AUTO, ...BCL_EFFORTS], true)) $errors[] = '추론 깊이를 목록에서 고르세요.';
     if ($errors) return ['job_key' => null, 'errors' => $errors];
 
     return ['job_key' => bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model, $effort), 'errors' => []];
 }
 
 /**
- * 시도가 실제로 쓴 모델·추론 깊이가 작업 목표보다 낮은지.
- * @param array $job model, effort
+ * 목표값의 화면 이름.
+ * @param string $value
+ * @return string
+ */
+function bcl_page_target_label($value)
+{
+    return $value === BCL_AUTO ? '자동' : $value;
+}
+
+/**
+ * 태스크의 목표 모델·추론 깊이.
+ * @param array{model: string, effort: string} $job
+ * @param array{model: string|null, effort: string|null} $piece
+ * @return array{model: string, effort: string}
+ */
+function bcl_page_piece_target($job, $piece)
+{
+    return [
+        'model' => $job['model'] === BCL_AUTO ? $piece['model'] ?? BCL_AUTO : $job['model'],
+        'effort' => $job['effort'] === BCL_AUTO ? $piece['effort'] ?? BCL_AUTO : $job['effort'],
+    ];
+}
+
+/**
+ * 시도가 실제로 쓴 모델·추론 깊이가 목표보다 낮은지.
+ * @param array{model: string, effort: string} $target
  * @param array $attempt model_used, effort_used
  * @return bool
  */
-function bcl_page_lowered($job, $attempt)
+function bcl_page_lowered($target, $attempt)
 {
     if ($attempt['model_used'] === null || $attempt['effort_used'] === null) return false;
 
-    return array_search($attempt['model_used'], BCL_MODELS, true) < array_search($job['model'], BCL_MODELS, true)
-        || array_search($attempt['effort_used'], BCL_EFFORTS, true) < array_search($job['effort'], BCL_EFFORTS, true);
+    return array_search($attempt['model_used'], BCL_MODELS, true) < array_search($target['model'], BCL_MODELS, true)
+        || array_search($attempt['effort_used'], BCL_EFFORTS, true) < array_search($target['effort'], BCL_EFFORTS, true);
 }
 
 /**

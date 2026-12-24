@@ -170,6 +170,9 @@ function bcl_route_piece_check($piece)
     if (!is_string($key) || !preg_match(BCL_PIECE_ID_PATTERN, $key) || preg_match(BCL_RESERVED_NAME_PATTERN, $key)) {
         throw bcl_api_bad_value('piece_id', $key);
     }
+    foreach (['model' => BCL_MODELS, 'effort' => BCL_EFFORTS] as $field => $allowed) {
+        if (isset($piece[$field]) && !in_array($piece[$field], $allowed, true)) throw bcl_api_bad_value($field, $piece[$field]);
+    }
 }
 
 /**

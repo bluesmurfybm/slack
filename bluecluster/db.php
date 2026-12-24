@@ -67,6 +67,8 @@ function bcl_schema_alters()
         "ALTER TABLE `bcl_attempts` ADD COLUMN `model_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 모델' AFTER `closed_by`",
         "ALTER TABLE `bcl_attempts` ADD COLUMN `effort_used` VARCHAR(20) NULL COMMENT '노드가 실제로 쓴 추론 깊이' AFTER `model_used`",
         "ALTER TABLE `bcl_pieces` ADD COLUMN `after_keys` TEXT NULL COMMENT '먼저 끝나야 하는 태스크 이름(JSON 배열). NULL 은 없음' AFTER `piece_desc`",
+        "ALTER TABLE `bcl_pieces` ADD COLUMN `model` VARCHAR(20) NULL COMMENT '리더가 고른 모델. NULL 은 고르지 않음' AFTER `after_keys`",
+        "ALTER TABLE `bcl_pieces` ADD COLUMN `effort` VARCHAR(20) NULL COMMENT '리더가 고른 추론 깊이. NULL 은 고르지 않음' AFTER `model`",
         "ALTER TABLE `bcl_attempts` ADD COLUMN `ok` TINYINT(1) NULL COMMENT '태스크가 밝힌 성공 여부. NULL 은 밝히지 않음(옛 노드)' AFTER `effort_used`",
     ];
 }

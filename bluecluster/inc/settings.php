@@ -48,11 +48,13 @@ const BCL_BOT_TOKEN_REF_PREFIX = 'bluecluster:';
 /** 작업마다 보여 주는 봇 API 기록 최대 줄 수 */
 const BCL_API_LOG_LIMIT = 200;
 
-/** 작업 목표 모델. 뒤로 갈수록 높다 */
+/** 리더가 태스크마다 고른다는 목표값 */
+const BCL_AUTO = 'auto';
+/** 모델. 뒤로 갈수록 사용량이 많다 */
 const BCL_MODELS = ['haiku', 'sonnet', 'opus', 'fable', 'mythos'];
-/** 작업 목표 추론 깊이. 뒤로 갈수록 높다 */
+/** 추론 깊이. 뒤로 갈수록 높다 */
 const BCL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 /** 목표 모델을 고르지 않았을 때 */
-const BCL_MODEL_DEFAULT = 'sonnet';
+const BCL_MODEL_DEFAULT = BCL_AUTO;
 /** 목표 추론 깊이를 고르지 않았을 때 */
-const BCL_EFFORT_DEFAULT = 'medium';
+const BCL_EFFORT_DEFAULT = BCL_AUTO;

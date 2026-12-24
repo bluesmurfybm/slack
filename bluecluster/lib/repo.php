@@ -24,8 +24,8 @@ function bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model 
     if (!is_array($repos) || array_filter($repos, fn($repo) => !is_string($repo) || $repo === '')) {
         throw new InvalidArgumentException('repos 값 오류');
     }
-    if (!in_array($model, BCL_MODELS, true)) throw new InvalidArgumentException('model 값 오류');
-    if (!in_array($effort, BCL_EFFORTS, true)) throw new InvalidArgumentException('effort 값 오류');
+    if (!in_array($model, [BCL_AUTO, ...BCL_MODELS], true)) throw new InvalidArgumentException('model 값 오류');
+    if (!in_array($effort, [BCL_AUTO, ...BCL_EFFORTS], true)) throw new InvalidArgumentException('effort 값 오류');
 
     $pdo->beginTransaction();
     try {
@@ -433,6 +433,8 @@ function bcl_jobs_shape($pdo, $jobs)
             'repo' => $row['repo'],
             'desc' => $row['piece_desc'],
             'after' => bcl_after_keys_decode($row['after_keys']),
+            'model' => $row['model'],
+            'effort' => $row['effort'],
             'state' => $row['state'],
             'ok' => $done ? end($done)['ok'] : null,
             'attempts' => $attempts,
