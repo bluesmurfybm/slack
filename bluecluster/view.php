@@ -94,7 +94,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     <div class="prompt-box"><?= h($job['instructions']) ?></div>
     <?php if ($job['summary'] !== null): ?>
       <h2 class="sec-h">리더 요약</h2>
-      <div class="prompt-box"><pre class="md-src"><?= h($job['summary']) ?></pre></div>
+      <div class="prompt-box"><pre class="md-src"><?= h(bcl_page_md_src($job['summary'])) ?></pre></div>
     <?php endif; ?>
   </section>
 
@@ -129,7 +129,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
         </h3>
         <details class="piece-fold"<?= $piece['state'] === 'done' ? '' : ' open' ?>>
           <summary>태스크 설명</summary>
-          <div class="prompt-box piece-desc"><pre class="md-src"><?= h(bcl_page_desc_md($piece['desc'])) ?></pre></div>
+          <div class="prompt-box piece-desc"><pre class="md-src"><?= h(bcl_page_md_src($piece['desc'])) ?></pre></div>
         </details>
         <?php if (!$piece['attempts']): ?><p class="small muted">시도가 아직 없습니다.</p><?php else: ?>
         <div class="tbl-wrap">

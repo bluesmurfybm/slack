@@ -314,20 +314,28 @@ final class page_test extends TestCase
         ];
     }
 
-    /** bcl_page_desc_md: 줄 처음의 [제목] 을 #### 제목 줄로, 같은 줄 내용은 다음 줄로 */
-    public function test_page_desc_md_제목()
+    /** bcl_page_md_src: 줄 처음의 [제목] 을 #### 제목 줄로, 같은 줄 내용은 다음 줄로 */
+    public function test_page_md_src_제목()
     {
-        $md = bcl_page_desc_md("[목표] 확인한다.\n[범위 - 하는 것]\n- 대상: 전부");
+        $md = bcl_page_md_src("[목표] 확인한다.\n[범위 - 하는 것]\n- 대상: 전부");
 
         $this->assertSame("#### 목표\n확인한다.\n#### 범위 - 하는 것\n- 대상: 전부", $md);
     }
 
-    /** bcl_page_desc_md: 줄 가운데의 [값] 과 제목 없는 desc 는 그대로 */
-    public function test_page_desc_md_그대로()
+    /** bcl_page_md_src: 줄 가운데의 [값] 과 제목 없는 글은 그대로 */
+    public function test_page_md_src_그대로()
     {
-        $md = bcl_page_desc_md("목표: 표를 만든다.\n- 값은 [확인불가] 로 적는다");
+        $md = bcl_page_md_src("목표: 표를 만든다.\n- 값은 [확인불가] 로 적는다");
 
         $this->assertSame("목표: 표를 만든다.\n- 값은 [확인불가] 로 적는다", $md);
+    }
+
+    /** bcl_page_md_src: 줄 처음의 [글](주소) 링크는 그대로 */
+    public function test_page_md_src_링크()
+    {
+        $md = bcl_page_md_src("[보고서](https://example.com/r)\n[검증] 끝");
+
+        $this->assertSame("[보고서](https://example.com/r)\n#### 검증\n끝", $md);
     }
 
     /** bcl_page_job_sig: 시도 status 가 바뀌면 값이 달라짐 */

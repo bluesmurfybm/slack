@@ -561,13 +561,13 @@ function bcl_page_running_attempts($job)
 }
 
 /**
- * 태스크 설명을 마크다운 원문으로 바꾼다.
- * @param string $desc
+ * 노드가 쓴 글을 마크다운 원문으로 바꾼다.
+ * @param string $text
  * @return string
  */
-function bcl_page_desc_md($desc)
+function bcl_page_md_src($text)
 {
-    return preg_replace('/^\[([^\]\n]+)\][ \t]*\n?/m', "#### $1\n", $desc);
+    return preg_replace('/^\[([^\]\n]+)\](?!\()[ \t]*\n?/m', "#### $1\n", $text);
 }
 
 /**
@@ -671,7 +671,7 @@ function bcl_page_job_graph($job, $files_dir = null)
             'ended' => $ended ? bcl_page_time($current['ended']) : '',
             'seconds' => $ended ? $current['ended'] - $current['started'] : null,
             'after' => $piece['after'],
-            'result' => $result['text'],
+            'result' => bcl_page_md_src($result['text']),
             'result_more' => $result['cut'],
             'attempt_url' => isset($shown['attempt_id']) ? 'attempt.php?id=' . (int)$shown['attempt_id'] : '',
         ];

@@ -91,7 +91,7 @@ bcl_page_head($me, "{$attempt['piece_id']} #{$attempt['attempt_no']} · {$attemp
       </div>
     <?php elseif ($tab === 'result'): ?>
       <?php if ($has_result): ?>
-        <pre class="md-src"><?= h($attempt['result']['text']) ?></pre>
+        <pre class="md-src"><?= h(bcl_page_md_src($attempt['result']['text'])) ?></pre>
         <?php if ($attempt['result']['cut']): ?><p class="cut-note">앞부분만 보입니다. 전체는 원본을 내려받아 확인하세요.</p><?php endif; ?>
       <?php else: ?>
         <p class="panel-empty"><?= $running ? '아직 진행 중입니다. 끝나면 여기에 결과가 나옵니다.' : '남긴 결과가 없습니다.' ?></p>
