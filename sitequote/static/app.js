@@ -755,7 +755,7 @@ function formValues() {
     period_from: v("bqFrom", q.period_from || ""), period_to: v("bqTo", q.period_to || ""), quote_date: v("bqDate", q.quote_date || ""), quote_no: v("bqNo", q.quote_no),
     manager: v("bqManager", d.manager || ""), items: readItems(), total: v("bqManualTotal", ""), discount: v("bqDiscount", 0), rounding: Number(v("bqRounding", 0)),
     remarks: v("bqRemarks", d.remarks), schedule: v("bqSchedule", d.schedule), excluded: v("bqExcluded", d.excluded), basis: v("bqBasis", d.basis),
-    cost_public: $("bqCostPublic") ? ($("bqCostPublic").checked ? 1 : 0) : (d.cost_public === 0 ? 0 : 1),
+    cost_public: $("bqCostPublic") ? ($("bqCostPublic").checked ? 1 : 0) : (d.cost_public === 0 ? 0 : 1), split_amount: Number(d.split_amount) ? 1 : 0,
     note: v("bqNote", q.note || ""), inquiry: q.inquiry || "", contract_url: v("bqCUrl", q.contract_url || ""), ai,
   };
 }
@@ -1137,10 +1137,15 @@ async function reviewQuote() {
 const rvMoney = n => won(n);
 function quotePaper(p) {
   const c = p.calc;
+  const shown = p.blocks.filter(b => p.split || !b.hide), priced = shown.filter(b => b.amount != null);
+  const title = b => p.split || b.amount == null ? b.title : b.title.replace(/^\d+\./, (priced.indexOf(b) + 1) + ".");   // 감춘 구분의 번호를 파일처럼 메운다
+  const amountCell = b => b.amount == null ? '<td class="num"></td>'
+    : p.split ? `<td class="num">${b.amount ? rvMoney(b.amount) : "-"}</td>`
+    : b === priced[0] ? `<td class="num whole" rowspan="${priced.length}">${rvMoney(c.sub)}</td>` : "";
   const block = b => b.full
     ? `<tr><td colspan="2"><b>${esc(b.title)}</b>${b.lines.map(l => `<div class="l">${esc(l)}</div>`).join("")}</td></tr>`
-    : `<tr><td><b>${esc(b.title)}</b>${b.lines.map(l => `<div class="l">${esc(l)}</div>`).join("")}</td><td class="num">${b.amount == null ? "" : b.amount ? rvMoney(b.amount) : "-"}</td></tr>`;
-  const hidden = p.blocks.filter(b => b.hide);
+    : `<tr><td><b>${esc(title(b))}</b>${b.lines.map(l => `<div class="l">${esc(l)}</div>`).join("")}</td>${amountCell(b)}</tr>`;
+  const hidden = p.split ? [] : p.blocks.filter(b => b.hide);
   const sums = (cols) => {
     const line = (label, v, strong) => `<tr class="${strong ? "strong" : "sum"}"><td colspan="${cols}">${label}</td><td class="num">${rvMoney(v)}</td>${cols > 1 ? '<td colspan="2"></td>' : ""}</tr>`;
     return line("소 계 (공급가)", c.sub) + (c.disc ? line(`할인 (${p.discount}%)`, c.disc) : "") + (c.rnd ? line("단수조정", c.rnd) : "")
@@ -1166,7 +1171,7 @@ function quotePaper(p) {
         <div class="wide total"><dt>합계 금액</dt><dd><b>${rvMoney(c.total)}원</b> <span class="bq-dim">VAT 포함</span></dd></div>
       </dl>
       <table class="bq-paper-tbl"><thead><tr><th>내 용</th><th>금 액</th></tr></thead>
-        <tbody>${p.blocks.filter(b => !b.hide).map(block).join("")}</tbody>
+        <tbody>${shown.map(block).join("")}</tbody>
         <tfoot>${sums(1)}</tfoot></table>
       ${hidden.length ? `<p class="bq-paper-note">※ ${hidden.map(b => esc(b.title)).join(" · ")} 구분은 견적서 시트에서 감추고 금액만 합계에 들어갑니다(견적상세내역에는 나옵니다).</p>` : ""}
       ${p.excluded.length ? `<div class="bq-paper-ex"><b>별도 비용 (본 견적 미포함)</b><ul>${p.excluded.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
@@ -1201,6 +1206,8 @@ function openReview(kind) {
         <li>시트: 견적서 · 견적상세내역${p.cost_public ? " · 원가산출_공공" : ""}</li>
         <li>총계 <b>${rvMoney(p.calc.total)}원</b> (VAT 포함)</li>
         ${p.reissue ? '<li class="bq-late">이미 발행한 파일이 있습니다 — 발행하면 그 파일을 바꿉니다</li>' : ""}</ul>
+      <div class="field"><label class="bq-check"><input type="checkbox" id="bqRvSplit" onchange="reviewSplit(this)"${p.split ? " checked" : ""}> 구분별 소계를 각각 표시</label>
+        <span class="bq-dim">끄면 금액을 합쳐서 한 번만 보여 줍니다. 총계는 같습니다.${p.blocks.some(b => b.hide) ? ` 켜면 견적서에서 감추던 「${p.blocks.filter(b => b.hide).map(b => esc(b.title)).join(" · ")}」도 금액과 함께 나옵니다.` : ""}</span></div>
       ${note ? `<div class="bq-ai-notes"><b>AI 가 고친 내용</b> <span class="bq-dim">${esc(note.model)} · ${note.seconds}초</span>
           <p>총계 ${rvMoney(note.before_total)}원 → <b>${rvMoney(note.after_total)}원</b></p>${note.summary ? `<p>${esc(note.summary)}</p>` : ""}
           ${(note.notes || []).length ? `<ul>${note.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
@@ -1238,6 +1245,23 @@ function openReview(kind) {
   $("bqRvIssue").focus();
 }
 
+/** 견적서 시트의 소계를 구분마다 각각 / 합쳐서 — 견적에 저장하고, 적던 수정 요청이 남게 문서만 다시 그린다 */
+async function reviewSplit(box) {
+  const q = APP.open, issue = $("bqRvIssue"), ask = $("bqRvAskBtn"), on = box.checked;
+  box.disabled = issue.disabled = ask.disabled = true;   // 저장이 끝나기 전에 발행하면 앞의 방식으로 나간다
+  try {
+    const j = await postJSON(Object.assign(formValues(), { split_amount: on ? 1 : 0 }));
+    putQuote(j.quote);
+    if (!APP.open || APP.open.id !== q.id) return;
+    APP.open.data = j.quote.data;
+    RV.preview.split = on;
+    const doc = $("bqReview").querySelector(".bq-rv-doc");
+    doc.querySelectorAll("article").forEach(a => a.remove());
+    doc.insertAdjacentHTML("afterbegin", quotePaper(RV.preview));
+  } catch (e) { box.checked = !on; showToast(e.message); }
+  finally { box.disabled = issue.disabled = ask.disabled = false; }
+}
+
 /** 수정 요청 — 적은 내용을 AI 에게 보내고, 고친 결과로 미리보기를 다시 그린다 */
 async function reviewAsk() {
   const ask = $("bqRvAsk").value.trim();
@@ -1247,7 +1271,7 @@ async function reviewAsk() {
   if (AI_JOBS.bqRvAskBtn) return;
   const here = () => APP.open && APP.open.id === id && $("bqRvAskBtn");
   const job = startAi("bqRvAskBtn", "bqRvStatus", "수정 요청을 반영하는 중… (보통 1~2분)", here);
-  $("bqRvIssue").disabled = true;
+  $("bqRvIssue").disabled = $("bqRvSplit").disabled = true;
   let err = "";
   try {
     const j = await postJSON({ action: "quote_revise", id, ask, model: $("bqRvModel").value, job: job.id });
@@ -1262,6 +1286,7 @@ async function reviewAsk() {
   finally {
     job.end();
     if ($("bqRvIssue")) $("bqRvIssue").disabled = false;
+    if ($("bqRvSplit")) $("bqRvSplit").disabled = false;
     if (err && here()) $("bqRvStatus").textContent = err;
   }
 }

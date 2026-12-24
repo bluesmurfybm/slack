@@ -269,6 +269,8 @@ html.bq-lock{overflow:hidden;scrollbar-gutter:auto}   /* 포털 topbar.css 의 s
 .bq-rv-side textarea,.bq-rv-side select{width:100%;box-sizing:border-box;font:inherit;font-size:13.5px;padding:9px 10px;border:1px solid var(--bo-secondary);border-radius:var(--r8);background:var(--bg-card);color:var(--tx-primary)}
 .bq-rv-side .field{display:flex;flex-direction:column;gap:6px}
 .bq-rv-side .field label{font-size:12.5px;font-weight:600;color:var(--tx-tertiary)}
+.bq-rv-side label.bq-check{display:flex;align-items:center;gap:8px;min-height:32px;font-size:13.5px;color:var(--tx-primary);cursor:pointer}
+.bq-rv-side label.bq-check input{width:18px;height:18px;margin:0;flex:none}
 .bq-rv-side .bq-cedits{max-height:260px}
 .bq-rv-foot{display:flex;align-items:center;gap:10px;padding:12px 32px 14px;background:var(--bg-card);border-top:1px solid var(--bo-primary)}
 .bq-rv-fine{font-size:12px;max-width:860px;text-align:center}
@@ -287,6 +289,7 @@ html.bq-lock{overflow:hidden;scrollbar-gutter:auto}   /* 포털 topbar.css 의 s
 .bq-paper-tbl th{background:#eef1f5;border:1px solid #999;padding:7px 8px;font-size:12.5px;text-align:center}
 .bq-paper-tbl td{border:1px solid #c9c9c9;padding:7px 10px;vertical-align:top;overflow-wrap:anywhere}
 .bq-paper-tbl td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.bq-paper-tbl td.num.whole{text-align:center;vertical-align:middle}
 .bq-paper-tbl td.c{text-align:center;white-space:nowrap}
 .bq-paper-tbl td.g{font-weight:700;text-align:center;vertical-align:middle;background:#fafafa}
 .bq-paper-tbl thead th:last-child{width:130px}

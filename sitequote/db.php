@@ -34,7 +34,7 @@ function bq_schema(): array {
         'period_from'    => "DATE NULL COMMENT '유지보수 견적의 계약 기간 시작'",
         'period_to'      => "DATE NULL COMMENT '유지보수 견적의 계약 기간 끝'",
         'quote_date'     => "DATE NULL COMMENT '견적일'",
-        'data'           => "MEDIUMTEXT NULL COMMENT '견적서 값 JSON {manager, items[{group, name, unit, qty, price(VAT 별도), days, note}], discount(%), rounding, remarks, schedule, excluded, basis, cost_public(0/1)}'",
+        'data'           => "MEDIUMTEXT NULL COMMENT '견적서 값 JSON {manager, items[{group, name, unit, qty, price(VAT 별도), days, note}], discount(%), rounding, remarks, schedule, excluded, basis, cost_public(0/1), split_amount(0/1)}'",
         'total'          => "BIGINT NOT NULL DEFAULT 0 COMMENT '합계 (원, VAT 포함)'",
         'file_name'      => "VARCHAR(255) NOT NULL DEFAULT '' COMMENT '견적서 파일 이름 (.xlsx 또는 올린 파일)'",
         'file_path'      => "VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'var/sitequote/quote/ 안의 저장 이름'",

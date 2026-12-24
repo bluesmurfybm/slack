@@ -502,7 +502,11 @@ function bqx_total_block(BqxSheet $ws, array $s, int $lo, int $hi, int $first): 
   return $R;
 }
 
-/** 견적서(합본) — 세부내용을 대분류마다 적고 금액은 세로로 합쳐 합계 한 번만 찍는다. hide_in_quote 구분은 감춘다 */
+/**
+ * 견적서 — 금액 표시는 두 방식이다. 시트 이름은 둘 다 '견적서'(다른 시트의 수식이 이 이름을 가리킨다)
+ *   합본(기본, build_quote.py 의 mode='merged'): 금액을 세로로 합쳐 합계 한 번만 찍고 hide_in_quote 구분은 감춘다
+ *   split_amount(mode='detail'): 구분마다 금액을 찍는다. 감추면 줄 금액의 합이 소계와 어긋나므로 hide_in_quote 도 보인다
+ */
 function bqx_sheet_quote(BqxBook $wb, array $s, ?array $dref): array {
   [$F, $A, $box] = [[BqxStyle::class, 'F'], [BqxStyle::class, 'A'], [BqxStyle::class, 'box']];
   $ws = $wb->add('견적서');
@@ -535,17 +539,17 @@ function bqx_sheet_quote(BqxBook $wb, array $s, ?array $dref): array {
     $ws->put($ref, $label, $F(10, true), $A('center'), BQX_HDR_FILL, $box($l, $rg, BQX_THIN, BQX_THIN));
   }
 
+  $split = !empty($s['split_amount']);
   $priced = array_values(array_filter($s['items'], fn($it) => ($it['amount'] ?? null) !== null));
   $src = [];
   foreach ($s['items'] as $it) {
-    if (!empty($it['hide_in_quote'])) continue;
+    if (!$split && !empty($it['hide_in_quote'])) continue;
     $it['_priced'] = ($it['amount'] ?? null) !== null;
-    $it['amount'] = null;
     $src[] = $it;
   }
   $seq = 0;   // 감춘 구분 때문에 생긴 번호 공백을 메운다
   foreach ($src as &$it) {
-    if (!$it['_priced']) continue;
+    if ($split || !$it['_priced']) continue;
     $seq++;
     $it['desc'] = preg_replace('/^(\*\*\s*)\d+\./u', '${1}' . $seq . '.', $it['desc'], 1);
   }
@@ -560,6 +564,13 @@ function bqx_sheet_quote(BqxBook $wb, array $s, ?array $dref): array {
     $ws->put("B{$r}:" . ($full ? 'AL' : 'V') . $r, $body, $F($fsz), $A('left', 'center', true), null, $box(BQX_THIN, $full ? BQX_THIN : BQX_HAIR, BQX_HAIR, BQX_HAIR));
     if ($full) { $r++; continue; }
     if ($it['_priced']) {
+      if ($split) {
+        $n = count($amountRows);
+        $amt = $dref && count($dref['subs']) === count($priced) ? "=견적상세내역!G{$dref['subs'][$n]}" : $it['amount'];
+        foreach ([["W{$r}:AB{$r}", $amt, BQX_HAIR], ["AC{$r}:AH{$r}", "=ROUNDDOWN(W{$r}*1,0)", BQX_HAIR], ["AI{$r}:AL{$r}", "=ROUND(AC{$r}*10%,0)", BQX_THIN]] as [$ref, $val, $rg]) {
+          $ws->put($ref, $val, $F(9), $A('center'), null, $box(BQX_HAIR, $rg, BQX_HAIR, BQX_HAIR), BQX_NUM);
+        }
+      }
       $amountRows[] = $r;
     } else {
       foreach ([["W{$r}:AB{$r}", BQX_HAIR], ["AC{$r}:AH{$r}", BQX_HAIR], ["AI{$r}:AL{$r}", BQX_THIN]] as [$ref, $rg]) {
@@ -568,7 +579,7 @@ function bqx_sheet_quote(BqxBook $wb, array $s, ?array $dref): array {
     }
     $r++;
   }
-  if ($amountRows) {
+  if ($amountRows && !$split) {
     $lo = $amountRows[0]; $hi = $amountRows[count($amountRows) - 1];
     $total = $dref ? "=견적상세내역!G{$dref['sub']}" : array_sum(array_map(fn($b) => $b['amount'], $priced));
     foreach ([["W{$lo}:AB{$hi}", $total, BQX_HAIR], ["AC{$lo}:AH{$hi}", "=ROUNDDOWN(W{$lo},0)", BQX_HAIR], ["AI{$lo}:AL{$hi}", "=ROUND(AC{$lo}*10%,0)", BQX_THIN]] as [$ref, $val, $rg]) {

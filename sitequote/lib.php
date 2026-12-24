@@ -122,6 +122,7 @@ function bq_clean_doc(array $in): array {
     'excluded' => mb_substr(trim((string)($in['excluded'] ?? '')), 0, 2000),
     'basis' => mb_substr(trim((string)($in['basis'] ?? '')), 0, 3000),
     'cost_public' => !empty($in['cost_public']) ? 1 : 0,
+    'split_amount' => !empty($in['split_amount']) ? 1 : 0,   // 견적서 시트의 금액: 0 합쳐서 한 번 · 1 구분마다 각각
   ] + bq_clean_ai($in['ai'] ?? null);
 }
 
@@ -345,7 +346,7 @@ function bq_spec(array $q, array $data): array {
     'manager' => (string)$data['manager'], 'font' => 'Pretendard Medium', 'supplier' => new stdClass(),
     'discount_rate' => (float)$data['discount'] / 100, 'rounding' => (int)$data['rounding'],
     'author' => '블루소프트 ' . trim(preg_replace('/\(.*$/u', '', (string)$data['manager'])),
-    'items' => $items, 'detail' => $detail, 'excluded' => $excluded,
+    'items' => $items, 'detail' => $detail, 'excluded' => $excluded, 'split_amount' => !empty($data['split_amount']),
     'basis' => bq_basis($q, $data, $excluded),
   ];
   if (!empty($data['cost_public'])) $spec['cost_public'] = bq_cost_public($q, $data, $calc);
@@ -961,17 +962,17 @@ function bq_preview(array $q): array {
     'quote_no' => (string)$q['quote_no'], 'customer' => (string)$q['customer'], 'subject' => (string)$q['subject'], 'date' => $date, 'manager' => (string)$data['manager'],
     'period' => $q['period_from'] && $q['period_to'] ? $q['period_from'] . ' ~ ' . $q['period_to'] : '',
     'blocks' => $blocks, 'detail' => $spec['detail'], 'excluded' => $spec['excluded'], 'basis' => $spec['basis'],
-    'calc' => bq_calc($data), 'discount' => (float)$data['discount'], 'rounding' => (int)$data['rounding'], 'cost_public' => !empty($data['cost_public']),
+    'calc' => bq_calc($data), 'discount' => (float)$data['discount'], 'rounding' => (int)$data['rounding'], 'cost_public' => !empty($data['cost_public']), 'split' => $spec['split_amount'],
     'file_name' => bq_file_name(['quote_no' => $q['quote_no'] !== '' ? $q['quote_no'] : '-000'] + $q, $date, 'xlsx'), 'reissue' => $q['file_path'] !== '',
   ];
 }
 
-/** 검수에서 AI 가 고친 품목 · 조건을 저장한다 — 견적서의 담당자 · 원가산출 여부 · AI 기록은 그대로 둔다. 돌려주는 값은 고치기 전 문서(되돌리기용) */
+/** 검수에서 AI 가 고친 품목 · 조건을 저장한다 — 견적서의 담당자 · 원가산출 여부 · 소계 표시 방식 · AI 기록은 그대로 둔다. 돌려주는 값은 고치기 전 문서(되돌리기용) */
 function bq_apply_doc(PDO $pdo, array $me, int $id, array $doc): array {
   $q = bq_raw($pdo, $id);
   $old = json_decode((string)$q['data'], true) ?: [];
   $keep = array_diff_key($old, array_flip(['items', 'discount', 'rounding', 'remarks', 'schedule', 'excluded', 'basis']));
-  $new = bq_clean_doc($doc + ['manager' => (string)($old['manager'] ?? ''), 'cost_public' => $old['cost_public'] ?? 1]);
+  $new = bq_clean_doc($doc + ['manager' => (string)($old['manager'] ?? ''), 'cost_public' => $old['cost_public'] ?? 1, 'split_amount' => $old['split_amount'] ?? 0]);
   if (!$new['items']) throw new Exception('AI 가 품목을 비워 보냈습니다 — 저장하지 않았습니다.');
   $data = $new + $keep;
   $pdo->prepare("UPDATE bq_quotes SET data = ?, total = ?, updated_at = NOW(), updated_by = ? WHERE id = ?")
