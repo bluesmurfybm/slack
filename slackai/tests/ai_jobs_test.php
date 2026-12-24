@@ -859,10 +859,11 @@ final class ai_jobs_test extends TestCase
         $this->assertSame([true, 'channel'], [$r['posted'], $r['mode']]);
         // 모두 시험 채널의 그 티켓 글 하나에: 티켓 글 + 스레드의 답변 + 스레드의 알림
         $this->assertSame(['C0TEST', 'C0TEST', 'C0TEST'], array_map(fn($c) => $c[2]['channel'], $calls));
-        $this->assertSame([$calls[1][2]['thread_ts'], 'true'], [$calls[2][2]['thread_ts'], $calls[2][2]['reply_broadcast']]);
+        $this->assertSame($calls[1][2]['thread_ts'], $calls[2][2]['thread_ts']);
+        $this->assertArrayNotHasKey('reply_broadcast', $calls[2][2]);   // 스레드에만 단다(채널에는 보내지 않는다)
         $this->assertStringContainsString('5 강좌는 설정에서 바꾸실 수 있습니다', $calls[1][2]['text']);
         $note = $calls[2][2]['text'];
-        $this->assertStringStartsWith('<!channel> *[자동화] 안내 답변 — 처리 완료: 아래 답변을 티켓에 달아 주세요*', $note);
+        $this->assertStringStartsWith('<!here> *[자동화] 안내 답변 — 처리 완료: 아래 답변을 티켓에 달아 주세요*', $note);
         $this->assertStringContainsString('5 강좌는 설정에서 바꾸실 수 있습니다', $note);   // 티켓에 달 답변 전문
         $this->assertStringContainsString('처리 지침: 강좌 안내 (자동화)', $note);
         $this->assertStringContainsString('처리 결과 #' . $this->one("SELECT id FROM slackai_results WHERE mode = 'auto'"), $note);
@@ -997,10 +998,10 @@ final class ai_jobs_test extends TestCase
         $this->assertStringContainsString('다시 활성화', $calls[2][2]['text']);
         // 자동화로 실제 처리한 건은 시험 채널의 그 티켓 스레드에 알린다(답변이 어디에 달렸는지 함께 적는다)
         // 봇이 실제 티켓에 쓸 수 없는 리스트: 채널을 불러 사람이 티켓에 답변을 달게 한다. 달 답변을 통째로 적어 준다
-        $this->assertStringStartsWith('<!channel> *[자동화] 서버 조치 — 처리 완료: 아래 답변을 티켓에 달아 주세요*', $calls[3][2]['text']);
+        $this->assertStringStartsWith('<!here> *[자동화] 서버 조치 — 처리 완료: 아래 답변을 티켓에 달아 주세요*', $calls[3][2]['text']);
         $this->assertStringContainsString('확인요청(운영서버반영)', $calls[3][2]['text']);
         $this->assertStringContainsString("*티켓에 달 답변*\n" . slackai_mrkdwn_from_md($a['reply_md']), $calls[3][2]['text']);
-        $this->assertSame('true', $calls[3][2]['reply_broadcast']);
+        $this->assertArrayNotHasKey('reply_broadcast', $calls[3][2]);   // 스레드에만 단다(채널에는 보내지 않는다)
         $this->assertArrayNotHasKey('reply_broadcast', $calls[2][2]);
         $this->assertSame($calls[2][2]['thread_ts'], $calls[3][2]['thread_ts']);
         $this->assertStringNotContainsString('테스트 실행입니다', $calls[3][2]['text']);
