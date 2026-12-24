@@ -257,7 +257,7 @@ function slackai_action_job_failed(PDO $pdo, int $now, string $rid, string $erro
  *  - 끝났고 자동 조건을 채웠으면 봇이 완료 답변을 단다. 아니면 답변 초안으로 남는다.
  * @return string 무엇을 했는지(테스트·기록용)
  */
-function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string $listUrl, callable $post, ?callable $find = null) {
+function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string $listUrl, callable $post) {
     if (($cfg['action_mode'] ?? 'off') === 'off') return 'off';
     $st = $pdo->prepare("SELECT kind, status, request_id, params FROM slackai_jobs WHERE id = ?");
     $st->execute([$jobId]);
@@ -298,7 +298,6 @@ function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string
                 return 'wait_human';
             }
             slackai_action_request($pdo, $now, $cfg, $rid, 'apply', 'scan');
-            slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'start');   // 사람 없이 실제로 실행한다: 티켓을 진행중으로
             require_once __DIR__ . '/results.php';
             slackai_result_start_note($pdo, $now, $cfg, $rid, '서버 조치', $res['playbook'], $listUrl, $jobId, $post);
             return 'apply';
@@ -311,9 +310,8 @@ function slackai_action_after(PDO $pdo, int $now, array $cfg, int $jobId, string
             $st = $pdo->prepare("SELECT 1 FROM slackai_events WHERE request_id = ? AND type = 'reply.posted' AND job_id = ?");
             $st->execute([$rid, $jobId]);
             if ($st->fetchColumn()) return 'posted_before';
-            slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'done');   // 조치를 끝냈다: 확인요청(운영서버반영)
             $r = slackai_notify_reply($pdo, $now, $cfg, $rid, (string)$cur['reply_md'], $listUrl, 'bot',
-                                      ['auto' => true, 'job_id' => $jobId, 'playbook_id' => $cur['playbook_id']], $post, $find);
+                                      ['auto' => true, 'job_id' => $jobId, 'playbook_id' => $cur['playbook_id']], $post);
             require_once __DIR__ . '/results.php';
             $resId = slackai_result_add($pdo, $now, $rid, $res['playbook'], 'action', 'auto', (bool)$r['posted'], '서버 조치 — 실행하고 ' . ($r['posted'] ? '답변을 달았습니다' : '답변을 달지 못했습니다'),
                                (string)(($cur['result'] ?? [])['summary'] ?? ''), (string)$cur['reply_md'], $jobId);

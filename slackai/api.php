@@ -133,7 +133,7 @@ try {
     require_once __DIR__ . '/lib/runner.php';
     $pdo = slackai_db();
 
-    // 리스트별 댓글 채널: 실제 티켓 스레드에 답변을 달 때(허용 목록의 리스트)와 과거 댓글을 읽을 때 쓴다
+    // 리스트별 댓글 채널: 과거 댓글을 읽을 때 쓴다
     $boards = require __DIR__ . '/../slack/boards.php';
     $cfg = slackai_cfg();   // boards.php 가 같은 이름($cfg)에 포털 설정을 넣으므로 다시 읽는다
     $baseCfg = $cfg;                               // config.php 그대로(설정 화면이 원래 값을 보여 줄 때 쓴다)
@@ -276,7 +276,7 @@ try {
                 $draft = trim(str_replace("\r", '', (string)($a['reply_md'] ?? '')));
                 $r = slackai_notify_reply($pdo, $now, $cfg, $id, $text, $listUrl, $user['email'],
                                           ['edited' => str_replace("\r", '', $text) !== $draft, 'playbook_id' => $a['playbook_id'] ?? null],
-                                          'slackPost', 'slackFindRecordThread');
+                                          'slackPost');
                 if (!$r['posted']) {
                     $why = ['off' => '답변을 올릴 채널이 설정되지 않았습니다(slackai_post_channel · slackai_post_token)',
                             'no_thread' => '이 티켓에는 아직 댓글 스레드가 없어 봇이 달 수 없습니다',

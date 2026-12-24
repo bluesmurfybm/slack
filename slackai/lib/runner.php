@@ -20,23 +20,23 @@ const SLACKAI_RUNNER_KINDS = ['triage'];
 const SLACKAI_RUNNER_NAME  = 'server';
 
 /** 일감이 끝난(done) 뒤 잇는 일: 시험 채널 알림 → 조치 지침 → 지침 문서대로 실행 → 패치 옮기기 → 완료 답변 초안. 어느 것이 실패해도 일감은 끝난 것이다 */
-function slackai_job_done_after(PDO $pdo, int $now, array $cfg, int $jobId, string $listUrl, $post = 'slackPost', $find = 'slackFindRecordThread', $log = 'error_log'): void {
+function slackai_job_done_after(PDO $pdo, int $now, array $cfg, int $jobId, string $listUrl, $post = 'slackPost', $log = 'error_log'): void {
     // 바로 답변할 수 있는 문의면 봇이 답변을 단다(기본은 시험 채널)
     try {
-        $posted = slackai_notify_job($pdo, $now, $cfg, $jobId, $listUrl, $post, $find);
+        $posted = slackai_notify_job($pdo, $now, $cfg, $jobId, $listUrl, $post);
         if (!$posted['posted'] && !in_array($posted['reason'], ['draft', 'off', 'not_done', 'docrun'], true)) $log('slackai notify: ' . $posted['reason']);
     } catch (Throwable $e) {
         $log('slackai notify: ' . $e->getMessage());
     }
     // 조치 지침: 미리 보기 → (자동 조건이면) 실행 → 확인 → 완료 답변
     try {
-        slackai_action_after($pdo, $now, $cfg, $jobId, $listUrl, $post, $find);
+        slackai_action_after($pdo, $now, $cfg, $jobId, $listUrl, $post);
     } catch (Throwable $e) {
         $log('slackai action: ' . $e->getMessage());
     }
     // 문서대로 실행하는 지침: 일감을 걸고, 끝났으면 지침의 실행 방식대로 알린다
     try {
-        slackai_docrun_after($pdo, $now, $cfg, $jobId, $listUrl, $post, $find);
+        slackai_docrun_after($pdo, $now, $cfg, $jobId, $listUrl, $post);
     } catch (Throwable $e) {
         $log('slackai docrun: ' . $e->getMessage());
     }
@@ -78,7 +78,7 @@ function slackai_runner_lock() {
  *   key_lookup fn(string $email): string  개인 키 찾기(slackai_user_key 가 켜져 있을 때만 쓴다)
  *   generate   fn(string $key, array $llmOpt): array  기본 slackai_llm_generate (테스트에서 바꿔 끼운다)
  *   clock      fn(): int  기본 time
- *   post · find · get  슬랙 호출(기본 slackPost · slackFindRecordThread · slackGet)
+ *   post · get  슬랙 호출(기본 slackPost · slackGet)
  *   lock       false 면 잠금 없이 돈다(테스트)
  *   draft      false 면 처리 지침 초안 자동 등록(lib/draft.php)을 하지 않는다(테스트)
  * @return array{ran:int, done:int, failed:int, queued:int, skipped:string}
@@ -91,7 +91,6 @@ function slackai_runner_pass(PDO $pdo, array $cfg, array $opt = []): array {
     $clock = $opt['clock'] ?? 'time';
     $generate = $opt['generate'] ?? 'slackai_llm_generate';
     $post = $opt['post'] ?? 'slackPost';
-    $find = $opt['find'] ?? 'slackFindRecordThread';
     $get = $opt['get'] ?? 'slackGet';
     $log = $opt['log'] ?? 'error_log';
     $listUrl = (string)($cfg['list_url'] ?? '');
@@ -176,7 +175,7 @@ function slackai_runner_pass(PDO $pdo, array $cfg, array $opt = []): array {
                 $out['failed']++;
                 continue;
             }
-            slackai_job_done_after($pdo, $clock(), $cfg, $jobId, $listUrl, $post, $find, $log);
+            slackai_job_done_after($pdo, $clock(), $cfg, $jobId, $listUrl, $post, $log);
         }
     } finally {
         if ($lock) { flock($lock, LOCK_UN); fclose($lock); }

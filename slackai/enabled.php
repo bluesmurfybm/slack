@@ -12,8 +12,6 @@
  *   'slackai_slack_token' => 'xox…'          과거 문의의 댓글(처리 내용)을 읽을 토큰. 없으면 댓글 없이 분석
  *   'slackai_post_channel' => 'C…'           분석이 끝나면 요약을 올릴 채널(시험 채널). 티켓 댓글에는 쓰지 않는다
  *   'slackai_post_token'   => 'xoxb-…'       그 채널에 글을 올릴 봇 토큰(chat:write). 둘 중 하나라도 없으면 올리지 않는다
- *   'slackai_post_boards'  => ['F…', …]      실제 티켓 스레드에 답변을 달아도 되는 리스트 ID. 기본은 비어 있다(시험 채널에만 올린다).
- *                                            여기에 넣은 리스트의 티켓은 시험 채널이 아니라 그 티켓의 댓글 스레드에 봇이 단다
  *   'slackai_action_mode'  => 'off'          서버 조치(조치 지침 · 지침 문서대로 실행): off(기본) | preview(미리 보기·조회만) | apply(실행까지).
  *                                            apply 면 자동화로 둔 지침은 사람 없이 운영 서버에서 실행하고 답변까지 단다. slackai/lib/actions.php · lib/docrun.php 참고
  *   'slackai_repeats_weekly' => false        처리 지침에 없는데 자주 들어오는 유형을 주 1회 slackai_post_channel 에 알린다
@@ -28,13 +26,11 @@
  * 토큰과 API 키는 저장소에 올리지 않는다(config.local.php 에 두고 config.php 가 넘겨받는다).
  */
 
-/** @return array{enabled:bool,boards:string[],new_days:int,daily_usd:float,slack_token:string,post_channel:string,post_token:string,post_boards:string[]} */
+/** @return array{enabled:bool,boards:string[],new_days:int,daily_usd:float,slack_token:string,post_channel:string,post_token:string} */
 function slackai_cfg(?array $cfg = null) {
     if ($cfg === null) $cfg = require __DIR__ . '/../config.php';
     $boards = $cfg['slackai_boards'] ?? [];
     if (!is_array($boards)) $boards = [];
-    $postBoards = $cfg['slackai_post_boards'] ?? [];
-    if (!is_array($postBoards)) $postBoards = [];
     return [
         'enabled'     => !empty($cfg['slackai_enabled']),
         'boards'      => array_values(array_filter(array_map('strval', $boards), fn($b) => $b !== '')),
@@ -44,11 +40,8 @@ function slackai_cfg(?array $cfg = null) {
         'slack_token' => (string)($cfg['slackai_slack_token'] ?? ''),
         'post_channel' => trim((string)($cfg['slackai_post_channel'] ?? '')),
         // 시험 채널 글에 붙일 처리 결과 화면 주소의 앞부분(예: https://포털/slackai/). 비워 두면 화면이 열릴 때 알아 둔 주소를 쓴다
-        // 자동화 지침이 실제로 처리한 티켓의 진행상태(진행중 → 확인요청(운영서버반영))와 처리담당자(봇)를 슬랙 리스트에 적는다. false 로 끈다
-        'ticket_mark'  => !array_key_exists('slackai_ticket_mark', $cfg) || !empty($cfg['slackai_ticket_mark']),
         'portal_url'   => trim((string)($cfg['slackai_portal_url'] ?? '')),
         'post_token'   => trim((string)($cfg['slackai_post_token'] ?? '')),
-        'post_boards'  => array_values(array_filter(array_map('strval', $postBoards), fn($b) => $b !== '')),
         'action_mode'  => in_array($cfg['slackai_action_mode'] ?? '', ['preview', 'apply'], true) ? $cfg['slackai_action_mode'] : 'off',
         'fix_enabled'  => !empty($cfg['slackai_fix_enabled']),
         'user_key'     => in_array($cfg['slackai_user_key'] ?? 'off', ['off', 'prefer', 'require'], true) ? ($cfg['slackai_user_key'] ?? 'off') : 'off',

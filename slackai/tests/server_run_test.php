@@ -20,7 +20,7 @@ final class server_run_test extends TestCase
     private const NOW = 1796000000;
     private const BOARD = 'F0TESTBOARD';
     private const CFG = ['enabled' => true, 'boards' => [self::BOARD], 'new_days' => 7, 'daily_usd' => 10.0, 'slack_token' => '',
-                         'api_key' => 'sk-test', 'post_channel' => 'C0TEST', 'post_token' => 'xoxb-test', 'post_boards' => [],
+                         'api_key' => 'sk-test', 'post_channel' => 'C0TEST', 'post_token' => 'xoxb-test',
                          'list_url' => 'https://example.slack.com/lists/T1/{list_id}?record_id={id}',
                          'board_channels' => [], 'action_mode' => 'off', 'user_key' => 'off'];
 
@@ -293,7 +293,7 @@ final class server_run_test extends TestCase
     private function pass(array $opt, array $cfg = []): array
     {
         $never = function () { $this->fail('슬랙을 불렀다'); };
-        return slackai_runner_pass($this->pdo, $cfg + self::CFG, $opt + ['lock' => false, 'draft' => false, 'clock' => fn() => self::NOW, 'post' => $never, 'find' => $never, 'get' => $never,
+        return slackai_runner_pass($this->pdo, $cfg + self::CFG, $opt + ['lock' => false, 'draft' => false, 'clock' => fn() => self::NOW, 'post' => $never, 'get' => $never,
                                                                          'log' => function ($m) { $this->fail("기록: {$m}"); }]);
     }
 
@@ -347,7 +347,7 @@ final class server_run_test extends TestCase
         $this->assertSame(['- 과제 제출이 안 됨', '- 제출 용량 제한', 1], [$st['analysis']['summary_md'], $st['analysis']['cause_md'], $st['analysis']['can_answer']]);
         $this->assertSame(['answer', 0.9, $runId, '다라대', '홍길동'], [$st['match']['route'], $st['match']['conf'], $st['match']['run']['id'], $st['match']['run']['school'], $st['match']['run']['by']]);
 
-        // 봇 글은 시험 채널에만: 티켓 제목 글 하나와 그 스레드의 답변 하나. 실제 티켓 스레드는 찾지도 않는다($find 는 부르면 실패)
+        // 봇 글은 시험 채널에만: 티켓 제목 글 하나와 그 스레드의 답변 하나.
         $this->assertCount(2, $posts);
         foreach ($posts as $p) $this->assertSame(['chat.postMessage', 'xoxb-test', 'C0TEST'], [$p[0], $p[1], $p[2]['channel']]);
         $this->assertStringContainsString('최대 제출 용량을 올리시면 됩니다', $posts[1][2]['text']);

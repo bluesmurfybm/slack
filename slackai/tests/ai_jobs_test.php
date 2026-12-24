@@ -836,55 +836,34 @@ final class ai_jobs_test extends TestCase
         $this->assertNull(slackai_state($this->pdo, 'Rec1')['analysis']['rejected_at']);
     }
 
-    // ---------- 실제 티켓 스레드 ----------
+    // ---------- 답변이 가는 곳 ----------
 
-    public function test_허용한_리스트만_실제_티켓_스레드에_단다(): void
+    public function test_답변은_시험_채널에만_단다(): void
     {
-        $c = slackai_cfg(['slackai_post_boards' => [self::BOARD, ''], 'slackai_ask_info' => 1, 'slackai_code_auto' => 'yes']);
-        $this->assertSame([self::BOARD], $c['post_boards']);
-        $this->assertArrayNotHasKey('ask_info', $c);   // 뺀 기능의 설정은 읽지 않는다
-        $this->assertArrayNotHasKey('code_auto', $c);
-        $this->assertSame([], slackai_cfg([])['post_boards']);
+        $c = slackai_cfg(['slackai_post_boards' => [self::BOARD], 'slackai_ticket_mark' => true, 'slackai_ask_info' => 1, 'slackai_code_auto' => 'yes']);
+        foreach (['post_boards', 'ticket_mark', 'ask_info', 'code_auto'] as $k) $this->assertArrayNotHasKey($k, $c);   // 뺀 기능의 설정은 읽지 않는다
 
+        // 실제 티켓의 댓글 채널을 알아도 그곳에는 쓰지 않는다
         $cfg = ['post_token' => 'xoxb-test', 'post_boards' => [self::BOARD], 'board_channels' => [self::BOARD => 'C0REAL']];
-        $this->assertSame(['mode' => 'ticket', 'channel' => 'C0REAL'], slackai_notify_target($cfg, ['list_id' => self::BOARD]));
-        $this->assertSame('off', slackai_notify_target($cfg, ['list_id' => 'F0OTHER'])['mode']);                       // 목록에 없고 시험 채널도 없다
-        $this->assertSame('channel', slackai_notify_target($cfg + self::POST_CFG, ['list_id' => 'F0OTHER'])['mode']);
-        $this->assertSame('off', slackai_notify_target(['post_token' => ''] + $cfg, ['list_id' => self::BOARD])['mode']);
-
-        $jobId = $this->analyzed();
-        $calls = []; $asked = [];
-        $find = function ($token, $channel, $created, $rid) use (&$asked) {
-            $asked[] = [$token, $channel, $created, $rid];
-            return '1795990000.000100';
-        };
-        $r = slackai_notify_job($this->pdo, self::NOW, $cfg, $jobId, self::LIST_URL, $this->slack($calls), $find);
-        $this->assertSame(['posted' => true, 'mode' => 'ticket', 'channel' => 'C0REAL', 'thread_ts' => '1795990000.000100', 'ts' => '1796000000.000001'], $r);
-        $this->assertSame([['xoxb-test', 'C0REAL', self::NOW - 3600, 'Rec1']], $asked);
-        $this->assertCount(1, $calls);                                                          // 티켓 글을 새로 올리지 않는다
-        $this->assertSame(['C0REAL', '1795990000.000100'], [$calls[0][2]['channel'], $calls[0][2]['thread_ts']]);
-        $this->assertSame(0, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'notify.posted'"));
-
-        // 댓글 스레드가 없거나 채널을 모르면 올리지 않는다
-        $never = function () { $this->fail('스레드가 없는데 슬랙에 올렸다'); };
-        $this->assertSame('no_thread', slackai_notify_reply($this->pdo, self::NOW, $cfg, 'Rec1', '답변', '', 'dev@example.com', [], $never, fn() => null)['reason']);
-        $this->assertSame('no_thread', slackai_notify_reply($this->pdo, self::NOW, $cfg, 'Rec1', '답변', '', 'dev@example.com', [], $never)['reason']);
-        $this->assertSame('no_board_channel', slackai_notify_reply($this->pdo, self::NOW, ['board_channels' => []] + $cfg, 'Rec1', '답변', '', 'dev@example.com', [], $never, $find)['reason']);
+        $this->assertSame('off', slackai_notify_target($cfg, ['list_id' => self::BOARD])['mode']);   // 시험 채널이 없다
+        $this->assertSame(['mode' => 'channel', 'channel' => 'C0TEST'], slackai_notify_target($cfg + self::POST_CFG, ['list_id' => self::BOARD]));
+        $this->assertSame('off', slackai_notify_target(['post_token' => ''] + $cfg + self::POST_CFG, ['list_id' => self::BOARD])['mode']);
     }
 
-    public function test_자동화_지침이_실제_티켓에_답하면_시험_채널에도_알린다(): void
+    public function test_자동화_지침이_답하면_티켓에_달_답변을_채널에_알린다(): void
     {
         $id = $this->playbook();   // 자동화로 둔 안내 지침
         $jobId = $this->analyzed(['playbook_id' => $id, 'playbook_args' => ['course' => '5'], 'playbook_conf' => 1, 'can_answer' => true]);
-        $cfg = self::POST_CFG + ['post_boards' => [self::BOARD], 'board_channels' => [self::BOARD => 'C0REAL'], 'ticket_mark' => false];
         $calls = [];
-        $r = slackai_notify_job($this->pdo, self::NOW, $cfg, $jobId, self::LIST_URL, $this->slack($calls), fn() => '1795990000.000100');
-        $this->assertSame([true, 'ticket'], [$r['posted'], $r['mode']]);
-        // 답변은 실제 티켓 스레드에, 알림은 시험 채널(티켓 글 + 그 스레드의 알림)에
-        $this->assertSame(['C0REAL', 'C0TEST', 'C0TEST'], array_map(fn($c) => $c[2]['channel'], $calls));
-        $this->assertStringContainsString('5 강좌는 설정에서 바꾸실 수 있습니다', $calls[0][2]['text']);
+        $r = slackai_notify_job($this->pdo, self::NOW, self::POST_CFG, $jobId, self::LIST_URL, $this->slack($calls));
+        $this->assertSame([true, 'channel'], [$r['posted'], $r['mode']]);
+        // 모두 시험 채널의 그 티켓 글 하나에: 티켓 글 + 스레드의 답변 + 스레드의 알림
+        $this->assertSame(['C0TEST', 'C0TEST', 'C0TEST'], array_map(fn($c) => $c[2]['channel'], $calls));
+        $this->assertSame([$calls[1][2]['thread_ts'], 'true'], [$calls[2][2]['thread_ts'], $calls[2][2]['reply_broadcast']]);
+        $this->assertStringContainsString('5 강좌는 설정에서 바꾸실 수 있습니다', $calls[1][2]['text']);
         $note = $calls[2][2]['text'];
-        $this->assertStringContainsString('*[자동화] 안내 답변 — 실제 티켓에 답변을 달았습니다*', $note);
+        $this->assertStringStartsWith('<!channel> *[자동화] 안내 답변 — 처리 완료: 아래 답변을 티켓에 달아 주세요*', $note);
+        $this->assertStringContainsString('5 강좌는 설정에서 바꾸실 수 있습니다', $note);   // 티켓에 달 답변 전문
         $this->assertStringContainsString('처리 지침: 강좌 안내 (자동화)', $note);
         $this->assertStringContainsString('처리 결과 #' . $this->one("SELECT id FROM slackai_results WHERE mode = 'auto'"), $note);
         $this->assertStringNotContainsString('테스트 실행입니다', $note);
@@ -1076,7 +1055,7 @@ final class ai_jobs_test extends TestCase
         slackai_report($this->pdo, self::NOW, ['job_id' => $job['id'], 'worker' => 'pc:1', 'event' => 'failed', 'error' => '미리 보기 뒤에 crontab 이 바뀌었습니다']);
         $a = slackai_action_get($this->pdo, 'Rec1');
         $this->assertSame(['failed', false], [$a['state'], $a['result']['ok']]);
-        $v = slackai_view($this->pdo, $cfg + ['post_boards' => []], 'Rec1');
+        $v = slackai_view($this->pdo, $cfg, 'Rec1');
         $this->assertSame(['failed', 'apply'], [$v['action']['state'], $v['action_mode']]);
     }
 
@@ -1360,9 +1339,9 @@ final class ai_jobs_test extends TestCase
         $rows = slackai_settings_config(slackai_cfg(['slackai_enabled' => true, 'slackai_post_token' => 'xoxb-secret', 'slackai_deploy_enabled' => true, 'slackai_boards' => ['F1', 'F2']]));
         $base2 = array_column($rows, null, 'key');
         // 기본값과, 기본값과 다르게 설정했는지
-        $this->assertSame([['꺼짐', true], ['꺼짐', false], ['켜짐', false], ['7', false], ['10', false], ['없음', true]],
+        $this->assertSame([['꺼짐', true], ['꺼짐', false], ['7', false], ['10', false], ['없음', true]],
                           array_map(fn($k) => [$base2[$k]['default'], $base2[$k]['changed']],
-                                    ['slackai_deploy_enabled', 'slackai_commit_enabled', 'slackai_ticket_mark', 'slackai_new_days', 'slackai_daily_usd', 'slackai_post_token']));
+                                    ['slackai_deploy_enabled', 'slackai_commit_enabled', 'slackai_new_days', 'slackai_daily_usd', 'slackai_post_token']));
         $rows = array_column($rows, 'value', 'key');
         $this->assertSame(['켜짐', '설정됨 (값은 보이지 않음)', '없음', 'F1, F2', '꺼짐', '켜짐'],
                           [$rows['slackai_enabled'], $rows['slackai_post_token'], $rows['slackai_slack_token'], $rows['slackai_boards'], $rows['slackai_commit_enabled'], $rows['slackai_deploy_enabled']]);
@@ -1733,62 +1712,6 @@ final class ai_jobs_test extends TestCase
         $this->assertSame(['committing', false], [slackai_fix_get($this->pdo, 'Rec1', false)['status'], $this->ship()['dry']]);
     }
 
-    // ------------------------------------------------------------------ 진행상태 · 처리담당자(lib/ticket.php)
-
-    public function test_자동화로_처리한_티켓은_진행중과_확인요청으로_바꾸고_담당자에_봇을_넣는다(): void
-    {
-        $this->ticket('Rec1');
-        $this->pdo->exec("ALTER TABLE requests ADD COLUMN asg_id VARCHAR(255) NULL, ADD COLUMN status_id VARCHAR(40) NULL");
-        $this->pdo->exec("UPDATE requests SET status = '등록', asg_id = 'U1', asg = '김개발' WHERE id = 'Rec1'");
-        $cfg = ['ticket_mark' => true, 'post_token' => 'xoxb-bot', 'slack_token' => 'xoxp-user'] + self::CFG;
-        $calls = [];
-        $io = ['col' => ['status' => 'ColS', 'asg' => 'ColA'],
-               'maps' => fn() => ['ColS' => ['Opt1' => '등록', 'Opt2' => '진행중', 'Opt3' => '확인요청(운영서버반영)', 'Opt4' => '완료']],
-               'post' => function ($method, $token, $fields) use (&$calls) {
-                   if ($method === 'auth.test') return ['ok' => true, 'user_id' => 'UBOT', 'user' => 'workhubai'];
-                   $calls[] = [$token, json_decode($fields['cells'], true)[0]];
-                   return ['ok' => true];
-               }];
-        $row = fn() => $this->pdo->query("SELECT status, status_id, asg_id, asg FROM requests WHERE id = 'Rec1'")->fetch(PDO::FETCH_NUM);
-
-        // 꺼져 있으면(테스트 설정 포함) 아무것도 하지 않는다
-        $this->assertSame('off', slackai_ticket_mark($this->pdo, self::NOW, self::CFG, 'Rec1', 'start', $io)['reason']);
-        $this->assertSame([], $calls);
-
-        // 시작: 진행중 + 담당자에 봇을 더한다(있던 담당자는 그대로). 봇 토큰으로 적는다
-        $r = slackai_ticket_mark($this->pdo, self::NOW, $cfg, 'Rec1', 'start', $io);
-        $this->assertSame(['진행중', true], [$r['status'], $r['asg']]);
-        $this->assertSame(['진행중', 'Opt2', 'U1,UBOT', '김개발, workhubai'], $row());
-        $this->assertSame([['xoxb-bot', ['row_id' => 'Rec1', 'column_id' => 'ColA', 'user' => ['U1', 'UBOT']]],
-                           ['xoxb-bot', ['row_id' => 'Rec1', 'column_id' => 'ColS', 'select' => ['Opt2']]]], $calls);
-        // 끝: 확인요청(운영서버반영). 완료로는 바꾸지 않는다. 같은 값이면 다시 적지 않는다
-        $calls = [];
-        slackai_ticket_mark($this->pdo, self::NOW, $cfg, 'Rec1', 'done', $io);
-        slackai_ticket_mark($this->pdo, self::NOW, $cfg, 'Rec1', 'done', $io);
-        $this->assertSame(['확인요청(운영서버반영)', 'Opt3', 'U1,UBOT'], array_slice($row(), 0, 3));
-        $this->assertCount(1, $calls);
-
-        // 사람이 이미 진행시킨 티켓은 시작 때 되돌리지 않고, 끝난 티켓은 건드리지 않는다
-        $calls = [];
-        slackai_ticket_mark($this->pdo, self::NOW, $cfg, 'Rec1', 'start', $io);
-        $this->pdo->exec("UPDATE requests SET status = '완료' WHERE id = 'Rec1'");
-        slackai_ticket_mark($this->pdo, self::NOW, $cfg, 'Rec1', 'done', $io);
-        $this->assertSame([[], '완료'], [$calls, $row()[0]]);
-
-        // 그 리스트에 없는 진행상태면 진행상태는 두고 사유를 남긴다. 봇 토큰에 권한이 없으면 다른 토큰으로 적는다
-        $this->pdo->exec("UPDATE requests SET status = '진행중', asg_id = NULL, asg = NULL WHERE id = 'Rec1'");
-        $io['maps'] = fn() => ['ColS' => ['Opt2' => '진행중']];
-        $io['post'] = function ($method, $token, $fields) use (&$calls) {
-            if ($method === 'auth.test') return ['ok' => true, 'user_id' => 'UBOT', 'user' => 'workhubai'];
-            $calls[] = $token;
-            return $token === 'xoxb-bot' ? ['ok' => false, 'error' => 'missing_scope'] : ['ok' => true];
-        };
-        $r = slackai_ticket_mark($this->pdo, self::NOW, $cfg, 'Rec1', 'done', $io);
-        $this->assertSame([['xoxb-bot', 'xoxp-user'], true, '', '진행중', 'UBOT', 'workhubai'], [$calls, $r['asg'], $r['status'], $row()[0], $row()[2], $row()[3]]);
-        $this->assertStringContainsString('확인요청(운영서버반영)', $r['errors'][0]);
-        $this->assertSame(1, (int)$this->one("SELECT COUNT(*) FROM slackai_events WHERE type = 'ticket.mark_failed'"));
-    }
-
     // ------------------------------------------------------------------ 처리 지침 초안 자동 등록(lib/draft.php)
 
     /** 새 티켓 Rec5 가 처리 기록과 같은 건으로 대조된 상태 */
@@ -1939,7 +1862,7 @@ final class ai_jobs_test extends TestCase
 
     // ---------- 지침 문서대로 실행 ----------
 
-    private const DOC = ['action_mode' => 'apply', 'api_key' => 'sk-test', 'post_token' => 'xoxb-test', 'post_channel' => 'C0TEST', 'post_boards' => [], 'board_channels' => []];
+    private const DOC = ['action_mode' => 'apply', 'api_key' => 'sk-test', 'post_token' => 'xoxb-test', 'post_channel' => 'C0TEST', 'board_channels' => []];
 
     /** 답변에 실행 결과가 들어가고 자동화 문서가 있는 "정해진 안내" 지침이 붙은 티켓 */
     private function docTicket(int $auto = 1): int

@@ -346,7 +346,7 @@ function slackai_docrun_body(array $final, array $log, string $server, string $m
  *  - 실행이 끝났으면 지침의 실행 방식대로 알린다: 자동화로 끝까지 처리했으면 봇이 답변을 달고, 그 밖에는 시험 채널에만 알린다.
  * @return string 무엇을 했는지(테스트·기록용)
  */
-function slackai_docrun_after(PDO $pdo, int $now, array $cfg, int $jobId, string $listUrl, callable $post, ?callable $find = null): string {
+function slackai_docrun_after(PDO $pdo, int $now, array $cfg, int $jobId, string $listUrl, callable $post): string {
     if (($cfg['action_mode'] ?? 'off') === 'off') return 'off';
     $st = $pdo->prepare("SELECT kind, status, request_id, result, aux FROM slackai_jobs WHERE id = ?");
     $st->execute([$jobId]);
@@ -369,8 +369,7 @@ function slackai_docrun_after(PDO $pdo, int $now, array $cfg, int $jobId, string
         $q = slackai_enqueue($pdo, $now, 'docrun', $rid, ['mode' => $res['mode'], 'playbook_id' => $res['playbook']['id']], 'scan', 6);
         if ($q['created']) {
             slackai_event($pdo, $now, 'scan', 'docrun.requested', $rid, $q['id'], ['playbook_id' => $res['playbook']['id'], 'mode' => $res['mode']]);
-            if ($res['mode'] === 'apply') {
-                slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'start');   // 사람 없이 실제로 실행한다: 티켓을 진행중으로
+            if ($res['mode'] === 'apply') {   // 사람 없이 실제로 실행한다: 시험 채널에 진행중이라고 알린다
                 slackai_result_start_note($pdo, $now, $cfg, $rid, '지침 문서대로 실행', $res['playbook'], $listUrl, $q['id'], $post);
             }
         }
@@ -392,8 +391,7 @@ function slackai_docrun_after(PDO $pdo, int $now, array $cfg, int $jobId, string
     slackai_event($pdo, $now, 'bot', 'docrun.published', $rid, $jobId, ['mode' => $mode, 'status' => $final['status']]);
 
     if ($mode === 'apply' && $final['status'] === 'done' && $final['reply_md'] !== '') {
-        slackai_ticket_mark_quiet($pdo, $now, $cfg, $rid, 'done');   // 처리를 끝냈다: 확인요청(운영서버반영)
-        $r = slackai_notify_reply($pdo, $now, $cfg, $rid, $final['reply_md'], $listUrl, 'bot', ['auto' => true, 'job_id' => $jobId, 'playbook_id' => $pb['id']], $post, $find);
+        $r = slackai_notify_reply($pdo, $now, $cfg, $rid, $final['reply_md'], $listUrl, 'bot', ['auto' => true, 'job_id' => $jobId, 'playbook_id' => $pb['id']], $post);
         $resId = slackai_result_add($pdo, $now, $rid, $pb, 'action', 'auto', (bool)$r['posted'],
                                     '지침 문서대로 실행 — 처리하고 ' . ($r['posted'] ? '답변을 달았습니다' : '답변을 달지 못했습니다'), $final['summary'], $body, $jobId);
         slackai_result_auto_note($pdo, $now, $cfg, $rid, $resId, '지침 문서대로 실행', $pb, $r, $final['reply_md'], $listUrl, $jobId, $post);

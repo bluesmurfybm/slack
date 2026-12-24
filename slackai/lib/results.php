@@ -65,26 +65,25 @@ function slackai_portal_url_learn(PDO $pdo, int $now): void {
 }
 
 require_once __DIR__ . '/notify.php';
-require_once __DIR__ . '/ticket.php';
 
 /**
- * 자동화 지침이 실제로 처리한 건을 시험 채널에 알린다(답변이 실제 티켓에 나가면 시험 채널에는 아무 흔적이 없으므로).
+ * 자동화 지침이 실제로 처리한 건을 시험 채널에 알린다. 봇은 실제 티켓에 글을 쓸 수 없으므로 사람이 티켓에 답변을 달게 한다.
  * @param array  $r    slackai_notify_reply() 의 결과
  * @param string $what 한 일의 이름: '안내 답변' | '서버 조치'
  */
 function slackai_result_auto_note(PDO $pdo, int $now, array $cfg, string $rid, int $resultId, string $what, array $pb, array $r, string $reply,
                                   string $listUrl, ?int $jobId, callable $post): array {
-    if (!empty($r['posted']) && ($r['mode'] ?? '') !== 'ticket') {
-        // 봇이 실제 티켓에 쓸 수 없는 리스트: 처리는 끝났으니 사람이 티켓에 답변을 달도록 채널을 부른다. 달 답변을 통째로 적어 준다
+    if (!empty($r['posted'])) {
+        // 처리는 끝났으니 사람이 티켓에 답변을 달도록 채널을 부른다. 달 답변을 통째로 적어 준다
         $st = $pdo->prepare("SELECT list_id FROM requests WHERE id = ?");
         $st->execute([$rid]);
         $url = slackai_ticket_url($listUrl, (string)$st->fetchColumn(), $rid);
         $text = slackai_result_note($pdo, $cfg, $resultId, "[자동화] {$what} — 처리 완료: 아래 답변을 티켓에 달아 주세요",
                                     ["처리 지침: {$pb['name']} (자동화)", $url !== '' ? "티켓: {$url}" : '',
-                                     '봇은 이 티켓에 글을 쓸 수 없습니다. 아래 답변을 티켓 댓글로 달고 진행상태를 「' . SLACKAI_MARK['done'][0] . '」으로 바꿔 주세요']);
+                                     '봇은 이 티켓에 글을 쓸 수 없습니다. 아래 답변을 티켓 댓글로 달고 진행상태를 「확인요청(운영서버반영)」으로 바꿔 주세요']);
         return slackai_notify_note($pdo, $now, $cfg, $rid, $text . "\n\n**티켓에 달 답변**\n" . trim($reply), $listUrl, $jobId, $post, true);
     }
-    $where = empty($r['posted']) ? '답변을 달지 못했습니다' . ((string)($r['reason'] ?? '') !== '' ? " ({$r['reason']})" : '') : '실제 티켓에 답변을 달았습니다';
+    $where = '답변을 달지 못했습니다' . ((string)($r['reason'] ?? '') !== '' ? " ({$r['reason']})" : '');
     $text = slackai_result_note($pdo, $cfg, $resultId, "[자동화] {$what} — {$where}", ["처리 지침: {$pb['name']} (자동화)", '답변: ' . slackai_cut($reply, 150)]);
     return slackai_notify_note($pdo, $now, $cfg, $rid, $text, $listUrl, $jobId, $post);
 }

@@ -9,7 +9,6 @@ const SLACKAI_LEASE_SEC      = 900;   // 워커가 이 시간 동안 소식이 �
 const SLACKAI_RETRY_WAIT_SEC = 60;
 const SLACKAI_BASELINE_ID    = '__baseline__';
 // 접수 분석 · 운영 조치 · 패치 옮기기 · 커밋·운영 배포 · 완료 답변 · 지침 문서대로 실행
-require_once __DIR__ . '/ticket.php';
 
 const SLACKAI_KINDS          = ['triage', 'action', 'port', 'ship', 'reply', 'docrun'];
 const SLACKAI_PROBLEM_TYPES  = ['bug', 'feature', 'question', 'data', 'ops', 'other'];
