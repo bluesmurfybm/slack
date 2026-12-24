@@ -306,3 +306,18 @@ body.gfull-open{overflow:hidden}
 .live-open{color:#7DD3FC;text-decoration:none;font-weight:600;white-space:nowrap}
 .live-open:hover{text-decoration:underline}
 .live.compact .live-follow{margin-left:auto}
+
+/* 리더 요약 */
+.job-summary .md{font-size:15px}
+.sum-part{border:1px solid var(--line-soft);border-radius:12px;padding:14px 18px;margin-bottom:12px;background:#fff}
+.sum-part:last-child{margin-bottom:0}
+.md .sum-part h2{border:0;padding:0;margin:0 0 8px;font-size:15px}
+.md .sum-part>:last-child{margin-bottom:0}
+.md .sum-part li{margin:5px 0}
+.sum-part.lead{background:#EFF5FF;border-color:#C7DAFB;border-left:4px solid var(--accent)}
+.md .sum-part.lead h2{color:var(--accent)}
+.md .sum-part.lead>p:first-of-type{font-size:16px;font-weight:600;color:var(--navy)}
+.md .sum-part.lead li{background:#fff;border:1px solid #DCE8FC;border-radius:9px;padding:8px 12px;margin:6px 0}
+.md .sum-part.lead ul{list-style:none;padding:0}
+.sum-part.left{background:#FFF9EC;border-color:#F3DFB0;border-left:4px solid #E0A526}
+.md .sum-part.left h2{color:#8A5B00}

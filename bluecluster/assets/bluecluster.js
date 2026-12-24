@@ -29,6 +29,16 @@
     if (box) src.replaceWith(box);
   });
 
+  // 리더 요약은 제목마다 칸으로 묶는다
+  document.querySelectorAll(".job-summary .md > h2").forEach(function (head) {
+    var part = document.createElement("div");
+    part.className = "sum-part";
+    if (head.textContent.trim() === "결론") part.classList.add("lead");
+    if (head.textContent.trim() === "남은 것") part.classList.add("left");
+    head.before(part);
+    do { part.append(part.nextSibling); } while (part.nextSibling && part.nextSibling.nodeName !== "H2");
+  });
+
   // 작업 상세의 태스크 그래프. 서버가 준 JSON 으로 SVG 를 그린다
   var graphData = document.getElementById("bcl-graph");
   if (graphData) {

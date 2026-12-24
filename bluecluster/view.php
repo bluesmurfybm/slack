@@ -85,6 +85,13 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     </section>
   <?php endif; ?>
 
+  <?php if ($job['summary'] !== null): ?>
+    <section class="card job-summary" style="margin-bottom:12px">
+      <h2 class="sec-h">리더 요약</h2>
+      <pre class="md-src"><?= h(bcl_page_md_src($job['summary'])) ?></pre>
+    </section>
+  <?php endif; ?>
+
   <section class="card" style="margin-bottom:12px">
     <?php if ($job['repos']): ?>
       <h2 class="sec-h">저장소 <span class="muted"><?= count($job['repos']) ?>개</span></h2>
@@ -92,10 +99,6 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     <?php endif; ?>
     <h2 class="sec-h">지시</h2>
     <div class="prompt-box"><?= h($job['instructions']) ?></div>
-    <?php if ($job['summary'] !== null): ?>
-      <h2 class="sec-h">리더 요약</h2>
-      <div class="prompt-box"><pre class="md-src"><?= h(bcl_page_md_src($job['summary'])) ?></pre></div>
-    <?php endif; ?>
   </section>
 
   <?php $graph = bcl_page_job_graph($job); ?>
