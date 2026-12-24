@@ -312,20 +312,27 @@ function itemsBlock(d, q, detail) {
     </div>`;
 }
 
+// 나가는 곳이 다른 것끼리 상자를 나눈다 — 오른쪽 꼬리표가 어느 시트에 나가는지다. forId 를 주면 제목이 그 입력칸의 이름표가 된다
+const zone = (title, where, body, forId, cls) => `<section class="bq-zone${cls ? " " + cls : ""}">
+    <div class="bq-zone-h">${forId ? `<label for="${forId}">${title}</label>` : `<b>${title}</b>`}<span class="bq-zone-to">${where}</span></div>
+    ${body}</section>`;
+
 function condBlock(d, q, isNew) {
-  return `${area("bqRemarks", '특기사항 <span class="bq-dim">한 줄에 하나씩</span>', d.remarks, 'rows="7" oninput="updateSteps()" placeholder="예: 콘텐츠 원본 · 브랜드 가이드는 고객사 제공 기준입니다."')}
-    <div class="two">
-      ${inp("bqSchedule", '기간 안내 <span class="bq-dim">금액 없는 한 줄</span>', d.schedule || "", isNew ? 'placeholder="예: 예상 제작 기간 : 자료 준비 완료 후 10주"' : 'placeholder="예: 계약 기간 : 2027.01.01 ~ 2027.12.31"')}
-      ${area("bqExcluded", '별도 비용 <span class="bq-dim">본 견적 미포함 · 한 줄에 하나씩</span>', d.excluded, 'rows="5" oninput="updateSteps()" placeholder="예: 도메인 · 메일 계정 비용"')}
-    </div>
-    <div class="two">
-      ${area("bqBasis", '산출 기준 <span class="bq-dim">견적상세내역 아래 ※ 산출 기준 · 비우면 표준 문장</span>', d.basis, 'rows="5" placeholder="예: 디자인은 레이아웃 유형 5종, 퍼블리싱은 메인 1p + 서브 22p 기준입니다."')}
-      <div class="field"><span class="bq-lbl">원가산출내역서 (공공 제출용)</span>
-        <label class="bq-check"><input type="checkbox" id="bqCostPublic" onchange="updateSteps()"${d.cost_public === 0 || d.cost_public === "0" ? "" : " checked"}> 원가산출_공공 시트를 함께 만든다</label>
-        <span class="bq-dim">직접인건비 + 제경비 110% + 기술료 20% + 직접경비. 투입 M/M 은 공급가에서 역산하며, 등급별 노임단가는 예시값이라 제출 전 KOSA 공표값으로 갱신해야 합니다.${isNew ? "" : " 유지보수는 2등급 기준입니다."}</span>
-      </div>
-    </div>
-    ${area("bqNote", '내부 메모 <span class="bq-dim">견적서에 나가지 않습니다</span>', q.note, 'rows="2"')}`;
+  const text = (id, value, attrs) => `<div class="field"><textarea id="${id}" ${attrs}>${esc(value || "")}</textarea></div>`;
+  const main = zone("견적 조건", "견적서 시트", `
+      ${area("bqRemarks", '특기사항 <span class="bq-dim">한 줄에 하나씩</span>', d.remarks, 'rows="6" oninput="updateSteps()" placeholder="예: 콘텐츠 원본 · 브랜드 가이드는 고객사 제공 기준입니다."')}
+      ${area("bqExcluded", '별도 비용 <span class="bq-dim">본 견적 미포함 · 한 줄에 하나씩</span>', d.excluded, 'rows="4" oninput="updateSteps()" placeholder="예: 도메인 · 메일 계정 비용"')}
+      ${inp("bqSchedule", '기간 안내 <span class="bq-dim">금액 없는 한 줄</span>', d.schedule || "", isNew ? 'placeholder="예: 예상 제작 기간 : 자료 준비 완료 후 10주"' : 'placeholder="예: 계약 기간 : 2027.01.01 ~ 2027.12.31"')}`);
+  const extra = `${zone("산출 기준", "견적상세내역 시트 아래", `
+      ${text("bqBasis", d.basis, 'rows="4" oninput="updateSteps()" placeholder="예: 디자인은 레이아웃 유형 5종, 퍼블리싱은 메인 1p + 서브 22p 기준입니다."')}
+      <p class="bq-dim">한 줄에 하나씩 적습니다. 비우면 표준 문장이 들어갑니다.</p>`, "bqBasis")}
+    ${zone("원가산출내역서", "원가산출_공공 시트", `
+      <label class="bq-check"><input type="checkbox" id="bqCostPublic" onchange="updateSteps()"${d.cost_public === 0 || d.cost_public === "0" ? "" : " checked"}> 공공기관 제출용 시트를 함께 만든다</label>
+      <p class="bq-dim">등급별 노임단가는 예시값입니다. 제출하기 전에 KOSA 공표값으로 바꿔 주세요.</p>
+      <details class="bq-more"><summary>계산 방식 보기</summary><p class="bq-dim">직접인건비 + 제경비 110% + 기술료 20% + 직접경비. 투입 M/M 은 공급가에서 역산합니다.${isNew ? "" : " 유지보수는 2등급 기준입니다."}</p></details>`)}
+    ${zone("내부 메모", "견적서에 나가지 않음", text("bqNote", q.note, 'rows="3" oninput="updateSteps()" placeholder="우리끼리 보는 메모"'), "bqNote", "inner")}`;
+  // 유지보수에서는 거의 손대지 않는 항목이라 접어 둔다 — 접혀 있어도 값은 저장 · 발행에 그대로 쓰이므로 머리줄에 지금 상태를 보인다
+  return `<div class="bq-zones">${main}${isNew ? extra : `<details class="bq-extra"><summary><b>추가 항목</b><span id="bqExtraSub"></span></summary><div class="bq-zones">${extra}</div></details>`}</div>`;
 }
 
 function fileBlock(q) {
@@ -567,8 +574,16 @@ async function goStep(n, first) {
 
 const lineCount = id => ($(id) ? $(id).value : "").split("\n").map(s => s.trim()).filter(Boolean).length;
 
+/** 유지보수 견적의 접어 둔 「추가 항목」 머리줄 — 펴지 않아도 무엇이 적용되는지 보이게 */
+function updateExtra() {
+  if (!$("bqExtraSub")) return;
+  const n = lineCount("bqBasis");
+  $("bqExtraSub").textContent = [`산출 기준 ${n ? n + "줄" : "표준 문장"}`, `원가산출 시트 ${$("bqCostPublic").checked ? "만듦" : "안 만듦"}`, `내부 메모 ${$("bqNote").value.trim() ? "있음" : "없음"}`].join(" · ");
+}
+
 /** 단계 단추의 완료 표시와 한 줄 요약 — 화면에 적힌 값으로 그때그때 다시 센다 */
 function updateSteps() {
+  updateExtra();   // 유지보수 견적에서는 여기까지만 돈다
   if (!$("bqSteps") || !APP.open) return;
   const q = APP.open, ai = (q.data && q.data.ai) || {}, items = readItems(), c = calcNow();
   const cust = $("bqCustomer").value.trim(), subj = $("bqSubject").value.trim(), who = $("bqCName").value.trim();

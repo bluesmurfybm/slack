@@ -121,6 +121,27 @@ button.bq-tagbtn{border:0;font-family:var(--sans);cursor:pointer;min-height:32px
 .sheet-body label.bq-check input{width:auto;margin:0}
 .sheet-body .field>span.bq-dim{display:block;line-height:1.5}
 
+/* 조건 화면 — 나가는 곳(시트)마다 상자 하나 */
+.bq-zones{display:flex;flex-direction:column;gap:16px}
+.bq-zone{display:flex;flex-direction:column;gap:14px;border:1px solid var(--bo-tertiary);border-radius:var(--r10);background:var(--bg-card);padding:0 18px 16px}
+.bq-zone-h{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 -18px;padding:11px 18px;background:var(--gray98);border-bottom:1px solid var(--bo-primary);border-radius:var(--r10) var(--r10) 0 0}
+.sheet-body .bq-zone-h label,.bq-zone-h b{font-size:15px;font-weight:700;color:var(--tx-primary);margin:0}
+.bq-zone-to{font-size:12px;font-weight:600;color:var(--cos50);background:var(--cos95);border-radius:var(--r6);padding:3px 9px}
+.bq-zone p.bq-dim{margin:-6px 0 0;font-size:12.5px;line-height:1.5}
+.sheet-body .bq-zone>.field:last-child{margin-bottom:0}
+.bq-zone.inner{border-style:dashed}
+.bq-zone.inner .bq-zone-to{color:var(--tx-tertiary);background:var(--gray94)}
+.bq-more{margin-top:-8px;font-size:12.5px}
+.bq-more p.bq-dim{margin-top:4px}
+.bq-more summary{cursor:pointer;color:var(--tx-tertiary);padding:4px 0;width:max-content}
+.bq-extra>summary{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;min-height:46px;padding:8px 18px;border:1px solid var(--bo-tertiary);border-radius:var(--r10);background:var(--gray98);cursor:pointer;font-size:13px;color:var(--tx-tertiary);list-style:none}
+.bq-extra>summary::-webkit-details-marker{display:none}
+.bq-extra>summary::after{content:"펼치기";margin-left:auto;font-weight:600;color:var(--cos50)}
+.bq-extra[open]>summary::after{content:"접기"}
+.bq-extra>summary:hover{border-color:var(--gray80)}
+.bq-extra>summary b{font-size:15px;color:var(--tx-primary)}
+.bq-extra>.bq-zones{margin-top:16px}
+
 .bq-ai{border:1px dashed var(--bo-primary);border-radius:var(--r8);padding:12px 14px;margin:6px 0 14px;background:var(--gray98)}
 .bq-ai-head{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}
 .bq-ai-head b{font-size:14px}
