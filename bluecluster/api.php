@@ -6,6 +6,7 @@
  * - POST /jobs: 작업 등록
  * - GET /jobs/open: 리더가 필요한 작업
  * - GET /jobs/{id}: 작업 하나
+ * - GET /jobs/{id}/result: 작업 결과(리더 요약과 태스크별 결과)
  * - POST /jobs/{id}/claim: 리더 차지
  * - POST /jobs/{id}/lease: 리스 연장
  * - POST /jobs/{id}/pieces: 태스크 등록

@@ -15,6 +15,7 @@
 ## API
 
 - `api.php?p=/jobs`, `p=/jobs/open`, `p=/jobs/{id}/claim` 처럼 `p` 로 경로를 준다. 경로 목록은 `api.php` 머리 주석과 `apidocs/openapi.php` 에 있다.
+- 작업 결과는 `GET p=/jobs/{id}/result` 로 한 번에 받는다. 리더 요약(`summary`)과 태스크별 결과(`pieces[].result`)를 준다. 상세 화면처럼 로그인한 직원이면 누구나 볼 수 있다.
 - 인증은 마이페이지의 개인 API 토큰을 `Authorization: Bearer <토큰>` 으로 보낸다. HTTPS 전용이다.
 - POST 는 `Content-Type: application/json` 만 받는다(그 밖은 415). 다른 사이트의 폼이 로그인 세션으로 API 를 부르지 못하게 하려는 것이다.
 - 오류 응답은 항상 JSON `{"reason": "..."}` 이다. `ok: false` 는 오류가 아니라 거절이라 200 이다.

@@ -23,6 +23,7 @@ function bcl_route_jobs($ctx, $req)
         'POST /jobs' => bcl_route_job_create($ctx, $body),
         'GET /jobs/open' => bcl_route_jobs_open($ctx),
         'GET /jobs/{id}' => bcl_route_job_get($ctx, $id),
+        'GET /jobs/{id}/result' => bcl_job_result($ctx['pdo'], $ctx['files_dir'], $id),
         'POST /jobs/{id}/claim' => bcl_route_job_claim($ctx, $id, $body),
         'POST /jobs/{id}/lease' => bcl_route_job_lease($ctx, $id, $body),
         'POST /jobs/{id}/pieces' => bcl_route_job_pieces($ctx, $id, $body),

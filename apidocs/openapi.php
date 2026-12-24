@@ -334,6 +334,20 @@ return <<<'JSON'
         }
       }
     },
+    "/bluecluster/api.php?p=/jobs/:id/result": {
+      "get": {
+        "tags": ["ClusterAgent"],
+        "summary": "작업 결과",
+        "description": "리더 요약과 태스크별 결과를 한 번에 돌려줍니다. 진행 중이거나 실패한 작업도 볼 수 있고, 그때 `summary` 는 null 일 수 있습니다. 태스크의 `result` 는 마지막으로 끝난 시도의 글이고, 끝난 시도가 없으면 null 입니다. 결과가 65536 바이트를 넘으면 뒤쪽만 주고 `truncated` 가 true 입니다.",
+        "security": [{"bearerAuth": []}, {"sessionCookie": []}],
+        "parameters": [{"name": "p", "in": "query", "required": true, "schema": {"type": "string", "example": "/jobs/job-1/result"}}],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {"job_id": {"type": "string"}, "title": {"type": "string"}, "submitter": {"type": "string"}, "state": {"type": "string", "enum": ["open", "done", "failed"]}, "summary": {"type": "string", "nullable": true, "description": "마크다운"}, "fail_reason": {"type": "string", "nullable": true}, "pieces": {"type": "array", "items": {"type": "object", "properties": {"piece_id": {"type": "string"}, "desc": {"type": "string"}, "state": {"type": "string", "enum": ["pending", "running", "done"]}, "ok": {"type": "boolean", "nullable": true}, "attempt_no": {"type": "integer", "nullable": true}, "result": {"type": "string", "nullable": true}, "truncated": {"type": "boolean"}}}}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/BclError"}
+        }
+      }
+    },
     "/bluecluster/api.php?p=/jobs/:id/claim": {
       "post": {
         "tags": ["ClusterAgent"],

@@ -380,16 +380,48 @@ function bcl_piece_result($pdo, $files_dir, $job_key, $piece_key, $email, $now)
     $st->execute([$piece['id']]);
     $attempt = $st->fetch() ?: throw new BclApiError(404, '끝난 시도 없음');
 
-    $path = bcl_files_safe_path($attempt['result_path'], realpath($files_dir));
-    $tail = bcl_files_tail($path === null ? '' : (string)file_get_contents($path), BCL_RESULT_MAX_BYTES);
-
     return [
         'piece_id' => $piece['piece_key'],
         'attempt_no' => (int)$attempt['attempt_no'],
         'ok' => $attempt['ok'] === null ? null : (bool)$attempt['ok'],
-        'result' => $tail['text'],
-        'truncated' => $tail['truncated'],
-    ];
+    ] + bcl_result_body($files_dir, $attempt['result_path']);
+}
+
+/**
+ * 저장된 결과 본문.
+ * @param string $files_dir
+ * @param string|null $stored 저장된 경로
+ * @return array{result: string, truncated: bool}
+ */
+function bcl_result_body($files_dir, $stored)
+{
+    $path = bcl_files_safe_path($stored, realpath($files_dir));
+    $tail = bcl_files_tail($path === null ? '' : (string)file_get_contents($path), BCL_RESULT_MAX_BYTES);
+
+    return ['result' => $tail['text'], 'truncated' => $tail['truncated']];
+}
+
+/**
+ * 작업의 결과.
+ * @param PDO $pdo
+ * @param string $files_dir
+ * @param string $job_key
+ * @return array{job_id: string, title: string, submitter: string, state: string, fail_reason: string|null, summary: string|null, pieces: array{piece_id: string, state: string, ok: bool|null, desc: string, attempt_no: int|null, result: string|null, truncated: bool}[]}
+ * @throws BclApiError 등록되지 않은 작업
+ */
+function bcl_job_result($pdo, $files_dir, $job_key)
+{
+    $job = bcl_job_get($pdo, $job_key) ?? throw new BclApiError(404, '등록되지 않은 작업');
+    $pieces = array_map(function ($piece) use ($files_dir) {
+        $done = array_filter($piece['attempts'], fn($attempt) => $attempt['status'] === 'done');
+        $last = end($done) ?: null;
+
+        return array_intersect_key($piece, array_flip(['piece_id', 'state', 'ok', 'desc']))
+            + ['attempt_no' => $last['attempt_no'] ?? null]
+            + ($last ? bcl_result_body($files_dir, $last['result_path']) : ['result' => null, 'truncated' => false]);
+    }, bcl_pieces_in_plan($job['pieces']));
+
+    return array_intersect_key($job, array_flip(['job_id', 'title', 'submitter', 'state', 'fail_reason', 'summary'])) + ['pieces' => $pieces];
 }
 
 /**
