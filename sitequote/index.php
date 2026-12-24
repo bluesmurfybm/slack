@@ -16,7 +16,7 @@ $h = 'sitehub_h';
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SiteQuote</title>
+  <title>SiteQuote (초안)</title>
   <link rel="icon" type="image/svg+xml" href="../styles/favicons/sitequote.svg">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
   <link rel="stylesheet" href="../styles/topbar.css">
@@ -58,7 +58,7 @@ $h = 'sitehub_h';
     <div class="site-inner">
       <div class="brand">
         <span class="eyebrow">BlueLab</span>
-        <h1>SiteQuote</h1>
+        <h1>SiteQuote (초안)</h1>
         <p class="lede">신규 견적은 AI 초안으로, 유지보수 견적은 직전 계약과 이전 견적서로 만듭니다</p>
       </div>
       <div class="site-act">
