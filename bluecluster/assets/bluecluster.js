@@ -4,6 +4,11 @@
 
   // 사용자 메뉴 여닫기는 core/usermenu.php 가 한다
 
+  // "G1~G4 … G1~G3" 의 물결표 사이가 취소선이 되지 않게 ~~ 만 취소선으로 본다
+  if (window.marked) {
+    marked.use({ tokenizer: { del: function (src) { return src.startsWith("~~") ? false : undefined; } } });
+  }
+
   // 마크다운 원문을 그린다. 스크립트를 못 불러오면 원문을 그대로 둔다
   function mdBox(text) {
     if (!window.marked || !window.DOMPurify) return null;
