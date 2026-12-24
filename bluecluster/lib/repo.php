@@ -371,6 +371,16 @@ function bcl_after_keys_decode($json)
 }
 
 /**
+ * 뺀 태스크를 걸러 낸다.
+ * @param array[] $pieces
+ * @return array[]
+ */
+function bcl_pieces_in_plan($pieces)
+{
+    return array_values(array_filter($pieces, fn($piece) => $piece['state'] !== 'removed'));
+}
+
+/**
  * 작업 행들을 규약의 job 모양으로 바꾼다.
  * @param PDO $pdo
  * @param array[] $jobs bcl_jobs 행

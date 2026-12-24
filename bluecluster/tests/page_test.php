@@ -629,6 +629,26 @@ final class page_test extends TestCase
         $this->assertSame(['total' => 4, 'succeeded' => 1, 'failed' => 1, 'running' => 1], bcl_page_piece_progress($pieces));
     }
 
+    /** bcl_page_piece_progress: removed 태스크는 total 에서 뺌 */
+    public function test_page_piece_progress_removed()
+    {
+        $pieces = [['state' => 'done', 'ok' => true], ['state' => 'removed', 'ok' => null], ['state' => 'removed', 'ok' => false]];
+
+        $this->assertSame(['total' => 1, 'succeeded' => 1, 'failed' => 0, 'running' => 0], bcl_page_piece_progress($pieces));
+    }
+
+    /** bcl_page_job_graph: removed 태스크는 그래프에 없음 */
+    public function test_page_job_graph_removed()
+    {
+        $piece = ['repo' => '', 'desc' => 'd', 'after' => [], 'state' => 'pending', 'ok' => null, 'attempts' => []];
+
+        $graph = bcl_page_job_graph(['state' => 'open', 'pieces' => [
+            ['piece_id' => 'a'] + $piece, ['piece_id' => 'b', 'state' => 'removed'] + $piece, ['piece_id' => 'c'] + $piece,
+        ]], sys_get_temp_dir());
+
+        $this->assertSame(['a', 'c'], array_column($graph['pieces'], 'id'));
+    }
+
     /** bcl_page_download_path: files_dir 안의 result·patch·log 경로를 돌려줌 */
     public function test_download_kind_세_가지()
     {

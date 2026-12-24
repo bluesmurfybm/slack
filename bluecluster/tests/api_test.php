@@ -3663,6 +3663,137 @@ final class api_test extends TestCase
     }
 
     /** bcl_files_dir: bluecluster.files_dir 가 없으면 /var/www/iworks-data/bluecluster */
+    /** bcl_job_revise: pending·실패한 태스크를 빼고 새 태스크를 더하며 after 를 바꿈 */
+    public function test_job_revise_나누기()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', ['r'], 'i');
+        bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode(['node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [
+            ['piece_id' => 'done', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'failed', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'running', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'big', 'repo' => '', 'desc' => 'd', 'after' => ['done']],
+            ['piece_id' => 'last', 'repo' => '', 'desc' => 'd', 'after' => ['big']],
+        ]]));
+        foreach (['done' => true, 'failed' => false] as $piece => $ok) {
+            bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/{$piece}/start", json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+            bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/{$piece}/finish", json_encode(['node_id' => 'PC-A', 'attempt_no' => 1, 'status' => 'done', 'result' => 'x', 'patch' => '', 'log' => [], 'ok' => $ok]));
+        }
+        bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/running/start", json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+
+        $res = bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/revise", json_encode(['node_id' => 'PC-A', 'epoch' => 1,
+            'add' => [['piece_id' => 'big-1', 'repo' => '', 'desc' => '앞 절반', 'after' => ['done']], ['piece_id' => 'big-2', 'repo' => '', 'desc' => '뒤 절반', 'after' => ['done']]],
+            'remove' => ['big', 'failed'], 'after' => ['last' => ['big-1', 'big-2']],
+        ]));
+
+        $this->assertSame(['status' => 200, 'data' => ['ok' => true]], $res);
+        $pieces = bcl_api_handle($ctx, 'GET', '/jobs/' . $job, '')['data']['pieces'];
+        $this->assertSame(['done' => [], 'running' => [], 'last' => ['big-1', 'big-2'], 'big-1' => ['done'], 'big-2' => ['done']], array_column($pieces, 'after', 'piece_id'));
+        $states = array_column(bcl_job_get($this->pdo, $job)['pieces'], 'state', 'piece_id');
+        $this->assertSame(['removed', 'removed'], [$states['big'], $states['failed']]);
+    }
+
+    /** bcl_job_revise: 뺀 태스크는 start 할 수 없음 */
+    public function test_job_revise_뺀_태스크_시작()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', ['r'], 'i');
+        bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode(['node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [
+            ['piece_id' => 'done', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'failed', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'running', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'big', 'repo' => '', 'desc' => 'd', 'after' => ['done']],
+            ['piece_id' => 'last', 'repo' => '', 'desc' => 'd', 'after' => ['big']],
+        ]]));
+        foreach (['done' => true, 'failed' => false] as $piece => $ok) {
+            bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/{$piece}/start", json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+            bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/{$piece}/finish", json_encode(['node_id' => 'PC-A', 'attempt_no' => 1, 'status' => 'done', 'result' => 'x', 'patch' => '', 'log' => [], 'ok' => $ok]));
+        }
+        bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/running/start", json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+        bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/revise", json_encode(['node_id' => 'PC-A', 'epoch' => 1, 'add' => [], 'remove' => ['big', 'last'], 'after' => []]));
+
+        $res = bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/big/start", json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+
+        $this->assertSame(['ok' => false, 'attempt_no' => null], $res['data']);
+    }
+
+    /** bcl_job_revise: 리더가 아닌 epoch 이면 ok false, 태스크 그대로 */
+    public function test_job_revise_옛_epoch()
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', ['r'], 'i');
+        bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode(['node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [
+            ['piece_id' => 'done', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'failed', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'running', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'big', 'repo' => '', 'desc' => 'd', 'after' => ['done']],
+            ['piece_id' => 'last', 'repo' => '', 'desc' => 'd', 'after' => ['big']],
+        ]]));
+        foreach (['done' => true, 'failed' => false] as $piece => $ok) {
+            bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/{$piece}/start", json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+            bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/{$piece}/finish", json_encode(['node_id' => 'PC-A', 'attempt_no' => 1, 'status' => 'done', 'result' => 'x', 'patch' => '', 'log' => [], 'ok' => $ok]));
+        }
+        bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/running/start", json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+
+        $res = bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/revise", json_encode(['node_id' => 'PC-A', 'epoch' => 0, 'add' => [], 'remove' => ['last'], 'after' => []]));
+
+        $this->assertSame(['status' => 200, 'data' => ['ok' => false]], $res);
+        $this->assertSame('pending', array_column(bcl_job_get($this->pdo, $job)['pieces'], 'state', 'piece_id')['last']);
+    }
+
+    /** bcl_job_revise: 받을 수 없는 변경이면 400, 아무것도 바꾸지 않음 */
+    #[DataProvider('bad_revisions')]
+    public function test_job_revise_거절($change, $reason)
+    {
+        $ctx = ['pdo' => $this->pdo, 'user' => ['email' => 'user1@bluesoft.co.kr'], 'now' => 1000, 'files_dir' => $this->filesDir, 'content_type' => 'application/json'];
+        $job = bcl_job_create($this->pdo, 't', 'user1@bluesoft.co.kr', ['r'], 'i');
+        bcl_api_handle($ctx, 'POST', '/nodes/heartbeat', json_encode(['node_id' => 'PC-A', 'account' => 'acc', 'addr' => '', 'free_cpu' => 50, 'free_mem' => 50, 'running' => 0, 'attempts' => []]));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/claim', json_encode(['node_id' => 'PC-A']));
+        bcl_api_handle($ctx, 'POST', '/jobs/' . $job . '/pieces', json_encode(['node_id' => 'PC-A', 'epoch' => 1, 'pieces' => [
+            ['piece_id' => 'done', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'failed', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'running', 'repo' => '', 'desc' => 'd'],
+            ['piece_id' => 'big', 'repo' => '', 'desc' => 'd', 'after' => ['done']],
+            ['piece_id' => 'last', 'repo' => '', 'desc' => 'd', 'after' => ['big']],
+        ]]));
+        foreach (['done' => true, 'failed' => false] as $piece => $ok) {
+            bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/{$piece}/start", json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+            bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/{$piece}/finish", json_encode(['node_id' => 'PC-A', 'attempt_no' => 1, 'status' => 'done', 'result' => 'x', 'patch' => '', 'log' => [], 'ok' => $ok]));
+        }
+        bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/running/start", json_encode(['node_id' => 'PC-A', 'account' => 'acc']));
+        $before = bcl_job_get($this->pdo, $job)['pieces'];
+
+        $res = bcl_api_handle($ctx, 'POST', "/jobs/{$job}/pieces/revise", json_encode(['node_id' => 'PC-A', 'epoch' => 1] + $change + ['add' => [], 'remove' => [], 'after' => []]));
+
+        $this->assertSame(400, $res['status']);
+        $this->assertStringContainsString($reason, $res['data']['reason']);
+        $this->assertEquals($before, bcl_job_get($this->pdo, $job)['pieces']);
+    }
+
+    public static function bad_revisions()
+    {
+        return [
+            '성공한 태스크 빼기' => [['remove' => ['done']], '뺄 수 없는 태스크: done'],
+            '실행 중인 태스크 빼기' => [['remove' => ['running']], '뺄 수 없는 태스크: running'],
+            '없는 태스크 빼기' => [['remove' => ['none']], '뺄 수 없는 태스크: none'],
+            '남은 태스크가 기다리는 태스크 빼기' => [['remove' => ['big']], 'after 에 없는 태스크: big'],
+            '실행 중인 태스크 순서' => [['after' => ['running' => ['done']]], '순서를 바꿀 수 없는 태스크: running'],
+            '빼는 태스크 순서' => [['remove' => ['last'], 'after' => ['last' => []]], '순서를 바꿀 수 없는 태스크: last'],
+            '순환' => [['after' => ['big' => ['last']]], 'after 순환'],
+            '대소문자만 다른 이름' => [['add' => [['piece_id' => 'BIG', 'repo' => '', 'desc' => 'd']]], 'piece_id 중복: big'],
+            '이름 형식' => [['add' => [['piece_id' => '../x', 'repo' => '', 'desc' => 'd']]], 'piece_id'],
+            '30개 초과' => [['add' => array_map(fn($n) => ['piece_id' => 'n' . $n, 'repo' => '', 'desc' => 'd'], range(1, 26))], '태스크 수 초과'],
+            'remove 형식' => [['remove' => [1]], 'remove'],
+            'add 형식' => [['add' => 'x'], 'add'],
+        ];
+    }
+
     /** bcl_piece_progress: offset 이 맞으면 text 를 붙이고 size 를 돌려줌 */
     public function test_piece_progress_붙이기()
     {

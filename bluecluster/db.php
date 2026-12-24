@@ -103,7 +103,7 @@ function bcl_schema()
             `piece_key` VARCHAR(80) COLLATE utf8mb4_bin NOT NULL COMMENT '리더가 정한 태스크 이름',
             `repo` VARCHAR(190) NOT NULL COMMENT '태스크가 다루는 저장소',
             `piece_desc` TEXT NOT NULL COMMENT '태스크 설명',
-            `state` VARCHAR(10) NOT NULL DEFAULT 'pending' COMMENT 'pending|running|done',
+            `state` VARCHAR(10) NOT NULL DEFAULT 'pending' COMMENT 'pending|running|done|removed',
             PRIMARY KEY (`id`),
             UNIQUE KEY `uq_job_piece` (`job_id`, `piece_key`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci

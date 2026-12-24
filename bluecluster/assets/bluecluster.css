@@ -108,6 +108,9 @@ a{color:var(--blue)}
 .kv dt{color:var(--muted)}
 .kv dd{margin:0}
 .piece{margin-bottom:16px}
+.piece-removed{opacity:.6}
+.piece-removed h3{text-decoration:line-through}
+.piece-removed h3 .pill{display:inline-block}
 .piece h3{font-size:15px;margin:0 0 6px;color:var(--navy)}
 .piece h3 .muted{font-weight:400;font-size:12.5px}
 .links{display:flex;gap:8px;flex-wrap:wrap}

@@ -74,7 +74,7 @@ function bcl_page_job_state_label($state)
  */
 function bcl_page_status_label($status)
 {
-    $labels = ['pending' => '대기', 'running' => '실행 중', 'done' => '완료', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
+    $labels = ['pending' => '대기', 'running' => '실행 중', 'done' => '완료', 'removed' => '뺀 태스크', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
 
     return $labels[$status] ?? $status;
 }
@@ -175,6 +175,7 @@ function bcl_page_duration($from, $to)
  */
 function bcl_page_piece_progress($pieces)
 {
+    $pieces = bcl_pieces_in_plan($pieces);
     $progress = ['total' => count($pieces), 'succeeded' => 0, 'failed' => 0, 'running' => 0];
     foreach ($pieces as $piece) {
         if ($piece['state'] === 'running') $progress['running']++;
@@ -636,7 +637,7 @@ function bcl_page_graph_json($graph)
  */
 function bcl_page_job_graph($job, $files_dir = null)
 {
-    $pieces = $job['pieces'];
+    $pieces = bcl_pieces_in_plan($job['pieces']);
     if (count($pieces) <= 1) return null;
 
     $base = realpath($files_dir ?? bcl_files_dir());

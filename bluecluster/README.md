@@ -36,6 +36,8 @@
 - 모델·추론 깊이: 작업은 목표 `model`(`haiku` < `sonnet` < `opus` < `fable` < `mythos`, 기본 `sonnet`)과 `effort`(`low` < `medium` < `high` < `xhigh` < `max`, 기본 `medium`)를 가진다. 목록은 `inc/settings.php` 에 있다. 목표는 거절 사유가 아니다. 각 PC 는 주인이 설치 때 정한 상한(기본 `opus`/`high`)과 비교해 축마다 낮은 쪽으로 실행하고, 실제로 쓴 값을 태스크 `finish` 의 `model_used`, `effort_used` 로 보낸다. 상세 화면은 시도마다 실제 값을 보여 주고 목표보다 낮으면 "(상한으로 낮춤)" 을 붙인다.
 - 저장소는 선택이다. `repos` 를 생략하거나 빈 목록으로 보내면 `[]` 로 저장하는 지시만 있는 작업이고, 태스크의 `repo` 도 빈 문자열일 수 있다. 두 열 모두 `NOT NULL` 이라 빈 값이 들어가며 테이블 변경은 필요 없다.
 - 작업 상태: `open`(진행 중), `done`(리더가 끝냄), `failed`(리더가 `fail` 로 실패를 알렸거나 화면에서 취소됨, 이유는 `fail_reason`). `open` 이 아닌 작업은 리더 차지·리스·태스크 등록·태스크 시작·작업 끝·실패가 모두 `ok: false` 이고, 이미 실행 중이던 시도의 `finish`·`close` 만 받아 기록한다.
+- 태스크 구성 바꾸기: 리더는 작업이 진행되는 중에 `POST /jobs/{id}/pieces/revise` 로 태스크를 더하고 빼고 `after` 를 바꾼다. 뺄 수 있는 태스크는 `pending` 과 `ok` 가 `false` 인 `done` 뿐이고, 한 작업의 태스크는 뺀 것까지 30개(`BCL_JOB_PIECES_MAX`)다. 받을 수 없는 변경은 400 이고 하나도 반영하지 않는다.
+- 뺀 태스크는 `bcl_pieces.state` 가 `removed` 로 남는다. 노드 API 응답과 그래프·진행률·태스크 수에서는 빠지고, 작업 상세의 표 보기에만 흐리게 보인다.
 - 시도 결과 원본 파일: `files_dir/{job_id}/{piece_id}-{attempt_no}.{result.txt,patch,log.json}`
 
 ## 서버에서 처음 한 번 할 일

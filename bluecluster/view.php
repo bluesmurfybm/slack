@@ -101,7 +101,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
   <?php $graph = bcl_page_job_graph($job); ?>
   <section class="card">
     <div class="gtop">
-      <h2 class="sec-h">태스크 <span class="muted"><?= count($job['pieces']) ?>개</span></h2>
+      <h2 class="sec-h">태스크 <span class="muted"><?= count(bcl_pieces_in_plan($job['pieces'])) ?>개</span></h2>
       <?php if ($graph): ?>
         <div class="tabs" role="tablist">
           <button type="button" class="tab on" data-gtab="graph">그래프</button>
@@ -122,12 +122,12 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     <?php if (!$job['pieces']): ?><p class="muted">리더 PC 가 아직 태스크를 나누지 않았습니다.</p><?php endif; ?>
     <?php foreach ($job['pieces'] as $piece): ?>
       <?php $ok_label = bcl_page_piece_ok_label($piece); ?>
-      <div class="piece" id="piece-<?= h($piece['piece_id']) ?>">
+      <div class="piece<?= $piece['state'] === 'removed' ? ' piece-removed' : '' ?>" id="piece-<?= h($piece['piece_id']) ?>">
         <h3><?= h($piece['piece_id']) ?> <span class="muted"><?= $piece['repo'] === '' ? '' : '· ' . h($piece['repo']) . ' ' ?></span> <span class="pill st-<?= h($piece['state']) ?>"><?= h(bcl_page_status_label($piece['state'])) ?></span>
           <?php if ($ok_label !== ''): ?><span class="pill <?= $piece['ok'] ? 'st-done' : 'st-failed' ?>"><?= h($ok_label) ?></span><?php endif; ?>
           <?php if ($piece['after']): ?><span class="small muted">먼저 끝날 태스크: <?= h(implode(', ', $piece['after'])) ?></span><?php endif; ?>
         </h3>
-        <details class="piece-fold"<?= $piece['state'] === 'done' ? '' : ' open' ?>>
+        <details class="piece-fold"<?= in_array($piece['state'], ['done', 'removed'], true) ? '' : ' open' ?>>
           <summary>태스크 설명</summary>
           <div class="prompt-box piece-desc"><pre class="md-src"><?= h(bcl_page_md_src($piece['desc'])) ?></pre></div>
         </details>

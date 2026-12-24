@@ -34,6 +34,7 @@ const BCL_RETRY_CLOSED_BY = '(재시도)';
 
 /** 태스크 결과 API 가 주는 본문 최대 바이트 */
 const BCL_RESULT_MAX_BYTES = 65536;
+const BCL_JOB_PIECES_MAX = 30;
 
 /** 실시간 출력을 한 번에 받는 최대 바이트 */
 const BCL_LIVE_CHUNK_MAX_BYTES = 65536;

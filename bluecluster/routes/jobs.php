@@ -14,7 +14,7 @@ function bcl_route_jobs($ctx, $req)
     $seg = $req['seg'];
     $shape = $seg;
     if (isset($shape[1]) && $shape !== ['jobs', 'open']) $shape[1] = '{id}';
-    if (isset($shape[3]) && $shape[2] === 'pieces') $shape[3] = '{pid}';
+    if (isset($shape[3]) && $shape[2] === 'pieces' && array_slice($shape, 3) !== ['revise']) $shape[3] = '{pid}';
     $id = $seg[1] ?? '';
     $pid = $seg[3] ?? '';
     $body = $req['body'];
@@ -26,6 +26,7 @@ function bcl_route_jobs($ctx, $req)
         'POST /jobs/{id}/claim' => bcl_route_job_claim($ctx, $id, $body),
         'POST /jobs/{id}/lease' => bcl_route_job_lease($ctx, $id, $body),
         'POST /jobs/{id}/pieces' => bcl_route_job_pieces($ctx, $id, $body),
+        'POST /jobs/{id}/pieces/revise' => bcl_route_job_revise($ctx, $id, $body),
         'POST /jobs/{id}/finish' => bcl_route_job_finish($ctx, $id, $body),
         'POST /jobs/{id}/fail' => bcl_route_job_fail($ctx, $id, $body),
         'POST /jobs/{id}/pieces/{pid}/start' => bcl_route_piece_start($ctx, $id, $pid, $body),
@@ -62,7 +63,7 @@ function bcl_route_jobs_open($ctx)
 {
     $live = bcl_route_via_token($ctx) ? bcl_node_ids_live_of($ctx['pdo'], $ctx['user']['email'], $ctx['now']) : [];
     $jobs = array_map(
-        fn($job) => $job + ['peer_key' => $live ? bcl_job_ensure_peer_key($ctx['pdo'], $job['job_id']) : null],
+        fn($job) => ['pieces' => bcl_pieces_in_plan($job['pieces'])] + $job + ['peer_key' => $live ? bcl_job_ensure_peer_key($ctx['pdo'], $job['job_id']) : null],
         bcl_jobs_open($ctx['pdo'], $ctx['now'])
     );
 
@@ -82,7 +83,7 @@ function bcl_route_job_get($ctx, $id)
         ? bcl_job_secrets($ctx['pdo'], $job, $ctx['user']['email'], $ctx['now'])
         : ['peer_key' => null, 'bot_token' => null];
 
-    return $job + $secrets;
+    return ['pieces' => bcl_pieces_in_plan($job['pieces'])] + $job + $secrets;
 }
 
 /**
@@ -136,6 +137,41 @@ function bcl_route_job_pieces($ctx, $id, $body)
 }
 
 /**
+ * @param array $ctx
+ * @param string $id
+ * @param array|null $body
+ * @return array{ok: bool}
+ * @throws BclApiError
+ */
+function bcl_route_job_revise($ctx, $id, $body)
+{
+    bcl_api_require($body, ['node_id', 'epoch', 'add', 'remove', 'after']);
+    bcl_api_check_node_id($body['node_id']);
+    foreach (['add', 'remove', 'after'] as $field) {
+        if (!is_array($body[$field])) throw bcl_api_bad_value($field, $body[$field]);
+    }
+    array_walk($body['add'], 'bcl_route_piece_check');
+    if (array_filter($body['remove'], 'is_string') !== $body['remove']) throw bcl_api_bad_value('remove', $body['remove']);
+
+    return bcl_job_revise($ctx['pdo'], $id, $body['node_id'], $body['epoch'], $ctx['user']['email'], $body);
+}
+
+/**
+ * 등록할 태스크 하나가 올바른지 확인한다.
+ * @param mixed $piece
+ * @throws BclApiError
+ */
+function bcl_route_piece_check($piece)
+{
+    bcl_api_require($piece, ['piece_id', 'repo', 'desc']);
+    $key = $piece['piece_id'];
+    // piece_id 가 결과 파일 이름이 된다
+    if (!is_string($key) || !preg_match(BCL_PIECE_ID_PATTERN, $key) || preg_match(BCL_RESERVED_NAME_PATTERN, $key)) {
+        throw bcl_api_bad_value('piece_id', $key);
+    }
+}
+
+/**
  * 등록할 태스크 목록이 올바른지 확인한다.
  * @param mixed $pieces
  * @throws BclApiError
@@ -143,14 +179,7 @@ function bcl_route_job_pieces($ctx, $id, $body)
 function bcl_route_pieces_check($pieces)
 {
     if (!is_array($pieces)) throw bcl_api_bad_value('pieces', $pieces);
-    foreach ($pieces as $piece) {
-        bcl_api_require($piece, ['piece_id', 'repo', 'desc']);
-        $key = $piece['piece_id'];
-        // piece_id 가 결과 파일 이름이 된다
-        if (!is_string($key) || !preg_match(BCL_PIECE_ID_PATTERN, $key) || preg_match(BCL_RESERVED_NAME_PATTERN, $key)) {
-            throw bcl_api_bad_value('piece_id', $key);
-        }
-    }
+    array_walk($pieces, 'bcl_route_piece_check');
 
     $keys = array_column($pieces, 'piece_id');
     $duplicates = array_diff_assoc($keys, array_unique($keys));
@@ -158,48 +187,6 @@ function bcl_route_pieces_check($pieces)
 
     $after_error = bcl_pieces_after_error($pieces);
     if ($after_error !== null) throw new BclApiError(400, $after_error);
-}
-
-/**
- * 태스크들의 after 에서 문제를 찾는다. 이름은 대소문자를 구분한다.
- * @param array[] $pieces piece_id 가 올바른 태스크들
- * @return string|null 문제가 없으면 null, 있으면 400 에 실을 문구
- */
-function bcl_pieces_after_error($pieces)
-{
-    $names = array_column($pieces, 'piece_id');
-    $graph = [];
-    foreach ($pieces as $piece) {
-        $key = $piece['piece_id'];
-        $after = $piece['after'] ?? [];
-        if (!is_array($after) || !array_is_list($after) || array_filter($after, 'is_string') !== $after) {
-            return 'after 값 오류: ' . json_encode($after, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        }
-        $duplicates = array_diff_assoc($after, array_unique($after));
-        if ($duplicates) return 'after 중복: ' . reset($duplicates);
-        if (in_array($key, $after, true)) return 'after 에 자기 자신: ' . $key;
-        $unknown = array_diff($after, $names);
-        if ($unknown) return 'after 에 없는 태스크: ' . reset($unknown);
-        $graph[$key] = $after;
-    }
-
-    $state = [];
-    $visit = function ($key, $path) use (&$visit, &$state, $graph) {
-        if (($state[$key] ?? 0) === 2) return null;
-        if (($state[$key] ?? 0) === 1) return 'after 순환: ' . implode(' -> ', array_merge(array_slice($path, array_search($key, $path, true)), [$key]));
-        $state[$key] = 1;
-        foreach ($graph[$key] as $before) {
-            $cycle = $visit($before, array_merge($path, [$key]));
-            if ($cycle !== null) return $cycle;
-        }
-        $state[$key] = 2;
-        return null;
-    };
-    foreach (array_keys($graph) as $key) {
-        $cycle = $visit((string)$key, []);
-        if ($cycle !== null) return $cycle;
-    }
-    return null;
 }
 
 /**
