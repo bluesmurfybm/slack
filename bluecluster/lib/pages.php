@@ -544,6 +544,16 @@ function bcl_page_running_attempts($job)
 }
 
 /**
+ * 태스크 설명을 마크다운 원문으로 바꾼다.
+ * @param string $desc
+ * @return string
+ */
+function bcl_page_desc_md($desc)
+{
+    return preg_replace('/^\[([^\]\n]+)\][ \t]*\n?/m', "#### $1\n", $desc);
+}
+
+/**
  * 작업의 진행 상태가 바뀌면 달라지는 값.
  * @param array $job bcl_page_job 결과
  * @return string

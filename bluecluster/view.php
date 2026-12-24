@@ -123,7 +123,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
           <?php if ($ok_label !== ''): ?><span class="pill <?= $piece['ok'] ? 'st-done' : 'st-failed' ?>"><?= h($ok_label) ?></span><?php endif; ?>
           <?php if ($piece['after']): ?><span class="small muted">먼저 끝날 태스크: <?= h(implode(', ', $piece['after'])) ?></span><?php endif; ?>
         </h3>
-        <p class="small muted" style="margin:0 0 6px"><?= h($piece['desc']) ?></p>
+        <div class="prompt-box piece-desc"><pre class="md-src"><?= h(bcl_page_desc_md($piece['desc'])) ?></pre></div>
         <?php if (!$piece['attempts']): ?><p class="small muted">시도가 아직 없습니다.</p><?php else: ?>
         <div class="tbl-wrap">
         <table class="tbl">
@@ -191,7 +191,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     </section>
   <?php endif; ?>
 </div>
-<?php if ($job['summary'] !== null): ?>
+<?php if ($job['summary'] !== null || $job['pieces']): ?>
 <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
 <?php endif; ?>

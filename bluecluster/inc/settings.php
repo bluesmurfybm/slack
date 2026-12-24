@@ -48,7 +48,7 @@ const BCL_BOT_TOKEN_REF_PREFIX = 'bluecluster:';
 const BCL_API_LOG_LIMIT = 200;
 
 /** 작업 목표 모델. 뒤로 갈수록 높다 */
-const BCL_MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
+const BCL_MODELS = ['haiku', 'sonnet', 'opus', 'fable', 'mythos'];
 /** 작업 목표 추론 깊이. 뒤로 갈수록 높다 */
 const BCL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 /** 목표 모델을 고르지 않았을 때 */

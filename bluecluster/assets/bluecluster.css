@@ -112,6 +112,11 @@ a{color:var(--blue)}
 .md-src{white-space:pre-wrap;font-family:var(--sans);font-size:14px;margin:0}
 .md{font-size:14px;overflow-wrap:anywhere}
 .prompt-box .md{white-space:normal}
+.piece-desc{font-size:13px;margin:0 0 10px}
+.piece-desc .md h4{font-size:13px;margin:10px 0 4px;color:var(--accent)}
+.piece-desc .md h4:first-child{margin-top:0}
+.piece-desc .md ul,.piece-desc .md ol{margin:0 0 6px;padding-left:20px}
+.piece-desc .md p{margin:0 0 6px}
 .prompt-box .md>:last-child{margin-bottom:0}
 .md h1,.md h2,.md h3{color:var(--navy);margin:14px 0 6px;line-height:1.35}
 .md h1{font-size:19px} .md h2{font-size:17px} .md h3{font-size:15px}
