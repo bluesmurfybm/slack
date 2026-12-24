@@ -24,8 +24,8 @@ function bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model 
     if (!is_array($repos) || array_filter($repos, fn($repo) => !is_string($repo) || $repo === '')) {
         throw new InvalidArgumentException('repos 값 오류');
     }
-    if (!in_array($model, BCL_MODELS, true)) throw new InvalidArgumentException('model 값 오류');
-    if (!in_array($effort, BCL_EFFORTS, true)) throw new InvalidArgumentException('effort 값 오류');
+    if (!in_array($model, [BCL_AUTO, ...BCL_MODELS], true)) throw new InvalidArgumentException('model 값 오류');
+    if (!in_array($effort, [BCL_AUTO, ...BCL_EFFORTS], true)) throw new InvalidArgumentException('effort 값 오류');
 
     $pdo->beginTransaction();
     try {
@@ -120,6 +120,48 @@ function bcl_job_cancel($pdo, $job_key, $email, $is_admin, $now)
         $pdo->prepare("UPDATE bcl_jobs SET state = 'failed', fail_reason = ?, finished_at = ? WHERE id = ?")
             ->execute([BCL_CANCEL_REASON, $now, $job['id']]);
         portal_api_temp_token_delete($pdo, bcl_bot_token_ref($job_key));
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/**
+ * 다시 시도할 수 있는 작업인지.
+ * @param array{state: string, submitter: string} $job
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @return bool
+ */
+function bcl_job_retryable($job, $email, $is_admin)
+{
+    return $job['state'] === 'failed' && ($is_admin || strtolower($job['submitter']) === strtolower($email));
+}
+
+/**
+ * 실패한 작업을 다시 시도한다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @throws InvalidArgumentException 없는 작업이거나 다시 시도할 수 없을 때
+ */
+function bcl_job_retry($pdo, $job_key, $email, $is_admin)
+{
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare("SELECT id, state, submitter FROM bcl_jobs WHERE job_key = ? FOR UPDATE");
+        $st->execute([$job_key]);
+        $job = $st->fetch();
+        if (!$job) throw new InvalidArgumentException('등록되지 않은 작업');
+        if (!bcl_job_retryable($job, $email, $is_admin)) throw new InvalidArgumentException('작업을 다시 시도할 수 없음');
+
+        $pdo->prepare("UPDATE bcl_jobs SET state = 'open', fail_reason = NULL, finished_at = NULL, lease_until = 0 WHERE id = ?")
+            ->execute([$job['id']]);
+        $pdo->prepare("UPDATE bcl_attempts a JOIN bcl_pieces p ON p.id = a.piece_id SET a.closed_by = ?
+                        WHERE p.job_id = ? AND p.state <> 'done' AND a.status = 'lost' AND a.closed_by IS NULL")
+            ->execute([BCL_RETRY_CLOSED_BY, $job['id']]);
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
@@ -329,6 +371,16 @@ function bcl_after_keys_decode($json)
 }
 
 /**
+ * 뺀 태스크를 걸러 낸다.
+ * @param array[] $pieces
+ * @return array[]
+ */
+function bcl_pieces_in_plan($pieces)
+{
+    return array_values(array_filter($pieces, fn($piece) => $piece['state'] !== 'removed'));
+}
+
+/**
  * 작업 행들을 규약의 job 모양으로 바꾼다.
  * @param PDO $pdo
  * @param array[] $jobs bcl_jobs 행
@@ -381,6 +433,8 @@ function bcl_jobs_shape($pdo, $jobs)
             'repo' => $row['repo'],
             'desc' => $row['piece_desc'],
             'after' => bcl_after_keys_decode($row['after_keys']),
+            'model' => $row['model'],
+            'effort' => $row['effort'],
             'state' => $row['state'],
             'ok' => $done ? end($done)['ok'] : null,
             'attempts' => $attempts,

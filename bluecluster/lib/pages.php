@@ -74,7 +74,7 @@ function bcl_page_job_state_label($state)
  */
 function bcl_page_status_label($status)
 {
-    $labels = ['pending' => '대기', 'running' => '실행 중', 'done' => '완료', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
+    $labels = ['pending' => '대기', 'running' => '실행 중', 'done' => '완료', 'removed' => '뺀 태스크', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
 
     return $labels[$status] ?? $status;
 }
@@ -152,12 +152,30 @@ function bcl_page_ago($ts, $now)
 }
 
 /**
+ * 두 unix 시각 사이를 '몇 분 몇 초' 표기로 바꾼다.
+ * @param int|null $from
+ * @param int $to
+ * @return string
+ */
+function bcl_page_duration($from, $to)
+{
+    if ($from === null) return '-';
+
+    $seconds = max(0, $to - $from);
+    if ($seconds < 60) return $seconds . '초';
+    if ($seconds < 3600) return intdiv($seconds, 60) . '분 ' . ($seconds % 60) . '초';
+
+    return intdiv($seconds, 3600) . '시간 ' . intdiv($seconds % 3600, 60) . '분';
+}
+
+/**
  * 태스크를 상태별로 센다.
  * @param array{state: string, ok: bool|null}[] $pieces
  * @return array{total: int, succeeded: int, failed: int, running: int}
  */
 function bcl_page_piece_progress($pieces)
 {
+    $pieces = bcl_pieces_in_plan($pieces);
     $progress = ['total' => count($pieces), 'succeeded' => 0, 'failed' => 0, 'running' => 0];
     foreach ($pieces as $piece) {
         if ($piece['state'] === 'running') $progress['running']++;
@@ -264,25 +282,49 @@ function bcl_page_submit($pdo, $submitter, $input)
     $errors = [];
     if ($title === '') $errors[] = '제목을 입력하세요.';
     if ($instructions === '') $errors[] = '지시를 입력하세요.';
-    if (!in_array($model, BCL_MODELS, true)) $errors[] = '모델을 목록에서 고르세요.';
-    if (!in_array($effort, BCL_EFFORTS, true)) $errors[] = '추론 깊이를 목록에서 고르세요.';
+    if (!in_array($model, [BCL_AUTO, ...BCL_MODELS], true)) $errors[] = '모델을 목록에서 고르세요.';
+    if (!in_array($effort, [BCL_AUTO, ...BCL_EFFORTS], true)) $errors[] = '추론 깊이를 목록에서 고르세요.';
     if ($errors) return ['job_key' => null, 'errors' => $errors];
 
     return ['job_key' => bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model, $effort), 'errors' => []];
 }
 
 /**
- * 시도가 실제로 쓴 모델·추론 깊이가 작업 목표보다 낮은지.
- * @param array $job model, effort
+ * 목표값의 화면 이름.
+ * @param string $value
+ * @return string
+ */
+function bcl_page_target_label($value)
+{
+    return $value === BCL_AUTO ? '자동' : $value;
+}
+
+/**
+ * 태스크의 목표 모델·추론 깊이.
+ * @param array{model: string, effort: string} $job
+ * @param array{model: string|null, effort: string|null} $piece
+ * @return array{model: string, effort: string}
+ */
+function bcl_page_piece_target($job, $piece)
+{
+    return [
+        'model' => $job['model'] === BCL_AUTO ? $piece['model'] ?? BCL_AUTO : $job['model'],
+        'effort' => $job['effort'] === BCL_AUTO ? $piece['effort'] ?? BCL_AUTO : $job['effort'],
+    ];
+}
+
+/**
+ * 시도가 실제로 쓴 모델·추론 깊이가 목표보다 낮은지.
+ * @param array{model: string, effort: string} $target
  * @param array $attempt model_used, effort_used
  * @return bool
  */
-function bcl_page_lowered($job, $attempt)
+function bcl_page_lowered($target, $attempt)
 {
     if ($attempt['model_used'] === null || $attempt['effort_used'] === null) return false;
 
-    return array_search($attempt['model_used'], BCL_MODELS, true) < array_search($job['model'], BCL_MODELS, true)
-        || array_search($attempt['effort_used'], BCL_EFFORTS, true) < array_search($job['effort'], BCL_EFFORTS, true);
+    return array_search($attempt['model_used'], BCL_MODELS, true) < array_search($target['model'], BCL_MODELS, true)
+        || array_search($attempt['effort_used'], BCL_EFFORTS, true) < array_search($target['effort'], BCL_EFFORTS, true);
 }
 
 /**
@@ -544,6 +586,16 @@ function bcl_page_running_attempts($job)
 }
 
 /**
+ * 노드가 쓴 글을 마크다운 원문으로 바꾼다.
+ * @param string $text
+ * @return string
+ */
+function bcl_page_md_src($text)
+{
+    return preg_replace('/^\[([^\]\n]+)\](?!\()[ \t]*\n?/m', "#### $1\n", $text);
+}
+
+/**
  * 작업의 진행 상태가 바뀌면 달라지는 값.
  * @param array $job bcl_page_job 결과
  * @return string
@@ -609,7 +661,7 @@ function bcl_page_graph_json($graph)
  */
 function bcl_page_job_graph($job, $files_dir = null)
 {
-    $pieces = $job['pieces'];
+    $pieces = bcl_pieces_in_plan($job['pieces']);
     if (count($pieces) <= 1) return null;
 
     $base = realpath($files_dir ?? bcl_files_dir());
@@ -628,7 +680,7 @@ function bcl_page_job_graph($job, $files_dir = null)
         $done = array_values(array_filter($piece['attempts'], fn($attempt) => $attempt['status'] === 'done'));
         $shown = $done ? end($done) : $last;
         $result = ['text' => '', 'cut' => false];
-        $path = $done ? bcl_files_safe_path(end($done)['result_path'], $base) : null;
+        $path = $shown ? bcl_files_safe_path($shown['result_path'], $base) : null;
         if ($path !== null) $result = bcl_page_read_text($path, BCL_GRAPH_RESULT_BYTES);
 
         $nodes[] = [
@@ -644,7 +696,7 @@ function bcl_page_job_graph($job, $files_dir = null)
             'ended' => $ended ? bcl_page_time($current['ended']) : '',
             'seconds' => $ended ? $current['ended'] - $current['started'] : null,
             'after' => $piece['after'],
-            'result' => $result['text'],
+            'result' => bcl_page_md_src($result['text']),
             'result_more' => $result['cut'],
             'attempt_url' => isset($shown['attempt_id']) ? 'attempt.php?id=' . (int)$shown['attempt_id'] : '',
         ];

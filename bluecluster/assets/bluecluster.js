@@ -4,21 +4,40 @@
 
   // 사용자 메뉴 여닫기는 core/usermenu.php 가 한다
 
-  // 마크다운 원문을 그린다. 스크립트를 못 불러오면 원문을 그대로 둔다
-  if (window.marked && window.DOMPurify) {
-    document.querySelectorAll("pre.md-src").forEach(function (src) {
-      var box = document.createElement("div");
-      box.className = "md";
-      // 이미지는 빼서 결과에 적힌 외부 주소를 보는 사람 브라우저가 불러오지 않게 한다
-      box.innerHTML = DOMPurify.sanitize(marked.parse(src.textContent, { gfm: true, breaks: true }), {
-        ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "a", "ul", "ol", "li", "code", "pre", "blockquote",
-          "h1", "h2", "h3", "h4", "hr", "table", "thead", "tbody", "tr", "th", "td"],
-        ALLOWED_ATTR: ["href"],
-      });
-      box.querySelectorAll("a").forEach(function (a) { a.target = "_blank"; a.rel = "noopener"; });
-      src.replaceWith(box);
-    });
+  // "G1~G4 … G1~G3" 의 물결표 사이가 취소선이 되지 않게 ~~ 만 취소선으로 본다
+  if (window.marked) {
+    marked.use({ tokenizer: { del: function (src) { return src.startsWith("~~") ? false : undefined; } } });
   }
+
+  // 마크다운 원문을 그린다. 스크립트를 못 불러오면 원문을 그대로 둔다
+  function mdBox(text) {
+    if (!window.marked || !window.DOMPurify) return null;
+    var box = document.createElement("div");
+    box.className = "md";
+    // 이미지는 빼서 결과에 적힌 외부 주소를 보는 사람 브라우저가 불러오지 않게 한다
+    box.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true, breaks: true }), {
+      ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "a", "ul", "ol", "li", "code", "pre", "blockquote",
+        "h1", "h2", "h3", "h4", "hr", "table", "thead", "tbody", "tr", "th", "td"],
+      ALLOWED_ATTR: ["href"],
+    });
+    box.querySelectorAll("a").forEach(function (a) { a.target = "_blank"; a.rel = "noopener"; });
+    return box;
+  }
+
+  document.querySelectorAll("pre.md-src").forEach(function (src) {
+    var box = mdBox(src.textContent);
+    if (box) src.replaceWith(box);
+  });
+
+  // 리더 요약은 제목마다 칸으로 묶는다
+  document.querySelectorAll(".job-summary .md > h2").forEach(function (head) {
+    var part = document.createElement("div");
+    part.className = "sum-part";
+    if (head.textContent.trim() === "결론") part.classList.add("lead");
+    if (head.textContent.trim() === "남은 것") part.classList.add("left");
+    head.before(part);
+    do { part.append(part.nextSibling); } while (part.nextSibling && part.nextSibling.nodeName !== "H2");
+  });
 
   // 작업 상세의 태스크 그래프. 서버가 준 JSON 으로 SVG 를 그린다
   var graphData = document.getElementById("bcl-graph");
@@ -36,12 +55,13 @@
       var pieces = Object.create(null);
       data.pieces.forEach(function (piece) { pieces[piece.id] = piece; });
 
-      var ui = { tab: "graph", piece: "", zoom: 1 };
+      var ui = { tab: "graph", piece: "", zoom: 1, panX: 0, panY: 0 };
       var saved = new URLSearchParams(location.hash.slice(1));
       if (saved.get("tab") === "table") ui.tab = "table";
       if (pieces[saved.get("piece")]) ui.piece = saved.get("piece");
       var zoom = parseFloat(saved.get("zoom"));
-      if (zoom >= 0.5 && zoom <= 2) ui.zoom = zoom;
+      var zoomSaved = zoom >= 0.3 && zoom <= 3;
+      if (zoomSaved) ui.zoom = zoom;
 
       function saveHash() {
         var parts = ["tab=" + ui.tab];
@@ -86,6 +106,41 @@
         return group;
       }
 
+      function clampZoom(zoom) {
+        return Math.min(3, Math.max(0.3, Math.round(zoom * 100) / 100));
+      }
+
+      function fitZoom() {
+        var room = view.clientWidth - 16;
+        if (room <= 0) return 1;
+        var most = view.parentNode.classList.contains("gfull") ? 2 : 1;
+        return clampZoom(Math.min(most, Math.floor(room / data.layout.width * 20) / 20));
+      }
+
+      var drawn = null;
+      var canvasHeight = null;
+      // 범례나 단추 위에서 돌려도 브라우저가 페이지 전체를 확대하지 않게 막는다
+      view.addEventListener("wheel", function (event) {
+        if (!event.ctrlKey || !drawn) return;
+        event.preventDefault();
+        ui.zoom = clampZoom(ui.zoom + (event.deltaY < 0 ? 0.1 : -0.1));
+        drawn.root.setAttribute("width", data.layout.width * ui.zoom);
+        drawn.root.setAttribute("height", data.layout.height * ui.zoom);
+        drawn.percent.textContent = Math.round(ui.zoom * 100) + "%";
+        saveHash();
+      }, { passive: false });
+
+      document.addEventListener("keydown", function (event) {
+        var wrap = view.parentNode;
+        if (event.key !== "Escape" || !wrap.classList.contains("gfull")) return;
+        wrap.classList.remove("gfull");
+        document.body.classList.remove("gfull-open");
+        ui.zoom = fitZoom();
+        ui.panX = ui.panY = 0;
+        saveHash();
+        drawGraph();
+      });
+
       function drawGraph() {
         var layout = data.layout;
         view.textContent = "";
@@ -96,16 +151,33 @@
           button.type = "button";
           button.title = spec[1];
           button.addEventListener("click", function () {
-            ui.zoom = spec[2] === 0 ? 1 : Math.min(2, Math.max(0.5, ui.zoom + spec[2]));
+            ui.zoom = spec[2] === 0 ? fitZoom() : clampZoom(ui.zoom + spec[2]);
+            if (spec[2] === 0) ui.panX = ui.panY = 0;
             saveHash();
             drawGraph();
           });
           bar.appendChild(button);
         });
-        bar.appendChild(html("span", "small muted", Math.round(ui.zoom * 100) + "%"));
+        var percent = html("span", "small muted", Math.round(ui.zoom * 100) + "%");
+        bar.appendChild(percent);
+        bar.appendChild(html("span", "small muted ghint", "Ctrl+휠로 확대 · 끌어서 이동"));
+        var wrap = view.parentNode;
+        var full = html("button", "btn small gfull-btn", wrap.classList.contains("gfull") ? "닫기" : "크게 보기");
+        full.type = "button";
+        full.addEventListener("click", function () {
+          wrap.classList.toggle("gfull");
+          document.body.classList.toggle("gfull-open", wrap.classList.contains("gfull"));
+          ui.zoom = fitZoom();
+          ui.panX = ui.panY = 0;
+          saveHash();
+          drawGraph();
+        });
+        bar.appendChild(full);
         view.appendChild(bar);
 
         var canvas = html("div", "gcanvas");
+        if (canvasHeight === null) canvasHeight = Math.round(Math.min(window.innerHeight * 0.7, Math.max(260, layout.height * ui.zoom + 14)));
+        if (!view.parentNode.classList.contains("gfull")) canvas.style.height = canvasHeight + "px";
         var root = svg("svg", {
           viewBox: "0 0 " + layout.width + " " + layout.height,
           width: layout.width * ui.zoom,
@@ -145,6 +217,36 @@
           root.appendChild(group);
         });
         canvas.appendChild(root);
+        drawn = { root: root, percent: percent };
+
+        root.style.transform = "translate(" + ui.panX + "px," + ui.panY + "px)";
+        var drag = null;
+        canvas.addEventListener("mousedown", function (event) {
+          if (event.button !== 0) return;
+          drag = { x: event.clientX, y: event.clientY, panX: ui.panX, panY: ui.panY, moved: false };
+          event.preventDefault();
+        });
+        canvas.addEventListener("mousemove", function (event) {
+          if (!drag) return;
+          var dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+          if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+          drag.moved = true;
+          canvas.classList.add("dragging");
+          ui.panX = drag.panX + dx;
+          ui.panY = drag.panY + dy;
+          root.style.transform = "translate(" + ui.panX + "px," + ui.panY + "px)";
+        });
+        function endDrag() {
+          var moved = drag && drag.moved;
+          drag = null;
+          canvas.classList.remove("dragging");
+          return moved;
+        }
+        canvas.addEventListener("mouseleave", endDrag);
+        // 끌고 난 뒤의 클릭이 태스크를 열지 않게 한다
+        canvas.addEventListener("click", function (event) {
+          if (endDrag()) { event.stopPropagation(); event.preventDefault(); }
+        }, true);
         view.appendChild(canvas);
 
         var legend = html("div", "glegend");
@@ -181,7 +283,13 @@
         panel.appendChild(list);
 
         panel.appendChild(html("h4", "", "결과"));
-        panel.appendChild(piece.result ? html("pre", "gp-result", piece.result) : html("p", "small muted", "결과가 아직 없습니다."));
+        var rendered = piece.result ? mdBox(piece.result) : null;
+        if (rendered) {
+          rendered.classList.add("gp-md");
+          panel.appendChild(rendered);
+        } else {
+          panel.appendChild(piece.result ? html("pre", "gp-result", piece.result) : html("p", "small muted", "결과가 아직 없습니다."));
+        }
         var links = html("div", "links");
         if (piece.state === "running" && piece.attempt_url) {
           var peek = html("a", "btn small peek", "실시간 보기");
@@ -223,9 +331,10 @@
         });
       });
 
+      showTab();
+      if (!zoomSaved && ui.tab === "graph") ui.zoom = fitZoom();
       drawGraph();
       drawPanel();
-      showTab();
     })();
   }
 

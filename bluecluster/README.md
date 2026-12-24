@@ -7,6 +7,7 @@
 - 작업 목록(`index.php`): 진행 중·완료 탭. 완료 탭에는 끝난 작업(`done`)과 실패·취소된 작업(`failed`)이 함께 나온다. 옛 주소 `?tab=done` 도 완료 탭이다.
 - 작업 상세(`view.php`): 태스크와 시도, 리더, 리스. 실패한 작업은 상태 "실패"와 실패 이유를 보여 준다. 등록한 사람과 포털 관리자에게는 "봇 API 기록"(그 작업의 봇 임시 토큰으로 온 요청 최근 200줄: 시각, 메서드, 경로, 묶음, 결과 `허용`/`묶음 없음`/`만료`)도 보인다. 경로에 든 `iwk_` 토큰은 가려 보인다. `peer_key`·봇 임시 토큰 값은 어느 화면에도 나오지 않는다.
 - 작업 취소(`cancel.php`, POST 전용): 상세 화면의 "작업 취소" 버튼. 진행 중인 작업을 등록한 사람과 포털 관리자만 보이고, 누르면 작업이 `failed`, 이유 "취소됨" 이 된다. 노드 API 로는 취소할 수 없다.
+- 다시 시도(`retry.php`, POST 전용): 실패한 작업의 상세 화면에 "실패한 태스크 다시 시도" 버튼이 등록한 사람과 포털 관리자에게 보인다. 누르면 작업이 다시 `open` 이 되고, 끝난 태스크는 그대로 둔 채 끝나지 않은 태스크만 다시 배정된다. 그 태스크의 지난 `lost` 시도는 `closed_by` 가 `(재시도)` 로 채워져 3번 실패 횟수에서 빠진다.
 - 작업 등록(`edit.php`)
 - PC 목록(`nodes.php`): 살아 있는 PC(마지막 신호 30초 안), 3초마다 새로 고침. 주소가 빈 PC(태스크를 받지 않는 대기 노드)는 주소 칸에 "대기" 로 나온다.
 - 내려받기(`download.php?attempt=&kind=`): 시도의 결과·패치·로그 원본
@@ -14,6 +15,7 @@
 ## API
 
 - `api.php?p=/jobs`, `p=/jobs/open`, `p=/jobs/{id}/claim` 처럼 `p` 로 경로를 준다. 경로 목록은 `api.php` 머리 주석과 `apidocs/openapi.php` 에 있다.
+- 작업 결과는 `GET p=/jobs/{id}/result` 로 한 번에 받는다. 리더 요약(`summary`)과 태스크별 결과(`pieces[].result`)를 준다. 상세 화면처럼 로그인한 직원이면 누구나 볼 수 있다.
 - 인증은 마이페이지의 개인 API 토큰을 `Authorization: Bearer <토큰>` 으로 보낸다. HTTPS 전용이다.
 - POST 는 `Content-Type: application/json` 만 받는다(그 밖은 415). 다른 사이트의 폼이 로그인 세션으로 API 를 부르지 못하게 하려는 것이다.
 - 오류 응답은 항상 JSON `{"reason": "..."}` 이다. `ok: false` 는 오류가 아니라 거절이라 200 이다.
@@ -32,9 +34,11 @@
 
 - DB 테이블: `bcl_jobs`, `bcl_pieces`, `bcl_attempts`, `bcl_nodes` (`db.php` 가 `CREATE TABLE IF NOT EXISTS` 로 만든다). 봇 임시 토큰 표(`portal_bot`, `portal_api_temp_token`, `portal_api_temp_token_log`)도 `bcl_migrate` 가 `core/bot.php` 의 `portal_bot_migrate` 로 만든다. 나중에 붙인 열(`bcl_jobs.model`·`effort`·`fail_reason`·`leader_user`·`peer_key`, `bcl_pieces.after_keys`, `bcl_attempts.model_used`·`effort_used`·`ok`)은 `bcl_schema_alters()` 에 두고 `add_column_if_missing()` 으로 붙이므로 이미 있는 테이블에도 첫 요청 때 생긴다.
 - 실시간 출력: 작업 PC 는 시도가 도는 동안 Claude 의 말과 도구 사용을 태스크 `progress` 로 몇 초마다 보낸다. 서버는 `files_dir/{job_id}/{piece_id}-{attempt_no}.live.txt` 에 이어 붙이고(시도 하나에 `BCL_LIVE_MAX_BYTES` 1MB 까지), 시도 보기 화면의 '실시간 출력' 탭이 `live.php` 로 2초마다 이어 받아 보여 준다. 노드는 올리기 전에 결과와 같은 규칙으로 가린다. `progress` 를 보내지 않는 옛 노드의 시도는 탭이 비어 있다.
-- 모델·추론 깊이: 작업은 목표 `model`(`haiku` < `sonnet` < `opus` < `fable`, 기본 `sonnet`)과 `effort`(`low` < `medium` < `high` < `xhigh` < `max`, 기본 `medium`)를 가진다. 목록은 `inc/settings.php` 에 있다. 목표는 거절 사유가 아니다. 각 PC 는 주인이 설치 때 정한 상한(기본 `opus`/`high`)과 비교해 축마다 낮은 쪽으로 실행하고, 실제로 쓴 값을 태스크 `finish` 의 `model_used`, `effort_used` 로 보낸다. 상세 화면은 시도마다 실제 값을 보여 주고 목표보다 낮으면 "(상한으로 낮춤)" 을 붙인다.
+- 모델·추론 깊이: 작업은 목표 `model`(`auto` 또는 `haiku` < `sonnet` < `opus` < `fable` < `mythos`)과 `effort`(`auto` 또는 `low` < `medium` < `high` < `xhigh` < `max`)를 가진다. 기본은 둘 다 `auto` 이고, 그러면 리더가 태스크마다 골라 `bcl_pieces.model`·`effort` 에 남긴다. 목록은 `inc/settings.php` 에 있다. 목표는 거절 사유가 아니다. 각 PC 는 주인이 설치 때 정한 상한(기본 `opus`/`high`)과 비교해 축마다 낮은 쪽으로 실행하고, 실제로 쓴 값을 태스크 `finish` 의 `model_used`, `effort_used` 로 보낸다. 상세 화면은 시도마다 실제 값을 보여 주고 목표보다 낮으면 "(상한으로 낮춤)" 을 붙인다.
 - 저장소는 선택이다. `repos` 를 생략하거나 빈 목록으로 보내면 `[]` 로 저장하는 지시만 있는 작업이고, 태스크의 `repo` 도 빈 문자열일 수 있다. 두 열 모두 `NOT NULL` 이라 빈 값이 들어가며 테이블 변경은 필요 없다.
 - 작업 상태: `open`(진행 중), `done`(리더가 끝냄), `failed`(리더가 `fail` 로 실패를 알렸거나 화면에서 취소됨, 이유는 `fail_reason`). `open` 이 아닌 작업은 리더 차지·리스·태스크 등록·태스크 시작·작업 끝·실패가 모두 `ok: false` 이고, 이미 실행 중이던 시도의 `finish`·`close` 만 받아 기록한다.
+- 태스크 구성 바꾸기: 리더는 작업이 진행되는 중에 `POST /jobs/{id}/pieces/revise` 로 태스크를 더하고 빼고 `after` 를 바꾼다. 뺄 수 있는 태스크는 `pending` 과 `ok` 가 `false` 인 `done` 뿐이고, 한 작업의 태스크는 뺀 것까지 30개(`BCL_JOB_PIECES_MAX`)다. 받을 수 없는 변경은 400 이고 하나도 반영하지 않는다.
+- 뺀 태스크는 `bcl_pieces.state` 가 `removed` 로 남는다. 노드 API 응답과 그래프·진행률·태스크 수에서는 빠지고, 작업 상세의 표 보기에만 흐리게 보인다.
 - 시도 결과 원본 파일: `files_dir/{job_id}/{piece_id}-{attempt_no}.{result.txt,patch,log.json}`
 
 ## 서버에서 처음 한 번 할 일

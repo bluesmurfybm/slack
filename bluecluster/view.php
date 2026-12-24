@@ -28,24 +28,35 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
   <div class="crumb"><a href="index.php">ClusterAgent</a> <span>›</span> <span><?= h($job['job_id']) ?></span></div>
 
   <header class="vhead card">
-    <div class="vtitle">
-      <span class="pill st-<?= h($job['state']) ?>"><?= h(bcl_page_job_state_label($job['state'])) ?></span>
-      <h1><?= h($job['title']) ?></h1>
+    <div class="vtop">
+      <div class="vtitle">
+        <span class="pill st-<?= h($job['state']) ?>"><?= h(bcl_page_job_state_label($job['state'])) ?></span>
+        <h1><?= h($job['title']) ?></h1>
+      </div>
+      <div class="vact">
+        <?php if ($job['state'] === 'open' && bcl_job_cancelable($job, $me['email'], board_is_admin($me['email']))): ?>
+          <form method="post" action="cancel.php" onsubmit="return confirm('이 작업을 취소할까요? 실행 중인 PC 도 곧 멈춥니다.')">
+            <input type="hidden" name="_csrf" value="<?= h(bcl_csrf_token()) ?>">
+            <input type="hidden" name="id" value="<?= h($job['job_id']) ?>">
+            <button type="submit" class="btn small">작업 취소</button>
+          </form>
+        <?php endif; ?>
+        <?php if (bcl_job_retryable($job, $me['email'], board_is_admin($me['email']))): ?>
+          <form method="post" action="retry.php" onsubmit="return confirm('끝나지 않은 태스크만 다시 시도할까요? 끝난 태스크의 결과는 그대로 씁니다.')">
+            <input type="hidden" name="_csrf" value="<?= h(bcl_csrf_token()) ?>">
+            <input type="hidden" name="id" value="<?= h($job['job_id']) ?>">
+            <button type="submit" class="btn small">실패한 태스크 다시 시도</button>
+          </form>
+        <?php endif; ?>
+      </div>
     </div>
     <div class="vmeta">
       <span><?= h($job['submitter']) ?> 등록 · <?= h(bcl_page_time($job['created_at'])) ?></span>
-      <span>목표 <?= h($job['model']) ?>/<?= h($job['effort']) ?></span>
+      <span>모델 <?= h(bcl_page_target_label($job['model'])) ?> · 추론 깊이 <?= h(bcl_page_target_label($job['effort'])) ?></span>
       <span>리더 PC <?= h($job['leader'] ?? '-') ?></span>
       <?php if ($job['finished_at']): ?><span><?= h(bcl_page_job_state_label($job['state'])) ?> <?= h(bcl_page_time($job['finished_at'])) ?></span><?php endif; ?>
     </div>
     <?php if ($job['pieces']): ?><div class="vprog"><?= bcl_progress_html(bcl_page_piece_progress($job['pieces'])) ?></div><?php endif; ?>
-    <?php if ($job['state'] === 'open' && bcl_job_cancelable($job, $me['email'], board_is_admin($me['email']))): ?>
-      <form method="post" action="cancel.php" onsubmit="return confirm('이 작업을 취소할까요? 실행 중인 PC 도 곧 멈춥니다.')">
-        <input type="hidden" name="_csrf" value="<?= h(bcl_csrf_token()) ?>">
-        <input type="hidden" name="id" value="<?= h($job['job_id']) ?>">
-        <button type="submit" class="btn small">작업 취소</button>
-      </form>
-    <?php endif; ?>
   </header>
 
   <?php if ($job['fail_reason'] !== null): ?>
@@ -74,6 +85,13 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     </section>
   <?php endif; ?>
 
+  <?php if ($job['summary'] !== null): ?>
+    <section class="card job-summary" style="margin-bottom:12px">
+      <h2 class="sec-h">리더 요약</h2>
+      <pre class="md-src"><?= h(bcl_page_md_src($job['summary'])) ?></pre>
+    </section>
+  <?php endif; ?>
+
   <section class="card" style="margin-bottom:12px">
     <?php if ($job['repos']): ?>
       <h2 class="sec-h">저장소 <span class="muted"><?= count($job['repos']) ?>개</span></h2>
@@ -81,16 +99,12 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     <?php endif; ?>
     <h2 class="sec-h">지시</h2>
     <div class="prompt-box"><?= h($job['instructions']) ?></div>
-    <?php if ($job['summary'] !== null): ?>
-      <h2 class="sec-h">리더 요약</h2>
-      <div class="prompt-box"><pre class="md-src"><?= h($job['summary']) ?></pre></div>
-    <?php endif; ?>
   </section>
 
   <?php $graph = bcl_page_job_graph($job); ?>
   <section class="card">
     <div class="gtop">
-      <h2 class="sec-h">태스크 <span class="muted"><?= count($job['pieces']) ?>개</span></h2>
+      <h2 class="sec-h">태스크 <span class="muted"><?= count(bcl_pieces_in_plan($job['pieces'])) ?>개</span></h2>
       <?php if ($graph): ?>
         <div class="tabs" role="tablist">
           <button type="button" class="tab on" data-gtab="graph">그래프</button>
@@ -111,32 +125,36 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     <?php if (!$job['pieces']): ?><p class="muted">리더 PC 가 아직 태스크를 나누지 않았습니다.</p><?php endif; ?>
     <?php foreach ($job['pieces'] as $piece): ?>
       <?php $ok_label = bcl_page_piece_ok_label($piece); ?>
-      <div class="piece" id="piece-<?= h($piece['piece_id']) ?>">
+      <div class="piece<?= $piece['state'] === 'removed' ? ' piece-removed' : '' ?>" id="piece-<?= h($piece['piece_id']) ?>">
         <h3><?= h($piece['piece_id']) ?> <span class="muted"><?= $piece['repo'] === '' ? '' : '· ' . h($piece['repo']) . ' ' ?></span> <span class="pill st-<?= h($piece['state']) ?>"><?= h(bcl_page_status_label($piece['state'])) ?></span>
           <?php if ($ok_label !== ''): ?><span class="pill <?= $piece['ok'] ? 'st-done' : 'st-failed' ?>"><?= h($ok_label) ?></span><?php endif; ?>
           <?php if ($piece['after']): ?><span class="small muted">먼저 끝날 태스크: <?= h(implode(', ', $piece['after'])) ?></span><?php endif; ?>
+          <?php if ($piece['model'] !== null || $piece['effort'] !== null): ?><span class="small muted">리더가 고른 모델: <?= h($piece['model'] ?? '-') ?>/<?= h($piece['effort'] ?? '-') ?></span><?php endif; ?>
         </h3>
-        <p class="small muted" style="margin:0 0 6px"><?= h($piece['desc']) ?></p>
+        <details class="piece-fold"<?= in_array($piece['state'], ['done', 'removed'], true) ? '' : ' open' ?>>
+          <summary>태스크 설명</summary>
+          <div class="prompt-box piece-desc"><pre class="md-src"><?= h(bcl_page_md_src($piece['desc'])) ?></pre></div>
+        </details>
         <?php if (!$piece['attempts']): ?><p class="small muted">시도가 아직 없습니다.</p><?php else: ?>
         <div class="tbl-wrap">
         <table class="tbl">
           <thead>
-            <tr><th>PC</th><th>토큰 주인</th><th>상태</th><th>모델</th><th>시작</th><th>종료</th><th>결과</th></tr>
+            <tr><th>시도</th><th>PC</th><th>상태</th><th>모델</th><th>시작</th><th>걸린 시간</th><th>결과</th></tr>
           </thead>
           <tbody>
           <?php foreach ($piece['attempts'] as $attempt): ?>
             <tr>
-              <td><?= h($attempt['node_id']) ?></td>
-              <td><?= h($attempt['token_user'] ?: '-') ?></td>
+              <td>#<?= (int)$attempt['attempt_no'] ?></td>
+              <td><?= h($attempt['node_id']) ?><?php if ($attempt['token_user']): ?><div class="small muted"><?= h($attempt['token_user']) ?></div><?php endif; ?></td>
               <td><span class="pill st-<?= h($attempt['status']) ?>"><?= h(bcl_page_status_label($attempt['status'])) ?></span></td>
               <td>
                 <?php if ($attempt['model_used'] === null): ?>-<?php else: ?>
                   실제 <?= h($attempt['model_used']) ?>/<?= h($attempt['effort_used']) ?>
-                  <?php if (bcl_page_lowered($job, $attempt)): ?><span class="small muted">(상한으로 낮춤)</span><?php endif; ?>
+                  <?php if (bcl_page_lowered(bcl_page_piece_target($job, $piece), $attempt)): ?><span class="small muted">(상한으로 낮춤)</span><?php endif; ?>
                 <?php endif; ?>
               </td>
               <td><?= h(bcl_page_time($attempt['started'])) ?></td>
-              <td><?= h(bcl_page_time($attempt['ended'])) ?></td>
+              <td><?= h(bcl_page_duration($attempt['started'], $attempt['ended'] ?? time())) ?></td>
               <td>
                 <?php if ($attempt['attempt_id'] === null): ?>-<?php else: ?>
                   <?php if ($attempt['status'] === 'running'): ?>
@@ -184,7 +202,7 @@ bcl_page_head($me, $job['title'] . ' · ClusterAgent');
     </section>
   <?php endif; ?>
 </div>
-<?php if ($job['summary'] !== null): ?>
+<?php if ($job['summary'] !== null || $job['pieces']): ?>
 <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
 <?php endif; ?>

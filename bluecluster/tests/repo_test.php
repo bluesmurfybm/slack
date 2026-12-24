@@ -42,7 +42,7 @@ final class repo_test extends TestCase
         bcl_migrate($this->pdo);
 
         $job = bcl_job_get($this->pdo, 'job-old');
-        $this->assertSame(['sonnet', 'medium', null], [$job['model'], $job['effort'], $job['fail_reason']]);
+        $this->assertSame(['auto', 'auto', null], [$job['model'], $job['effort'], $job['fail_reason']]);
         $attempt = $job['pieces'][0]['attempts'][0];
         $this->assertSame([null, null], [$attempt['model_used'], $attempt['effort_used']]);
         $this->assertNull($this->pdo->query("SELECT peer_key FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn());
@@ -205,8 +205,8 @@ final class repo_test extends TestCase
             'submitter' => 'ljy@bluesoft.co.kr',
             'repos' => ['lms-a', 'lms-b'],
             'instructions' => '결석 표시를 고친다',
-            'model' => 'sonnet',
-            'effort' => 'medium',
+            'model' => 'auto',
+            'effort' => 'auto',
             'state' => 'open',
             'leader' => null,
             'epoch' => 0,
@@ -295,6 +295,8 @@ final class repo_test extends TestCase
                 'repo' => 'lms-a',
                 'desc' => '첫 태스크',
                 'after' => [],
+                'model' => null,
+                'effort' => null,
                 'state' => 'done',
                 'ok' => false,
                 'attempts' => [
@@ -337,6 +339,8 @@ final class repo_test extends TestCase
                 'repo' => 'lms-a',
                 'desc' => '둘째 태스크',
                 'after' => ['p1'],
+                'model' => null,
+                'effort' => null,
                 'state' => 'running',
                 'ok' => null,
                 'attempts' => [
@@ -754,6 +758,85 @@ final class repo_test extends TestCase
         }
 
         $this->assertTrue(portal_api_temp_token_exists($this->pdo, 'bluecluster:' . $key));
+    }
+
+    /** bcl_job_retry: failed 작업의 state open, fail_reason·finished_at null, lease_until 0 */
+    public function test_job_retry_등록자()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET state = 'failed', fail_reason = '태스크 p1 3번 실패', finished_at = 1000, lease_until = 900 WHERE job_key = '{$key}'");
+
+        bcl_job_retry($this->pdo, $key, 'a@bluesoft.co.kr', false);
+
+        $row = $this->pdo->query("SELECT state, fail_reason, finished_at, lease_until FROM bcl_jobs WHERE job_key = '{$key}'")->fetch();
+        $this->assertSame(['open', null, null, 0], [$row['state'], $row['fail_reason'], $row['finished_at'], (int)$row['lease_until']]);
+    }
+
+    /** bcl_job_retry: done 이 아닌 태스크의 lost 시도만 closed_by (재시도) */
+    public function test_job_retry_closed_by()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $job_id = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
+        $this->pdo->exec("UPDATE bcl_jobs SET state = 'failed' WHERE id = {$job_id}");
+        $this->pdo->exec("INSERT INTO bcl_pieces (id, job_id, piece_key, repo, piece_desc, state) VALUES (501, {$job_id}, 'p1', 'lms-a', 'd', 'pending'), (502, {$job_id}, 'p2', 'lms-a', 'd', 'done')");
+        $this->pdo->exec("INSERT INTO bcl_attempts (id, piece_id, attempt_no, node_id, account, status, started, closed_by) VALUES
+            (601, 501, 1, 'PC-A', 'acc', 'lost', 1, NULL),
+            (602, 501, 2, 'PC-A', 'acc', 'lost', 2, 'PC-B'),
+            (603, 501, 3, 'PC-A', 'acc', 'stopped_by_owner', 3, NULL),
+            (604, 502, 1, 'PC-A', 'acc', 'lost', 1, NULL),
+            (605, 502, 2, 'PC-A', 'acc', 'done', 2, NULL)");
+
+        bcl_job_retry($this->pdo, $key, 'a@bluesoft.co.kr', false);
+
+        $closed = $this->pdo->query("SELECT id, closed_by FROM bcl_attempts ORDER BY id")->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertSame([601 => '(재시도)', 602 => 'PC-B', 603 => null, 604 => null, 605 => null], $closed);
+    }
+
+    /** bcl_job_retry: 포털 관리자는 다른 사람의 failed 작업도 다시 시도 */
+    public function test_job_retry_관리자()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET state = 'failed' WHERE job_key = '{$key}'");
+
+        bcl_job_retry($this->pdo, $key, 'admin@bluesoft.co.kr', true);
+
+        $this->assertSame('open', bcl_job_get($this->pdo, $key)['state']);
+    }
+
+    /**
+     * bcl_job_retry: 다시 시도할 수 없는 작업 거절
+     * @dataProvider retry_rejected
+     */
+    public function test_job_retry_거절($state, $email)
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET state = '{$state}' WHERE job_key = '{$key}'");
+
+        try {
+            bcl_job_retry($this->pdo, $key, $email, false);
+            $this->fail('예외가 나지 않음');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('작업을 다시 시도할 수 없음', $e->getMessage());
+        }
+
+        $this->assertSame($state, bcl_job_get($this->pdo, $key)['state']);
+    }
+
+    public static function retry_rejected()
+    {
+        return [
+            'open' => ['open', 'a@bluesoft.co.kr'],
+            'done' => ['done', 'a@bluesoft.co.kr'],
+            '다른 사용자' => ['failed', 'b@bluesoft.co.kr'],
+        ];
+    }
+
+    /** bcl_job_retry: 없는 job_key 거절 */
+    public function test_job_retry_없는_작업()
+    {
+        $this->expectExceptionMessage('등록되지 않은 작업');
+
+        bcl_job_retry($this->pdo, 'job-999999', 'a@bluesoft.co.kr', false);
     }
 
     /** bcl_job_cancel: 포털 관리자는 다른 사람의 open 작업도 취소 */

@@ -201,12 +201,124 @@ function bcl_job_pieces($pdo, $job_key, $node_id, $epoch, $token_user, $pieces)
         $st->execute([$job['id']]);
         if ((int)$st->fetchColumn() > 0) return ['ok' => true];
 
-        $insert = $pdo->prepare("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, after_keys) VALUES (?, ?, ?, ?, ?)");
-        foreach ($pieces as $piece) {
-            $insert->execute([$job['id'], $piece['piece_id'], $piece['repo'], $piece['desc'], json_encode($piece['after'] ?? [])]);
-        }
+        bcl_pieces_insert($pdo, $job, $pieces);
         return ['ok' => true];
     });
+}
+
+/**
+ * 태스크들의 after 에서 문제를 찾는다. 이름은 대소문자를 구분한다.
+ * @param array[] $pieces piece_id 가 올바른 태스크들
+ * @return string|null 문제가 없으면 null, 있으면 400 에 실을 문구
+ */
+function bcl_pieces_after_error($pieces)
+{
+    $names = array_column($pieces, 'piece_id');
+    $graph = [];
+    foreach ($pieces as $piece) {
+        $key = $piece['piece_id'];
+        $after = $piece['after'] ?? [];
+        if (!is_array($after) || !array_is_list($after) || array_filter($after, 'is_string') !== $after) {
+            return 'after 값 오류: ' . json_encode($after, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+        $duplicates = array_diff_assoc($after, array_unique($after));
+        if ($duplicates) return 'after 중복: ' . reset($duplicates);
+        if (in_array($key, $after, true)) return 'after 에 자기 자신: ' . $key;
+        $unknown = array_diff($after, $names);
+        if ($unknown) return 'after 에 없는 태스크: ' . reset($unknown);
+        $graph[$key] = $after;
+    }
+
+    $state = [];
+    $visit = function ($key, $path) use (&$visit, &$state, $graph) {
+        if (($state[$key] ?? 0) === 2) return null;
+        if (($state[$key] ?? 0) === 1) return 'after 순환: ' . implode(' -> ', array_merge(array_slice($path, array_search($key, $path, true)), [$key]));
+        $state[$key] = 1;
+        foreach ($graph[$key] as $before) {
+            $cycle = $visit($before, array_merge($path, [$key]));
+            if ($cycle !== null) return $cycle;
+        }
+        $state[$key] = 2;
+        return null;
+    };
+    foreach (array_keys($graph) as $key) {
+        $cycle = $visit((string)$key, []);
+        if ($cycle !== null) return $cycle;
+    }
+    return null;
+}
+
+/**
+ * 진행 중인 작업의 태스크 구성을 바꾼다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @param string $node_id
+ * @param int $epoch
+ * @param string $token_user 요청한 토큰의 주인 이메일
+ * @param array{add: array{piece_id: string, repo: string, desc: string, after?: string[]}[], remove: string[], after: array<string, string[]>} $change
+ * @return array{ok: bool}
+ * @throws BclApiError 바꿀 수 없는 구성일 때
+ */
+function bcl_job_revise($pdo, $job_key, $node_id, $epoch, $token_user, $change)
+{
+    return bcl_with_job_lock($pdo, $job_key, function ($job) use ($pdo, $node_id, $epoch, $token_user, $change) {
+        if (!bcl_is_open_leader($job, $node_id, $epoch, $token_user)) return ['ok' => false];
+
+        $rows = bcl_jobs_shape($pdo, [$job])[0]['pieces'];
+        bcl_revise_check($rows, $change);
+
+        $update = $pdo->prepare("UPDATE bcl_pieces SET state = 'removed' WHERE job_id = ? AND piece_key = ?");
+        foreach ($change['remove'] as $key) $update->execute([$job['id'], $key]);
+        $update = $pdo->prepare("UPDATE bcl_pieces SET after_keys = ? WHERE job_id = ? AND piece_key = ?");
+        foreach ($change['after'] as $key => $after) $update->execute([json_encode($after), $job['id'], $key]);
+        bcl_pieces_insert($pdo, $job, $change['add']);
+        return ['ok' => true];
+    });
+}
+
+/**
+ * 바꾸려는 태스크 구성이 올바른지 확인한다.
+ * @param array[] $pieces 작업의 지금 태스크
+ * @param array{add: array[], remove: string[], after: array<string, string[]>} $change
+ * @throws BclApiError
+ */
+function bcl_revise_check($pieces, $change)
+{
+    // 결과 폴더는 Windows 에 있어 대소문자만 다른 이름도 겹친다
+    $names = array_map('strtolower', array_merge(array_column($pieces, 'piece_id'), array_column($change['add'], 'piece_id')));
+    if (count($names) > BCL_JOB_PIECES_MAX) throw new BclApiError(400, '태스크 수 초과');
+    $duplicates = array_diff_assoc($names, array_unique($names));
+    if ($duplicates) throw new BclApiError(400, 'piece_id 중복: ' . reset($duplicates));
+
+    $left = array_column(bcl_pieces_in_plan($pieces), null, 'piece_id');
+    foreach ($change['remove'] as $key) {
+        $state = $left[$key]['state'] ?? '';
+        $failed = $state === 'done' && $left[$key]['ok'] === false;
+        if ($state !== 'pending' && !$failed) throw new BclApiError(400, '뺄 수 없는 태스크: ' . $key);
+        unset($left[$key]);
+    }
+    foreach ($change['after'] as $key => $after) {
+        if (($left[$key]['state'] ?? '') !== 'pending') throw new BclApiError(400, '순서를 바꿀 수 없는 태스크: ' . $key);
+        $left[$key]['after'] = $after;
+    }
+
+    $planned = array_merge(array_values($left), $change['add']);
+    if (!$planned) throw new BclApiError(400, '남는 태스크 없음');
+    $after_error = bcl_pieces_after_error($planned);
+    if ($after_error !== null) throw new BclApiError(400, $after_error);
+}
+
+/**
+ * @param PDO $pdo
+ * @param array $job bcl_jobs 행
+ * @param array{piece_id: string, repo: string, desc: string, after?: string[]}[] $pieces
+ */
+function bcl_pieces_insert($pdo, $job, $pieces)
+{
+    $insert = $pdo->prepare("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, after_keys, model, effort) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    foreach ($pieces as $piece) {
+        $insert->execute([$job['id'], $piece['piece_id'], $piece['repo'], $piece['desc'], json_encode($piece['after'] ?? []), $piece['model'] ?? null, $piece['effort'] ?? null]);
+    }
 }
 
 /**
@@ -268,16 +380,48 @@ function bcl_piece_result($pdo, $files_dir, $job_key, $piece_key, $email, $now)
     $st->execute([$piece['id']]);
     $attempt = $st->fetch() ?: throw new BclApiError(404, '끝난 시도 없음');
 
-    $path = bcl_files_safe_path($attempt['result_path'], realpath($files_dir));
-    $tail = bcl_files_tail($path === null ? '' : (string)file_get_contents($path), BCL_RESULT_MAX_BYTES);
-
     return [
         'piece_id' => $piece['piece_key'],
         'attempt_no' => (int)$attempt['attempt_no'],
         'ok' => $attempt['ok'] === null ? null : (bool)$attempt['ok'],
-        'result' => $tail['text'],
-        'truncated' => $tail['truncated'],
-    ];
+    ] + bcl_result_body($files_dir, $attempt['result_path']);
+}
+
+/**
+ * 저장된 결과 본문.
+ * @param string $files_dir
+ * @param string|null $stored 저장된 경로
+ * @return array{result: string, truncated: bool}
+ */
+function bcl_result_body($files_dir, $stored)
+{
+    $path = bcl_files_safe_path($stored, realpath($files_dir));
+    $tail = bcl_files_tail($path === null ? '' : (string)file_get_contents($path), BCL_RESULT_MAX_BYTES);
+
+    return ['result' => $tail['text'], 'truncated' => $tail['truncated']];
+}
+
+/**
+ * 작업의 결과.
+ * @param PDO $pdo
+ * @param string $files_dir
+ * @param string $job_key
+ * @return array{job_id: string, title: string, submitter: string, state: string, fail_reason: string|null, summary: string|null, pieces: array{piece_id: string, state: string, ok: bool|null, desc: string, attempt_no: int|null, result: string|null, truncated: bool}[]}
+ * @throws BclApiError 등록되지 않은 작업
+ */
+function bcl_job_result($pdo, $files_dir, $job_key)
+{
+    $job = bcl_job_get($pdo, $job_key) ?? throw new BclApiError(404, '등록되지 않은 작업');
+    $pieces = array_map(function ($piece) use ($files_dir) {
+        $done = array_filter($piece['attempts'], fn($attempt) => $attempt['status'] === 'done');
+        $last = end($done) ?: null;
+
+        return array_intersect_key($piece, array_flip(['piece_id', 'state', 'ok', 'desc']))
+            + ['attempt_no' => $last['attempt_no'] ?? null]
+            + ($last ? bcl_result_body($files_dir, $last['result_path']) : ['result' => null, 'truncated' => false]);
+    }, bcl_pieces_in_plan($job['pieces']));
+
+    return array_intersect_key($job, array_flip(['job_id', 'title', 'submitter', 'state', 'fail_reason', 'summary'])) + ['pieces' => $pieces];
 }
 
 /**

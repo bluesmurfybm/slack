@@ -103,13 +103,13 @@ final class page_test extends TestCase
         $this->assertSame(['opus', 'xhigh'], [$job['model'], $job['effort']]);
     }
 
-    /** bcl_page_submit: model·effort 입력이 없으면 sonnet/medium */
+    /** bcl_page_submit: model·effort 입력이 없으면 auto */
     public function test_submit_model_effort_입력_없음()
     {
         $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시']);
 
         $job = bcl_job_get($this->pdo, $result['job_key']);
-        $this->assertSame(['sonnet', 'medium'], [$job['model'], $job['effort']]);
+        $this->assertSame(['auto', 'auto'], [$job['model'], $job['effort']]);
     }
 
     /** bcl_page_submit: model 이 목록에 없으면 오류, 작업 만들지 않음 */
@@ -136,6 +136,23 @@ final class page_test extends TestCase
     public function test_lowered_목표와_같음()
     {
         $this->assertFalse(bcl_page_lowered(['model' => 'opus', 'effort' => 'high'], ['model_used' => 'opus', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_lowered: 목표가 auto 면 false */
+    public function test_lowered_auto()
+    {
+        $this->assertFalse(bcl_page_lowered(['model' => 'auto', 'effort' => 'auto'], ['model_used' => 'opus', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_piece_target: auto 인 축만 태스크의 값 */
+    public function test_page_piece_target()
+    {
+        $piece = ['model' => 'opus', 'effort' => 'high'];
+
+        $this->assertSame(['model' => 'opus', 'effort' => 'high'], bcl_page_piece_target(['model' => 'auto', 'effort' => 'auto'], $piece));
+        $this->assertSame(['model' => 'sonnet', 'effort' => 'high'], bcl_page_piece_target(['model' => 'sonnet', 'effort' => 'auto'], $piece));
+        $this->assertSame(['model' => 'opus', 'effort' => 'low'], bcl_page_piece_target(['model' => 'auto', 'effort' => 'low'], $piece));
+        $this->assertSame(['model' => 'auto', 'effort' => 'auto'], bcl_page_piece_target(['model' => 'auto', 'effort' => 'auto'], ['model' => null, 'effort' => null]));
     }
 
     /** bcl_page_lowered: model_used 가 목표보다 낮으면 true */
@@ -292,6 +309,50 @@ final class page_test extends TestCase
         ]];
 
         $this->assertSame([['piece_id' => 'p1', 'node_id' => 'pc-2', 'attempt_id' => 2]], bcl_page_running_attempts($job));
+    }
+
+    /**
+     * bcl_page_duration: from 부터 to 까지를 초, 분 초, 시간 분으로
+     * @dataProvider durations
+     */
+    public function test_page_duration($from, $to, $expected)
+    {
+        $this->assertSame($expected, bcl_page_duration($from, $to));
+    }
+
+    public static function durations()
+    {
+        return [
+            'from 없음' => [null, 1000, '-'],
+            '초' => [1000, 1059, '59초'],
+            '분 초' => [1000, 1000 + 3599, '59분 59초'],
+            '시간 분' => [1000, 1000 + 3600 + 125, '1시간 2분'],
+            'to 가 앞섬' => [1000, 990, '0초'],
+        ];
+    }
+
+    /** bcl_page_md_src: 줄 처음의 [제목] 을 #### 제목 줄로, 같은 줄 내용은 다음 줄로 */
+    public function test_page_md_src_제목()
+    {
+        $md = bcl_page_md_src("[목표] 확인한다.\n[범위 - 하는 것]\n- 대상: 전부");
+
+        $this->assertSame("#### 목표\n확인한다.\n#### 범위 - 하는 것\n- 대상: 전부", $md);
+    }
+
+    /** bcl_page_md_src: 줄 가운데의 [값] 과 제목 없는 글은 그대로 */
+    public function test_page_md_src_그대로()
+    {
+        $md = bcl_page_md_src("목표: 표를 만든다.\n- 값은 [확인불가] 로 적는다");
+
+        $this->assertSame("목표: 표를 만든다.\n- 값은 [확인불가] 로 적는다", $md);
+    }
+
+    /** bcl_page_md_src: 줄 처음의 [글](주소) 링크는 그대로 */
+    public function test_page_md_src_링크()
+    {
+        $md = bcl_page_md_src("[보고서](https://example.com/r)\n[검증] 끝");
+
+        $this->assertSame("[보고서](https://example.com/r)\n#### 검증\n끝", $md);
     }
 
     /** bcl_page_job_sig: 시도 status 가 바뀌면 값이 달라짐 */
@@ -583,6 +644,26 @@ final class page_test extends TestCase
         ];
 
         $this->assertSame(['total' => 4, 'succeeded' => 1, 'failed' => 1, 'running' => 1], bcl_page_piece_progress($pieces));
+    }
+
+    /** bcl_page_piece_progress: removed 태스크는 total 에서 뺌 */
+    public function test_page_piece_progress_removed()
+    {
+        $pieces = [['state' => 'done', 'ok' => true], ['state' => 'removed', 'ok' => null], ['state' => 'removed', 'ok' => false]];
+
+        $this->assertSame(['total' => 1, 'succeeded' => 1, 'failed' => 0, 'running' => 0], bcl_page_piece_progress($pieces));
+    }
+
+    /** bcl_page_job_graph: removed 태스크는 그래프에 없음 */
+    public function test_page_job_graph_removed()
+    {
+        $piece = ['repo' => '', 'desc' => 'd', 'after' => [], 'state' => 'pending', 'ok' => null, 'attempts' => []];
+
+        $graph = bcl_page_job_graph(['state' => 'open', 'pieces' => [
+            ['piece_id' => 'a'] + $piece, ['piece_id' => 'b', 'state' => 'removed'] + $piece, ['piece_id' => 'c'] + $piece,
+        ]], sys_get_temp_dir());
+
+        $this->assertSame(['a', 'c'], array_column($graph['pieces'], 'id'));
     }
 
     /** bcl_page_download_path: files_dir 안의 result·patch·log 경로를 돌려줌 */
