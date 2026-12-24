@@ -103,6 +103,7 @@
       }
 
       var drawn = null;
+      var canvasHeight = null;
       // 범례나 단추 위에서 돌려도 브라우저가 페이지 전체를 확대하지 않게 막는다
       view.addEventListener("wheel", function (event) {
         if (!event.ctrlKey || !drawn) return;
@@ -160,6 +161,8 @@
         view.appendChild(bar);
 
         var canvas = html("div", "gcanvas");
+        if (canvasHeight === null) canvasHeight = Math.round(Math.min(window.innerHeight * 0.7, Math.max(260, layout.height * ui.zoom + 14)));
+        if (!view.parentNode.classList.contains("gfull")) canvas.style.height = canvasHeight + "px";
         var root = svg("svg", {
           viewBox: "0 0 " + layout.width + " " + layout.height,
           width: layout.width * ui.zoom,
