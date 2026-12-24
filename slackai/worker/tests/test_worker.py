@@ -1085,6 +1085,62 @@ def test_docrun_runs_as_another_account_with_the_password_kept_on_the_worker():
         "(daemon) mkdir -m 777 /data/Contents/a/assigndownload/12", "(root) chown -h daemon:daemon /data/WebRoot/a/moodle/_assigndownload"]
 
 
+def test_sudo_that_needs_a_terminal_runs_with_one_and_hides_the_password():
+    class Chan:
+        def __init__(self, rc):
+            self.channel = SimpleNamespace(recv_exit_status=lambda: rc)
+
+    class Out(Chan):
+        def __init__(self, rc, text):
+            super().__init__(rc)
+            self.text = text
+
+        def read(self):
+            return self.text.encode("utf-8")
+
+    class In:
+        def __init__(self):
+            self.wrote = b""
+
+        def write(self, data):
+            self.wrote += data
+
+    class Client:                                         # paramiko 접속 대신
+        def __init__(self):
+            self.calls = []
+
+        def exec_command(self, command, timeout=None, get_pty=False):
+            assert get_pty, "터미널을 붙여야 한다"
+            stdin = In()
+            self.calls.append((command, stdin))
+            if command.endswith("sudo -n true"):
+                return stdin, Out(1, "sudo: a password is required\r\n"), None
+            return stdin, Out(0, "s3cret\r\nstarted\r\ndaemon\r\n"), None     # 되비친 비밀번호가 섞여 나온 경우
+
+    class TtyServer:                                      # sudoers 에 requiretty 가 있는 서버
+        label, host, user = "운영서버 1", "10.0.0.1", "ubion"
+
+        def __init__(self):
+            self._client = Client()
+            self.commands = []
+
+        def run(self, command, stdin=None, timeout=90):
+            self.commands.append(command)
+            return 1, "", "sudo: sorry, you must have a tty to run sudo"
+
+    srv = TtyServer()
+    s = action.Session(server=srv, password="s3cret")
+    rc, out, err = s.root("sudo -u daemon sh -c 'whoami'")
+    assert (rc, out, err) == (0, "\nstarted\ndaemon\n", "")          # 비밀번호는 지워지고 줄바꿈은 맞춘다
+    assert srv.commands == ["sudo -n true"]                             # 터미널 없는 길로는 알아보기만 한다
+    cmds = [c for c, _ in srv._client.calls]
+    assert cmds == ["stty -echo 2>/dev/null; sudo -n true", "stty -echo 2>/dev/null; sudo -S -p '' sudo -u daemon sh -c 'whoami'"]
+    assert srv._client.calls[1][1].wrote == b"s3cret\n"
+    # 명령에 줄 입력이 있으면(crontab - 등) 터미널로 보내지 않는다
+    s.root("crontab -u root -", data="x\n")
+    assert srv.commands[-1] == "sudo -S -p '' crontab -u root -" and len(srv._client.calls) == 2
+
+
 class DocServer:
     label, host, user = "운영서버 1", "10.0.0.1", "moodle"
 

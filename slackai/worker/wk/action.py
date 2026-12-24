@@ -52,6 +52,7 @@ class Session:
     password: str = ""
     closers: list = field(default_factory=list)
     _sudo_nopass: bool | None = None
+    _sudo_tty: bool = False   # 터미널이 있어야 sudo 가 되는 서버(sudoers 의 requiretty)
 
     def close(self) -> None:
         for c in self.closers:
@@ -70,10 +71,41 @@ class Session:
             return self.server.run(command, stdin=data.encode("utf-8") if data else None, timeout=timeout)
         if self._sudo_nopass is None:
             # 비밀번호를 묻지 않는 sudo 면 stdin 에 비밀번호를 넣지 않는다(넣으면 명령의 입력으로 들어간다)
-            self._sudo_nopass = self.server.run("sudo -n true")[0] == 0
+            rc, _, err = self.server.run("sudo -n true")
+            self._sudo_nopass = rc == 0
+            # "sudo: sorry, you must have a tty to run sudo": 터미널을 붙여서 다시 알아본다
+            if rc != 0 and "tty" in err.lower():
+                probe = self._pty("sudo -n true")
+                if probe is not None:
+                    self._sudo_tty, self._sudo_nopass = True, probe[0] == 0
+        if self._sudo_tty and not data:
+            # 터미널에서는 명령에 줄 입력(data)을 따로 넣을 수 없다. 입력이 없는 명령만 이 길로 간다
+            if self._sudo_nopass:
+                return self._pty("sudo -n " + command, timeout=timeout)
+            return self._pty("sudo -S -p '' " + command, secret=self.password, timeout=timeout)
         if self._sudo_nopass:
             return self.server.run("sudo -n " + command, stdin=data.encode("utf-8") if data else None, timeout=timeout)
         return self.server.run("sudo -S -p '' " + command, stdin=(self.password + "\n" + data).encode("utf-8"), timeout=timeout)
+
+
+def _session_pty(self, command: str, secret: str = "", timeout: int = 60):
+    """터미널을 붙여 실행한다(requiretty 인 서버의 sudo). 접속 코드가 터미널을 붙여 주지 않으므로 그 접속을 직접 쓴다.
+    터미널은 출력과 오류가 한 줄기로 나오고 입력을 되비추므로, 되비춤을 끄고 그래도 섞여 나온 비밀번호는 지운다.
+    접속을 꺼낼 수 없으면 None."""
+    client = getattr(self.server, "_client", None)
+    if client is None:
+        return None
+    chan_in, chan_out, _ = client.exec_command("stty -echo 2>/dev/null; " + command, timeout=timeout, get_pty=True)
+    if secret:
+        chan_in.write((secret + "\n").encode("utf-8"))
+    out = chan_out.read().decode("utf-8", "replace").replace("\r\n", "\n")
+    rc = chan_out.channel.recv_exit_status()
+    if secret:
+        out = out.replace(secret, "")
+    return rc, out, ""
+
+
+Session._pty = _session_pty
 
 
 def allow_old_host_keys() -> None:
