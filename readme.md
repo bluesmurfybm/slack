@@ -70,6 +70,8 @@ Bluesoft 사내 포털. 로그인 하나로 **BlueBooks(book, 도서구매신청
 │   ├── guard.php, static/, styles/
 │   └── daemon/                  ★ 상주 SSH 로그 엔진(Python, 127.0.0.1:8766) — envlogd.py · ssh_jump.py · envlog_remote.sh
 │
+├── sitequote/                   SiteQuote — PHP, sitehub DB 공유. 홈페이지 문의 견적 · 유지보수 갱신 견적 · 계약. sitequote/README.md
+│
 ├── siteblog/                    SiteBlog — PHP, sitehub DB 공유. 사진 · 주제로 블로그 AI 초안을 쓰고 블루소프트 홈페이지에 등록. siteblog/README.md
 │
 ├── sitehub/                     SiteHub — PHP, 포털 세션·DB 공유. 유지보수 사이트 정보(사이트 기준). sitehub/README.md
@@ -1056,6 +1058,7 @@ DELETE api/event_words.php?kind=…       한 종류를 기본값으로         
 | envlog (Coursemos EnvLog · 운영 웹서버 로그 뷰어) | [envlog/README.md](envlog/README.md) |
 | access (Coursemos EnvHub · 학교 접속 정보) | [access/README.md](access/README.md) |
 | sitehub (SiteHub) | [sitehub/README.md](sitehub/README.md) |
+| sitequote (SiteQuote) | [sitequote/README.md](sitequote/README.md) |
 | siteblog (SiteBlog · 홈페이지 블로그 AI 초안 · 등록) | [siteblog/README.md](siteblog/README.md) |
 | schooltodo (Coursemos TaskSheet · 대학 일괄 할일) | [schooltodo/README.md](schooltodo/README.md) |
 | bluecluster (ClusterAgent · 작성 중) | [bluecluster/README.md](bluecluster/README.md) |

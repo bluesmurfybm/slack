@@ -1,0 +1,1005 @@
+// 인라인 onclick 이 전역 함수를 찾으므로 클래식 스크립트로 둔다 (sitehub 와 같다)
+const APP = {
+  quotes: [], staff: [], tpl: { item_rows: 10, manager: "" }, renewDue: [],
+  filter: { q: "", tab: "new", status: "open" },
+  open: null, prev: null, step: 1,
+  aiFiles: [], aiResult: null,   // 2단계에서 고른 파일과 받은 초안 요약 — 같은 견적을 다시 그려도 남긴다 (서버에는 저장하지 않음)
+  renewSites: [], renewOnlyNew: false,
+};
+
+const $ = id => document.getElementById(id);
+const esc = s => (s == null ? "" : String(s))
+  .replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const won = n => Number(n || 0).toLocaleString("ko-KR");
+const num = v => Number(String(v == null ? "" : v).replace(/[^\d.-]/g, "")) || 0;
+const store = {   // 탭 기억 — 막힌 브라우저에서도 화면은 그대로 돈다
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 저장 못 해도 그만 */ } },
+};
+
+const OPEN_STATUSES = ["received", "draft", "issued"];
+const DONE_STATUSES = ["issued", "won", "lost"];
+const STEPS = ["문의 · 기본 정보", "견적 범위 · AI 초안", "품목 · 금액 검토", "조건 · 산출 기준", "발행 · 계약"];
+const PRESETS = {
+  B: ["B · bluon-s 구축형 (민간)", "자체 CMS · 기능 단위 단가"],
+  C: ["C · bluon 공공기관형", "B 단가 + 공공 항목 · 예산 역산"],
+  A: ["A · Wix · 솔루션형", "SaaS 위에 구축 · 세팅 · 이관"],
+};
+const AI_EXT = ["pdf", "docx", "hwpx", "xlsx", "pptx", "txt", "md", "png", "jpg", "jpeg", "webp"];
+const AI_MAX_FILE = 20 * 1024 * 1024, AI_MAX_SEND = 22 * 1024 * 1024;
+const TABS = {
+  new: {
+    make: "신규 견적", note: "홈페이지 문의로 들어오거나 직접 등록한 건입니다. 견적 범위를 넣으면 AI 가 품목 초안을 만들고, 검토한 뒤 표준 견적 양식(xlsx)으로 발행합니다.",
+    find: "업체 · 건명 · 견적번호 · 담당자를 입력하세요",
+    head: ["상태", "견적번호", "업체 · 건명", "출처", "AI 초안", ["합계(VAT 포함)", "num"], "담당", "등록", "파일"],
+  },
+  renew: {
+    make: "유지보수 견적", note: "SiteHub 에 등록된 사이트의 다음 계약 기간 견적입니다. 직전 계약의 금액 · 기간 · 담당자로 초안을 만들고, 이전 견적서를 붙이면 AI 가 품목 · 조건을 옮겨 적습니다. 발행한 뒤 계약서 진행까지 여기서 적습니다.",
+    find: "사이트 · 고객사 · 견적번호 · 담당자를 입력하세요",
+    head: ["상태", "견적번호", "사이트 · 건명", "다음 계약 기간", "현 계약 종료", ["합계(VAT 포함)", "num"], "계약 진행", "담당", "파일"],
+  },
+};
+
+async function api(qs, opts) {
+  const r = await fetch("api.php" + (qs || ""), Object.assign({ credentials: "same-origin", cache: "no-store" }, opts || {}));
+  if (r.status === 401) {
+    location.href = "../index.php?need_login=sitequote";
+    throw new Error("unauthenticated");
+  }
+  let j = null;
+  try { j = await r.json(); } catch (e) { throw new Error("응답을 읽지 못했습니다 (" + r.status + ")"); }
+  if (!j || j.ok === false) throw new Error((j && j.error) || "요청이 실패했습니다");
+  return j;
+}
+const postJSON = body => api("", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+
+let toastT;
+function showToast(m) {
+  const el = $("toast");
+  el.textContent = m;
+  el.classList.add("show");
+  clearTimeout(toastT);
+  toastT = setTimeout(() => el.classList.remove("show"), 2600);
+}
+function openSheet(html, cls) {
+  const full = / bq-full\b/.test(" " + (cls || ""));   // 견적 한 건은 화면 전체를 쓴다 (사이트 고르기 같은 고르기 창은 가운데 창)
+  $("sheet").innerHTML = html;
+  $("sheet").className = "sheet" + (cls ? " " + cls : "");
+  $("overlay").classList.toggle("bq-full", full);
+  document.documentElement.classList.toggle("bq-lock", full);
+  $("overlay").classList.add("open");
+}
+function closeSheet() {
+  $("overlay").classList.remove("open", "bq-full");
+  document.documentElement.classList.remove("bq-lock");
+  APP.open = null;
+  history.replaceState(null, "", location.pathname);
+}
+let askResolver = null;
+function askConfirm(title, text, okLabel) {
+  $("askTitle").textContent = title;
+  $("askText").textContent = text;
+  $("askOk").textContent = okLabel || "확인";
+  $("askOverlay").classList.add("open");
+  return new Promise(r => { askResolver = r; });
+}
+function closeAsk(ok) {
+  $("askOverlay").classList.remove("open");
+  if (askResolver) { const r = askResolver; askResolver = null; r(ok); }
+}
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if ($("askOverlay").classList.contains("open")) return closeAsk(false);
+  if ($("overlay").classList.contains("open")) closeSheet();
+});
+
+const ddays = s => {
+  if (!s) return null;
+  const t = new Date(s + "T00:00:00"), n = new Date();
+  n.setHours(0, 0, 0, 0);
+  return Math.round((t - n) / 86400000);
+};
+const ddayHtml = d => d == null ? "" : d < 0 ? `<b class="bq-late">만료 ${-d}일 지남</b>` : d <= 30 ? `<b class="bq-late">D-${d}</b>` : `D-${d}`;
+const srcLabel = q => (q.source || "").startsWith("homepage:") ? "홈페이지 " + q.source.slice(9) : (q.type === "renew" ? "유지보수 갱신" : "직접 등록");
+const dim = t => `<span class="bq-dim">${t}</span>`;
+
+/* ── 목록: 신규 견적 · 유지보수 견적 두 탭 ── */
+
+const inTab = (x, tab) => tab === "renew" ? x.type === "renew" : x.type !== "renew";
+const statusOk = (x, s) => s === "open" ? OPEN_STATUSES.includes(x.status) : (!s || x.status === s);
+function matchQ(x) {
+  const q = APP.filter.q.trim().toLowerCase();
+  return !q || [x.customer, x.subject, x.quote_no, x.contact_name, x.assignee_name, x.site_name].some(v => (v || "").toLowerCase().includes(q));
+}
+
+/** 목록의 'AI 초안' 칸 — 초안을 받은 적이 있는지(data.ai.at)와 발행했는지로 가른다 */
+function aiState(x) {
+  const ai = (x.data && x.data.ai) || {};
+  if (ai.at) return DONE_STATUSES.includes(x.status) ? ["초안 반영", "a-ok"] : ["초안 검토 중", "a-doing"];
+  return ((x.data && x.data.items && x.data.items.length) || x.has_file) ? ["직접 작성", ""] : ["초안 전", ""];
+}
+
+function setTab(tab) {
+  APP.filter.tab = tab === "renew" ? "renew" : "new";
+  store.set("bq_tab", APP.filter.tab);
+  renderList();
+}
+function setStatus(s) { APP.filter.status = s; renderList(); }
+function makeQuote() { APP.filter.tab === "renew" ? openRenewPicker(false) : openQuote(0); }
+
+function renderList() {
+  const f = APP.filter, tab = f.tab, T = TABS[tab];
+  document.querySelectorAll("#tabs [data-tab]").forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+    b.querySelector("b").textContent = APP.quotes.filter(x => inTab(x, b.dataset.tab) && OPEN_STATUSES.includes(x.status)).length;
+  });
+  $("tabNote").textContent = T.note;
+  $("btnMakeLabel").textContent = T.make;
+  $("q").placeholder = T.find;
+
+  const due = APP.renewDue || [];
+  $("renewDue").hidden = tab !== "renew" || !due.length;
+  if (tab === "renew" && due.length) {
+    const names = due.slice(0, 3).map(s => `${esc(s.name)}(D-${s.dday})`).join(", ") + (due.length > 3 ? ` 외 ${due.length - 3}곳` : "");
+    $("renewDue").innerHTML = `<span>계약 종료가 60일 안인데 아직 견적이 없는 사이트가 <b>${due.length}곳</b> 있습니다 — ${names}</span>
+      <button type="button" class="btn-mini" onclick="openRenewPicker(true)">사이트 고르기</button>`;
+  }
+
+  const base = APP.quotes.filter(x => inTab(x, tab) && matchQ(x));
+  const chips = [["open", "진행 중"], ...Object.entries(BQ.statuses), ["", "전체"]];
+  $("chips").innerHTML = chips.map(([k, label]) => {
+    const n = base.filter(x => statusOk(x, k)).length;
+    if (!n && k !== "open" && k !== "" && k !== f.status) return "";
+    return `<button type="button" class="${k === f.status ? "on" : ""}" aria-pressed="${k === f.status}" onclick="setStatus('${k}')">${esc(label)}<b>${n}</b></button>`;
+  }).join("");
+
+  const rows = base.filter(x => statusOk(x, f.status));
+  $("listTitle").textContent = T.make;
+  $("count").textContent = rows.length + "건 · " + won(rows.reduce((s, x) => s + x.total, 0)) + "원";
+  $("thead").innerHTML = "<tr>" + T.head.map(h => Array.isArray(h) ? `<th class="${h[1]}">${h[0]}</th>` : `<th>${h}</th>`).join("") + "</tr>";
+  $("rows").innerHTML = rows.length ? rows.map(tab === "renew" ? rowRenew : rowNew).join("")
+    : `<tr><td colspan="9" class="bq-empty">${base.length ? "이 상태의 견적이 없습니다." : tab === "renew" ? "유지보수 견적이 없습니다. 위의 ‘유지보수 견적’으로 사이트를 골라 만듭니다." : "신규 견적이 없습니다. 홈페이지 문의가 들어오거나 ‘신규 견적’으로 등록하면 여기에 보입니다."}</td></tr>`;
+}
+
+const tag = (cls, label) => `<span class="bq-tag ${cls}">${esc(label)}</span>`;
+const fileCell = x => x.has_file
+  ? `<a class="btn-mini" href="api.php?file=${x.id}" onclick="event.stopPropagation()" title="${esc(x.file_name)}">${esc((x.file_name.split(".").pop() || "").toUpperCase())}</a>`
+  : dim("—");
+const nameCell = (x, main, sub) => `<a class="bq-open" href="?quote=${x.id}" onclick="event.preventDefault()">${esc(main)}</a>${sub}<div class="bq-sub">${esc(x.subject)}</div>`;
+
+function rowNew(x) {
+  const [aiLabel, aiCls] = aiState(x);
+  return `<tr class="st-${esc(x.status)}" onclick="openQuote(${x.id})">
+    <td>${tag("s-" + x.status, BQ.statuses[x.status] || x.status)}</td>
+    <td class="bq-no">${esc(x.quote_no) || dim("미발행")}</td>
+    <td>${nameCell(x, x.customer || x.subject, x.site_name && x.site_name !== x.customer ? " " + dim(esc(x.site_name)) : "")}</td>
+    <td class="bq-src">${esc(srcLabel(x))}</td>
+    <td>${tag(aiCls, aiLabel)}</td>
+    <td class="num">${x.total ? won(x.total) : dim("—")}</td>
+    <td>${esc(x.assignee_name) || dim("—")}</td>
+    <td class="bq-date">${esc((x.created_at || "").slice(0, 10))}</td>
+    <td class="bq-files">${fileCell(x)}</td>
+  </tr>`;
+}
+
+function rowRenew(x) {
+  const end = x.contract_id ? dim("갱신됨") : x.cur_end ? `${esc(x.cur_end)} ${ddayHtml(ddays(x.cur_end))}` : dim("—");
+  const cs = x.contract_state ? tag("c-" + x.contract_state, BQ.contractStates[x.contract_state]) : dim("—");
+  return `<tr class="st-${esc(x.status)}" onclick="openQuote(${x.id})">
+    <td>${tag("s-" + x.status, BQ.statuses[x.status] || x.status)}</td>
+    <td class="bq-no">${esc(x.quote_no) || dim("미발행")}</td>
+    <td>${nameCell(x, x.site_name || x.customer, x.site_name && x.customer && x.site_name !== x.customer ? " " + dim(esc(x.customer)) : "")}</td>
+    <td class="bq-date">${x.period_from ? esc(x.period_from) + " ~ " + esc(x.period_to || "") : dim("—")}</td>
+    <td class="bq-date">${end}</td>
+    <td class="num">${x.total ? won(x.total) : dim("—")}</td>
+    <td>${cs}</td>
+    <td>${esc(x.assignee_name) || dim("—")}</td>
+    <td class="bq-files">${fileCell(x)}</td>
+  </tr>`;
+}
+
+async function loadAll() {
+  const j = await api("?all=1");
+  APP.quotes = j.quotes; APP.staff = j.staff; APP.tpl = j.tpl; APP.renewDue = j.renew_due || [];
+  $("inboundNote").hidden = j.inbound;
+  renderList();
+}
+
+function putQuote(q) {
+  const i = APP.quotes.findIndex(x => x.id === q.id);
+  if (i >= 0) APP.quotes[i] = q; else APP.quotes.unshift(q);
+  if (q.type === "renew") APP.renewDue = (APP.renewDue || []).filter(s => s.id !== q.site_id);
+  renderList();
+}
+
+/* ── 견적 한 건: 공통 조각 ── */
+
+function blankQuote() {
+  return { id: 0, type: "new", status: "draft", quote_no: "", customer: "", contact_name: "", contact_phone: "", contact_email: "", subject: "", inquiry: "",
+           source: "manual", period_from: "", period_to: "", quote_date: new Date().toLocaleDateString("sv-SE"),
+           data: { manager: APP.tpl.manager, items: [], discount: 15, rounding: 10000, remarks: "", schedule: "", excluded: "", basis: "", cost_public: 1 },
+           total: 0, contract_state: "", contract_url: "", assignee: BQ.me.email, note: "", has_file: false, has_contract_file: false };
+}
+
+async function openQuote(id) {
+  try {
+    if (!id) {
+      APP.aiFiles = []; APP.aiResult = null;
+      return renderQuote(blankQuote(), [], null, 1);
+    }
+    const j = await api("?quote=" + id);
+    if (!APP.open || APP.open.id !== id) { APP.aiFiles = []; APP.aiResult = null; }
+    history.replaceState(null, "", "?quote=" + id);
+    renderQuote(j.quote, j.events, j.prev);
+  } catch (e) { showToast(e.message); }
+}
+
+/** 처음 여는 신규 견적이 설 단계 — 문의만 들어온 건은 AI 초안, 품목이 있으면 검토, 발행한 건은 발행 · 계약 */
+function defaultStep(q) {
+  if (!q.id) return 1;
+  if (q.has_file || DONE_STATUSES.includes(q.status)) return 5;
+  return (q.data && q.data.items && q.data.items.length) ? 3 : 2;
+}
+
+function renderQuote(q, events, prev, step) {
+  const same = !!(APP.open && q.id && APP.open.id === q.id);
+  APP.open = q; APP.prev = prev || null;
+  if (!inTab(q, APP.filter.tab)) setTab(q.type === "renew" ? "renew" : "new");   // 주소로 연 견적이면 그 탭을 뒤에 깔아 둔다
+  if (q.type === "renew") renderRenew(q, events || [], prev);
+  else renderNew(q, events || [], step != null ? step : (same ? APP.step : defaultStep(q)));
+  sumItems();
+}
+
+const opt = (map, cur) => Object.keys(map).map(k => `<option value="${esc(k)}"${k === cur ? " selected" : ""}>${esc(map[k])}</option>`).join("");
+const inp = (id, label, value, attrs) => `<div class="field"><label for="${id}">${label}</label><input type="text" id="${id}" value="${esc(value)}" ${attrs || ""}></div>`;
+const dateInp = (id, label, value) => `<div class="field"><label for="${id}">${label}</label><input type="date" id="${id}" value="${esc(value || "")}"></div>`;
+const area = (id, label, value, attrs) => `<div class="field"><label for="${id}">${label}</label><textarea id="${id}" ${attrs || ""}>${esc(value || "")}</textarea></div>`;
+function staffSelect(q) {
+  return `<div class="field"><label for="bqAssignee">우리 담당</label><select id="bqAssignee"><option value="">—</option>` +
+    APP.staff.map(s => `<option value="${esc(s.email)}"${s.email === q.assignee ? " selected" : ""}>${esc(s.name)}</option>`).join("") + `</select></div>`;
+}
+
+function headHtml(q, kicker, title) {
+  return `<div class="sheet-head"><div><span class="k">${esc(kicker)}</span><h2>${esc(title)}</h2></div>
+    <div class="bq-head-act">
+      ${q.id ? `<select id="bqStatus" aria-label="진행 상태" onchange="changeStatus(this.value)">${opt(BQ.statuses, q.status)}</select>
+                <button type="button" class="btn-mini danger" onclick="deleteQuote()">삭제</button>` : ""}
+      <button type="button" class="btn-mini ghost" aria-label="닫기" onclick="closeSheet()">✕</button>
+    </div></div>`;
+}
+
+function footSum() {
+  return `<div class="bq-foot-sum"><span class="bq-dim" id="bqCalc"></span><span class="bq-total">총계(VAT 포함) <b id="bqTotal">0</b>원</span></div>`;
+}
+
+function itemRow(x) {
+  x = x || {};
+  return `<tr>
+    <td><input type="text" data-k="group" value="${esc(x.group)}" placeholder="윗줄과 같음" list="bqGroups" aria-label="구분"></td>
+    <td><input type="text" data-k="name" value="${esc(x.name)}" placeholder="세부 항목" aria-label="세부 항목" oninput="sumItems()"></td>
+    <td><input type="text" data-k="unit" value="${esc(x.unit == null ? "식" : x.unit)}" aria-label="단위"></td>
+    <td><input type="text" data-k="qty" class="num" value="${x.qty == null ? "" : esc(x.qty)}" oninput="sumItems()" aria-label="수량"></td>
+    <td><input type="text" data-k="price" class="num" value="${x.price == null ? "" : won(x.price)}" oninput="sumItems()" aria-label="단가"></td>
+    <td class="num bq-amt"></td>
+    <td><input type="text" data-k="days" class="num" value="${x.days == null ? "" : esc(x.days)}" aria-label="소요일"></td>
+    <td><input type="text" data-k="note" value="${esc(x.note)}" aria-label="비고"></td>
+    <td><button type="button" class="btn-mini ghost" aria-label="줄 지우기" onclick="this.closest('tr').remove();sumItems()">✕</button></td>
+  </tr>`;
+}
+
+function itemsBlock(d, q) {
+  return `<div class="bq-items-wrap"><table class="bq-items">
+      <thead><tr><th>구분</th><th>세부 항목</th><th>단위</th><th>수량</th><th>단가(VAT 별도)</th><th>금액</th><th>소요일</th><th>비고</th><th></th></tr></thead>
+      <tbody id="bqItems">${(d.items || []).map(itemRow).join("")}</tbody>
+    </table></div>
+    <datalist id="bqGroups"></datalist>
+    <div class="bq-total-row">
+      <button type="button" class="btn-mini" onclick="addItem()">+ 품목 줄</button>
+      <span class="bq-manual"><label for="bqDiscount">할인</label> <input type="text" id="bqDiscount" class="num bq-narrow" value="${esc(d.discount || 0)}" oninput="sumItems()"> %</span>
+      <span class="bq-manual"><label for="bqRounding">단수조정</label> <select id="bqRounding" onchange="sumItems()">${(APP.tpl.roundings || [0]).map(r => `<option value="${r}"${r === Number(d.rounding || 0) ? " selected" : ""}>${r ? won(r) + "원 미만 버림" : "안 함"}</option>`).join("")}</select></span>
+      <span id="bqManualWrap" class="bq-manual"><label for="bqManualTotal">품목 없이 파일만 올릴 때 총계</label> <input type="text" id="bqManualTotal" class="num" value="${q.total ? won(q.total) : ""}" oninput="sumItems()"></span>
+    </div>`;
+}
+
+function condBlock(d, q, isNew) {
+  return `${area("bqRemarks", '특기사항 <span class="bq-dim">한 줄에 하나씩</span>', d.remarks, 'rows="7" oninput="updateSteps()" placeholder="예: 콘텐츠 원본 · 브랜드 가이드는 고객사 제공 기준입니다."')}
+    <div class="two">
+      ${inp("bqSchedule", '기간 안내 <span class="bq-dim">금액 없는 한 줄</span>', d.schedule || "", isNew ? 'placeholder="예: 예상 제작 기간 : 자료 준비 완료 후 10주"' : 'placeholder="예: 계약 기간 : 2027.01.01 ~ 2027.12.31"')}
+      ${area("bqExcluded", '별도 비용 <span class="bq-dim">본 견적 미포함 · 한 줄에 하나씩</span>', d.excluded, 'rows="5" oninput="updateSteps()" placeholder="예: 도메인 · 메일 계정 비용"')}
+    </div>
+    <div class="two">
+      ${area("bqBasis", '산출 기준 <span class="bq-dim">견적상세내역 아래 ※ 산출 기준 · 비우면 표준 문장</span>', d.basis, 'rows="5" placeholder="예: 디자인은 레이아웃 유형 5종, 퍼블리싱은 메인 1p + 서브 22p 기준입니다."')}
+      <div class="field"><span class="bq-lbl">원가산출내역서 (공공 제출용)</span>
+        <label class="bq-check"><input type="checkbox" id="bqCostPublic" onchange="updateSteps()"${d.cost_public === 0 || d.cost_public === "0" ? "" : " checked"}> 원가산출_공공 시트를 함께 만든다</label>
+        <span class="bq-dim">직접인건비 + 제경비 110% + 기술료 20% + 직접경비. 투입 M/M 은 공급가에서 역산하며, 등급별 노임단가는 예시값이라 제출 전 KOSA 공표값으로 갱신해야 합니다.${isNew ? "" : " 유지보수는 2등급 기준입니다."}</span>
+      </div>
+    </div>
+    ${area("bqNote", '내부 메모 <span class="bq-dim">견적서에 나가지 않습니다</span>', q.note, 'rows="2"')}`;
+}
+
+function fileBlock(q) {
+  const file = q.has_file
+    ? `<a class="btn-mini primary" href="api.php?file=${q.id}">${esc(q.file_name)}</a>${q.issued_at ? " " + dim(esc(q.issued_at.slice(0, 16)) + " 발행") : ""}`
+    : dim("아직 발행한 견적서가 없습니다.");
+  return `<div class="bq-line">${file}
+      <span class="bq-spacer"></span>
+      ${q.id ? `<label class="btn-mini" title="따로 만든 견적서(xlsx · pdf · hwpx)를 올려 붙입니다">따로 만든 파일 올리기<input type="file" accept=".xlsx,.pdf,.hwpx" hidden onchange="uploadFile(this)"></label>` : ""}
+    </div>`;
+}
+
+function contractBlock(q) {
+  if (!q.id) return dim("저장한 뒤에 씁니다.");
+  return `<div class="bq-grid3">
+      <div class="field"><label for="bqCState">계약서 진행</label><select id="bqCState" onchange="changeContractState(this.value)">${opt(BQ.contractStates, q.contract_state || "")}</select></div>
+      <div class="field bq-span2"><label for="bqCUrl">계약서 링크</label><input type="text" id="bqCUrl" value="${esc(q.contract_url || "")}" placeholder="공유 드라이브 주소"></div>
+    </div>
+    <div class="bq-line">
+      ${q.has_contract_file ? `<a class="btn-mini primary" href="api.php?contract_file=${q.id}">${esc(q.contract_name)}</a>` : ""}
+      <button type="button" class="btn-mini" onclick="buildContract()" ${APP.tpl.contract_tpl ? "" : 'disabled title="sitequote/templates/contract.hwpx 양식을 넣으면 켜집니다"'}>계약서 만들기</button>
+      ${APP.tpl.contract_tpl ? "" : dim("계약서 양식 파일이 아직 없습니다.")}
+      <span class="bq-spacer"></span>
+      ${q.site_id ? (q.contract_id ? dim("SiteHub 계약 탭에 반영됨")
+        : q.status === "won" ? '<button type="button" class="btn-mini primary" onclick="registerContract()" title="이 기간 · 금액으로 SiteHub 의 계약 탭에 새 계약을 넣습니다">SiteHub 계약 탭에 넣기</button>'
+        : dim("수주로 바꾸면 SiteHub 계약 탭에 넣을 수 있습니다")) : ""}
+    </div>`;
+}
+
+const eventsBlock = events => `<ul class="bq-events">${events.map(e => `<li><i>${esc(e.at.slice(0, 16))}</i> <b>${esc(e.user_name)}</b> ${esc(e.text)}</li>`).join("") || '<li class="bq-dim">기록이 없습니다.</li>'}</ul>`;
+
+function readItems() {
+  return [...document.querySelectorAll("#bqItems tr")].map(tr => {
+    const o = {};
+    tr.querySelectorAll("input").forEach(i => { o[i.dataset.k] = i.value.trim(); });
+    return { group: o.group, name: o.name, unit: o.unit, qty: o.qty === "" ? null : num(o.qty), price: o.price === "" ? null : num(o.price),
+             days: o.days === "" ? null : num(o.days), note: o.note };
+  }).filter(x => x.name || x.qty || x.price);
+}
+
+// 서버 bq_calc 와 같은 식 — 소계 → 할인 → 단수조정 → 공급가 → 부가세 → 총계
+function calcNow() {
+  let sub = 0;
+  document.querySelectorAll("#bqItems tr").forEach(tr => { sub += num(tr.querySelector('[data-k="qty"]').value) * num(tr.querySelector('[data-k="price"]').value); });
+  sub = Math.round(sub);
+  const has = readItems().length > 0;
+  const disc = -Math.round(sub * Math.min(100, Math.max(0, num($("bqDiscount").value))) / 100);
+  const r = Number($("bqRounding").value) || 0;
+  const rnd = r > 0 ? -((sub + disc) % r) : 0;
+  const supply = sub + disc + rnd, vat = Math.round(supply * 0.1);
+  return { has, sub, disc, rnd, supply, vat, total: has ? supply + vat : num($("bqManualTotal").value) };
+}
+
+function sumItems() {
+  if (!$("bqItems")) return;
+  document.querySelectorAll("#bqItems tr").forEach(tr => {
+    const a = num(tr.querySelector('[data-k="qty"]').value) * num(tr.querySelector('[data-k="price"]').value);
+    tr.querySelector(".bq-amt").textContent = a ? won(a) : "";
+  });
+  const c = calcNow();
+  $("bqCalc").innerHTML = c.has
+    ? `소계 ${won(c.sub)}${c.disc ? ` · 할인 ${won(c.disc)}` : ""}${c.rnd ? ` · 단수조정 ${won(c.rnd)}` : ""} → 공급가 <b>${won(c.supply)}</b> + 부가세 ${won(c.vat)}`
+    : "품목 없음";
+  $("bqTotal").textContent = won(c.total);
+  $("bqManualWrap").hidden = c.has;
+  $("bqGroups").innerHTML = [...new Set(readItems().map(x => x.group).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join("");
+  if ($("bqDiff")) {
+    const p = APP.prev;
+    let t = "", cls = "";
+    if (p && p.total != null && c.total) {
+      const d = c.total - p.total;
+      t = d === 0 ? "직전 계약과 같은 금액입니다." : `직전 계약(${won(p.total)}원) 대비 ${d > 0 ? "+" : "−"}${won(Math.abs(d))}원 (${d > 0 ? "+" : "−"}${(Math.abs(d) / p.total * 100).toFixed(1)}%)`;
+      cls = d > 0 ? "up" : d < 0 ? "down" : "";
+    } else if (!p) t = "직전 계약이 없어 비교하지 않습니다.";
+    $("bqDiff").textContent = t;
+    $("bqDiff").className = "bq-diff " + cls;
+  }
+  updateSteps();
+}
+
+function addItem() {
+  if (document.querySelectorAll("#bqItems tr").length >= APP.tpl.item_rows) return showToast(`양식의 품목 줄은 ${APP.tpl.item_rows}줄까지입니다.`);
+  $("bqItems").insertAdjacentHTML("beforeend", itemRow());
+  const last = $("bqItems").lastElementChild;
+  if (last) last.querySelector('[data-k="name"]').focus();
+}
+
+/* ── 신규 견적: 다섯 단계 (A안) ── */
+
+function renderNew(q, events, step) {
+  const d = q.data || {}, ai = d.ai || {}, isNew = !q.id;
+  openSheet(`
+    ${headHtml(q, `신규 견적 · ${srcLabel(q)} · ${q.quote_no || "미발행"}`, isNew ? "새 견적" : (q.customer || q.subject))}
+    <nav class="bq-steps" id="bqSteps" aria-label="견적 작성 단계">
+      ${STEPS.map((t, i) => `<button type="button" data-step="${i + 1}" onclick="goStep(${i + 1})"><span class="n">${i + 1}</span><span class="t"><b>${t}</b><i id="bqStepSub${i + 1}"></i></span></button>`).join("")}
+    </nav>
+    <div class="sheet-body">
+      <section class="bq-step" data-step="1" aria-label="${STEPS[0]}">
+        ${q.inquiry ? `<div class="bq-inquiry"><b>문의 내용</b>${q.ext_url ? ` <a href="${esc(q.ext_url)}" target="_blank" rel="noopener">원문 보기</a>` : ""}<p>${esc(q.inquiry)}</p></div>` : ""}
+        <div class="bq-grid3">
+          ${inp("bqCustomer", "업체 · 기관", q.customer, 'oninput="updateSteps()"')}
+          ${staffSelect(q)}
+          ${dateInp("bqDate", "견적일", q.quote_date)}
+        </div>
+        ${inp("bqSubject", "건명", q.subject, 'oninput="updateSteps()" placeholder="예: 기업 홈페이지 신규 구축 견적의 건"')}
+        <div class="bq-grid3">
+          ${inp("bqCName", "고객 담당자", q.contact_name, 'oninput="updateSteps()"')}${inp("bqCPhone", "연락처", q.contact_phone)}${inp("bqCEmail", "이메일", q.contact_email)}
+        </div>
+        <div class="two">
+          ${inp("bqNo", "견적번호", q.quote_no, 'placeholder="발행할 때 자동 (BLUE연월-순번)"')}
+          ${inp("bqManager", "견적서의 담당자", d.manager || "", 'placeholder="예: 홍길동 책임(043-219-0000)"')}
+        </div>
+        ${q.site_name ? `<p class="bq-dim">SiteHub 사이트 ${esc(q.site_name)} 에 연결된 견적입니다.</p>` : ""}
+        ${isNew ? `<p class="bq-dim">다음 단계로 넘어갈 때 견적을 한 번 저장합니다(작성 중). 업체나 건명 중 하나는 적어야 합니다.</p>` : ""}
+      </section>
+
+      <section class="bq-step" data-step="2" aria-label="${STEPS[1]}">
+        <div class="bq-ai2">
+          <div class="bq-ai-in">
+            <div class="field"><span class="bq-lbl" id="bqPresetLbl">단가 기준 <span class="bq-dim">사람이 고릅니다</span></span>
+              <div class="bq-presets" role="radiogroup" aria-labelledby="bqPresetLbl">
+                ${["B", "C", "A"].map(k => `<label class="bq-preset"><input type="radio" name="bqAiPreset" value="${k}"${k === (ai.preset || "B") ? " checked" : ""}><b>${PRESETS[k][0]}</b><span>${PRESETS[k][1]}</span></label>`).join("")}
+              </div></div>
+            <div class="field"><label for="bqAiBudget">예산 <span class="bq-dim">VAT 포함 · 없으면 비움</span></label>
+              <input type="text" id="bqAiBudget" class="num" value="${ai.budget ? won(ai.budget) : ""}" placeholder="예: 22,000,000">
+              <span class="bq-dim">비우면 프리셋 단가에 할인 15%. 넣으면 공급가로 역산하고 할인은 0 입니다.</span></div>
+            ${area("bqAiScope", '견적 범위 · 요청 내용 <span class="bq-dim">문의 원문이 기본으로 들어옵니다</span>', ai.scope || q.inquiry || "", 'rows="5" placeholder="예: 기업 홈페이지 신규 구축. 메인 + 서브 20p, 국 · 영문, 게시판 4종, 제품 DB(약 120건) 이관, 반응형."')}
+            <div class="field"><span class="bq-lbl">파일 <span class="bq-dim">제안요청서 · 과업지시서 · 요구사항 목록 · 화면 캡처</span></span>
+              <div class="bq-files" id="bqAiFileList"></div>
+              <label class="bq-drop" id="bqDrop" ondragenter="this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="this.classList.remove('over')">
+                <input type="file" id="bqAiFiles" multiple accept="${AI_EXT.map(x => "." + x).join(",")}" onchange="addAiFiles(this.files); this.value = ''" aria-label="견적 범위 파일 고르기">
+                <b>파일을 끌어다 놓거나 눌러서 고릅니다</b>
+                <span class="bq-dim">pdf · docx · hwpx · xlsx · pptx · 이미지 · 파일당 20MB · 구형 .hwp 는 hwpx 나 PDF 로</span>
+              </label></div>
+            <div class="field"><label for="bqAiModel">AI 모델 <span class="bq-dim">고르지 않으면 기본 모델</span></label>
+              <select id="bqAiModel">${aiModelOptions(ai.model)}</select></div>
+            <div class="bq-line">
+              <button type="button" class="btn-submit" id="bqAiBtn" onclick="aiDraft()">AI 로 품목 채우기</button>
+              <span class="bq-dim" id="bqAiStatus" role="status">보통 1~3분 걸립니다</span>
+            </div>
+          </div>
+          <aside class="bq-ai-result" id="bqAiResult" aria-live="polite"></aside>
+        </div>
+      </section>
+
+      <section class="bq-step" data-step="3" aria-label="${STEPS[2]}">
+        ${itemsBlock(d, q)}
+        <p class="bq-dim">칸을 눌러 바로 고칩니다. 구분이 같은 줄끼리 견적서의 대분류 하나로 묶입니다(비우면 윗줄과 같은 구분). ‘설계 · 기획’ 구분은 견적서 시트에서 감추고 금액만 합계에 넣으며, 견적상세내역 시트에는 남습니다.</p>
+      </section>
+
+      <section class="bq-step" data-step="4" aria-label="${STEPS[3]}">
+        ${condBlock(d, q, true)}
+      </section>
+
+      <section class="bq-step" data-step="5" aria-label="${STEPS[4]}">
+        <div class="field"><span class="bq-lbl">발행하면 만드는 xlsx <span class="bq-dim">사내 견적서 스킬(bluesoft-quote) 양식 그대로 · Pretendard · 로고 · 직인</span></span>
+          <div class="bq-sheets">
+            <div><b>견적서</b><span>대분류별 금액 · 특기사항 · 기간 안내 · 별도 비용</span></div>
+            <div><b>견적상세내역</b><span>품목 줄 전체(단위 · 수량 · 단가 · 소요일)와 ※ 산출 기준</span></div>
+            <div id="bqSheetCost"><b>원가산출_공공</b><span>4단계에서 체크했을 때만 만듭니다</span></div>
+          </div></div>
+        <p class="bq-dim">견적번호는 처음 발행할 때 그 달의 다음 순번(BLUE연월-순번)으로 매기고, 공용 드라이브의 블루견적 › 연도 폴더에도 같은 이름으로 보관합니다. 다시 발행하면 앞의 파일을 바꿉니다.</p>
+        ${fileBlock(q)}
+        <div class="bq-sec">계약</div>
+        ${contractBlock(q)}
+        <div class="bq-sec">진행 기록</div>
+        ${eventsBlock(events)}
+      </section>
+    </div>
+    <div class="sheet-foot bq-foot">
+      ${footSum()}
+      <button type="button" class="btn-ghost" id="bqPrev" onclick="goStep(APP.step - 1)">이전</button>
+      <button type="button" class="btn-ghost" onclick="saveQuote(false)">저장</button>
+      <button type="button" class="btn-submit" id="bqNext" onclick="goStep(APP.step + 1)"></button>
+      <button type="button" class="btn-submit" id="bqIssue" onclick="saveQuote(true)" title="저장하고 표준 견적 양식(xlsx)으로 만듭니다">${q.has_file ? "저장하고 다시 발행" : "저장하고 발행"}</button>
+    </div>`, "bq-wide bq-stepped bq-full");
+  renderAiFiles();
+  renderAiResult();
+  goStep(step, true);
+}
+
+async function goStep(n, first) {
+  n = Math.max(1, Math.min(STEPS.length, n));
+  // 새 견적은 1단계를 넘어갈 때 한 번 저장해 id 를 받는다 — AI 초안 기록 · 파일 올리기 · 발행이 이 견적에 붙는다
+  if (!first && n > 1 && !APP.open.id) {
+    if (!$("bqCustomer").value.trim() && !$("bqSubject").value.trim()) { $("bqCustomer").focus(); return showToast("업체나 건명 중 하나는 적어 주세요."); }
+    return saveQuote(false, n);
+  }
+  APP.step = n;
+  document.querySelectorAll(".bq-step").forEach(s => { s.hidden = Number(s.dataset.step) !== n; });
+  $("bqPrev").hidden = n === 1;
+  $("bqNext").hidden = n === STEPS.length;
+  $("bqIssue").hidden = n !== STEPS.length;
+  if (n < STEPS.length) $("bqNext").textContent = "다음: " + STEPS[n];
+  updateSteps();
+  if (!first) {
+    const b = document.querySelector("#sheet .sheet-body");
+    if (b) b.scrollTop = 0;
+    const btn = document.querySelector(`#bqSteps [data-step="${n}"]`);
+    if (btn && document.activeElement && document.activeElement.closest && document.activeElement.closest("#bqSteps")) btn.focus();
+  }
+}
+
+const lineCount = id => ($(id) ? $(id).value : "").split("\n").map(s => s.trim()).filter(Boolean).length;
+
+/** 단계 단추의 완료 표시와 한 줄 요약 — 화면에 적힌 값으로 그때그때 다시 센다 */
+function updateSteps() {
+  if (!$("bqSteps") || !APP.open) return;
+  const q = APP.open, ai = (q.data && q.data.ai) || {}, items = readItems(), c = calcNow();
+  const cust = $("bqCustomer").value.trim(), subj = $("bqSubject").value.trim(), who = $("bqCName").value.trim();
+  const rem = lineCount("bqRemarks"), exc = lineCount("bqExcluded");
+  const st = [
+    [!!q.id && !!(cust || subj), cust ? cust + (who ? " · " + who : "") : (subj || "업체 · 건명을 적으세요")],
+    [!!ai.at || items.length > 0, ai.at ? `초안 받음 · 단가 ${ai.preset || "B"}` : items.length ? "직접 작성" : "범위를 넣고 AI 초안"],
+    [items.length > 0 || c.total > 0, items.length ? `${items.length}줄 · 공급가 ${won(c.supply)}` : c.total ? `총계 ${won(c.total)} (파일)` : "품목 없음"],
+    [rem + exc > 0 || !!($("bqSchedule").value.trim() || $("bqBasis").value.trim()), rem + exc ? `특기사항 ${rem}줄 · 별도 비용 ${exc}줄` : "비우면 표준 문장"],
+    [!!q.has_file, q.has_file ? `${q.quote_no || "파일"} 발행됨` : "미발행"],
+  ];
+  st.forEach(([done, sub], i) => {
+    const b = document.querySelector(`#bqSteps [data-step="${i + 1}"]`);
+    const on = APP.step === i + 1;
+    b.classList.toggle("on", on);
+    b.classList.toggle("done", done && !on);
+    b.setAttribute("aria-current", on ? "step" : "false");
+    b.querySelector("i").textContent = sub;
+  });
+  const cost = $("bqSheetCost");
+  if (cost) cost.classList.toggle("off", !$("bqCostPublic").checked);
+}
+
+/* ── AI 초안: 범위 글 · 파일 → 품목 · 특기사항 · 별도 비용 (저장 · 발행은 사람이) ── */
+
+function addAiFiles(list) {
+  for (const f of list) {
+    const ext = (f.name.split(".").pop() || "").toLowerCase();
+    if (ext === "hwp") { showToast(`${f.name} — 구형 .hwp 는 못 읽습니다. 한글에서 hwpx 나 PDF 로 저장해 올려 주세요.`); continue; }
+    if (!AI_EXT.includes(ext)) { showToast(`${f.name} — 읽을 수 없는 형식입니다.`); continue; }
+    if (f.size > AI_MAX_FILE) { showToast(`${f.name} — 파일당 20MB 까지입니다.`); continue; }
+    if (APP.aiFiles.some(x => x.name === f.name && x.size === f.size)) continue;
+    APP.aiFiles.push(f);
+  }
+  renderAiFiles();
+}
+function removeAiFile(i) { APP.aiFiles.splice(i, 1); renderAiFiles(); }
+function renderAiFiles() {
+  const el = $("bqAiFileList");
+  if (!el) return;
+  el.innerHTML = APP.aiFiles.map((f, i) => `<span class="bq-file">${esc(f.name)} <span class="bq-dim">${f.size >= 1048576 ? (f.size / 1048576).toFixed(1) + "MB" : Math.ceil(f.size / 1024) + "KB"}</span>
+    <button type="button" aria-label="${esc(f.name)} 빼기" onclick="removeAiFile(${i})">✕</button></span>`).join("");
+  el.hidden = !APP.aiFiles.length;
+}
+
+function renderAiResult() {
+  const el = $("bqAiResult");
+  if (!el) return;
+  const r = APP.aiResult, ai = (APP.open.data && APP.open.data.ai) || {};
+  if (r) {
+    const notes = (r.notes || []).map(n => `<li>${esc(n)}</li>`).join("");
+    el.innerHTML = `<b class="bq-ai-h">AI 초안 결과</b>
+      <ul class="bq-ai-facts">
+        <li>품목 ${r.items}줄 · 구분 ${r.groups}개</li>
+        <li>공급가 ${won(r.calc.supply)} · 총계 ${won(r.calc.total)}원</li>
+        <li>특기사항 ${r.remarks}줄 · 별도 비용 ${r.excluded}줄${r.schedule ? " · 기간 안내" : ""}</li>
+        <li class="bq-dim">${esc(r.model)} · ${r.seconds}초 · 토큰 ${won(r.usage.input)} / ${won(r.usage.output)}</li>
+      </ul>
+      ${r.summary || notes ? `<div class="bq-ai-notes"><b>내부 검토 메모</b> <span class="bq-dim">저장되지 않습니다</span>${r.summary ? `<p>${esc(r.summary)}</p>` : ""}${notes ? `<ul>${notes}</ul>` : ""}</div>` : ""}
+      <p class="bq-dim">초안은 다음 단계의 폼에만 채웠습니다. 검토하고 저장 · 발행하세요.</p>
+      <button type="button" class="btn-mini primary" onclick="goStep(3)">품목 검토하기</button>`;
+  } else if (ai.at) {
+    el.innerHTML = `<b class="bq-ai-h">지난 AI 초안</b>
+      <ul class="bq-ai-facts"><li>${esc(ai.at.slice(0, 16))} · 단가 ${esc(ai.preset || "B")}${ai.budget ? ` · 예산 ${won(ai.budget)}원` : ""}</li><li class="bq-dim">${esc(ai.model || "")}</li></ul>
+      <p class="bq-dim">다시 누르면 지금 적힌 품목 · 특기사항 · 별도 비용을 새 초안으로 바꿉니다.</p>`;
+  } else {
+    el.innerHTML = `<b class="bq-ai-h">AI 초안은 이렇게 만듭니다</b>
+      <ul class="bq-ai-facts">
+        <li>고른 단가 기준(사내 견적서 스킬의 프리셋)으로 품목 · 수량 · 단가를 잡습니다.</li>
+        <li>특기사항 · 기간 안내 · 별도 비용 · 산출 기준도 채웁니다.</li>
+        <li>결과는 폼에만 들어갑니다. 저장과 발행은 검토한 사람이 합니다.</li>
+      </ul>`;
+  }
+}
+
+/** AI 모델 고르기 — 이 견적에서 마지막으로 쓴 모델, 없으면 기본(설정) 모델이 골라져 있다 */
+function aiModelOptions(last) {
+  const list = APP.tpl.ai_models || [];
+  const pick = list.some(m => m.id === last) ? last : APP.tpl.ai_model;
+  return list.map(m => `<option value="${esc(m.id)}"${m.id === pick ? " selected" : ""}>${esc(m.label)}</option>`).join("");
+}
+
+function fillDraft(d) {
+  $("bqItems").innerHTML = d.items.map(itemRow).join("");
+  $("bqDiscount").value = d.discount || 0;
+  $("bqRounding").value = String(d.rounding || 0);
+  $("bqRemarks").value = d.remarks || ""; $("bqSchedule").value = d.schedule || ""; $("bqExcluded").value = d.excluded || ""; $("bqBasis").value = d.basis || "";
+}
+
+async function aiDraft() {
+  const btn = $("bqAiBtn"), st = $("bqAiStatus");
+  const preset = (document.querySelector('input[name="bqAiPreset"]:checked') || {}).value || "B";
+  const scope = $("bqAiScope").value, budget = $("bqAiBudget").value;
+  if (!scope.trim() && !APP.aiFiles.length) { showToast("견적 범위를 적거나 파일을 올려 주세요"); return; }
+  const size = APP.aiFiles.reduce((s, f) => s + f.size, 0);
+  if (size > AI_MAX_SEND) { showToast("파일을 합쳐 22MB 까지 보낼 수 있습니다. 몇 개를 빼 주세요."); return; }
+  if (readItems().length && !await askConfirm("품목 바꾸기", "지금 적혀 있는 품목 · 특기사항 · 별도 비용을 AI 초안으로 바꿉니다. 계속할까요?", "바꾸기")) return;
+  const fd = new FormData();
+  fd.append("action", "ai_draft"); fd.append("id", APP.open.id || 0);
+  fd.append("preset", preset); fd.append("budget", budget); fd.append("scope", scope);
+  if ($("bqAiModel")) fd.append("model", $("bqAiModel").value);
+  fd.append("customer", $("bqCustomer").value); fd.append("subject", $("bqSubject").value); fd.append("manager", $("bqManager").value);
+  for (const f of APP.aiFiles) fd.append("files[]", f);
+  // 생각 + 품목 JSON 이라 1~3분 걸린다 — 멈춘 게 아님을 알게 지난 시간을 보여 준다
+  const quoteId = APP.open.id, t0 = Date.now(), tick = () => { st.textContent = `산정 중… ${Math.round((Date.now() - t0) / 1000)}초 (보통 1~3분)`; };
+  btn.disabled = true; tick();
+  const timer = setInterval(tick, 1000);
+  try {
+    const r = await fetch("api.php", { method: "POST", body: fd, credentials: "same-origin" });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || "실패");
+    if (!APP.open || APP.open.id !== quoteId || !$("bqItems")) return;   // 기다리는 동안 다른 견적을 열었으면 버린다
+    const d = j.draft;
+    fillDraft(d);
+    const secs = j.seconds || Math.round((Date.now() - t0) / 1000);
+    APP.open.data = Object.assign({}, APP.open.data, { ai: { at: new Date().toLocaleString("sv-SE"), model: j.model, preset, budget: String(num(budget) || ""), scope } });
+    APP.aiResult = {
+      items: d.items.length, groups: new Set(d.items.map(x => x.group).filter(Boolean)).size, calc: j.calc, summary: j.summary, notes: j.notes || [],
+      remarks: (d.remarks || "").split("\n").filter(s => s.trim()).length, excluded: (d.excluded || "").split("\n").filter(s => s.trim()).length,
+      schedule: !!d.schedule, model: j.model, seconds: secs, usage: j.usage,
+    };
+    sumItems();
+    renderAiResult();
+    st.textContent = `${d.items.length}줄 · 총계 ${won(j.calc.total)}원 · ${secs}초`;
+    showToast("품목을 채웠습니다 — 3단계에서 검토하고 저장하세요");
+  } catch (e) { st.textContent = e.message; showToast(e.message); }
+  finally { clearInterval(timer); btn.disabled = false; }
+}
+
+/* ── 저장 · 발행 · 상태 ── */
+
+function formValues() {
+  const q = APP.open, v = (id, dflt) => $(id) ? $(id).value : (dflt == null ? "" : dflt);
+  const d = q.data || {};
+  const ai = Object.assign({}, d.ai || {});
+  if ($("bqAiScope")) {
+    ai.scope = $("bqAiScope").value;
+    ai.budget = String(num($("bqAiBudget").value) || "");
+    const p = document.querySelector('input[name="bqAiPreset"]:checked');
+    if (p) ai.preset = p.value;
+  }
+  if ($("bqRefAsk")) ai.scope = $("bqRefAsk").value;
+  return {
+    action: "save", id: q.id, site_id: q.site_id || 0, type: q.type || "new",
+    customer: v("bqCustomer", q.customer), assignee: v("bqAssignee", q.assignee), subject: v("bqSubject", q.subject),
+    contact_name: v("bqCName", q.contact_name), contact_phone: v("bqCPhone", q.contact_phone), contact_email: v("bqCEmail", q.contact_email),
+    period_from: v("bqFrom", q.period_from || ""), period_to: v("bqTo", q.period_to || ""), quote_date: v("bqDate", q.quote_date || ""), quote_no: v("bqNo", q.quote_no),
+    manager: v("bqManager", d.manager || ""), items: readItems(), total: v("bqManualTotal", ""), discount: v("bqDiscount", 0), rounding: Number(v("bqRounding", 0)),
+    remarks: v("bqRemarks", d.remarks), schedule: v("bqSchedule", d.schedule), excluded: v("bqExcluded", d.excluded), basis: v("bqBasis", d.basis),
+    cost_public: $("bqCostPublic") ? ($("bqCostPublic").checked ? 1 : 0) : (d.cost_public === 0 ? 0 : 1),
+    note: v("bqNote", q.note || ""), inquiry: q.inquiry || "", contract_url: v("bqCUrl", q.contract_url || ""), ai,
+  };
+}
+
+/** 발행 전에 빠진 칸을 찾아 그 칸이 있는 단계로 데려간다 — 서버도 같은 것을 막지만, 단계형 화면에서는 칸이 다른 단계에 숨어 있다 */
+function issueGap() {
+  const need = [
+    [!$("bqCustomer").value.trim(), 1, "bqCustomer", "업체 · 기관을 적어 주세요."],
+    [!$("bqSubject").value.trim(), 1, "bqSubject", "건명을 적어 주세요."],
+    [!$("bqManager").value.trim(), 1, "bqManager", "견적서의 담당자를 적어 주세요. 예: 홍길동 책임(043-219-0000)"],
+    [!readItems().length, 3, null, "품목을 한 줄 이상 넣어야 발행할 수 있습니다."],
+  ].find(x => x[0]);
+  if (!need) return false;
+  if ($("bqSteps")) goStep(need[1]);
+  if (need[2]) $(need[2]).focus();
+  showToast(need[3]);
+  return true;
+}
+
+async function saveQuote(build, step) {
+  const wasNew = !APP.open.id;
+  if (build && issueGap()) return;
+  try {
+    let j = await postJSON(formValues());
+    if (build) {
+      j = await postJSON({ action: "build", id: j.quote.id });
+      showToast(`견적서 ${j.built.quote_no} 를 발행했습니다 · ${won(j.built.total)}원${j.built.archived ? " · 공용 드라이브에도 보관" : ""}`);
+    } else {
+      showToast(wasNew ? "견적을 만들었습니다 (작성 중)" : "저장했습니다");
+    }
+    putQuote(j.quote);
+    history.replaceState(null, "", "?quote=" + j.quote.id);
+    renderQuote(j.quote, j.events, j.prev, step);
+  } catch (e) { showToast(e.message); }
+}
+
+// 상태 · 계약 같은 한 칸짜리 동작 — 폼에 고치던 값이 있으면 먼저 저장해 화면을 다시 그릴 때 잃지 않게 한다
+async function act(body, okMsg) {
+  try {
+    await postJSON(formValues());
+    const j = await postJSON(Object.assign({ id: APP.open.id }, body));
+    putQuote(j.quote);
+    renderQuote(j.quote, j.events, j.prev);
+    showToast(typeof okMsg === "function" ? okMsg(j) : okMsg);
+  } catch (e) {
+    showToast(e.message);
+    if (APP.open && $("bqStatus")) $("bqStatus").value = APP.open.status;
+  }
+}
+const changeStatus = s => act({ action: "status", status: s }, "상태를 바꿨습니다");
+const changeContractState = s => act({ action: "contract_state", state: s }, "계약 진행을 바꿨습니다");
+const buildContract = () => act({ action: "contract_build" }, j => `계약서를 만들었습니다 (${j.built.replaced}곳 채움)`);
+
+async function registerContract() {
+  const q = APP.open;
+  if (!await askConfirm("SiteHub 계약 탭에 넣기", `${q.site_name} 에 ${q.period_from} ~ ${q.period_to} · ${won(q.total)}원(VAT 포함) 계약을 새로 넣습니다.`, "넣기")) return;
+  act({ action: "contract_register" }, "계약 탭에 넣었습니다");
+}
+
+async function uploadFile(input) {
+  if (!input.files[0]) return;
+  const fd = new FormData();
+  fd.append("action", "upload"); fd.append("id", APP.open.id); fd.append("file", input.files[0]);
+  try {
+    await postJSON(formValues());
+    const j = await api("", { method: "POST", body: fd });
+    putQuote(j.quote);
+    renderQuote(j.quote, j.events, j.prev);
+    showToast("파일을 올렸습니다");
+  } catch (e) { showToast(e.message); }
+}
+
+async function deleteQuote() {
+  const q = APP.open;
+  if (!await askConfirm("견적 삭제", `${q.customer || q.site_name || ""} · ${q.subject} 견적과 만든 파일을 지웁니다. 되돌릴 수 없습니다.`, "삭제")) return;
+  try {
+    await postJSON({ action: "delete", id: q.id });
+    APP.quotes = APP.quotes.filter(x => x.id !== q.id);
+    closeSheet();
+    renderList();
+    showToast("삭제했습니다");
+  } catch (e) { showToast(e.message); }
+}
+
+/* ── 유지보수 견적: 직전 계약 → 견적 → 발행 → 계약 → SiteHub 반영 ── */
+
+const PROGRESS = ["견적 작성", "발행", "계약서 요청", "계약서 발송", "체결 · 수주", "SiteHub 계약 반영"];
+function progressHtml(q) {
+  const cs = q.contract_state || "", items = (q.data && q.data.items) || [];
+  const done = [items.length > 0 || q.total > 0, q.has_file, ["requested", "sent", "signed"].includes(cs), ["sent", "signed"].includes(cs),
+                cs === "signed" || q.status === "won", !!q.contract_id];
+  const next = done.indexOf(false);
+  return PROGRESS.map((t, i) => `<span class="${done[i] ? "done" : i === next ? "on" : ""}"${i === next ? ' aria-current="step"' : ""}>${i + 1} ${t}</span>`).join("");
+}
+
+function prevBox(p, q) {
+  if (!p) return `<div class="bq-prev empty">${esc(q.inquiry || "계약 탭에 직전 계약이 없습니다 — 금액을 직접 넣으세요.")}</div>`;
+  return `<dl class="bq-prev">
+    <div><dt>계약 기간</dt><dd>${esc(p.start || "?")} ~ ${esc(p.end || "?")}</dd></div>
+    <div><dt>연간 금액 (VAT 포함)</dt><dd>${p.total != null ? won(p.total) + "원" : "—"}${p.amount != null && !p.vat_included ? " " + dim(`계약 탭 ${won(p.amount)}원 VAT 별도`) : ""}</dd></div>
+    <div><dt>종료까지</dt><dd>${p.dday == null ? "—" : ddayHtml(p.dday)}</dd></div>
+    <div><dt>계약 종류</dt><dd>${esc(p.kind || "—")}</dd></div>
+  </dl>`;
+}
+
+function renderRenew(q, events, prev) {
+  const d = q.data || {};
+  openSheet(`
+    ${headHtml(q, `유지보수 견적 · ${q.site_name ? "SiteHub " + q.site_name : "사이트 없음"} · ${q.quote_no || "미발행"}`, (q.site_name || q.customer) + (q.subject ? " — " + q.subject : ""))}
+    <div class="bq-progress" aria-label="진행 단계">${progressHtml(q)}</div>
+    <div class="sheet-body">
+      <div class="bq-sec">직전 계약 <span class="bq-dim">SiteHub 계약 탭에서 가져옴 · 여기서 고치지 않음</span></div>
+      ${prevBox(prev, q)}
+      <div class="bq-sec">이전 견적서 <span class="bq-dim">붙여 두면 AI 가 품목 · 금액 · 조건을 새 계약 기간에 맞춰 옮겨 적습니다</span></div>
+      ${refBlock(d)}
+      <div class="bq-sec">이번 견적</div>
+      <div class="bq-grid3">${dateInp("bqFrom", "계약 기간 시작", q.period_from)}${dateInp("bqTo", "계약 기간 끝", q.period_to)}${dateInp("bqDate", "견적일", q.quote_date)}</div>
+      ${inp("bqSubject", "건명", q.subject, 'placeholder="예: 2027년 ○○ 홈페이지 유지보수 견적의 건"')}
+      <div class="bq-grid3">${inp("bqCustomer", "업체 · 기관", q.customer)}${staffSelect(q)}${inp("bqNo", "견적번호", q.quote_no, 'placeholder="발행할 때 자동"')}</div>
+      <div class="bq-grid3">${inp("bqCName", "고객 담당자", q.contact_name)}${inp("bqCPhone", "연락처", q.contact_phone)}${inp("bqCEmail", "이메일", q.contact_email)}</div>
+      ${inp("bqManager", "견적서의 담당자", d.manager || "", 'placeholder="예: 홍길동 책임(043-219-0000)"')}
+      <div class="bq-sec">품목 · 금액 <span class="bq-dim">직전 계약 금액으로 채움 · 이전 견적서를 붙이면 그 품목으로 바꿀 수 있음</span></div>
+      ${itemsBlock(d, q)}
+      <p class="bq-diff" id="bqDiff" role="status"></p>
+      <div class="bq-sec">조건</div>
+      ${condBlock(d, q, false)}
+      <div class="bq-sec">발행 · 파일</div>
+      ${fileBlock(q)}
+      <div class="bq-sec">계약 <span class="bq-dim">발행한 뒤에 씁니다</span></div>
+      ${contractBlock(q)}
+      <div class="bq-sec">진행 기록</div>
+      ${eventsBlock(events)}
+    </div>
+    <div class="sheet-foot bq-foot">
+      ${footSum()}
+      <button type="button" class="btn-ghost" onclick="closeSheet()">닫기</button>
+      <button type="button" class="btn-ghost" onclick="saveQuote(false)">저장</button>
+      <button type="button" class="btn-submit" onclick="saveQuote(true)" title="저장하고 표준 견적 양식(xlsx)으로 만듭니다">${q.has_file ? "저장하고 다시 발행" : "저장하고 발행"}</button>
+    </div>`, "bq-wide bq-full");
+  renderRefs();
+  renderRefResult();
+}
+
+/* ── 유지보수 견적: 이전 견적서 → 품목 · 조건 (파일은 서버에 남고, 초안은 폼에만 채운다) ── */
+
+const sizeText = n => n >= 1048576 ? (n / 1048576).toFixed(1).replace(/\.0$/, "") + "MB" : Math.ceil(n / 1024) + "KB";
+function refBlock(d) {
+  return `<div class="bq-ai2">
+    <div class="bq-ai-in">
+      <div class="field">
+        <div class="bq-files" id="bqRefList"></div>
+        <label class="bq-drop" id="bqRefDrop" ondragenter="this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="this.classList.remove('over')">
+          <input type="file" id="bqRefFiles" multiple accept="${(APP.tpl.ref_ext || []).map(x => "." + x).join(",")}" onchange="addRefs([...this.files]); this.value = ''" aria-label="이전 견적서 파일 고르기">
+          <b>이전 견적서를 끌어다 놓거나 눌러서 고릅니다</b>
+          <span class="bq-dim">xlsx · pdf · docx · hwpx · 이미지 · 파일당 ${sizeText(APP.tpl.ref_bytes || 0)} · ${APP.tpl.ref_max}개까지 · 구형 xls · hwp 는 xlsx · hwpx 나 PDF 로</span>
+        </label></div>
+      ${area("bqRefAsk", '이번에 바꿀 내용 <span class="bq-dim">없으면 비움 · 이전 견적서의 금액과 구성을 그대로 이어 갑니다</span>', (d.ai || {}).scope, 'rows="2" placeholder="예: 월 단가 5% 인상, 보안 점검 연 2회 추가"')}
+      <div class="field"><label for="bqAiModel">AI 모델</label><select id="bqAiModel">${aiModelOptions((d.ai || {}).model)}</select></div>
+      <div class="bq-line">
+        <button type="button" class="btn-submit" id="bqRefBtn" onclick="refDraft()">이전 견적서로 내용 채우기</button>
+        <span class="bq-dim" id="bqRefStatus" role="status"></span>
+      </div>
+    </div>
+    <aside class="bq-ai-result" id="bqRefResult" aria-live="polite"></aside>
+  </div>`;
+}
+let refBusy = false;
+function renderRefs() {
+  const el = $("bqRefList");
+  if (!el) return;
+  const refs = APP.open.refs || [];
+  el.innerHTML = refs.map(f => `<span class="bq-file"><a href="api.php?ref=${f.id}" title="내려받기">${esc(f.name)}</a> <span class="bq-dim">${sizeText(f.size)}</span>
+    <button type="button" aria-label="${esc(f.name)} 빼기" onclick="removeRef(${f.id})">✕</button></span>`).join("");
+  el.hidden = !refs.length;
+  if (refBusy) return;
+  $("bqRefBtn").disabled = !refs.length;
+  $("bqRefStatus").textContent = refs.length ? "보통 1~2분 걸립니다" : "이전 견적서를 붙이면 누를 수 있습니다";
+}
+function renderRefResult() {
+  const el = $("bqRefResult");
+  if (!el) return;
+  const r = APP.aiResult, ai = (APP.open.data && APP.open.data.ai) || {};
+  if (!r) {
+    el.innerHTML = ai.at
+      ? `<b class="bq-ai-h">지난 초안</b><ul class="bq-ai-facts"><li>${esc(ai.at.slice(0, 16))}</li><li class="bq-dim">${esc(ai.model || "")}</li></ul><p class="bq-dim">다시 누르면 지금 적힌 품목 · 조건을 새 초안으로 바꿉니다.</p>`
+      : `<b class="bq-ai-h">이렇게 채웁니다</b><ul class="bq-ai-facts"><li>품목 · 수량 · 단가는 이전 견적서 그대로 옮깁니다.</li><li>연도와 계약 기간은 이번 견적에 적힌 기간으로 고칩니다.</li><li>특기사항 · 별도 비용 · 산출 기준도 옮깁니다.</li><li>결과는 폼에만 들어갑니다. 저장과 발행은 검토한 사람이 합니다.</li></ul>`;
+    return;
+  }
+  const gap = r.prevTotal ? r.calc.total - r.prevTotal : 0;
+  const notes = (r.notes || []).map(n => `<li>${esc(n)}</li>`).join("");
+  el.innerHTML = `<b class="bq-ai-h">이전 견적서로 채웠습니다</b>
+    <ul class="bq-ai-facts">
+      <li>품목 ${r.items}줄 · 총계 ${won(r.calc.total)}원</li>
+      <li>${!r.prevTotal ? "이전 견적서의 총계를 읽지 못했습니다. 금액을 직접 견줘 보세요." : gap ? `<b class="bq-late">이전 견적서 총계 ${won(r.prevTotal)}원과 ${won(Math.abs(gap))}원 ${gap > 0 ? "많음" : "적음"}</b>` : `이전 견적서 총계 ${won(r.prevTotal)}원과 같음`}</li>
+      <li class="bq-dim">${esc(r.model)} · ${r.seconds}초 · 토큰 ${won(r.usage.input)} / ${won(r.usage.output)}</li>
+    </ul>
+    ${r.summary || notes ? `<div class="bq-ai-notes"><b>내부 검토 메모</b> <span class="bq-dim">저장되지 않습니다</span>${r.summary ? `<p>${esc(r.summary)}</p>` : ""}${notes ? `<ul>${notes}</ul>` : ""}</div>` : ""}
+    <p class="bq-dim">아래 품목 · 조건을 검토하고 저장 · 발행하세요.</p>`;
+}
+const refOpen = id => APP.open && APP.open.id === id && $("bqRefList");   // 기다리는 동안 다른 견적을 열었으면 그 화면을 건드리지 않는다
+async function addRefs(list) {
+  const id = APP.open.id;
+  for (const f of list) {
+    const ext = (f.name.split(".").pop() || "").toLowerCase();
+    if (!(APP.tpl.ref_ext || []).includes(ext)) { showToast(`${f.name} — 읽을 수 없는 형식입니다. 구형 xls · hwp 는 xlsx · hwpx 나 PDF 로 저장해 주세요.`); continue; }
+    if (f.size > APP.tpl.ref_bytes) { showToast(`${f.name} — 이 서버는 파일 하나에 ${sizeText(APP.tpl.ref_bytes)} 까지 받습니다.`); continue; }
+    const fd = new FormData();
+    fd.append("action", "ref_upload"); fd.append("id", id); fd.append("file", f);
+    try {
+      const j = await api("", { method: "POST", body: fd });
+      if (!refOpen(id)) continue;
+      APP.open.refs = j.refs;
+      renderRefs();
+    } catch (e) { showToast(`${f.name} — ${e.message}`); }
+  }
+}
+async function removeRef(ref) {
+  const id = APP.open.id;
+  try {
+    const j = await postJSON({ action: "ref_delete", id, ref });
+    if (!refOpen(id)) return;
+    APP.open.refs = j.refs;
+    renderRefs();
+  } catch (e) { showToast(e.message); }
+}
+async function refDraft() {
+  const id = APP.open.id, ask = $("bqRefAsk").value;
+  if (!$("bqFrom").value || !$("bqTo").value) { showToast("이번 견적의 계약 기간을 먼저 적어 주세요."); return $("bqFrom").focus(); }
+  if (readItems().length && !await askConfirm("내용 바꾸기", "지금 적혀 있는 품목 · 특기사항 · 별도 비용 · 산출 기준을 이전 견적서로 만든 초안으로 바꿉니다. 계속할까요?", "바꾸기")) return;
+  const t0 = Date.now(), secs = () => Math.round((Date.now() - t0) / 1000);
+  const tick = () => { if (refOpen(id)) { $("bqRefBtn").disabled = true; $("bqRefStatus").textContent = `이전 견적서를 읽는 중… ${secs()}초 (보통 1~2분)`; } };
+  refBusy = true; tick();
+  const timer = setInterval(tick, 1000);
+  let err = "";
+  try {
+    const j = await postJSON({ action: "renew_draft", id, ask, model: $("bqAiModel").value, customer: $("bqCustomer").value, subject: $("bqSubject").value,
+                               period_from: $("bqFrom").value, period_to: $("bqTo").value, manager: $("bqManager").value });
+    if (!refOpen(id)) return;
+    fillDraft(j.draft);
+    APP.open.data = Object.assign({}, APP.open.data, { ai: { at: new Date().toLocaleString("sv-SE"), model: j.model, scope: ask } });
+    APP.aiResult = { items: j.draft.items.length, calc: j.calc, prevTotal: j.prev_total, summary: j.summary, notes: j.notes, model: j.model, seconds: j.seconds || secs(), usage: j.usage };
+    sumItems();
+    renderRefResult();
+    showToast("이전 견적서로 내용을 채웠습니다. 검토하고 저장하세요");
+  } catch (e) { err = e.message; showToast(err); }
+  finally {
+    clearInterval(timer);
+    refBusy = false;
+    if ($("bqRefList")) renderRefs();
+    if (err && refOpen(id)) $("bqRefStatus").textContent = err;
+  }
+}
+
+/* ── 유지보수 견적: 사이트 고르기 ── */
+
+async function openRenewPicker(onlyNew) {
+  try {
+    const j = await api("?renew_sites=1");
+    APP.renewSites = j.sites;
+    APP.renewOnlyNew = !!onlyNew;
+    openSheet(`
+      <div class="sheet-head"><div><span class="k">유지보수 견적</span><h2>어느 사이트의 다음 계약 견적을 만들까요</h2></div>
+        <button type="button" class="btn-mini ghost" aria-label="닫기" onclick="closeSheet()">✕</button></div>
+      <div class="sheet-body">
+        <p class="bq-dim">SiteHub 에 등록된 사이트를 계약 종료일이 가까운 순으로 보여 줍니다. 종료 30일 안은 빨간 글씨입니다.</p>
+        <div class="bq-line">
+          <div class="search bq-grow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+            <input type="text" id="renewQ" placeholder="사이트 · 고객사 이름" aria-label="사이트 검색" oninput="renderRenewSites()"></div>
+          <div class="bq-chips" id="renewChips"></div>
+        </div>
+        <div class="bq-table-wrap"><table class="bq-table">
+          <thead><tr><th>사이트</th><th>현 계약 기간</th><th>종료까지</th><th class="num">연간 금액</th><th>견적</th></tr></thead>
+          <tbody id="renewList"></tbody></table></div>
+        <div class="bq-howto"><b>고르면 이렇게 초안을 만듭니다</b>
+          <ul><li>기간은 마지막 계약 다음 날부터 1년입니다.</li>
+            <li>금액은 직전 계약의 연간 금액을 공급가로 옮깁니다 (VAT 포함 계약이면 ÷ 1.1).</li>
+            <li>12로 나누어떨어지면 ‘12개월 × 월 단가’, 아니면 ‘1식’ 한 줄로 넣습니다.</li>
+            <li>고객 담당자는 SiteHub 담당자 탭의 첫 사람으로 채웁니다.</li></ul></div>
+      </div>`, "bq-wide bq-picker");
+    renderRenewSites();
+    $("renewQ").focus();
+  } catch (e) { showToast(e.message); }
+}
+
+/** 그 사이트의 다음 기간 견적 — 지금 계약이 끝난 뒤를 덮는, 종결되지 않은 것 */
+const renewQuoteOf = s => APP.quotes.find(x => x.type === "renew" && x.site_id === s.id && x.status !== "lost" && (!s.end || (x.period_to || "") > s.end));
+function setRenewOnly(v) { APP.renewOnlyNew = v; renderRenewSites(); }
+
+function renderRenewSites() {
+  const q = $("renewQ").value.trim().toLowerCase();
+  const all = APP.renewSites.filter(s => !q || (s.name + " " + (s.customer || "")).toLowerCase().includes(q));
+  const fresh = all.filter(s => !renewQuoteOf(s));
+  $("renewChips").innerHTML = `<button type="button" class="${APP.renewOnlyNew ? "" : "on"}" aria-pressed="${!APP.renewOnlyNew}" onclick="setRenewOnly(false)">전체<b>${all.length}</b></button>
+    <button type="button" class="${APP.renewOnlyNew ? "on" : ""}" aria-pressed="${APP.renewOnlyNew}" onclick="setRenewOnly(true)">견적 없는 곳만<b>${fresh.length}</b></button>`;
+  const rows = APP.renewOnlyNew ? fresh : all;
+  $("renewList").innerHTML = rows.map(s => {
+    const x = renewQuoteOf(s);
+    const act = x ? `<button type="button" class="bq-tag s-${esc(x.status)} bq-tagbtn" onclick="openQuote(${x.id})">${esc(BQ.statuses[x.status])} · 열기</button>`
+                  : `<button type="button" class="btn-mini primary" onclick="createRenew(${s.id})">견적 만들기</button>`;
+    return `<tr>
+      <th scope="row"><b>${esc(s.name)}</b>${s.customer && s.customer !== s.name ? `<div class="bq-sub">${esc(s.customer)}</div>` : ""}</th>
+      <td class="bq-date">${s.end ? esc(s.start || "?") + " ~ " + esc(s.end) : dim("계약 종료일 없음")}</td>
+      <td class="bq-date">${s.dday == null ? dim("—") : ddayHtml(s.dday)}</td>
+      <td class="num">${s.amount ? won(s.amount) + (s.vat_included ? "" : " " + dim("VAT 별도")) : dim("—")}</td>
+      <td>${act}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="5" class="bq-empty">해당하는 사이트가 없습니다.</td></tr>`;
+}
+
+async function createRenew(siteId) {
+  const s = APP.renewSites.find(x => x.id === siteId);
+  if (s.quoted && !await askConfirm("이미 견적이 있습니다", `${s.name} 의 다음 기간 견적이 이미 있습니다. 하나 더 만들까요?`, "만들기")) return;
+  try {
+    const j = await postJSON({ action: "renew_create", site_id: siteId });
+    putQuote(j.quote);
+    history.replaceState(null, "", "?quote=" + j.quote.id);
+    renderQuote(j.quote, j.events, j.prev);
+    showToast("직전 계약으로 견적 초안을 만들었습니다");
+  } catch (e) { showToast(e.message); }
+}
+
+/* ── 시작 ── */
+
+APP.filter.tab = store.get("bq_tab") === "renew" ? "renew" : "new";
+$("q").addEventListener("input", e => { APP.filter.q = e.target.value; renderList(); });
+loadAll().then(() => {
+  const id = Number(new URLSearchParams(location.search).get("quote"));
+  if (id) openQuote(id);
+}).catch(e => showToast(e.message));
