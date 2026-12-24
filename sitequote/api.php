@@ -15,6 +15,9 @@
  *   POST {action:renew_draft, id, customer, subject, period_from, period_to, ask, model} → 붙여 둔 이전 견적서로 품목 · 조건 초안 (저장은 안 함, 응답 방식은 ai_draft 와 같다)
  *   POST {action:renew_create, site_id} → 그 사이트의 다음 계약 기간 견적 초안
  *   POST {action:contract_build, id}    → 계약서 양식 채우기
+ *   POST multipart {action:cref_upload, id, file} → 이전 계약서(hwpx · docx) 붙이기 (한 건에 하나) · 빼기는 ref_delete
+ *   POST {action:contract_draft, id, ask, sign_date, model} → 이전 계약서를 AI 가 이번 기간 · 금액으로 고쳐 쓴 새 계약서
+ *   POST multipart {action:contract_upload, id, file} → 손본 계약서 올려 바꾸기
  *   POST {action:contract_register, id} → 수주한 견적을 SiteHub 계약 탭에 넣기
  *   POST {action:delete, id}
  */
@@ -34,7 +37,7 @@ sitehub_session_release();
 
 function bq_one(PDO $pdo, int $id): array {
   $raw = bq_raw($pdo, $id);
-  return ['ok' => true, 'quote' => bq_row($raw) + ['refs' => bq_refs($pdo, $id)], 'events' => bq_events($pdo, $id), 'prev' => bq_prev_contract($pdo, $raw)];
+  return ['ok' => true, 'quote' => bq_row($raw) + ['refs' => bq_refs($pdo, $id), 'crefs' => bq_refs($pdo, $id, 'contract'), 'contract_src' => bq_contract_src_public(bq_contract_source($pdo, $raw))], 'events' => bq_events($pdo, $id), 'prev' => bq_prev_contract($pdo, $raw)];
 }
 
 try {
@@ -132,6 +135,34 @@ try {
     case 'ref_delete':
       bq_ref_delete($pdo, $me, $id, (int)($in['ref'] ?? 0));
       bq_out(['ok' => true, 'refs' => bq_refs($pdo, $id)]);
+    case 'cref_upload':
+      bq_ref_upload($pdo, $me, $id, $_FILES['file'] ?? null, 'contract');
+      bq_out(bq_one($pdo, $id));
+    case 'contract_upload':
+      bq_contract_upload($pdo, $me, $id, $_FILES['file'] ?? null);
+      bq_out(bq_one($pdo, $id));
+    case 'contract_draft':
+      // 이전 계약서 → AI 가 고칠 곳을 찾고 → 그대로 고친 새 계약서를 만든다. ai_draft 와 같이 기다리는 동안 공백을 흘린다
+      require_once __DIR__ . '/ai_lib.php';
+      set_time_limit(BQ_AI_TIMEOUT + 30);
+      header('Content-Type: application/json; charset=utf-8');
+      header('Cache-Control: no-store');
+      header('X-Accel-Buffering: no');
+      while (ob_get_level()) ob_end_flush();
+      try {
+        $raw = bq_raw($pdo, $id);
+        if ($raw['type'] !== 'renew') throw new Exception('유지보수 견적이 아닙니다.');
+        $src = bq_contract_source($pdo, $raw);
+        if (!$src) throw new Exception('이전 계약서가 없습니다 — 계약서 파일(hwpx · docx)을 먼저 붙여 주세요.');
+        $res = bq_ai_contract_draft($me, $in, $raw, $src, bq_prev_contract($pdo, $raw), function () { echo ' '; flush(); });
+        $made = bq_contract_rewrite($pdo, $me, $id, $src, $res['edits']);
+        unset($res['edits']);
+        $out = bq_one($pdo, $id) + ['contract_ai' => $res + $made];
+      } catch (Throwable $e) {
+        $out = ['ok' => false, 'error' => $e->getMessage()];
+      }
+      echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+      exit;
     case 'renew_create':
       bq_out(bq_one($pdo, bq_renew_create($pdo, $me, (int)($in['site_id'] ?? 0))));
     case 'contract_build':

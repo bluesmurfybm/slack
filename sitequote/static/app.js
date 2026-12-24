@@ -3,6 +3,7 @@ const APP = {
   quotes: [], staff: [], tpl: { item_rows: 10, manager: "" }, renewDue: [],
   filter: { q: "", tab: "new", status: "open" },
   open: null, prev: null, step: 1,
+  rstep: 1, contractAi: null, cdraft: { ask: "", sign: "" },   // 유지보수 견적의 화면(1 이전 견적서 · 2 이번 견적 · 3 계약서)과 계약서 고쳐 쓰기 결과 · 적던 값
   aiFiles: [], aiResult: null,   // 2단계에서 고른 파일과 받은 초안 요약 — 같은 견적을 다시 그려도 남긴다 (서버에는 저장하지 않음)
   renewSites: [], renewOnlyNew: false,
 };
@@ -102,6 +103,7 @@ const ddays = s => {
 const ddayHtml = d => d == null ? "" : d < 0 ? `<b class="bq-late">만료 ${-d}일 지남</b>` : d <= 30 ? `<b class="bq-late">D-${d}</b>` : `D-${d}`;
 const srcLabel = q => (q.source || "").startsWith("homepage:") ? "홈페이지 " + q.source.slice(9) : (q.type === "renew" ? "유지보수 갱신" : "직접 등록");
 const dim = t => `<span class="bq-dim">${t}</span>`;
+const today = () => new Date().toLocaleDateString("sv-SE");   // YYYY-MM-DD (이 컴퓨터의 날짜)
 
 /* ── 목록: 신규 견적 · 유지보수 견적 두 탭 ── */
 
@@ -230,7 +232,7 @@ async function openQuote(id) {
       return renderQuote(blankQuote(), [], null, 1);
     }
     const j = await api("?quote=" + id);
-    if (!APP.open || APP.open.id !== id) { APP.aiFiles = []; APP.aiResult = null; }
+    if (!APP.open || APP.open.id !== id) { APP.aiFiles = []; APP.aiResult = null; APP.contractAi = null; APP.cdraft = { ask: "", sign: "" }; }
     history.replaceState(null, "", "?quote=" + id);
     renderQuote(j.quote, j.events, j.prev);
   } catch (e) { showToast(e.message); }
@@ -247,7 +249,7 @@ function renderQuote(q, events, prev, step) {
   const same = !!(APP.open && q.id && APP.open.id === q.id);
   APP.open = q; APP.prev = prev || null;
   if (!inTab(q, APP.filter.tab)) setTab(q.type === "renew" ? "renew" : "new");   // 주소로 연 견적이면 그 탭을 뒤에 깔아 둔다
-  if (q.type === "renew") renderRenew(q, events || [], prev);
+  if (q.type === "renew") renderRenew(q, events || [], prev, step != null ? step : (same ? APP.rstep : defaultRStep(q)));
   else renderNew(q, events || [], step != null ? step : (same ? APP.step : defaultStep(q)));
   sumItems();
 }
@@ -277,22 +279,25 @@ function footSum() {
 function itemRow(x) {
   x = x || {};
   return `<tr>
-    <td><input type="text" data-k="group" value="${esc(x.group)}" placeholder="윗줄과 같음" list="bqGroups" aria-label="구분"></td>
+    <td><input type="text" data-k="group" value="${esc(x.group)}" placeholder="윗줄과 같음" list="bqGroups" aria-label="구분" onchange="sumItems()"></td>
     <td><input type="text" data-k="name" value="${esc(x.name)}" placeholder="세부 항목" aria-label="세부 항목" oninput="sumItems()"></td>
     <td><input type="text" data-k="unit" value="${esc(x.unit == null ? "식" : x.unit)}" aria-label="단위"></td>
     <td><input type="text" data-k="qty" class="num" value="${x.qty == null ? "" : esc(x.qty)}" oninput="sumItems()" aria-label="수량"></td>
     <td><input type="text" data-k="price" class="num" value="${x.price == null ? "" : won(x.price)}" oninput="sumItems()" aria-label="단가"></td>
     <td class="num bq-amt"></td>
-    <td><input type="text" data-k="days" class="num" value="${x.days == null ? "" : esc(x.days)}" aria-label="소요일"></td>
+    <td><input type="text" data-k="days" class="num" value="${x.days == null ? "" : esc(x.days)}" oninput="sumItems()" aria-label="소요일"></td>
     <td><input type="text" data-k="note" value="${esc(x.note)}" aria-label="비고"></td>
     <td><button type="button" class="btn-mini ghost" aria-label="줄 지우기" onclick="this.closest('tr').remove();sumItems()">✕</button></td>
   </tr>`;
 }
 
-function itemsBlock(d, q) {
-  return `<div class="bq-items-wrap"><table class="bq-items">
-      <thead><tr><th>구분</th><th>세부 항목</th><th>단위</th><th>수량</th><th>단가(VAT 별도)</th><th>금액</th><th>소요일</th><th>비고</th><th></th></tr></thead>
+// detail: 발행되는 xlsx 의 견적상세내역 시트와 같은 모양 — 구분마다 소계 줄, 아래에 소계 → 할인 → 단수조정 → 합계 → 부가세 → 총계 (sumItems 가 그린다)
+function itemsBlock(d, q, detail) {
+  return `<div class="bq-items-wrap"><table class="bq-items${detail ? " bq-detail" : ""}">
+      ${detail ? `<caption><b>견적 상세내역 (산출 근거)</b> <span class="bq-dim">※ 구분별 소계가 합산되어 할인 · 단수조정을 거쳐 합계가 되고, 그 합계가 견적서의 공급가가 됩니다.</span></caption>` : ""}
+      <thead><tr><th>구분</th><th>세부 항목</th><th>단위</th><th>수량</th><th>${detail ? "단가" : "단가(VAT 별도)"}</th><th>금액</th><th>${detail ? "소요일수" : "소요일"}</th><th>비고</th><th></th></tr></thead>
       <tbody id="bqItems">${(d.items || []).map(itemRow).join("")}</tbody>
+      ${detail ? `<tfoot id="bqItemsFoot"></tfoot>` : ""}
     </table></div>
     <datalist id="bqGroups"></datalist>
     <div class="bq-total-row">
@@ -348,8 +353,41 @@ function contractBlock(q) {
 
 const eventsBlock = events => `<ul class="bq-events">${events.map(e => `<li><i>${esc(e.at.slice(0, 16))}</i> <b>${esc(e.user_name)}</b> ${esc(e.text)}</li>`).join("") || '<li class="bq-dim">기록이 없습니다.</li>'}</ul>`;
 
+const ITEM_ROWS = "#bqItems tr:not(.bq-gsub)";   // 소계 줄(.bq-gsub)은 보여 주기만 하는 줄 — 품목으로 세지 않는다
+
+/** 견적상세내역 시트처럼 — 구분이 끝나는 자리마다 소계 줄을 놓고, 표 아래에 합계 줄을 쓴다 */
+function detailRows(c) {
+  const body = $("bqItems");
+  body.querySelectorAll("tr.bq-gsub").forEach(tr => tr.remove());
+  const rows = [...body.querySelectorAll("tr")];
+  let group = "", sum = 0, days = 0, n = 0;
+  const close = before => {
+    if (!n) return;
+    const tr = document.createElement("tr");
+    tr.className = "bq-gsub";
+    tr.innerHTML = `<td>${esc(group)}</td><td>소 계</td><td></td><td></td><td></td><td class="num">${won(Math.round(sum))}</td><td class="num">${days ? esc(String(days)) : ""}</td><td></td><td></td>`;
+    body.insertBefore(tr, before || null);
+  };
+  rows.forEach((tr, i) => {
+    const g = tr.querySelector('[data-k="group"]').value.trim();
+    if (i > 0 && g && g !== group) { close(tr); sum = 0; days = 0; n = 0; }
+    if (g) group = g;
+    tr.classList.toggle("bq-gfirst", i === 0 || n === 0);
+    sum += num(tr.querySelector('[data-k="qty"]').value) * num(tr.querySelector('[data-k="price"]').value);
+    days += num(tr.querySelector('[data-k="days"]').value);
+    n++;
+  });
+  close(null);
+  const disc = Math.min(100, Math.max(0, num($("bqDiscount").value)));
+  const line = (label, v, strong) => `<tr class="${strong ? "strong" : ""}"><td colspan="5">${label}</td><td class="num">${won(v)}</td><td colspan="3"></td></tr>`;
+  $("bqItemsFoot").innerHTML = c.has
+    ? line("소 계 (공급가)", c.sub) + (c.disc ? line(`할인 (${disc}%)`, c.disc) : "") + (c.rnd ? line("단수조정", c.rnd) : "")
+      + line("합 계 (공급가)", c.supply, true) + line("부가세 (10%)", c.vat) + line("총 계 (VAT 포함)", c.total, true)
+    : "";
+}
+
 function readItems() {
-  return [...document.querySelectorAll("#bqItems tr")].map(tr => {
+  return [...document.querySelectorAll(ITEM_ROWS)].map(tr => {
     const o = {};
     tr.querySelectorAll("input").forEach(i => { o[i.dataset.k] = i.value.trim(); });
     return { group: o.group, name: o.name, unit: o.unit, qty: o.qty === "" ? null : num(o.qty), price: o.price === "" ? null : num(o.price),
@@ -360,7 +398,7 @@ function readItems() {
 // 서버 bq_calc 와 같은 식 — 소계 → 할인 → 단수조정 → 공급가 → 부가세 → 총계
 function calcNow() {
   let sub = 0;
-  document.querySelectorAll("#bqItems tr").forEach(tr => { sub += num(tr.querySelector('[data-k="qty"]').value) * num(tr.querySelector('[data-k="price"]').value); });
+  document.querySelectorAll(ITEM_ROWS).forEach(tr => { sub += num(tr.querySelector('[data-k="qty"]').value) * num(tr.querySelector('[data-k="price"]').value); });
   sub = Math.round(sub);
   const has = readItems().length > 0;
   const disc = -Math.round(sub * Math.min(100, Math.max(0, num($("bqDiscount").value))) / 100);
@@ -372,11 +410,12 @@ function calcNow() {
 
 function sumItems() {
   if (!$("bqItems")) return;
-  document.querySelectorAll("#bqItems tr").forEach(tr => {
+  document.querySelectorAll(ITEM_ROWS).forEach(tr => {
     const a = num(tr.querySelector('[data-k="qty"]').value) * num(tr.querySelector('[data-k="price"]').value);
     tr.querySelector(".bq-amt").textContent = a ? won(a) : "";
   });
   const c = calcNow();
+  if ($("bqItemsFoot")) detailRows(c);
   $("bqCalc").innerHTML = c.has
     ? `소계 ${won(c.sub)}${c.disc ? ` · 할인 ${won(c.disc)}` : ""}${c.rnd ? ` · 단수조정 ${won(c.rnd)}` : ""} → 공급가 <b>${won(c.supply)}</b> + 부가세 ${won(c.vat)}`
     : "품목 없음";
@@ -398,9 +437,10 @@ function sumItems() {
 }
 
 function addItem() {
-  if (document.querySelectorAll("#bqItems tr").length >= APP.tpl.item_rows) return showToast(`양식의 품목 줄은 ${APP.tpl.item_rows}줄까지입니다.`);
+  if (document.querySelectorAll(ITEM_ROWS).length >= APP.tpl.item_rows) return showToast(`양식의 품목 줄은 ${APP.tpl.item_rows}줄까지입니다.`);
   $("bqItems").insertAdjacentHTML("beforeend", itemRow());
-  const last = $("bqItems").lastElementChild;
+  const rows = document.querySelectorAll(ITEM_ROWS), last = rows[rows.length - 1];
+  sumItems();   // 상세내역 모양이면 소계 줄을 새 줄 아래로 다시 놓는다
   if (last) last.querySelector('[data-k="name"]').focus();
 }
 
@@ -779,42 +819,241 @@ function prevBox(p, q) {
   </dl>`;
 }
 
-function renderRenew(q, events, prev) {
+const RSTEPS = ["직전 계약 · 이전 견적서", "이번 견적 · 발행", "계약서"];
+/** 처음 여는 유지보수 견적이 설 화면 — 계약서를 시작했으면 계약서, 초안을 받았거나 발행했으면 이번 견적, 아니면 이전 견적서부터 */
+function defaultRStep(q) {
+  const ai = (q.data && q.data.ai) || {};
+  if (q.has_contract_file || q.contract_state) return 3;
+  return q.has_file || ai.at ? 2 : 1;
+}
+
+function renderRenew(q, events, prev, step) {
   const d = q.data || {};
   openSheet(`
     ${headHtml(q, `유지보수 견적 · ${q.site_name ? "SiteHub " + q.site_name : "사이트 없음"} · ${q.quote_no || "미발행"}`, (q.site_name || q.customer) + (q.subject ? " — " + q.subject : ""))}
     <div class="bq-progress" aria-label="진행 단계">${progressHtml(q)}</div>
+    <nav class="bq-steps bq-steps3" id="bqRSteps" aria-label="유지보수 견적 화면">
+      ${RSTEPS.map((t, i) => `<button type="button" data-step="${i + 1}" onclick="goRStep(${i + 1})"><span class="n">${i + 1}</span><span class="t"><b>${t}</b><i></i></span></button>`).join("")}
+    </nav>
     <div class="sheet-body">
-      <div class="bq-sec">직전 계약 <span class="bq-dim">SiteHub 계약 탭에서 가져옴 · 여기서 고치지 않음</span></div>
-      ${prevBox(prev, q)}
-      <div class="bq-sec">이전 견적서 <span class="bq-dim">붙여 두면 AI 가 품목 · 금액 · 조건을 새 계약 기간에 맞춰 옮겨 적습니다</span></div>
-      ${refBlock(d)}
-      <div class="bq-sec">이번 견적</div>
-      <div class="bq-grid3">${dateInp("bqFrom", "계약 기간 시작", q.period_from)}${dateInp("bqTo", "계약 기간 끝", q.period_to)}${dateInp("bqDate", "견적일", q.quote_date)}</div>
-      ${inp("bqSubject", "건명", q.subject, 'placeholder="예: 2027년 ○○ 홈페이지 유지보수 견적의 건"')}
-      <div class="bq-grid3">${inp("bqCustomer", "업체 · 기관", q.customer)}${staffSelect(q)}${inp("bqNo", "견적번호", q.quote_no, 'placeholder="발행할 때 자동"')}</div>
-      <div class="bq-grid3">${inp("bqCName", "고객 담당자", q.contact_name)}${inp("bqCPhone", "연락처", q.contact_phone)}${inp("bqCEmail", "이메일", q.contact_email)}</div>
-      ${inp("bqManager", "견적서의 담당자", d.manager || "", 'placeholder="예: 홍길동 책임(043-219-0000)"')}
-      <div class="bq-sec">품목 · 금액 <span class="bq-dim">직전 계약 금액으로 채움 · 이전 견적서를 붙이면 그 품목으로 바꿀 수 있음</span></div>
-      ${itemsBlock(d, q)}
-      <p class="bq-diff" id="bqDiff" role="status"></p>
-      <div class="bq-sec">조건</div>
-      ${condBlock(d, q, false)}
-      <div class="bq-sec">발행 · 파일</div>
-      ${fileBlock(q)}
-      <div class="bq-sec">계약 <span class="bq-dim">발행한 뒤에 씁니다</span></div>
-      ${contractBlock(q)}
-      <div class="bq-sec">진행 기록</div>
-      ${eventsBlock(events)}
+      <section class="bq-step" data-step="1" aria-label="${RSTEPS[0]}">
+        <div class="bq-sec">직전 계약 <span class="bq-dim">SiteHub 계약 탭에서 가져옴 · 여기서 고치지 않음</span></div>
+        ${prevBox(prev, q)}
+        <div class="bq-sec">이전 견적서 <span class="bq-dim">붙여 두면 AI 가 품목 · 금액 · 조건을 새 계약 기간에 맞춰 옮겨 적습니다 · 채우고 나면 다음 화면에서 검토합니다</span></div>
+        ${refBlock(d)}
+      </section>
+
+      <section class="bq-step" data-step="2" aria-label="${RSTEPS[1]}">
+        <div class="bq-sec">이번 견적</div>
+        <div class="bq-grid3">${dateInp("bqFrom", "계약 기간 시작", q.period_from)}${dateInp("bqTo", "계약 기간 끝", q.period_to)}${dateInp("bqDate", "견적일", q.quote_date)}</div>
+        ${inp("bqSubject", "건명", q.subject, 'placeholder="예: 2027년 ○○ 홈페이지 유지보수 견적의 건"')}
+        <div class="bq-grid3">${inp("bqCustomer", "업체 · 기관", q.customer)}${staffSelect(q)}${inp("bqNo", "견적번호", q.quote_no, 'placeholder="발행할 때 자동"')}</div>
+        <div class="bq-grid3">${inp("bqCName", "고객 담당자", q.contact_name)}${inp("bqCPhone", "연락처", q.contact_phone)}${inp("bqCEmail", "이메일", q.contact_email)}</div>
+        ${inp("bqManager", "견적서의 담당자", d.manager || "", 'placeholder="예: 홍길동 책임(043-219-0000)"')}
+        <div class="bq-sec">품목 · 금액 <span class="bq-dim">발행되는 견적상세내역 시트와 같은 모양 · 칸을 눌러 바로 고칩니다 · 구분을 비우면 윗줄과 같은 구분</span></div>
+        ${itemsBlock(d, q, true)}
+        <p class="bq-diff" id="bqDiff" role="status"></p>
+        <div class="bq-sec">조건</div>
+        ${condBlock(d, q, false)}
+        <div class="bq-sec">발행 · 파일</div>
+        ${fileBlock(q)}
+      </section>
+
+      <section class="bq-step" data-step="3" aria-label="${RSTEPS[2]}">
+        <div class="bq-sec">이전 계약서로 이번 계약서 만들기 <span class="bq-dim">이전 계약서가 있으면 가져오고, 없으면 붙입니다 · AI 가 기간 · 금액 · 날짜를 이번 견적에 맞춰 고쳐 씁니다</span></div>
+        ${contractAiBlock(q)}
+        <div class="bq-sec">이번 계약서 · 진행</div>
+        ${contractBlock2(q)}
+        <div class="bq-sec">진행 기록</div>
+        ${eventsBlock(events)}
+      </section>
     </div>
     <div class="sheet-foot bq-foot">
       ${footSum()}
-      <button type="button" class="btn-ghost" onclick="closeSheet()">닫기</button>
+      <button type="button" class="btn-ghost" id="bqRPrev" onclick="goRStep(APP.rstep - 1)">이전</button>
+      <button type="button" class="btn-ghost" id="bqRClose" onclick="closeSheet()">닫기</button>
       <button type="button" class="btn-ghost" onclick="saveQuote(false)">저장</button>
-      <button type="button" class="btn-submit" onclick="saveQuote(true)" title="저장하고 표준 견적 양식(xlsx)으로 만듭니다">${q.has_file ? "저장하고 다시 발행" : "저장하고 발행"}</button>
-    </div>`, "bq-wide bq-full");
+      <button type="button" class="btn-submit" id="bqRNext" onclick="goRStep(2)">다음: ${RSTEPS[1]}</button>
+      <button type="button" class="${q.has_file ? "btn-ghost" : "btn-submit"}" id="bqRIssue" onclick="saveQuote(true)" title="저장하고 표준 견적 양식(xlsx)으로 만듭니다">${q.has_file ? "저장하고 다시 발행" : "저장하고 발행"}</button>
+      <button type="button" class="${q.has_file ? "btn-submit" : "btn-ghost"}" id="bqRContract" onclick="toContract()" title="저장하고 계약서를 작성하는 화면으로 갑니다">계약으로 넘어가기</button>
+    </div>`, "bq-wide bq-stepped bq-full");
   renderRefs();
   renderRefResult();
+  renderContractAi();
+  goRStep(step, true);
+}
+
+function goRStep(n, first) {
+  n = Math.max(1, Math.min(RSTEPS.length, n || 1));
+  APP.rstep = n;
+  document.querySelectorAll("#sheet .bq-step").forEach(s => { s.hidden = Number(s.dataset.step) !== n; });
+  $("bqRPrev").hidden = n === 1;
+  $("bqRClose").hidden = n === 2;
+  $("bqRNext").hidden = n !== 1;
+  $("bqRIssue").hidden = n !== 2;
+  $("bqRContract").hidden = n !== 2;
+  updateRSteps();
+  if (!first) {
+    const b = document.querySelector("#sheet .sheet-body");
+    if (b) b.scrollTop = 0;
+  }
+}
+
+function updateRSteps() {
+  if (!$("bqRSteps") || !APP.open) return;
+  const q = APP.open, ai = (q.data && q.data.ai) || {}, refs = q.refs || [], items = readItems(), c = calcNow();
+  const cs = q.contract_state || "";
+  const st = [
+    [!!ai.at || refs.length > 0, ai.at ? "이전 견적서로 채움" : refs.length ? `이전 견적서 ${refs.length}개 붙임` : "붙이면 AI 가 옮겨 적음 · 건너뛰어도 됨"],
+    [!!q.has_file, (items.length ? `${items.length}줄 · 총계 ${won(c.total)}` : c.total ? `총계 ${won(c.total)}` : "품목 없음") + (q.has_file ? " · 발행됨" : " · 미발행")],
+    [cs === "signed", q.has_contract_file ? (BQ.contractStates[cs] && cs ? BQ.contractStates[cs] : "계약서 있음") : q.contract_src ? "이전 계약서 있음" : "이전 계약서를 붙여 시작"],
+  ];
+  st.forEach(([done, sub], i) => {
+    const b = document.querySelector(`#bqRSteps [data-step="${i + 1}"]`), on = APP.rstep === i + 1;
+    b.classList.toggle("on", on);
+    b.classList.toggle("done", done && !on);
+    b.setAttribute("aria-current", on ? "step" : "false");
+    b.querySelector("i").textContent = sub;
+  });
+}
+
+/** 계약서 화면으로 — 계약서는 저장된 기간 · 금액으로 만들므로 먼저 저장한다 */
+function toContract() {
+  if (!$("bqFrom").value || !$("bqTo").value) { showToast("계약 기간을 먼저 적어 주세요."); return $("bqFrom").focus(); }
+  saveQuote(false, 3);
+}
+
+/* ── 유지보수 견적: 이전 계약서 → 이번 계약서 (AI 가 고칠 곳을 찾고, 서버가 원본 파일의 글자를 바꾼다) ── */
+
+function contractAiBlock(q) {
+  if (!q.id) return dim("저장한 뒤에 씁니다.");
+  const src = q.contract_src, ext = (APP.tpl.cref_ext || []).map(x => "." + x).join(",");
+  const srcHtml = !src
+    ? `<label class="bq-drop" ondragenter="this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="this.classList.remove('over')">
+         <input type="file" accept="${ext}" onchange="uploadCref(this)" aria-label="이전 계약서 파일 고르기">
+         <b>이전 계약서가 없습니다 — 계약서 파일을 끌어다 놓거나 눌러서 붙입니다</b>
+         <span class="bq-dim">hwpx · docx · 구형 hwp 는 한글에서 hwpx 로 저장 · PDF 는 고쳐 쓸 수 없어 원본 문서로</span></label>`
+    : `<div class="bq-line bq-csrc">
+         <span class="bq-file"><a href="${src.from === "quote" ? "api.php?contract_file=" + src.quote_id : "api.php?ref=" + src.ref}" title="내려받기">${esc(src.name)}</a>
+           ${src.from === "ref" ? `<button type="button" aria-label="${esc(src.name)} 빼기" onclick="removeCref(${src.ref})">✕</button>` : ""}</span>
+         <span class="bq-dim">${src.from === "quote" ? `직전 견적 ${esc(src.quote_no || "")} (${esc(src.period)}) 의 계약서를 가져왔습니다` : "이 견적에 붙인 이전 계약서"}</span>
+         <span class="bq-spacer"></span>
+         <label class="btn-mini" title="다른 계약서 파일(hwpx · docx)을 바탕으로 씁니다">다른 파일로 바꾸기<input type="file" accept="${ext}" hidden onchange="uploadCref(this)"></label>
+       </div>`;
+  return `<div class="bq-ai2">
+    <div class="bq-ai-in">
+      <div class="field"><span class="bq-lbl">이전 계약서</span>${srcHtml}</div>
+      <dl class="bq-prev">
+        <div><dt>이번 계약 기간</dt><dd>${q.period_from && q.period_to ? esc(q.period_from) + " ~ " + esc(q.period_to) : '<span class="bq-late">기간 없음 — 이전 화면에서 적고 저장</span>'}</dd></div>
+        <div><dt>이번 계약 금액 (VAT 포함)</dt><dd>${q.total ? won(q.total) + "원" : '<span class="bq-late">금액 없음 — 이전 화면에서 적고 저장</span>'}</dd></div>
+        <div><dt>고객사</dt><dd>${esc(q.customer || "—")}</dd></div>
+      </dl>
+      <div class="bq-grid3">
+        <div class="field"><label for="bqCSign">계약 체결일</label><input type="date" id="bqCSign" value="${esc(APP.cdraft.sign || today())}" onchange="APP.cdraft.sign = this.value"></div>
+        <div class="field bq-span2"><label for="bqCAiModel">AI 모델</label><select id="bqCAiModel">${aiModelOptions()}</select></div>
+      </div>
+      <div class="field"><label for="bqCAsk">이번에 바꿀 내용 <span class="bq-dim">없으면 비움 · 기간 · 금액 · 날짜 · 연도만 이번 계약에 맞춥니다</span></label>
+        <textarea id="bqCAsk" rows="3" oninput="APP.cdraft.ask = this.value" placeholder="예: 제5조 정기 점검을 월 1회에서 분기 1회로, 담당자를 홍길동 책임으로">${esc(APP.cdraft.ask)}</textarea></div>
+      <div class="bq-line">
+        <button type="button" class="btn-submit" id="bqCAiBtn" onclick="contractDraft()" ${src ? "" : "disabled"}>${q.has_contract_file ? "AI 로 계약서 다시 고쳐 쓰기" : "AI 로 계약서 고쳐 쓰기"}</button>
+        <span class="bq-dim" id="bqCAiStatus" role="status">${src ? "보통 1~2분 걸립니다 · 원본 서식은 그대로 두고 글자만 바꿉니다" : "이전 계약서를 붙이면 누를 수 있습니다"}</span>
+      </div>
+    </div>
+    <aside class="bq-ai-result" id="bqCAiResult" aria-live="polite"></aside>
+  </div>`;
+}
+
+function renderContractAi() {
+  const el = $("bqCAiResult");
+  if (!el) return;
+  const r = APP.contractAi && APP.open && APP.contractAi.id === APP.open.id ? APP.contractAi : null;
+  if (!r) {
+    el.innerHTML = `<b class="bq-ai-h">이렇게 만듭니다</b><ul class="bq-ai-facts"><li>AI 가 이전 계약서에서 기간 · 금액(숫자 · 한글) · 체결일 · 연도가 적힌 곳을 찾습니다.</li><li>이전 계약서를 복사해 그 글자만 바꾼 새 파일을 만듭니다. 조항과 서식은 그대로입니다.</li><li>바꾼 곳과 못 찾은 곳을 여기에 보여 줍니다. 내려받아 한글 · 워드에서 확인하고, 손봤으면 다시 올리세요.</li></ul>`;
+    return;
+  }
+  const row = e => `<li class="${e.hits ? "" : "miss"}"><span class="bq-dim">${esc(e.why || "")}${e.hits > 1 ? ` · ${e.hits}곳` : ""}${e.hits ? "" : " · 못 찾음"}</span><del>${esc(e.find)}</del><ins>${esc(e.replace)}</ins></li>`;
+  const notes = (r.notes || []).map(n => `<li>${esc(n)}</li>`).join("");
+  el.innerHTML = `<b class="bq-ai-h">계약서를 고쳐 썼습니다</b>
+    <ul class="bq-ai-facts">
+      <li>바꾼 곳 ${r.done}${r.miss ? ` · <b class="bq-late">못 찾은 곳 ${r.miss} — 내려받아 직접 고쳐 주세요</b>` : ""}</li>
+      <li class="bq-dim">${esc(r.model)} · ${r.seconds}초 · 토큰 ${won(r.usage.input)} / ${won(r.usage.output)}</li>
+    </ul>
+    <ul class="bq-cedits">${r.edits.map(row).join("")}</ul>
+    ${r.summary || notes ? `<div class="bq-ai-notes"><b>내부 검토 메모</b> <span class="bq-dim">저장되지 않습니다</span>${r.summary ? `<p>${esc(r.summary)}</p>` : ""}${notes ? `<ul>${notes}</ul>` : ""}</div>` : ""}
+    <p class="bq-dim">아래 「이번 계약서」에서 내려받아 확인하세요.</p>`;
+}
+
+function contractBlock2(q) {
+  if (!q.id) return dim("저장한 뒤에 씁니다.");
+  const up = (APP.tpl.contract_up_ext || []).map(x => "." + x).join(",");
+  return `<div class="bq-line">
+      ${q.has_contract_file ? `<a class="btn-mini primary" href="api.php?contract_file=${q.id}">${esc(q.contract_name)}</a>` : dim("아직 만든 계약서가 없습니다.")}
+      <label class="btn-mini" title="한글 · 워드에서 손본 계약서나 서명본을 올려 이 견적의 계약서로 둡니다. 내년에는 이 파일을 이전 계약서로 가져옵니다(hwpx · docx 일 때)">손본 계약서 올리기<input type="file" accept="${up}" hidden onchange="uploadContract(this)"></label>
+      ${APP.tpl.contract_tpl ? `<button type="button" class="btn-mini" onclick="buildContract()" title="templates/contract.hwpx 양식의 {{…}} 를 채워 만듭니다">양식으로 만들기</button>` : ""}
+      <span class="bq-spacer"></span>
+      ${q.site_id ? (q.contract_id ? dim("SiteHub 계약 탭에 반영됨")
+        : q.status === "won" ? '<button type="button" class="btn-mini primary" onclick="registerContract()" title="이 기간 · 금액으로 SiteHub 의 계약 탭에 새 계약을 넣습니다">SiteHub 계약 탭에 넣기</button>'
+        : dim("수주로 바꾸면 SiteHub 계약 탭에 넣을 수 있습니다")) : ""}
+    </div>
+    <div class="bq-grid3">
+      <div class="field"><label for="bqCState">계약서 진행</label><select id="bqCState" onchange="changeContractState(this.value)">${opt(BQ.contractStates, q.contract_state || "")}</select></div>
+      <div class="field bq-span2"><label for="bqCUrl">계약서 링크</label><input type="text" id="bqCUrl" value="${esc(q.contract_url || "")}" placeholder="공유 드라이브 주소"></div>
+    </div>`;
+}
+
+// 파일을 올리는 동작 — 폼에 고치던 값을 먼저 저장하고, 계약서 화면에 그대로 선다
+async function contractFile(action, input, okMsg) {
+  const f = input.files[0];
+  if (!f) return;
+  const fd = new FormData();
+  fd.append("action", action); fd.append("id", APP.open.id); fd.append("file", f);
+  try {
+    await postJSON(formValues());
+    const j = await api("", { method: "POST", body: fd });
+    putQuote(j.quote);
+    renderQuote(j.quote, j.events, j.prev, 3);
+    showToast(okMsg);
+  } catch (e) { showToast(e.message); input.value = ""; }
+}
+const uploadCref = input => contractFile("cref_upload", input, "이전 계약서를 붙였습니다");
+const uploadContract = input => contractFile("contract_upload", input, "계약서를 올렸습니다");
+async function removeCref(ref) {
+  const id = APP.open.id;
+  try {
+    await postJSON(formValues());
+    await postJSON({ action: "ref_delete", id, ref });
+    const j = await api("?quote=" + id);
+    if (!APP.open || APP.open.id !== id) return;
+    putQuote(j.quote);
+    renderQuote(j.quote, j.events, j.prev, 3);
+  } catch (e) { showToast(e.message); }
+}
+
+let contractBusy = false;
+async function contractDraft() {
+  const id = APP.open.id, q = APP.open;
+  if (contractBusy) return;
+  if (q.has_contract_file && !await askConfirm("계약서 다시 만들기", `지금 있는 계약서(${q.contract_name})를 이전 계약서로 새로 고쳐 쓴 파일로 바꿉니다. 손본 내용이 있으면 먼저 내려받아 두세요.`, "다시 만들기")) return;
+  const here = () => APP.open && APP.open.id === id && $("bqCAiBtn");
+  const t0 = Date.now(), secs = () => Math.round((Date.now() - t0) / 1000);
+  const tick = () => { if (here()) { $("bqCAiBtn").disabled = true; $("bqCAiStatus").textContent = `이전 계약서를 읽고 고치는 중… ${secs()}초 (보통 1~2분)`; } };
+  contractBusy = true; tick();
+  const timer = setInterval(tick, 1000);
+  let err = "";
+  try {
+    await postJSON(formValues());
+    const j = await postJSON({ action: "contract_draft", id, ask: APP.cdraft.ask, sign_date: $("bqCSign") ? $("bqCSign").value : "", model: $("bqCAiModel") ? $("bqCAiModel").value : "" });
+    APP.contractAi = Object.assign({ id }, j.contract_ai, { seconds: j.contract_ai.seconds || secs() });
+    putQuote(j.quote);
+    if (!APP.open || APP.open.id !== id) return;
+    renderQuote(j.quote, j.events, j.prev, 3);
+    showToast(`계약서를 고쳐 썼습니다 · 바꾼 곳 ${j.contract_ai.done}${j.contract_ai.miss ? " · 못 찾은 곳 " + j.contract_ai.miss : ""}`);
+  } catch (e) { err = e.message; showToast(err); }
+  finally {
+    clearInterval(timer);
+    contractBusy = false;
+    if (err && here()) { $("bqCAiBtn").disabled = false; $("bqCAiStatus").textContent = err; }
+  }
 }
 
 /* ── 유지보수 견적: 이전 견적서 → 품목 · 조건 (파일은 서버에 남고, 초안은 폼에만 채운다) ── */
@@ -871,7 +1110,7 @@ function renderRefResult() {
       <li class="bq-dim">${esc(r.model)} · ${r.seconds}초 · 토큰 ${won(r.usage.input)} / ${won(r.usage.output)}</li>
     </ul>
     ${r.summary || notes ? `<div class="bq-ai-notes"><b>내부 검토 메모</b> <span class="bq-dim">저장되지 않습니다</span>${r.summary ? `<p>${esc(r.summary)}</p>` : ""}${notes ? `<ul>${notes}</ul>` : ""}</div>` : ""}
-    <p class="bq-dim">아래 품목 · 조건을 검토하고 저장 · 발행하세요.</p>`;
+    <p class="bq-dim">다음 화면에서 품목 · 조건을 검토하고 저장 · 발행하세요.</p>`;
 }
 const refOpen = id => APP.open && APP.open.id === id && $("bqRefList");   // 기다리는 동안 다른 견적을 열었으면 그 화면을 건드리지 않는다
 async function addRefs(list) {
@@ -901,7 +1140,7 @@ async function removeRef(ref) {
 }
 async function refDraft() {
   const id = APP.open.id, ask = $("bqRefAsk").value;
-  if (!$("bqFrom").value || !$("bqTo").value) { showToast("이번 견적의 계약 기간을 먼저 적어 주세요."); return $("bqFrom").focus(); }
+  if (!$("bqFrom").value || !$("bqTo").value) { showToast("이번 견적의 계약 기간을 먼저 적어 주세요."); goRStep(2); return $("bqFrom").focus(); }
   if (readItems().length && !await askConfirm("내용 바꾸기", "지금 적혀 있는 품목 · 특기사항 · 별도 비용 · 산출 기준을 이전 견적서로 만든 초안으로 바꿉니다. 계속할까요?", "바꾸기")) return;
   const t0 = Date.now(), secs = () => Math.round((Date.now() - t0) / 1000);
   const tick = () => { if (refOpen(id)) { $("bqRefBtn").disabled = true; $("bqRefStatus").textContent = `이전 견적서를 읽는 중… ${secs()}초 (보통 1~2분)`; } };
@@ -917,6 +1156,7 @@ async function refDraft() {
     APP.aiResult = { items: j.draft.items.length, calc: j.calc, prevTotal: j.prev_total, summary: j.summary, notes: j.notes, model: j.model, seconds: j.seconds || secs(), usage: j.usage };
     sumItems();
     renderRefResult();
+    goRStep(2);   // 채운 품목 · 조건은 다음 화면에서 검토한다
     showToast("이전 견적서로 내용을 채웠습니다. 검토하고 저장하세요");
   } catch (e) { err = e.message; showToast(err); }
   finally {

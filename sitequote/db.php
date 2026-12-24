@@ -70,6 +70,7 @@ function bq_schema(): array {
       'cols' => [
         'id'         => "INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '파일 id'",
         'quote_id'   => "INT UNSIGNED NOT NULL COMMENT 'bq_quotes.id'",
+        'kind'       => "VARCHAR(10) NOT NULL DEFAULT 'quote' COMMENT 'quote=이전 견적서 · contract=이전 계약서(AI 가 고쳐 쓸 바탕)'",
         'name'       => "VARCHAR(255) NOT NULL COMMENT '올린 파일 이름'",
         'stored'     => "VARCHAR(80) NOT NULL COMMENT 'var/sitequote/ref/ 안의 저장 이름(난수)'",
         'size'       => "INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '바이트'",
@@ -86,6 +87,10 @@ function bq_db(): PDO {
   $pdo = sitehub_db();
   if (!$ready) {
     foreach (bq_schema() as $table => $def) $pdo->exec(sitehub_create_sql($table, $def));
+    // 2026-12-24 이전 계약서도 같은 표에 둔다 — 먼저 만들어진 표에는 kind 칸이 없다
+    if (!$pdo->query("SHOW COLUMNS FROM bq_refs LIKE 'kind'")->fetch()) {
+      $pdo->exec("ALTER TABLE bq_refs ADD COLUMN `kind` " . bq_schema()['bq_refs']['cols']['kind'] . " AFTER `quote_id`");
+    }
     $ready = true;
     bq_rename_once();
   }

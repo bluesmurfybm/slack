@@ -16,6 +16,8 @@ const BQ_CONTRACT_TOKENS = ['고객사', '사이트명', '건명', '견적번호
 const BQ_REF_EXT = ['pdf', 'xlsx', 'docx', 'hwpx', 'png', 'jpg', 'jpeg', 'webp'];   // ai_lib.php 의 bq_ai_file_block 이 읽는 것만
 const BQ_REF_MAX = 5;                         // 견적 한 건에 붙이는 이전 견적서 수
 const BQ_REF_BYTES = 20 * 1024 * 1024;
+const BQ_CREF_EXT = ['hwpx', 'docx'];          // 이전 계약서 — 글자를 찾아 바꿔 새 파일로 만들 수 있는 형식만
+const BQ_CONTRACT_UP_EXT = ['hwpx', 'docx', 'pdf', 'hwp'];   // 사람이 손본 계약서를 올릴 때
 const BQ_MAX_ITEMS = 80;
 const BQ_ROUNDINGS = [0, 1000, 10000, 100000];
 const BQ_LINE_CAP  = 70;   // 견적서 세부내용 한 줄에 들어가는 반각 수 — 빌더가 실측한 값(CAP_ITEM 71)에서 여유 1
@@ -93,7 +95,8 @@ function bq_tpl_info(PDO $pdo): array {
   }
   return ['item_rows' => BQ_MAX_ITEMS, 'manager' => $manager, 'roundings' => BQ_ROUNDINGS,
           'ref_ext' => BQ_REF_EXT, 'ref_max' => BQ_REF_MAX, 'ref_bytes' => bq_ref_bytes(),
-          'contract_tpl' => is_file(BQ_CONTRACT_TPL), 'contract_tokens' => BQ_CONTRACT_TOKENS];
+          'contract_tpl' => is_file(BQ_CONTRACT_TPL), 'contract_tokens' => BQ_CONTRACT_TOKENS,
+          'cref_ext' => BQ_CREF_EXT, 'contract_up_ext' => BQ_CONTRACT_UP_EXT];
 }
 
 /* ── 저장 ──────────────────────────────────────────────────────────────────────── */
@@ -222,7 +225,7 @@ function bq_delete(PDO $pdo, int $id): void {
   $q = bq_raw($pdo, $id);
   if ($q['file_path'] !== '') @unlink(bq_dir('quote') . '/' . $q['file_path']);
   if ($q['contract_file'] !== '') @unlink(bq_dir('contract') . '/' . $q['contract_file']);
-  foreach (bq_ref_rows($pdo, $id) as $r) @unlink(bq_dir('ref') . '/' . $r['stored']);
+  foreach (bq_ref_rows($pdo, $id, null) as $r) @unlink(bq_dir('ref') . '/' . $r['stored']);
   $pdo->prepare("DELETE FROM bq_refs WHERE quote_id = ?")->execute([$id]);
   $pdo->prepare("DELETE FROM bq_events WHERE quote_id = ?")->execute([$id]);
   $pdo->prepare("DELETE FROM bq_quotes WHERE id = ?")->execute([$id]);
@@ -473,40 +476,52 @@ function bq_ref_bytes(): int {
   return min(array_filter($caps, fn($n) => $n > 0));
 }
 
-function bq_ref_rows(PDO $pdo, int $quoteId): array {
-  $st = $pdo->prepare("SELECT * FROM bq_refs WHERE quote_id = ? ORDER BY id");
-  $st->execute([$quoteId]);
+/** $kind: quote=이전 견적서 · contract=이전 계약서 · null=둘 다 */
+function bq_ref_rows(PDO $pdo, int $quoteId, ?string $kind = 'quote'): array {
+  $st = $pdo->prepare("SELECT * FROM bq_refs WHERE quote_id = ?" . ($kind === null ? '' : ' AND kind = ?') . " ORDER BY id");
+  $st->execute($kind === null ? [$quoteId] : [$quoteId, $kind]);
   return $st->fetchAll();
 }
 
-function bq_refs(PDO $pdo, int $quoteId): array {
-  return array_map(fn($r) => ['id' => (int)$r['id'], 'name' => $r['name'], 'size' => (int)$r['size'], 'at' => $r['created_at']], bq_ref_rows($pdo, $quoteId));
+function bq_refs(PDO $pdo, int $quoteId, string $kind = 'quote'): array {
+  return array_map(fn($r) => ['id' => (int)$r['id'], 'name' => $r['name'], 'size' => (int)$r['size'], 'at' => $r['created_at']], bq_ref_rows($pdo, $quoteId, $kind));
 }
 
 function bq_ref_get(PDO $pdo, int $refId): array {
   $st = $pdo->prepare("SELECT * FROM bq_refs WHERE id = ?");
   $st->execute([$refId]);
   $r = $st->fetch();
-  if (!$r) throw new Exception('이전 견적서 파일을 찾을 수 없습니다.');
+  if (!$r) throw new Exception('붙인 파일을 찾을 수 없습니다.');
   return $r;
 }
 
-function bq_ref_upload(PDO $pdo, array $me, int $id, ?array $file): void {
+function bq_ref_upload(PDO $pdo, array $me, int $id, ?array $file, string $kind = 'quote'): void {
   $q = bq_raw($pdo, $id);
-  if ($q['type'] !== 'renew') throw new Exception('이전 견적서는 유지보수 견적에만 붙입니다.');
+  $what = $kind === 'contract' ? '이전 계약서' : '이전 견적서';
+  if ($q['type'] !== 'renew') throw new Exception($what . '는 유지보수 견적에만 붙입니다.');
   $err = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
   $mb = rtrim(rtrim(number_format(bq_ref_bytes() / 1048576, 1), '0'), '.');
   if (in_array($err, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || ($err === UPLOAD_ERR_OK && $file['size'] > bq_ref_bytes())) throw new Exception("파일이 너무 큽니다. 이 서버는 파일 하나에 {$mb}MB 까지 받습니다.");
   if ($err !== UPLOAD_ERR_OK) throw new Exception('파일을 받지 못했습니다.');
   $ext = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
-  if (!in_array($ext, BQ_REF_EXT, true)) throw new Exception('읽을 수 없는 형식입니다. 구형 xls · hwp 는 xlsx · hwpx 나 PDF 로 저장해 올려 주세요.');
-  if (count(bq_ref_rows($pdo, $id)) >= BQ_REF_MAX) throw new Exception('이전 견적서는 ' . BQ_REF_MAX . '개까지 붙입니다.');
+  if ($kind === 'contract') {
+    if (!in_array($ext, BQ_CREF_EXT, true)) throw new Exception('이전 계약서는 hwpx · docx 만 고쳐 쓸 수 있습니다. 구형 hwp 는 한글에서 hwpx 로, PDF 는 원본 문서로 올려 주세요.');
+  } else {
+    if (!in_array($ext, BQ_REF_EXT, true)) throw new Exception('읽을 수 없는 형식입니다. 구형 xls · hwp 는 xlsx · hwpx 나 PDF 로 저장해 올려 주세요.');
+    if (count(bq_ref_rows($pdo, $id)) >= BQ_REF_MAX) throw new Exception('이전 견적서는 ' . BQ_REF_MAX . '개까지 붙입니다.');
+  }
   $stored = 'r' . $id . '_' . bin2hex(random_bytes(12)) . '.' . $ext;
   if (!move_uploaded_file($file['tmp_name'], bq_dir('ref') . '/' . $stored)) throw new Exception('파일을 저장하지 못했습니다 (var/sitequote 쓰기 권한).');
   $name = mb_substr(preg_replace('/[\\\\\/:*?"<>|\r\n]+/u', '_', (string)$file['name']), -255);
-  $pdo->prepare("INSERT INTO bq_refs (quote_id, name, stored, size, created_at, created_by) VALUES (?, ?, ?, ?, NOW(), ?)")
-      ->execute([$id, $name, $stored, (int)$file['size'], (string)$me['email']]);
-  bq_event($pdo, $id, $me, "이전 견적서를 붙였습니다: {$name}");
+  // 이전 계약서는 한 건에 하나 — 새로 붙이면 앞의 것을 바꾼다
+  $old = $kind === 'contract' ? bq_ref_rows($pdo, $id, 'contract') : [];
+  $pdo->prepare("INSERT INTO bq_refs (quote_id, kind, name, stored, size, created_at, created_by) VALUES (?, ?, ?, ?, ?, NOW(), ?)")
+      ->execute([$id, $kind, $name, $stored, (int)$file['size'], (string)$me['email']]);
+  foreach ($old as $o) {
+    $pdo->prepare("DELETE FROM bq_refs WHERE id = ?")->execute([(int)$o['id']]);
+    @unlink(bq_dir('ref') . '/' . $o['stored']);
+  }
+  bq_event($pdo, $id, $me, "{$what}를 붙였습니다: {$name}");
 }
 
 function bq_ref_delete(PDO $pdo, array $me, int $id, int $refId): void {
@@ -514,7 +529,7 @@ function bq_ref_delete(PDO $pdo, array $me, int $id, int $refId): void {
   if ((int)$r['quote_id'] !== $id) throw new Exception('이 견적의 파일이 아닙니다.');
   $pdo->prepare("DELETE FROM bq_refs WHERE id = ?")->execute([$refId]);
   @unlink(bq_dir('ref') . '/' . $r['stored']);
-  bq_event($pdo, $id, $me, "이전 견적서를 뺐습니다: {$r['name']}");
+  bq_event($pdo, $id, $me, ($r['kind'] === 'contract' ? '이전 계약서' : '이전 견적서') . "를 뺐습니다: {$r['name']}");
 }
 
 /* ── 유지보수 갱신 ─────────────────────────────────────────────────────────────── */
@@ -738,4 +753,158 @@ function bq_notify_inquiry(array $r): void {
   } catch (Throwable $e) {
     error_log('[sitequote] 알림 실패: ' . $e->getMessage());
   }
+}
+
+/* ── 계약서: 이전 계약서를 가져와 AI 가 고쳐 쓴다 (2026-12-24) ─────────────────────────────── */
+
+/**
+ * 고쳐 쓸 바탕이 되는 이전 계약서 — 이 견적에 직접 붙인 파일이 먼저, 없으면 같은 사이트의 앞선 유지보수 견적에 남은 계약서(hwpx · docx).
+ * 돌려주는 값의 path 는 서버 경로라 화면에는 bq_contract_src_public() 으로 걸러 보낸다.
+ */
+function bq_contract_source(PDO $pdo, array $q): ?array {
+  foreach (bq_ref_rows($pdo, (int)$q['id'], 'contract') as $r) {
+    $path = bq_dir('ref') . '/' . $r['stored'];
+    if (is_file($path)) return ['from' => 'ref', 'ref' => (int)$r['id'], 'name' => $r['name'], 'path' => $path, 'ext' => strtolower(pathinfo($r['stored'], PATHINFO_EXTENSION))];
+  }
+  if (empty($q['site_id'])) return null;
+  $st = $pdo->prepare("SELECT id, quote_no, period_from, period_to, contract_file, contract_name FROM bq_quotes
+                       WHERE type = 'renew' AND site_id = ? AND id <> ? AND contract_file <> ''
+                       ORDER BY COALESCE(period_from, DATE(created_at)) DESC, id DESC");
+  $st->execute([(int)$q['site_id'], (int)$q['id']]);
+  foreach ($st as $p) {
+    if ($q['period_from'] && $p['period_from'] && $p['period_from'] >= $q['period_from']) continue;   // 이 견적보다 뒤 기간의 계약서는 '이전'이 아니다
+    $ext = strtolower(pathinfo($p['contract_file'], PATHINFO_EXTENSION));
+    $path = bq_dir('contract') . '/' . $p['contract_file'];
+    if (in_array($ext, BQ_CREF_EXT, true) && is_file($path)) {
+      return ['from' => 'quote', 'quote_id' => (int)$p['id'], 'quote_no' => (string)$p['quote_no'], 'period' => trim(($p['period_from'] ?: '?') . ' ~ ' . ($p['period_to'] ?: '?')),
+              'name' => $p['contract_name'], 'path' => $path, 'ext' => $ext];
+    }
+  }
+  return null;
+}
+
+function bq_contract_src_public(?array $src): ?array {
+  if (!$src) return null;
+  unset($src['path']);
+  return $src;
+}
+
+/**
+ * 문서 XML 에서 글자를 찾아 바꾼다. hwpx(<hp:t>) · docx(<w:t>) 둘 다 한 낱말이 서식 조각 여러 개로 나뉘어 저장되므로,
+ * 문단 하나의 조각을 이어 붙인 글에서 찾고, 바뀐 글은 첫 조각에 넣고 나머지 조각에서는 그 부분만 뺀다(서식은 첫 조각 것을 따른다).
+ * 띄어쓰기가 다르게 적혀도 찾도록, 못 찾으면 공백을 빼고 한 번 더 찾는다.
+ * @param array $edits [['find' => , 'replace' => ], …]  @return array [새 XML, 편집마다 바꾼 횟수]
+ */
+function bq_doc_replace(string $xml, array $edits, string $ext): array {
+  $t = $ext === 'docx' ? 'w:t' : 'hp:t';
+  $p = $ext === 'docx' ? 'w:p' : 'hp:p';
+  $parts = preg_split('#(<' . $t . '(?:\s[^>]*)?>[^<]*</' . $t . '>)#u', $xml, -1, PREG_SPLIT_DELIM_CAPTURE);
+  if ($parts === false) return [$xml, array_fill(0, count($edits), 0)];
+  // 문단 묶기 — 글 조각 사이에 문단 경계나 (속에 다른 태그가 든) 복잡한 글 조각이 끼면 끊는다
+  $lines = []; $cur = [];
+  foreach ($parts as $i => $part) {
+    if ($i % 2 === 1) { $cur[] = $i; continue; }
+    if ($part !== '' && preg_match('#</?' . $p . '[\s>/]|<' . $t . '[\s>/]#', $part)) { if ($cur) $lines[] = $cur; $cur = []; }
+  }
+  if ($cur) $lines[] = $cur;
+  $dec = fn(string $s) => html_entity_decode($s, ENT_QUOTES | ENT_XML1, 'UTF-8');
+  $enc = fn(string $s) => htmlspecialchars($s, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+  $open = $ext === 'docx' ? '<w:t xml:space="preserve">' : '<hp:t>';
+  $text = [];   // 조각 색인 → 글
+  foreach ($lines as $line) foreach ($line as $i) $text[$i] = $dec(preg_replace('#^<[^>]+>|</[^>]+>$#', '', $parts[$i]));
+  $changed = [];
+  $hits = [];
+  foreach ($edits as $n => $e) {
+    $find = (string)$e['find']; $rep = (string)$e['replace'];
+    $hits[$n] = 0;
+    if (trim($find) === '' || $find === $rep) continue;
+    foreach ([false, true] as $loose) {
+      $needle = $loose ? preg_replace('/\s+/u', '', $find) : $find;
+      if ($needle === '') continue;
+      foreach ($lines as $line) {
+        $guard = 0;
+        $from = 0;
+        while ($guard++ < 50) {
+          // 문단 글과, 글자마다 [조각, 조각 안 자리] 지도
+          $chars = []; $map = [];
+          foreach ($line as $i) {
+            $cs = preg_split('//u', $text[$i], -1, PREG_SPLIT_NO_EMPTY);
+            foreach ($cs as $k => $c) { if ($loose && preg_match('/^\s$/u', $c)) continue; $chars[] = $c; $map[] = [$i, $k]; }
+          }
+          $hay = implode('', $chars);
+          $pos = mb_strpos($hay, $needle, $from);
+          if ($pos === false) break;
+          $len = mb_strlen($needle);
+          [$i0, $k0] = $map[$pos]; [$i1, $k1] = $map[$pos + $len - 1];
+          foreach ($line as $i) {
+            if ($i < $i0 || $i > $i1) continue;
+            $cs = preg_split('//u', $text[$i], -1, PREG_SPLIT_NO_EMPTY);
+            $a = $i === $i0 ? $k0 : 0; $b = $i === $i1 ? $k1 : count($cs) - 1;
+            $text[$i] = implode('', array_slice($cs, 0, $a)) . ($i === $i0 ? $rep : '') . implode('', array_slice($cs, $b + 1));
+            $changed[$i] = true;
+          }
+          $hits[$n]++;
+          // 바꾼 글 뒤부터 다시 찾는다 — 바꾼 글 안에 찾는 말이 들어 있어도 되풀이하지 않게
+          $from = $pos + mb_strlen($loose ? preg_replace('/\s+/u', '', $rep) : $rep);
+        }
+      }
+      if ($hits[$n]) break;
+    }
+  }
+  foreach (array_keys($changed) as $i) $parts[$i] = $open . $enc($text[$i]) . '</' . $t . '>';
+  return [implode('', $parts), $hits];
+}
+
+/** 이전 계약서를 복사해 $edits 대로 고친 새 계약서를 이 견적의 계약서로 둔다. $edits 에 hits(바꾼 횟수)를 채워 돌려준다 */
+function bq_contract_rewrite(PDO $pdo, array $me, int $id, array $src, array $edits): array {
+  $q = bq_raw($pdo, $id);
+  $ext = $src['ext'];
+  if (!in_array($ext, BQ_CREF_EXT, true)) throw new Exception('hwpx · docx 계약서만 고쳐 쓸 수 있습니다.');
+  $stored = 'c' . $id . '_' . date('YmdHis') . '_' . bin2hex(random_bytes(3)) . '.' . $ext;
+  $out = bq_dir('contract') . '/' . $stored;
+  if (!@copy($src['path'], $out)) throw new Exception('계약서 파일을 만들 수 없습니다 (var/sitequote 쓰기 권한).');
+  $zip = new ZipArchive();
+  if ($zip->open($out) !== true) { @unlink($out); throw new Exception('이전 계약서를 열 수 없습니다 (' . $ext . ' 형식이 아님).'); }
+  $pick = $ext === 'docx' ? '#^word/(document|header\d*|footer\d*)\.xml$#' : '#^Contents/section\d+\.xml$#';
+  $names = [];
+  for ($i = 0; $i < $zip->numFiles; $i++) { $n = $zip->getNameIndex($i); if (preg_match($pick, $n)) $names[] = $n; }
+  $total = array_fill(0, count($edits), 0);
+  foreach ($names as $name) {
+    $xml = (string)$zip->getFromName($name);
+    [$new, $hits] = bq_doc_replace($xml, $edits, $ext);
+    foreach ($hits as $k => $h) $total[$k] += $h;
+    if ($new === $xml) continue;
+    // hwpx 는 줄 배치 캐시를 지워야 바뀐 글이 옛 폭으로 겹쳐 보이지 않는다 (bq_contract_build 와 같다)
+    if ($ext === 'hwpx') $new = preg_replace('#<hp:linesegarray>.*?</hp:linesegarray>#s', '', $new);
+    $zip->addFromString($name, $new);
+  }
+  $zip->close();
+  foreach ($edits as $k => $e) $edits[$k]['hits'] = $total[$k];
+  $done = count(array_filter($total));
+  if (!$done) { @unlink($out); throw new Exception('이전 계약서에서 바꿀 곳을 하나도 찾지 못했습니다 — 파일이 이 고객사의 계약서가 맞는지 확인해 주세요.'); }
+  if ($q['contract_file'] !== '') @unlink(bq_dir('contract') . '/' . $q['contract_file']);
+  $safe = trim(preg_replace('/[\\\\\/:*?"<>|\s]+/u', '_', (string)$q['customer']), '_');
+  $name = ($safe !== '' ? $safe . '_' : '') . '유지보수계약서_' . substr((string)($q['period_from'] ?: date('Y-m-d')), 0, 4) . '.' . $ext;
+  $pdo->prepare("UPDATE bq_quotes SET contract_file = ?, contract_name = ?, contract_state = IF(contract_state = '', 'requested', contract_state),
+                        updated_at = NOW(), updated_by = ? WHERE id = ?")->execute([$stored, $name, (string)$me['email'], $id]);
+  $miss = count($edits) - $done;
+  bq_event($pdo, $id, $me, "이전 계약서({$src['name']})를 AI 로 고쳐 썼습니다: {$name} · 바꾼 곳 {$done}" . ($miss ? " · 못 찾은 곳 {$miss}" : ''));
+  return ['name' => $name, 'edits' => $edits, 'done' => $done, 'miss' => $miss];
+}
+
+/** 사람이 한글 · 워드에서 손본 계약서를 올려 이 견적의 계약서로 바꾼다 */
+function bq_contract_upload(PDO $pdo, array $me, int $id, ?array $file): void {
+  $q = bq_raw($pdo, $id);
+  $err = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+  if (in_array($err, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || ($err === UPLOAD_ERR_OK && $file['size'] > bq_ref_bytes())) throw new Exception('파일이 너무 큽니다.');
+  if ($err !== UPLOAD_ERR_OK) throw new Exception('파일을 받지 못했습니다.');
+  $ext = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
+  if (!in_array($ext, BQ_CONTRACT_UP_EXT, true)) throw new Exception('계약서는 ' . implode(' · ', BQ_CONTRACT_UP_EXT) . ' 파일로 올려 주세요.');
+  $stored = 'c' . $id . '_' . date('YmdHis') . '_' . bin2hex(random_bytes(3)) . '.' . $ext;
+  if (!move_uploaded_file($file['tmp_name'], bq_dir('contract') . '/' . $stored)) throw new Exception('파일을 저장하지 못했습니다 (var/sitequote 쓰기 권한).');
+  if ($q['contract_file'] !== '') @unlink(bq_dir('contract') . '/' . $q['contract_file']);
+  $name = mb_substr(preg_replace('/[\\\\\/:*?"<>|\r\n]+/u', '_', (string)$file['name']), -255);
+  $pdo->prepare("UPDATE bq_quotes SET contract_file = ?, contract_name = ?, contract_state = IF(contract_state = '', 'requested', contract_state),
+                        updated_at = NOW(), updated_by = ? WHERE id = ?")->execute([$stored, $name, (string)$me['email'], $id]);
+  bq_event($pdo, $id, $me, "계약서 파일을 올렸습니다: {$name}");
 }

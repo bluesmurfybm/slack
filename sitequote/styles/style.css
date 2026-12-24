@@ -224,3 +224,28 @@ html.bq-lock{overflow:hidden;scrollbar-gutter:auto}   /* 포털 topbar.css 의 s
   .sheet.bq-wide .sheet-head{flex-wrap:wrap;gap:8px}
   .bq-picker .bq-table{min-width:640px}
 }
+
+/* 유지보수 견적 — 세 화면 · 견적상세내역 모양 품목 표 · 계약서 고쳐 쓰기 (2026-12-24) */
+.bq-steps.bq-steps3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sheet-body .bq-step>.bq-sec:first-child{border-top:0;padding-top:0}
+.bq-items.bq-detail{border:1px solid var(--bo-secondary)}
+.bq-items.bq-detail caption{caption-side:top;text-align:left;padding:0 0 8px;font-size:14px}
+.bq-items.bq-detail caption .bq-dim{font-size:12px;font-weight:400;margin-left:6px}
+.bq-items.bq-detail th{background:var(--gray94);color:var(--tx-secondary);text-align:center;padding:8px 4px;border:1px solid var(--bo-secondary)}
+.bq-items.bq-detail td{border-bottom:1px dotted var(--bo-secondary)}
+.bq-items.bq-detail tbody tr.bq-gfirst td{border-top:1px solid var(--bo-secondary)}
+.bq-items.bq-detail tr.bq-gsub td{background:var(--gray98);font-weight:700;font-size:13px;padding:8px 10px;border-bottom:1px solid var(--bo-secondary)}
+.bq-items.bq-detail tr.bq-gsub td:nth-child(1){color:var(--tx-quaternary);font-weight:600}
+.bq-items.bq-detail tr.bq-gsub td:nth-child(2){text-align:center;letter-spacing:.2em}
+.bq-items.bq-detail tfoot td{padding:7px 10px;font-size:13.5px;border-bottom:1px dotted var(--bo-secondary)}
+.bq-items.bq-detail tfoot td:first-child{text-align:center;color:var(--tx-secondary)}
+.bq-items.bq-detail tfoot tr:first-child td{border-top:2px solid var(--bo-tertiary)}
+.bq-items.bq-detail tfoot tr.strong td{font-weight:700;background:var(--gray98);color:var(--tx-primary)}
+.bq-csrc .bq-file{padding:4px 4px 4px 10px}
+.bq-csrc .bq-file a{padding:4px 6px 4px 0;font-weight:600}
+.bq-cedits{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;max-height:340px;overflow:auto}
+.bq-cedits li{display:flex;flex-direction:column;gap:2px;background:#fff;border:1px solid var(--bo-primary);border-radius:var(--r8);padding:8px 10px;overflow-wrap:anywhere}
+.bq-cedits li.miss{border-color:var(--nega40)}
+.bq-cedits li.miss .bq-dim{color:var(--nega40);font-weight:600}
+.bq-cedits del{color:var(--tx-quaternary)}
+.bq-cedits ins{text-decoration:none;font-weight:600;color:var(--tx-primary)}
