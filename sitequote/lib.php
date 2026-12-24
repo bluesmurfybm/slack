@@ -909,6 +909,38 @@ function bq_contract_upload(PDO $pdo, array $me, int $id, ?array $file): void {
   bq_event($pdo, $id, $me, "계약서 파일을 올렸습니다: {$name}");
 }
 
+/* ── 산출물 내려받기: 견적서 · 계약서 (2026-12-24) ─────────────────────────────────────── */
+
+/** 한 건의 견적서 · 계약서 — 파일이 하나면 그 파일, 둘이면 zip 으로 묶어 보낸다 */
+function bq_outputs_send(PDO $pdo, int $id): void {
+  $q = bq_raw($pdo, $id);
+  $files = []; $notes = [];   // zip 안 이름 → 서버 경로
+  foreach ([['quote', $q['file_path'], $q['file_name']], ['contract', $q['contract_file'], $q['contract_name']]] as [$kind, $stored, $name]) {
+    if ($stored === '') continue;
+    $path = bq_dir($kind) . '/' . $stored;
+    if (is_file($path)) $files[isset($files[$name]) ? '(2) ' . $name : $name] = $path;
+    else $notes[] = "{$name} — 서버에 파일이 없어 담지 못했습니다.";
+  }
+  if (!$files) throw new Exception('내려받을 견적서 · 계약서 파일이 없습니다.');
+  if (count($files) === 1 && !$notes) sitehub_report_send(reset($files), (string)array_key_first($files));
+
+  $tmp = bq_dir('tmp') . '/out_' . bin2hex(random_bytes(8)) . '.zip';
+  register_shutdown_function(fn() => @unlink($tmp));   // 받다가 끊겨도 남지 않게
+  $zip = new ZipArchive();
+  if ($zip->open($tmp, ZipArchive::CREATE) !== true) throw new Exception('묶음 파일을 만들 수 없습니다 (var/sitequote 쓰기 권한).');
+  foreach ($files as $as => $path) $zip->addFile($path, $as);
+  if ($notes) $zip->addFromString('담지 못한 파일.txt', "\u{FEFF}" . implode("\r\n", $notes) . "\r\n");
+  if (!$zip->close()) throw new Exception('묶음 파일을 만들지 못했습니다.');
+  $name = trim(preg_replace('/[\\\\\/:*?"<>|\s]+/u', '_', (string)$q['customer']), '_. ') . '_산출물.zip';
+  header('Content-Type: application/zip');
+  header('Content-Length: ' . filesize($tmp));
+  header("Content-Disposition: attachment; filename=\"outputs.zip\"; filename*=UTF-8''" . rawurlencode($name));
+  header('Cache-Control: no-store');
+  while (ob_get_level()) ob_end_clean();
+  readfile($tmp);
+  exit;
+}
+
 /* ── 검수: 발행 전에 화면으로 미리 본다 (2026-12-24) ─────────────────────────────────────── */
 
 /** 발행하면 나올 견적서 · 견적상세내역의 내용 — 화면이 문서 모양으로 그린다. 파일은 만들지 않고 견적번호도 매기지 않는다 */

@@ -123,11 +123,11 @@ header.site{background:var(--bg-page)}
 .search input::placeholder{color:var(--tx-quinary)}
 .search input:focus{outline:none;border-color:var(--cos50);box-shadow:0 0 0 3px var(--cos95)}
 .search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:16px;height:16px;color:var(--tx-quinary)}
-.search input#q{padding-right:36px}
+.search input{padding-right:36px}
 .sh-qclear{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:24px;height:24px;padding:0;border:0;border-radius:50%;
   background:var(--bg-subtle);color:var(--tx-quaternary);font-size:16px;line-height:24px;cursor:pointer}
 .sh-qclear:hover{background:var(--gray90);color:var(--tx-primary)}
-.sh-qclear[hidden]{display:none}
+.sh-qclear[hidden],.search input:placeholder-shown~.sh-qclear[data-clear]{display:none}   /* data-clear: static/search.js — 검색어가 있을 때만 보인다(입력칸에 placeholder 가 있어야 한다) */
 
 .filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .filters select{

@@ -14,7 +14,7 @@ iworks `config.local.php` (이 파일은 사람이 고친다)
 | 키 | 뜻 |
 |---|---|
 | `siteblog_site_url` | 홈페이지 주소. 없으면 `https://bluesoft.co.kr`. 로컬 홈페이지로 시험할 때 `http://blue.pink` |
-| `siteblog_api_secret` | 홈페이지와 나눠 갖는 비밀키(32자 이상). 없으면 화면 위에 만드는 법이 나온다 |
+| `siteblog_api_secret` | 홈페이지와 나눠 갖는 비밀키(32자 이상). SiteQuote 문의 수신도 이 키를 쓰므로 바꾸면 둘 다 바뀐다. 없으면 화면 위에 만드는 법이 나온다 |
 | `anthropic_api_key` | sitequote · sitecms 와 같은 키. EnvLog AI 상자의 개인 키가 있으면 그것이 먼저 |
 | `siteblog_ai_model` | 기본 모델. 없으면 `claude-sonnet-5-6` (화면에서 글마다 고를 수 있다) |
 | `siteblog_ai_effort` | `low` · `medium` · `high` — 비우면 모델 기본값 |

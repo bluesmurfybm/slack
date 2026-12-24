@@ -166,8 +166,11 @@ function renderList() {
 }
 
 const tag = (cls, label) => `<span class="bq-tag ${cls}">${esc(label)}</span>`;
-const fileCell = x => x.has_file
-  ? `<a class="btn-mini" href="api.php?file=${x.id}" onclick="event.stopPropagation()" title="${esc(x.file_name)}">${esc((x.file_name.split(".").pop() || "").toUpperCase())}</a>`
+/* 최종 산출물 = 발행한 견적서 + 만든 계약서. 누르면 바로 내려받는다 — 하나면 그 파일, 둘이면 zip (api.php?files=) */
+const DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>';
+const outputs = x => [x.has_file && x.file_name, x.has_contract_file && x.contract_name].filter(Boolean);
+const fileCell = x => outputs(x).length
+  ? `<a class="btn-mini bq-down" href="api.php?files=${x.id}" onclick="event.stopPropagation()" title="내려받기: ${esc(outputs(x).join(" · "))}">${DOWN}${esc(outputs(x).map(n => n.split(".").pop().toUpperCase()).join(" + "))}</a>`
   : dim("—");
 const nameCell = (x, main, sub) => `<a class="bq-open" href="?quote=${x.id}" onclick="event.preventDefault()">${esc(main)}</a>${sub}<div class="bq-sub">${esc(x.subject)}</div>`;
 
@@ -266,6 +269,7 @@ function staffSelect(q) {
 function headHtml(q, kicker, title) {
   return `<div class="sheet-head"><div><span class="k">${esc(kicker)}</span><h2>${esc(title)}</h2></div>
     <div class="bq-head-act">
+      ${q.id && outputs(q).length ? `<a class="btn-mini bq-down" href="api.php?files=${q.id}" title="${esc(outputs(q).join(" · "))}">${DOWN}산출물 받기</a>` : ""}
       ${q.id ? `<select id="bqStatus" aria-label="진행 상태" onchange="changeStatus(this.value)">${opt(BQ.statuses, q.status)}</select>
                 <button type="button" class="btn-mini danger" onclick="deleteQuote()">삭제</button>` : ""}
       <button type="button" class="btn-mini ghost" aria-label="닫기" onclick="closeSheet()">✕</button>
@@ -1421,7 +1425,8 @@ async function openRenewPicker(onlyNew) {
         <p class="bq-dim">SiteHub 에 등록된 사이트를 계약 종료일이 가까운 순으로 보여 줍니다. 종료 30일 안은 빨간 글씨입니다.</p>
         <div class="bq-line">
           <div class="search bq-grow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-            <input type="text" id="renewQ" placeholder="사이트 · 고객사 이름" aria-label="사이트 검색" oninput="renderRenewSites()"></div>
+            <input type="text" id="renewQ" placeholder="사이트 · 고객사 이름" aria-label="사이트 검색" oninput="renderRenewSites()">
+            <button type="button" class="sh-qclear" data-clear title="검색어 지우기" aria-label="검색어 지우기">×</button></div>
           <div class="bq-chips" id="renewChips"></div>
         </div>
         <div class="bq-table-wrap"><table class="bq-table">

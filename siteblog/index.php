@@ -89,6 +89,7 @@ $noSecret = strlen((string)sb_local('siteblog_api_secret', '')) < 32;
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
         <input id="q" type="text" autocomplete="off" aria-label="글 검색" placeholder="제목 · 주제 · 만든 사람을 입력하세요">
+        <button type="button" class="sh-qclear" data-clear title="검색어 지우기" aria-label="검색어 지우기">×</button>
       </div>
       <span class="sb-home" id="homeState" role="status"></span>
     </div>
@@ -138,6 +139,7 @@ $noSecret = strlen((string)sb_local('siteblog_api_secret', '')) < 32;
   </div>
   <div class="toast" id="toast" role="status"></div>
 
+  <script src="../sitehub/<?= sitehub_asset('static/search.js') ?>"></script>
   <script src="<?= sb_asset('static/app.js') ?>"></script>
 </body>
 

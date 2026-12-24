@@ -16,6 +16,7 @@
  *   POST {action:renew_create, site_id} → 그 사이트의 다음 계약 기간 견적 초안
  *   POST {action:contract_build, id}    → 계약서 양식 채우기
  *   POST multipart {action:cref_upload, id, file} → 이전 계약서(hwpx · docx) 붙이기 (한 건에 하나) · 빼기는 ref_delete
+ *   GET  ?files=<id>            → 그 건의 산출물(견적서 · 계약서) 내려받기 — 파일이 하나면 그 파일, 둘이면 zip
  *   GET  ?preview=<id>          → 발행하면 나올 견적서 내용(검수 화면용, 파일은 안 만든다)
  *   POST {action:quote_revise, id, ask, model, job} → 검수 수정 요청: AI 가 품목 · 조건을 고쳐 저장 + 새 미리보기
  *   POST {action:contract_issue, id, edits} → 검수한 편집 목록으로 계약서 파일 만들기 (contract_draft 는 이제 초안 · 미리보기만 돌려준다 — revise · prev_edits 를 주면 수정 요청)
@@ -72,6 +73,7 @@ try {
       if ($q['file_path'] === '') throw new Exception('아직 견적서 파일이 없습니다.');
       sitehub_report_send(bq_dir('quote') . '/' . $q['file_path'], $q['file_name']);
     }
+    if (isset($_GET['files'])) bq_outputs_send($pdo, (int)$_GET['files']);
     if (isset($_GET['ref'])) {
       $r = bq_ref_get($pdo, (int)$_GET['ref']);
       sitehub_report_send(bq_dir('ref') . '/' . $r['stored'], $r['name']);

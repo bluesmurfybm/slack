@@ -85,6 +85,7 @@ $h = 'sitehub_h';
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
         <input id="q" type="text" autocomplete="off" aria-label="견적 검색" placeholder="업체 · 건명 · 견적번호 · 담당자를 입력하세요">
+        <button type="button" class="sh-qclear" data-clear title="검색어 지우기" aria-label="검색어 지우기">×</button>
       </div>
       <div class="bq-chips" id="chips" aria-label="상태로 거르기"></div>
     </div>
@@ -124,6 +125,7 @@ $h = 'sitehub_h';
       me: <?= json_encode(['name' => $me['name'], 'email' => strtolower($me['email'])], JSON_UNESCAPED_UNICODE) ?>,
     };
   </script>
+  <script src="../sitehub/<?= sitehub_asset('static/search.js') ?>"></script>
   <script src="<?= bq_asset('static/app.js') ?>"></script>
 </body>
 
