@@ -16,6 +16,9 @@
  *   POST {action:renew_create, site_id} → 그 사이트의 다음 계약 기간 견적 초안
  *   POST {action:contract_build, id}    → 계약서 양식 채우기
  *   POST multipart {action:cref_upload, id, file} → 이전 계약서(hwpx · docx) 붙이기 (한 건에 하나) · 빼기는 ref_delete
+ *   GET  ?preview=<id>          → 발행하면 나올 견적서 내용(검수 화면용, 파일은 안 만든다)
+ *   POST {action:quote_revise, id, ask, model, job} → 검수 수정 요청: AI 가 품목 · 조건을 고쳐 저장 + 새 미리보기
+ *   POST {action:contract_issue, id, edits} → 검수한 편집 목록으로 계약서 파일 만들기 (contract_draft 는 이제 초안 · 미리보기만 돌려준다 — revise · prev_edits 를 주면 수정 요청)
  *   POST {action:contract_draft, id, ask, sign_date, model} → 이전 계약서를 AI 가 이번 기간 · 금액으로 고쳐 쓴 새 계약서
  *   POST {action:ai_stop, job} → 기다리는 AI 작성 멈추기 (job = ai_draft · renew_draft · contract_draft 를 부를 때 함께 보낸 32자 난수)
  *   POST multipart {action:contract_upload, id, file} → 손본 계약서 올려 바꾸기
@@ -48,7 +51,7 @@ try {
     if (isset($_GET['all'])) {
       $staff = $pdo->query("SELECT name, LOWER(email) AS email FROM portal_users ORDER BY name")->fetchAll();
       require_once __DIR__ . '/ai_lib.php';
-      bq_out(['ok' => true, 'quotes' => bq_list($pdo), 'staff' => $staff, 'tpl' => bq_tpl_info($pdo) + ['ai_models' => bq_ai_model_choices(), 'ai_model' => bq_ai_model(), 'ai_model_contract' => bq_ai_contract_model()], 'renew_due' => bq_renew_due($pdo),
+      bq_out(['ok' => true, 'quotes' => bq_list($pdo), 'staff' => $staff, 'tpl' => bq_tpl_info($pdo) + ['ai_models' => bq_ai_model_choices(), 'ai_model' => bq_ai_model(), 'ai_model_renew' => bq_ai_renew_model()], 'renew_due' => bq_renew_due($pdo),
               'inbound' => strlen((string)bq_local('siteblog_api_secret', '')) >= 32]);
     }
     if (isset($_GET['quote'])) {
@@ -62,6 +65,7 @@ try {
       }
       bq_out($one);
     }
+    if (isset($_GET['preview'])) bq_out(['ok' => true, 'preview' => bq_preview(bq_raw($pdo, (int)$_GET['preview']))]);
     if (isset($_GET['renew_sites'])) bq_out(['ok' => true, 'sites' => bq_renew_sites($pdo)]);
     if (isset($_GET['file'])) {
       $q = bq_raw($pdo, (int)$_GET['file']);
@@ -160,9 +164,42 @@ try {
         $src = bq_contract_source($pdo, $raw);
         if (!$src) throw new Exception('이전 계약서가 없습니다 — 계약서 파일(hwpx · docx)을 먼저 붙여 주세요.');
         $res = bq_ai_contract_draft($me, $in, $raw, $src, bq_prev_contract($pdo, $raw), function () { echo ' '; flush(); });
-        $made = bq_contract_rewrite($pdo, $me, $id, $src, $res['edits']);
+        // 파일은 아직 만들지 않는다 — 검수 화면이 고친 본문을 보여 주고, 「발행」(contract_issue)을 눌러야 만든다
+        $view = bq_contract_preview($src, $res['edits']);
         unset($res['edits']);
-        $out = bq_one($pdo, $id) + ['contract_ai' => $res + $made];
+        try { bq_event($pdo, $id, $me, '계약서 AI 초안 (' . $res['model'] . ') — 검수 대기 · 바꿀 곳 ' . $view['done'] . ($view['miss'] ? ' · 못 찾은 곳 ' . $view['miss'] : '') . (trim((string)($in['revise'] ?? '')) !== '' ? ' · 수정 요청 반영' : '')); } catch (Throwable $e) { }
+        $out = ['ok' => true, 'contract_ai' => $res + $view];
+      } catch (Throwable $e) {
+        $out = ['ok' => false, 'error' => $e->getMessage()];
+      }
+      echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+      exit;
+    case 'contract_issue':
+      // 검수한 편집 목록 그대로 이전 계약서를 고쳐 이 견적의 계약서로 만든다
+      $raw = bq_raw($pdo, $id);
+      $src = bq_contract_source($pdo, $raw);
+      if (!$src) throw new Exception('이전 계약서가 없습니다 — 계약서 파일(hwpx · docx)을 먼저 붙여 주세요.');
+      $edits = bq_contract_edits($in['edits'] ?? null);
+      if (!$edits) throw new Exception('바꿀 내용이 없습니다 — AI 로 계약서 고쳐 쓰기를 먼저 해 주세요.');
+      $made = bq_contract_rewrite($pdo, $me, $id, $src, $edits);
+      bq_out(bq_one($pdo, $id) + ['made' => $made]);
+    case 'quote_revise':
+      // 검수 화면의 「수정 요청」 — AI 가 품목 · 조건을 요청대로 고치고, 고친 것을 저장한다(고치기 전 값은 before 로 돌려준다)
+      require_once __DIR__ . '/ai_lib.php';
+      set_time_limit(BQ_AI_TIMEOUT + 30);
+      header('Content-Type: application/json; charset=utf-8');
+      header('Cache-Control: no-store');
+      header('X-Accel-Buffering: no');
+      while (ob_get_level()) ob_end_flush();
+      try {
+        $raw = bq_raw($pdo, $id);
+        $was = (int)$raw['total'];
+        $res = bq_ai_revise($me, $in, $raw, function () { echo ' '; flush(); });
+        $before = bq_apply_doc($pdo, $me, $id, $res['draft']);
+        unset($res['draft']);
+        try { bq_event($pdo, $id, $me, '검수 수정 요청을 AI 가 반영 (' . $res['model'] . '): ' . mb_strimwidth(trim((string)($in['ask'] ?? '')), 0, 200, '…')); } catch (Throwable $e) { }
+        $one = bq_one($pdo, $id);
+        $out = $one + ['preview' => bq_preview(bq_raw($pdo, $id)), 'revise' => $res + ['before' => $before, 'before_total' => $was, 'after_total' => (int)$one['quote']['total']]];
       } catch (Throwable $e) {
         $out = ['ok' => false, 'error' => $e->getMessage()];
       }

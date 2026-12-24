@@ -532,7 +532,7 @@ function renderNew(q, events, step) {
       <button type="button" class="btn-ghost" id="bqPrev" onclick="goStep(APP.step - 1)">이전</button>
       <button type="button" class="btn-ghost" onclick="saveQuote(false)">저장</button>
       <button type="button" class="btn-submit" id="bqNext" onclick="goStep(APP.step + 1)"></button>
-      <button type="button" class="btn-submit" id="bqIssue" onclick="saveQuote(true)" title="저장하고 표준 견적 양식(xlsx)으로 만듭니다">${q.has_file ? "저장하고 다시 발행" : "저장하고 발행"}</button>
+      <button type="button" class="btn-submit" id="bqIssue" onclick="reviewQuote()" title="저장하고, 발행될 견적서를 미리 보며 검수합니다. 발행은 검수 화면에서 합니다">${q.has_file ? "검수 · 다시 발행" : "검수 · 발행"}</button>
     </div>`, "bq-wide bq-stepped bq-full");
   renderAiFiles();
   renderAiResult();
@@ -869,7 +869,6 @@ function renderRenew(q, events, prev, step) {
   const d = q.data || {};
   openSheet(`
     ${headHtml(q, `유지보수 견적 · ${q.site_name ? "SiteHub " + q.site_name : "사이트 없음"} · ${q.quote_no || "미발행"}`, (q.site_name || q.customer) + (q.subject ? " — " + q.subject : ""))}
-    <div class="bq-progress" aria-label="진행 단계">${progressHtml(q)}</div>
     <nav class="bq-steps bq-steps3" id="bqRSteps" aria-label="유지보수 견적 화면">
       ${RSTEPS.map((t, i) => `<button type="button" data-step="${i + 1}" onclick="goRStep(${i + 1})"><span class="n">${i + 1}</span><span class="t"><b>${t}</b><i></i></span></button>`).join("")}
     </nav>
@@ -912,7 +911,7 @@ function renderRenew(q, events, prev, step) {
       <button type="button" class="btn-ghost" id="bqRClose" onclick="closeSheet()">닫기</button>
       <button type="button" class="btn-ghost" onclick="saveQuote(false)">저장</button>
       <button type="button" class="btn-submit" id="bqRNext" onclick="goRStep(2)">다음: ${RSTEPS[1]}</button>
-      <button type="button" class="${q.has_file ? "btn-ghost" : "btn-submit"}" id="bqRIssue" onclick="saveQuote(true)" title="저장하고 표준 견적 양식(xlsx)으로 만듭니다">${q.has_file ? "저장하고 다시 발행" : "저장하고 발행"}</button>
+      <button type="button" class="${q.has_file ? "btn-ghost" : "btn-submit"}" id="bqRIssue" onclick="reviewQuote()" title="저장하고, 발행될 견적서를 미리 보며 검수합니다. 발행은 검수 화면에서 합니다">${q.has_file ? "검수 · 다시 발행" : "검수 · 발행"}</button>
       <button type="button" class="${q.has_file ? "btn-submit" : "btn-ghost"}" id="bqRContract" onclick="toContract()" title="저장하고 계약서를 작성하는 화면으로 갑니다">계약으로 넘어가기</button>
     </div>`, "bq-wide bq-stepped bq-full");
   renderRefs();
@@ -944,7 +943,10 @@ function updateRSteps() {
   const st = [
     [!!ai.at || refs.length > 0, ai.at ? "이전 견적서로 채움" : refs.length ? `이전 견적서 ${refs.length}개 붙임` : "붙이면 AI 가 옮겨 적음 · 건너뛰어도 됨"],
     [!!q.has_file, (items.length ? `${items.length}줄 · 총계 ${won(c.total)}` : c.total ? `총계 ${won(c.total)}` : "품목 없음") + (q.has_file ? " · 발행됨" : " · 미발행")],
-    [cs === "signed", q.has_contract_file ? (BQ.contractStates[cs] && cs ? BQ.contractStates[cs] : "계약서 있음") : q.contract_src ? "이전 계약서 있음" : "이전 계약서를 붙여 시작"],
+    // 계약 진행(요청 → 발송 → 체결 → SiteHub 반영)은 따로 줄을 두지 않고 이 단추의 아랫줄에 적는다
+    [cs === "signed" || q.status === "won" || !!q.contract_id,
+     q.contract_id ? "체결 · SiteHub 계약 탭 반영됨" : cs ? BQ.contractStates[cs] + (cs === "signed" ? " · SiteHub 반영 전" : "") : q.status === "won" ? "수주 · SiteHub 반영 전"
+       : q.has_contract_file ? "계약서 있음" : q.contract_src ? "이전 계약서 있음" : "이전 계약서를 붙여 시작"],
   ];
   st.forEach(([done, sub], i) => {
     const b = document.querySelector(`#bqRSteps [data-step="${i + 1}"]`), on = APP.rstep === i + 1;
@@ -988,7 +990,7 @@ function contractAiBlock(q) {
       </dl>
       <div class="bq-grid3">
         <div class="field"><label for="bqCSign">계약 체결일</label><input type="date" id="bqCSign" value="${esc(APP.cdraft.sign || today())}" onchange="APP.cdraft.sign = this.value"></div>
-        <div class="field bq-span2"><label for="bqCAiModel">AI 모델</label><select id="bqCAiModel" onchange="APP.cdraft.model = this.value">${aiModelOptions(APP.cdraft.model, APP.tpl.ai_model_contract)}</select></div>
+        <div class="field bq-span2"><label for="bqCAiModel">AI 모델</label><select id="bqCAiModel" onchange="APP.cdraft.model = this.value">${aiModelOptions(APP.cdraft.model, APP.tpl.ai_model_renew)}</select></div>
       </div>
       <div class="field"><label for="bqCAsk">이번에 바꿀 내용 <span class="bq-dim">없으면 비움 · 기간 · 금액 · 날짜 · 연도만 이번 계약에 맞춥니다</span></label>
         <textarea id="bqCAsk" rows="3" oninput="APP.cdraft.ask = this.value" placeholder="예: 제5조 정기 점검을 월 1회에서 분기 1회로, 담당자를 홍길동 책임으로">${esc(APP.cdraft.ask)}</textarea></div>
@@ -1007,19 +1009,20 @@ function renderContractAi() {
   if (!el) return;
   const r = APP.contractAi && APP.open && APP.contractAi.id === APP.open.id ? APP.contractAi : null;
   if (!r) {
-    el.innerHTML = `<b class="bq-ai-h">이렇게 만듭니다</b><ul class="bq-ai-facts"><li>AI 가 이전 계약서에서 기간 · 금액(숫자 · 한글) · 체결일 · 연도가 적힌 곳을 찾습니다.</li><li>이전 계약서를 복사해 그 글자만 바꾼 새 파일을 만듭니다. 조항과 서식은 그대로입니다.</li><li>바꾼 곳과 못 찾은 곳을 여기에 보여 줍니다. 내려받아 한글 · 워드에서 확인하고, 손봤으면 다시 올리세요.</li></ul>`;
+    el.innerHTML = `<b class="bq-ai-h">이렇게 만듭니다</b><ul class="bq-ai-facts"><li>AI 가 이전 계약서에서 기간 · 금액(숫자 · 한글) · 체결일 · 연도가 적힌 곳을 찾습니다.</li><li>이전 계약서를 복사해 그 글자만 바꾼 새 파일을 만듭니다. 조항과 서식은 그대로입니다.</li><li>먼저 검수 화면에서 고친 본문을 미리 봅니다. 수정 요청으로 다시 고치게 하거나, 「계약서 발행」을 눌러 파일을 만듭니다.</li></ul>`;
     return;
   }
   const row = e => `<li class="${e.hits ? "" : "miss"}"><span class="bq-dim">${esc(e.why || "")}${e.hits > 1 ? ` · ${e.hits}곳` : ""}${e.hits ? "" : " · 못 찾음"}</span><del>${esc(e.find)}</del><ins>${esc(e.replace)}</ins></li>`;
   const notes = (r.notes || []).map(n => `<li>${esc(n)}</li>`).join("");
-  el.innerHTML = `<b class="bq-ai-h">계약서를 고쳐 썼습니다</b>
+  el.innerHTML = `<b class="bq-ai-h">${r.issued ? "계약서를 발행했습니다" : "초안이 검수를 기다립니다"}</b>
+    ${r.issued ? "" : `<button type="button" class="btn-mini primary" onclick="openReview('contract')">검수 화면 열기</button>`}
     <ul class="bq-ai-facts">
-      <li>바꾼 곳 ${r.done}${r.miss ? ` · <b class="bq-late">못 찾은 곳 ${r.miss} — 내려받아 직접 고쳐 주세요</b>` : ""}</li>
+      <li>${r.issued ? "바꾼 곳" : "바꿀 곳"} ${r.done}${r.miss ? ` · <b class="bq-late">못 찾은 곳 ${r.miss}${r.issued ? " — 내려받아 직접 고쳐 주세요" : ""}</b>` : ""}</li>
       <li class="bq-dim">${esc(r.model)} · ${r.seconds}초 · 토큰 ${won(r.usage.input)} / ${won(r.usage.output)}</li>
     </ul>
     <ul class="bq-cedits">${r.edits.map(row).join("")}</ul>
     ${r.summary || notes ? `<div class="bq-ai-notes"><b>내부 검토 메모</b> <span class="bq-dim">저장되지 않습니다</span>${r.summary ? `<p>${esc(r.summary)}</p>` : ""}${notes ? `<ul>${notes}</ul>` : ""}</div>` : ""}
-    <p class="bq-dim">아래 「이번 계약서」에서 내려받아 확인하세요.</p>`;
+    <p class="bq-dim">${r.issued ? "아래 「이번 계약서」에서 내려받아 확인하세요." : "파일은 검수 화면에서 「계약서 발행」을 눌러야 만들어집니다."}</p>`;
 }
 
 function contractBlock2(q) {
@@ -1068,26 +1071,232 @@ async function removeCref(ref) {
   } catch (e) { showToast(e.message); }
 }
 
-async function contractDraft() {
-  const id = APP.open.id, q = APP.open;
-  if (AI_JOBS.bqCAiBtn) return;
-  if (q.has_contract_file && !await askConfirm("계약서 다시 만들기", `지금 있는 계약서(${q.contract_name})를 이전 계약서로 새로 고쳐 쓴 파일로 바꿉니다. 손본 내용이 있으면 먼저 내려받아 두세요.`, "다시 만들기")) return;
-  const here = () => APP.open && APP.open.id === id && $("bqCAiBtn");
-  const job = startAi("bqCAiBtn", "bqCAiStatus", "이전 계약서를 읽고 고치는 중… (보통 1~2분)", here);
+// AI 는 고칠 곳만 찾아 온다 — 파일은 검수 화면에서 「발행」을 눌러야 만든다. revise: 검수 화면의 수정 요청(앞서 낸 편집 목록과 함께 보낸다)
+async function contractDraft(revise) {
+  const id = APP.open.id, btn = revise ? "bqRvAskBtn" : "bqCAiBtn", status = revise ? "bqRvStatus" : "bqCAiStatus";
+  if (AI_JOBS[btn]) return;
+  const here = () => APP.open && APP.open.id === id && $(btn);
+  const job = startAi(btn, status, revise ? "수정 요청을 반영하는 중… (보통 1~2분)" : "이전 계약서를 읽고 고칠 곳을 찾는 중… (보통 1~2분)", here);
   let err = "";
   try {
-    await postJSON(formValues());
-    const j = await postJSON({ action: "contract_draft", id, job: job.id, ask: APP.cdraft.ask, sign_date: $("bqCSign") ? $("bqCSign").value : "", model: $("bqCAiModel") ? $("bqCAiModel").value : "" });
-    APP.contractAi = Object.assign({ id }, j.contract_ai, { seconds: j.contract_ai.seconds || job.secs() });
-    putQuote(j.quote);
+    if (!revise) await postJSON(formValues());
+    const prev = APP.contractAi && APP.contractAi.id === id ? APP.contractAi : null;
+    const j = await postJSON({ action: "contract_draft", id, job: job.id, ask: APP.cdraft.ask, sign_date: APP.cdraft.sign || ($("bqCSign") ? $("bqCSign").value : ""),
+                               model: APP.cdraft.model || ($("bqCAiModel") ? $("bqCAiModel").value : ""), revise: revise || "", prev_edits: revise && prev ? prev.edits : [] });
     if (!APP.open || APP.open.id !== id) return;
-    renderQuote(j.quote, j.events, j.prev, 3);
-    showToast(`계약서를 고쳐 썼습니다 · 바꾼 곳 ${j.contract_ai.done}${j.contract_ai.miss ? " · 못 찾은 곳 " + j.contract_ai.miss : ""}`);
+    APP.contractAi = Object.assign({ id, issued: false, asks: (prev && revise ? prev.asks : []).concat(revise ? [revise] : []) }, j.contract_ai, { seconds: j.contract_ai.seconds || job.secs() });
+    renderContractAi();
+    openReview("contract");
+    showToast(revise ? "수정 요청을 반영했습니다. 다시 검수해 주세요" : "계약서 초안이 준비됐습니다. 검수하고 발행하세요");
   } catch (e) { err = e.message; showToast(err); }
   finally {
     job.end();
-    if (err && here()) $("bqCAiStatus").textContent = err;
+    if (err && here()) $(status).textContent = err;
   }
+}
+
+/* ── 검수: 발행 전에 문서 모양으로 미리 보고, 수정 요청(AI) 또는 발행 ── 견적서 · 계약서 공통. 작성 화면 위에 따로 덮는 층이라 적던 값은 그대로 남는다 ── */
+
+const RV = { kind: "", preview: null, note: null };
+function reviewLayer() {
+  let el = $("bqReview");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "bqReview"; el.className = "bq-review"; el.hidden = true;
+    el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "bqRvTitle");
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function closeReview() {
+  const el = $("bqReview");
+  if (el) { el.hidden = true; el.innerHTML = ""; }
+  RV.kind = "";
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("bqReview") && !$("bqReview").hidden && !$("askOverlay").classList.contains("open")) { e.stopPropagation(); closeReview(); } }, true);
+
+/** 견적서 검수 — 먼저 저장하고(미리보기는 저장된 값으로 만든다) 미리보기를 받아 연다 */
+async function reviewQuote() {
+  if (issueGap()) return;
+  const step = APP.open.type === "renew" ? APP.rstep : APP.step;
+  try {
+    const j = await postJSON(formValues());
+    putQuote(j.quote);
+    history.replaceState(null, "", "?quote=" + j.quote.id);
+    renderQuote(j.quote, j.events, j.prev, step);
+    const p = await api("?preview=" + j.quote.id);
+    RV.preview = p.preview; RV.note = null;
+    openReview("quote");
+  } catch (e) { showToast(e.message); }
+}
+
+const rvMoney = n => won(n);
+function quotePaper(p) {
+  const c = p.calc;
+  const block = b => b.full
+    ? `<tr><td colspan="2"><b>${esc(b.title)}</b>${b.lines.map(l => `<div class="l">${esc(l)}</div>`).join("")}</td></tr>`
+    : `<tr><td><b>${esc(b.title)}</b>${b.lines.map(l => `<div class="l">${esc(l)}</div>`).join("")}</td><td class="num">${b.amount == null ? "" : b.amount ? rvMoney(b.amount) : "-"}</td></tr>`;
+  const hidden = p.blocks.filter(b => b.hide);
+  const sums = (cols) => {
+    const line = (label, v, strong) => `<tr class="${strong ? "strong" : "sum"}"><td colspan="${cols}">${label}</td><td class="num">${rvMoney(v)}</td>${cols > 1 ? '<td colspan="2"></td>' : ""}</tr>`;
+    return line("소 계 (공급가)", c.sub) + (c.disc ? line(`할인 (${p.discount}%)`, c.disc) : "") + (c.rnd ? line("단수조정", c.rnd) : "")
+      + line("합 계 (공급가)", c.supply, true) + line("부가세 (10%)", c.vat) + line("총 계 (VAT 포함)", c.total, true);
+  };
+  const detail = p.detail.map(g => {
+    let sum = 0, days = 0;
+    const rows = g.rows.map((r, i) => {
+      const amt = Math.round(r.qty * r.price); sum += r.qty * r.price; days += Number(r.days) || 0;
+      return `<tr>${i === 0 ? `<td rowspan="${g.rows.length}" class="g">${esc(g.group)}</td>` : ""}<td>${esc(r.name)}</td><td class="c">${esc(r.unit)}</td><td class="c">${esc(String(r.qty))}</td><td class="num">${rvMoney(r.price)}</td><td class="num">${amt ? rvMoney(amt) : ""}</td><td class="c">${r.days == null ? "" : esc(String(r.days))}</td><td>${esc(r.note)}</td></tr>`;
+    }).join("");
+    return rows + `<tr class="sub"><td></td><td class="c">소 계</td><td></td><td></td><td></td><td class="num">${rvMoney(Math.round(sum))}</td><td class="c">${days || ""}</td><td></td></tr>`;
+  }).join("");
+  return `<article class="bq-paper" aria-label="견적서">
+      <span class="bq-paper-tag">견적서 시트</span>
+      <h3>견 적 서</h3>
+      <dl class="bq-paper-meta">
+        <div><dt>견적번호</dt><dd>${p.quote_no ? "NO. " + esc(p.quote_no) : '<span class="bq-dim">발행할 때 매깁니다</span>'}</dd></div>
+        <div><dt>견적일</dt><dd>${esc(p.date)}</dd></div>
+        <div><dt>수신</dt><dd><b>${esc(p.customer)}</b> 귀중</dd></div>
+        <div><dt>담당</dt><dd>${esc(p.manager)}</dd></div>
+        <div class="wide"><dt>건명</dt><dd>${esc(p.subject)}</dd></div>
+        <div class="wide total"><dt>합계 금액</dt><dd><b>${rvMoney(c.total)}원</b> <span class="bq-dim">VAT 포함</span></dd></div>
+      </dl>
+      <table class="bq-paper-tbl"><thead><tr><th>내 용</th><th>금 액</th></tr></thead>
+        <tbody>${p.blocks.filter(b => !b.hide).map(block).join("")}</tbody>
+        <tfoot>${sums(1)}</tfoot></table>
+      ${hidden.length ? `<p class="bq-paper-note">※ ${hidden.map(b => esc(b.title)).join(" · ")} 구분은 견적서 시트에서 감추고 금액만 합계에 들어갑니다(견적상세내역에는 나옵니다).</p>` : ""}
+      ${p.excluded.length ? `<div class="bq-paper-ex"><b>별도 비용 (본 견적 미포함)</b><ul>${p.excluded.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    </article>
+    <article class="bq-paper" aria-label="견적상세내역">
+      <span class="bq-paper-tag">견적상세내역 시트</span>
+      <h3 class="left">견적 상세내역 (산출 근거)</h3>
+      <p class="bq-paper-sub">${esc(p.subject)} | ${p.quote_no ? "NO. " + esc(p.quote_no) : "견적번호 미정"} | ${esc(p.date)}</p>
+      <div class="bq-paper-scroll"><table class="bq-paper-tbl detail"><thead><tr><th>구분</th><th>세부 항목</th><th>단위</th><th>수량</th><th>단가</th><th>금액</th><th>소요일수</th><th>비고</th></tr></thead>
+        <tbody>${detail}</tbody><tfoot>${sums(5)}</tfoot></table></div>
+      ${p.basis.length ? `<div class="bq-paper-ex"><b>※ 산출 기준</b><ul>${p.basis.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    </article>`;
+}
+
+function contractPaper(r) {
+  const mark = l => esc(l).replace(/\uE000(\d+)\uE002/g, (m, k) => { const e = r.edits[Number(k)]; return e ? `<del>${esc(e.find)}</del><ins>${esc(e.replace)}</ins>` : ""; });
+  return `<article class="bq-paper contract" aria-label="계약서 본문">
+      <span class="bq-paper-tag">${esc(r.src_name || "이전 계약서")} → 이번 계약서</span>
+      ${r.lines.map(l => `<p class="${l.includes("\uE000") ? "chg" : ""}">${mark(l)}</p>`).join("")}
+    </article>`;
+}
+
+function openReview(kind) {
+  const q = APP.open, el = reviewLayer();
+  RV.kind = kind;
+  const isQ = kind === "quote", p = RV.preview, r = APP.contractAi;
+  const note = RV.note;
+  let side;
+  if (isQ) {
+    side = `<h4>발행하면</h4>
+      <ul class="bq-ai-facts"><li>파일: ${esc(p.file_name)}${p.quote_no ? "" : ' <span class="bq-dim">(가운데 순번은 발행할 때)</span>'}</li>
+        <li>시트: 견적서 · 견적상세내역${p.cost_public ? " · 원가산출_공공" : ""}</li>
+        <li>총계 <b>${rvMoney(p.calc.total)}원</b> (VAT 포함)</li>
+        ${p.reissue ? '<li class="bq-late">이미 발행한 파일이 있습니다 — 발행하면 그 파일을 바꿉니다</li>' : ""}</ul>
+      ${note ? `<div class="bq-ai-notes"><b>AI 가 고친 내용</b> <span class="bq-dim">${esc(note.model)} · ${note.seconds}초</span>
+          <p>총계 ${rvMoney(note.before_total)}원 → <b>${rvMoney(note.after_total)}원</b></p>${note.summary ? `<p>${esc(note.summary)}</p>` : ""}
+          ${(note.notes || []).length ? `<ul>${note.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+          <button type="button" class="btn-mini" onclick="reviewUndo()">고치기 전으로 되돌리기</button></div>` : ""}`;
+  } else {
+    const row = (e, i) => `<li class="${e.hits ? "" : "miss"}"><span class="bq-dim">${esc(e.why || "")}${e.hits > 1 ? ` · ${e.hits}곳` : ""}${e.hits ? "" : " · 못 찾음"}</span><del>${esc(e.find)}</del><ins>${esc(e.replace)}</ins></li>`;
+    side = `<h4>바꾸는 곳 ${r.done}${r.miss ? ` · <span class="bq-late">못 찾은 곳 ${r.miss}</span>` : ""}</h4>
+      ${r.miss ? '<p class="bq-late">못 찾은 곳은 파일에 반영되지 않습니다. 수정 요청으로 다시 찾게 하거나, 발행한 뒤 내려받아 직접 고쳐 주세요.</p>' : ""}
+      <ul class="bq-cedits">${r.edits.map(row).join("")}</ul>
+      ${r.summary || (r.notes || []).length ? `<div class="bq-ai-notes"><b>내부 검토 메모</b>${r.summary ? `<p>${esc(r.summary)}</p>` : ""}${(r.notes || []).length ? `<ul>${r.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}</div>` : ""}
+      ${q.has_contract_file ? `<p class="bq-late">이미 만든 계약서(${esc(q.contract_name)})가 있습니다 — 발행하면 그 파일을 바꿉니다.</p>` : ""}`;
+  }
+  el.innerHTML = `<div class="bq-rv-head"><div><span class="k">${isQ ? "견적서" : "계약서"} 검수 · 발행 전 미리보기</span>
+        <h2 id="bqRvTitle">${esc((q.site_name || q.customer || "") + (q.subject ? " — " + q.subject : ""))}</h2></div>
+      <button type="button" class="btn-mini ghost" aria-label="검수 닫기" onclick="closeReview()">✕</button></div>
+    <div class="bq-rv-body">
+      <div class="bq-rv-doc">${isQ ? quotePaper(p) : contractPaper(r)}
+        <p class="bq-dim bq-rv-fine">화면 미리보기는 내용 확인용입니다. 글꼴 · 줄바꿈 · 쪽 나눔은 실제 ${isQ ? "xlsx" : "한글 · 워드"} 파일과 다를 수 있습니다${isQ ? "" : " · 표와 서식은 원본 그대로 남습니다"}.</p></div>
+      <aside class="bq-rv-side">${side}
+        <div class="field"><label for="bqRvAsk">수정 요청 <span class="bq-dim">AI 가 ${isQ ? "품목 · 금액 · 조건" : "바꿀 곳"}을 다시 고칩니다</span></label>
+          <textarea id="bqRvAsk" rows="4" placeholder="${isQ ? "예: 총액(VAT 포함)을 4,224,000원으로 맞추고 품목별 금액도 같은 비율로 조정" : "예: 계약 기간 종료일은 2027년 12월 31일로, 제5조 점검 주기는 그대로"}"></textarea></div>
+        <div class="field"><label for="bqRvModel">AI 모델</label><select id="bqRvModel">${isQ ? aiModelOptions((q.data && q.data.ai || {}).model, q.type === "renew" ? APP.tpl.ai_model_renew : "") : aiModelOptions(APP.cdraft.model, APP.tpl.ai_model_renew)}</select></div>
+        <span class="bq-dim" id="bqRvStatus" role="status">보통 1~2분 걸립니다${isQ ? " · 고친 내용은 저장됩니다(되돌릴 수 있음)" : ""}</span>
+      </aside>
+    </div>
+    <div class="bq-rv-foot">
+      <button type="button" class="btn-ghost" onclick="closeReview()">작성 화면으로</button>
+      <span class="bq-spacer"></span>
+      ${stopBtn("bqRvAskBtn")}
+      <button type="button" class="btn-ghost" id="bqRvAskBtn" onclick="reviewAsk()">수정 요청</button>
+      <button type="button" class="btn-submit" id="bqRvIssue" onclick="reviewIssue()">${isQ ? (p.reissue ? "다시 발행" : "발행") : (q.has_contract_file ? "계약서 다시 발행" : "계약서 발행")}</button>
+    </div>`;
+  el.hidden = false;
+  el.querySelector(".bq-rv-body").scrollTop = 0;
+  $("bqRvIssue").focus();
+}
+
+/** 수정 요청 — 적은 내용을 AI 에게 보내고, 고친 결과로 미리보기를 다시 그린다 */
+async function reviewAsk() {
+  const ask = $("bqRvAsk").value.trim();
+  if (!ask) { showToast("고칠 내용을 적어 주세요."); return $("bqRvAsk").focus(); }
+  if (RV.kind === "contract") { APP.cdraft.model = $("bqRvModel").value; return contractDraft(ask); }
+  const id = APP.open.id;
+  if (AI_JOBS.bqRvAskBtn) return;
+  const here = () => APP.open && APP.open.id === id && $("bqRvAskBtn");
+  const job = startAi("bqRvAskBtn", "bqRvStatus", "수정 요청을 반영하는 중… (보통 1~2분)", here);
+  $("bqRvIssue").disabled = true;
+  let err = "";
+  try {
+    const j = await postJSON({ action: "quote_revise", id, ask, model: $("bqRvModel").value, job: job.id });
+    if (!APP.open || APP.open.id !== id) return;
+    putQuote(j.quote);
+    renderQuote(j.quote, j.events, j.prev, j.quote.type === "renew" ? APP.rstep : APP.step);
+    RV.preview = j.preview;
+    RV.note = Object.assign({ seconds: job.secs() }, j.revise);
+    openReview("quote");
+    showToast("수정 요청을 반영했습니다. 다시 검수해 주세요");
+  } catch (e) { err = e.message; showToast(err); }
+  finally {
+    job.end();
+    if ($("bqRvIssue")) $("bqRvIssue").disabled = false;
+    if (err && here()) $("bqRvStatus").textContent = err;
+  }
+}
+
+/** AI 가 고치기 전 품목 · 조건으로 되돌린다 */
+async function reviewUndo() {
+  const b = RV.note && RV.note.before;
+  if (!b) return;
+  try {
+    const j = await postJSON(Object.assign(formValues(), { items: b.items || [], discount: b.discount || 0, rounding: b.rounding || 0,
+      remarks: b.remarks || "", schedule: b.schedule || "", excluded: b.excluded || "", basis: b.basis || "" }));
+    putQuote(j.quote);
+    renderQuote(j.quote, j.events, j.prev, j.quote.type === "renew" ? APP.rstep : APP.step);
+    RV.preview = (await api("?preview=" + j.quote.id)).preview; RV.note = null;
+    openReview("quote");
+    showToast("고치기 전으로 되돌렸습니다");
+  } catch (e) { showToast(e.message); }
+}
+
+async function reviewIssue() {
+  const id = APP.open.id, btn = $("bqRvIssue");
+  btn.disabled = true;
+  try {
+    if (RV.kind === "quote") {
+      const j = await postJSON({ action: "build", id });
+      closeReview();
+      putQuote(j.quote);
+      renderQuote(j.quote, j.events, j.prev, j.quote.type === "renew" ? APP.rstep : APP.step);
+      showToast(`견적서 ${j.built.quote_no} 를 발행했습니다 · ${won(j.built.total)}원${j.built.archived ? " · 공용 드라이브에도 보관" : ""}`);
+    } else {
+      const r = APP.contractAi;
+      const j = await postJSON({ action: "contract_issue", id, edits: r.edits.map(e => ({ find: e.find, replace: e.replace, why: e.why })) });
+      APP.contractAi = Object.assign({}, r, { issued: true, edits: j.made.edits, done: j.made.done, miss: j.made.miss });
+      closeReview();
+      putQuote(j.quote);
+      renderQuote(j.quote, j.events, j.prev, 3);
+      showToast(`계약서를 발행했습니다 · 바꾼 곳 ${j.made.done}${j.made.miss ? " · 못 찾은 곳 " + j.made.miss : ""}`);
+    }
+  } catch (e) { showToast(e.message); if ($("bqRvIssue")) $("bqRvIssue").disabled = false; }
 }
 
 /* ── 유지보수 견적: 이전 견적서 → 품목 · 조건 (파일은 서버에 남고, 초안은 폼에만 채운다) ── */
@@ -1104,7 +1313,7 @@ function refBlock(d) {
           <span class="bq-dim">xlsx · pdf · docx · hwpx · 이미지 · 파일당 ${sizeText(APP.tpl.ref_bytes || 0)} · ${APP.tpl.ref_max}개까지 · 구형 xls · hwp 는 xlsx · hwpx 나 PDF 로</span>
         </label></div>
       ${area("bqRefAsk", '이번에 바꿀 내용 <span class="bq-dim">없으면 비움 · 이전 견적서의 금액과 구성을 그대로 이어 갑니다</span>', (d.ai || {}).scope, 'rows="2" placeholder="예: 월 단가 5% 인상, 보안 점검 연 2회 추가"')}
-      <div class="field"><label for="bqAiModel">AI 모델</label><select id="bqAiModel">${aiModelOptions((d.ai || {}).model)}</select></div>
+      <div class="field"><label for="bqAiModel">AI 모델</label><select id="bqAiModel">${aiModelOptions((d.ai || {}).model, APP.tpl.ai_model_renew)}</select></div>
       <div class="bq-line">
         <button type="button" class="btn-submit" id="bqRefBtn" onclick="refDraft()">이전 견적서로 내용 채우기</button>
         ${stopBtn("bqRefBtn")}

@@ -908,3 +908,91 @@ function bq_contract_upload(PDO $pdo, array $me, int $id, ?array $file): void {
                         updated_at = NOW(), updated_by = ? WHERE id = ?")->execute([$stored, $name, (string)$me['email'], $id]);
   bq_event($pdo, $id, $me, "계약서 파일을 올렸습니다: {$name}");
 }
+
+/* ── 검수: 발행 전에 화면으로 미리 본다 (2026-12-24) ─────────────────────────────────────── */
+
+/** 발행하면 나올 견적서 · 견적상세내역의 내용 — 화면이 문서 모양으로 그린다. 파일은 만들지 않고 견적번호도 매기지 않는다 */
+function bq_preview(array $q): array {
+  $data = (json_decode((string)$q['data'], true) ?: []) + ['items' => [], 'manager' => '', 'discount' => 0, 'rounding' => 0, 'remarks' => '', 'schedule' => '', 'excluded' => '', 'basis' => '', 'cost_public' => 1];
+  if (!$data['items']) throw new Exception('품목을 한 줄 이상 넣고 저장한 뒤 검수하세요.');
+  if (trim((string)$q['subject']) === '' || trim((string)$q['customer']) === '') throw new Exception('업체명과 건명을 적어 주세요.');
+  if (trim((string)$data['manager']) === '') throw new Exception('견적서의 담당자를 적어 주세요. 예: 홍길동 책임(043-219-0000)');
+  $date = $q['quote_date'] ?: date('Y-m-d');
+  $spec = bq_spec(['quote_date' => $date] + $q, $data);
+  $blocks = [];
+  foreach ($spec['items'] as $it) {
+    $lines = explode("\n", (string)$it['desc']);
+    $blocks[] = ['title' => trim(ltrim(array_shift($lines), '* ')), 'lines' => array_map(fn($l) => trim($l), $lines),
+                 'amount' => array_key_exists('amount', $it) ? (int)$it['amount'] : null, 'hide' => !empty($it['hide_in_quote']), 'full' => !empty($it['full'])];
+  }
+  return [
+    'quote_no' => (string)$q['quote_no'], 'customer' => (string)$q['customer'], 'subject' => (string)$q['subject'], 'date' => $date, 'manager' => (string)$data['manager'],
+    'period' => $q['period_from'] && $q['period_to'] ? $q['period_from'] . ' ~ ' . $q['period_to'] : '',
+    'blocks' => $blocks, 'detail' => $spec['detail'], 'excluded' => $spec['excluded'], 'basis' => $spec['basis'],
+    'calc' => bq_calc($data), 'discount' => (float)$data['discount'], 'rounding' => (int)$data['rounding'], 'cost_public' => !empty($data['cost_public']),
+    'file_name' => bq_file_name(['quote_no' => $q['quote_no'] !== '' ? $q['quote_no'] : '-000'] + $q, $date, 'xlsx'), 'reissue' => $q['file_path'] !== '',
+  ];
+}
+
+/** 검수에서 AI 가 고친 품목 · 조건을 저장한다 — 견적서의 담당자 · 원가산출 여부 · AI 기록은 그대로 둔다. 돌려주는 값은 고치기 전 문서(되돌리기용) */
+function bq_apply_doc(PDO $pdo, array $me, int $id, array $doc): array {
+  $q = bq_raw($pdo, $id);
+  $old = json_decode((string)$q['data'], true) ?: [];
+  $keep = array_diff_key($old, array_flip(['items', 'discount', 'rounding', 'remarks', 'schedule', 'excluded', 'basis']));
+  $new = bq_clean_doc($doc + ['manager' => (string)($old['manager'] ?? ''), 'cost_public' => $old['cost_public'] ?? 1]);
+  if (!$new['items']) throw new Exception('AI 가 품목을 비워 보냈습니다 — 저장하지 않았습니다.');
+  $data = $new + $keep;
+  $pdo->prepare("UPDATE bq_quotes SET data = ?, total = ?, updated_at = NOW(), updated_by = ? WHERE id = ?")
+      ->execute([json_encode($data, JSON_UNESCAPED_UNICODE), bq_calc($new)['total'], (string)$me['email'], $id]);
+  return array_intersect_key($old, array_flip(['items', 'discount', 'rounding', 'remarks', 'schedule', 'excluded', 'basis']));
+}
+
+/**
+ * 계약서 검수용 본문 — 이전 계약서에 $edits 를 적용한 글을 문단마다 한 줄로. 바뀐 곳은 \u{E000}편집 번호\u{E002} 로 남겨 화면이 그 자리에 옛말 · 새말을 색으로 보인다.
+ * 파일은 만들지 않는다. $edits 에 hits(바꾼 횟수)를 채워 함께 돌려준다.
+ */
+function bq_contract_preview(array $src, array $edits): array {
+  $ext = $src['ext'];
+  if (!in_array($ext, BQ_CREF_EXT, true)) throw new Exception('hwpx · docx 계약서만 고쳐 쓸 수 있습니다.');
+  $zip = new ZipArchive();
+  if ($zip->open($src['path']) !== true) throw new Exception('이전 계약서를 열 수 없습니다 (' . $ext . ' 형식이 아님).');
+  $pick = $ext === 'docx' ? '#^word/document\.xml$#' : '#^Contents/section\d+\.xml$#';
+  $all = $ext === 'docx' ? '#^word/(document|header\d*|footer\d*)\.xml$#' : $pick;
+  $names = [];
+  for ($i = 0; $i < $zip->numFiles; $i++) { $n = $zip->getNameIndex($i); if (preg_match($all, $n)) $names[] = $n; }
+  natsort($names);
+  // 자리 표시는 편집 번호만 — 옛말 · 새말을 본문에 넣으면 뒤의 편집이 그 글자에 또 걸린다
+  $marked = [];
+  foreach ($edits as $k => $e) $marked[] = ['find' => $e['find'], 'replace' => "\u{E000}{$k}\u{E002}"];
+  $total = array_fill(0, count($edits), 0);
+  $lines = [];
+  foreach ($names as $name) {
+    [$xml, $hits] = bq_doc_replace((string)$zip->getFromName($name), $marked, $ext);
+    foreach ($hits as $k => $h) $total[$k] += $h;
+    if (!preg_match($pick, $name)) continue;   // 머리글 · 바닥글은 횟수만 세고 본문에는 넣지 않는다
+    $xml = preg_replace('#</(w:p|hp:p|hp:tc|w:tc)>#', "\n", $xml);
+    $xml = preg_replace('#<(w:tab|hp:tab)[^>]*/>#', "\t", $xml);
+    foreach (preg_split('/\R/u', html_entity_decode(preg_replace('#<[^>]+>#', '', $xml), ENT_QUOTES | ENT_XML1, 'UTF-8')) as $l) {
+      $l = trim(preg_replace('/[ \t]+/u', ' ', $l));
+      if ($l !== '') $lines[] = mb_substr($l, 0, 4000);
+      if (count($lines) >= 3000) break 2;
+    }
+  }
+  $zip->close();
+  foreach ($edits as $k => $e) $edits[$k]['hits'] = $total[$k];
+  $done = count(array_filter($total));
+  return ['lines' => $lines, 'edits' => $edits, 'done' => $done, 'miss' => count($edits) - $done, 'src_name' => $src['name']];
+}
+
+/** 화면이 돌려보낸 편집 목록 다듬기 — 검수한 그대로 발행하되 모양만 확인한다 */
+function bq_contract_edits($in): array {
+  $out = [];
+  foreach (is_array($in) ? $in : [] as $x) {
+    if (!is_array($x)) continue;
+    $find = (string)($x['find'] ?? ''); $rep = (string)($x['replace'] ?? '');
+    if (trim($find) === '' || $find === $rep || mb_strlen($find) > 2000 || mb_strlen($rep) > 4000) continue;
+    $out[] = ['find' => $find, 'replace' => $rep, 'why' => mb_substr((string)($x['why'] ?? ''), 0, 200)];
+    if (count($out) >= 80) break;
+  }
+  return $out;
+}
