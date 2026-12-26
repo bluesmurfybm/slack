@@ -161,7 +161,18 @@ a{color:var(--blue)}
 .msg.answer{align-self:flex-end;background:#EAF1FF;border-color:#CFDDF9}
 .msg-meta{font-size:12px;color:var(--muted);margin-bottom:2px}
 .msg-meta b{font-weight:600;color:var(--ink)}
-.msg-text{white-space:pre-wrap;font-size:14px;overflow-wrap:anywhere}
+.msg .md,.msg-text{font-size:14px;overflow-wrap:anywhere}
+.msg-text{white-space:pre-wrap;font-family:inherit;margin:0}
+.msg .md > :last-child{margin-bottom:0}
+.msg.answer + .msg.ask{margin-top:14px}
+
+.cmds{border:1px solid var(--line-soft);border-radius:10px;overflow:hidden}
+.cmd + .cmd{border-top:1px solid var(--line-soft)}
+.cmd summary{display:flex;align-items:baseline;gap:10px;padding:8px 12px;cursor:pointer;font-size:13px}
+.cmd summary code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.cmd summary span{color:var(--muted);font-size:12px;white-space:nowrap}
+.cmd pre{margin:0;padding:10px 12px;background:#FBFCFF;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cmd p{margin:0;padding:6px 12px 10px;font-size:12.5px;color:var(--muted)}
 
 .diff{margin:0;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;line-height:1.5;background:#FBFCFF;border:1px solid var(--line-soft);border-radius:10px;padding:8px 0;overflow-x:auto}
 .diff span{display:block;padding:0 12px;white-space:pre;min-height:1.5em}

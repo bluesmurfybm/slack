@@ -230,6 +230,7 @@ final class page_test extends TestCase
             'live' => ['live', 'live'],
             'result' => ['result', 'result'],
             'chat' => ['chat', 'chat'],
+            'remote' => ['remote', 'remote'],
             'patch' => ['patch', 'patch'],
             '모르는 값' => ['log', 'result'],
             '대문자' => ['Chat', 'result'],
@@ -378,7 +379,7 @@ final class page_test extends TestCase
         $this->assertNull(bcl_page_live($this->pdo, 12345, 0, $this->filesDir));
     }
 
-    /** bcl_page_attempt_tab: result·chat·patch 는 그대로, 나머지는 result */
+    /** bcl_page_attempt_tab: result·chat·remote·patch 는 그대로, 나머지는 result */
     #[DataProvider('attempt_tab_values')]
     public function test_page_attempt_tab($raw, $tab)
     {
@@ -812,6 +813,24 @@ final class page_test extends TestCase
             ['t' => 1700000000, 'from' => 'pc-1', 'to' => 'pc-2', 'text' => '질문'],
             ['t' => 1700000001, 'from' => 'pc-2', 'to' => 'pc-1', 'text' => '답'],
         ], bcl_page_conversation($json));
+    }
+
+    /** bcl_page_split_conversation: to 가 remote: 면 remote, 나머지는 chat */
+    public function test_split_conversation()
+    {
+        $this->assertSame([
+            'chat' => [
+                ['t' => 1, 'from' => 'pc-1', 'to' => 'pc-1', 'text' => '질문'],
+                ['t' => 3, 'from' => 'pc-1', 'to' => 'pc-1', 'text' => '답'],
+            ],
+            'remote' => [
+                ['t' => 2, 'target' => '딥코/dev', 'command' => "cd /data\nls", 'outcome' => '종료 코드 0, 0.5초, 10.0.0.1'],
+            ],
+        ], bcl_page_split_conversation([
+            ['t' => 1, 'from' => 'pc-1', 'to' => 'pc-1', 'text' => '질문'],
+            ['t' => 2, 'from' => 'pc-1', 'to' => 'remote:딥코/dev', 'text' => "$ cd /data\nls\n종료 코드 0, 0.5초, 10.0.0.1"],
+            ['t' => 3, 'from' => 'pc-1', 'to' => 'pc-1', 'text' => '답'],
+        ]));
     }
 
     /** bcl_page_conversation: 빈 배열은 [] */

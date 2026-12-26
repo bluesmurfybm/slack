@@ -29,7 +29,7 @@ const BCL_DOWNLOAD_KINDS = [
 const BCL_VIEW_MAX_BYTES = 1048576;
 
 /** 시도 보기 화면 탭 */
-const BCL_ATTEMPT_TABS = ['live' => '실시간 출력', 'result' => '결과', 'chat' => '리더와 문답', 'patch' => '변경 내용'];
+const BCL_ATTEMPT_TABS = ['live' => '실시간 출력', 'result' => '결과', 'chat' => '리더와 문답', 'remote' => '서버 명령', 'patch' => '변경 내용'];
 
 /**
  * 목록 탭 값.
@@ -498,6 +498,32 @@ function bcl_page_conversation($json)
     }
 
     return $messages;
+}
+
+/**
+ * 대화 기록을 리더와 문답과 서버 명령으로 나눈다.
+ * @param array{t: int|null, from: string, to: string, text: string}[] $messages
+ * @return array{chat: array{t: int|null, from: string, to: string, text: string}[], remote: array{t: int|null, target: string, command: string, outcome: string}[]}
+ */
+function bcl_page_split_conversation($messages)
+{
+    $split = ['chat' => [], 'remote' => []];
+    foreach ($messages as $message) {
+        if (!str_starts_with($message['to'], 'remote:')) {
+            $split['chat'][] = $message;
+            continue;
+        }
+        $lines = explode("\n", $message['text']);
+        $outcome = array_pop($lines);
+        $split['remote'][] = [
+            't' => $message['t'],
+            'target' => substr($message['to'], 7),
+            'command' => preg_replace('/^\$ /', '', implode("\n", $lines)),
+            'outcome' => $outcome,
+        ];
+    }
+
+    return $split;
 }
 
 /**
