@@ -1,7 +1,8 @@
 <?php
 
 function dti_route_scores(array $ctx, array $req): array {
-    if ($req['method'] !== 'GET' || ($req['seg'][1] ?? null) !== null) {
+    $sub = $req['seg'][1] ?? null;
+    if ($req['method'] !== 'GET' || !in_array($sub, [null, 'member'], true)) {
         throw new DtiError('없는 API 입니다', 404);
     }
     dti_require_admin($ctx);
@@ -9,6 +10,13 @@ function dti_route_scores(array $ctx, array $req): array {
     $start = dti_score_date_param($req['query']['start'] ?? '');
     $end = dti_score_date_param($req['query']['end'] ?? '');
     $members = dti_members_all($ctx['pdo'], $ctx['config']);
+
+    // 메일 주소는 경로 조각으로 싣기 어려워 쿼리로 받는다
+    if ($sub === 'member') {
+        $email = trim((string)($req['query']['email'] ?? ''));
+        if ($email === '') throw new DtiError('구성원을 골라 주세요', 422);
+        return dti_json(dti_score_member($ctx['pdo'], $members, $email, $start, $end));
+    }
 
     return dti_json(dti_score_summary($ctx['pdo'], $members, $start, $end));
 }

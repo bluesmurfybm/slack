@@ -66,6 +66,37 @@ final class ScoreTest extends TestCase
         $this->assertSame(13, $me['total']);
     }
 
+    public function test_같은_자료를_여러_번_여러_형식으로_올려도_한_번만_센다(): void
+    {
+        $tid = $this->done();
+        $this->post(['topics', (string)$tid, 'material', 'file'], $this->user(), [], $this->upload('발표.pdf', '%PDF-1.4 a'));
+        $this->post(['topics', (string)$tid, 'material', 'file'], $this->user(), [], $this->upload('발표.pdf', '%PDF-1.4 a'));
+        $this->post(['topics', (string)$tid, 'material', 'link'], $this->user(), ['url' => 'https://x', 'name' => '발표 슬라이드']);
+
+        $this->assertSame(3, $this->of($this->scores(), 'siyu@bluesoft.co.kr')['breakdown']['material']);
+    }
+
+    public function test_발표가_끝나기_전에는_자료_점수가_없다(): void
+    {
+        $tid = $this->topic();
+        $this->post(['topics', (string)$tid, 'claim'], $this->user());
+        $this->post(['topics', (string)$tid, 'material', 'link'], $this->user(), ['url' => 'https://x', 'name' => '슬라이드']);
+        $this->assertSame(0, $this->of($this->scores(), 'siyu@bluesoft.co.kr')['total']);
+
+        $this->post(['topics', (string)$tid, 'complete'], $this->admin(), ['done_date' => '2026-09-01']);
+        $me = $this->member('siyu@bluesoft.co.kr')['data'];
+        $this->assertSame(3, $me['breakdown']['material']);
+        $this->assertSame('2026-09-01', $me['events'][1]['date']);
+    }
+
+    public function test_스캔_원본은_자료_점수가_아니다(): void
+    {
+        $tid = $this->done();
+        $this->post(['topics', (string)$tid, 'scan', 'link'], $this->user(), ['url' => 'https://example.com/scan.pdf']);
+
+        $this->assertSame(0, $this->of($this->scores(), 'siyu@bluesoft.co.kr')['breakdown']['material']);
+    }
+
     public function test_반응은_하루_3점까지(): void
     {
         $tid = $this->topic();
@@ -134,5 +165,65 @@ final class ScoreTest extends TestCase
     {
         $this->done();
         $this->assertSame('유승인', $this->of($this->scores(), 'siyu@bluesoft.co.kr')['name']);
+    }
+
+    /* ---------- 한 사람의 점수 근거 ---------- */
+
+    private function member(string $email, array $query = []): array
+    {
+        return $this->get(['score', 'member'], $this->admin(), ['email' => $email, ...$query]);
+    }
+
+    public function test_근거마다_어느_발표에서_왔는지_싣는다(): void
+    {
+        $tid = $this->done(over: ['title' => '근거 아티클', 'requirement' => 'required']);
+        $this->post(['topics', (string)$tid, 'material', 'link'], $this->user(), ['url' => 'https://x', 'name' => '슬라이드']);
+        $this->post(['topics', (string)$tid, 'material', 'link'], $this->user(), ['url' => 'https://y', 'name' => '슬라이드 PDF']);
+
+        $res = $this->member('siyu@bluesoft.co.kr');
+        $this->assertSame(200, $res['status']);
+        $me = $res['data'];
+        $this->assertSame(18, $me['total']);
+        $this->assertSame(['done', 'required', 'material'], array_column($me['events'], 'kind'));
+        foreach ($me['events'] as $event) {
+            $this->assertSame($tid, $event['topic_id']);
+            $this->assertSame('근거 아티클', $event['title']);
+            $this->assertSame('2026-09-01', $event['date']);
+        }
+        $this->assertSame(['슬라이드', '슬라이드 PDF'], $me['events'][2]['files']);
+    }
+
+    public function test_한_사람_합계는_점수표와_같다(): void
+    {
+        $this->done(doneDate: '2025-12-31');
+        $tid = $this->done(doneDate: '2026-03-02');
+        $this->post(['topics', (string)$tid, 'emotions', 'like'], $this->user());
+
+        foreach ([[], ['start' => '2026-01-01', 'end' => '2026-12-31']] as $query) {
+            $row = $this->of($this->scores($query), 'siyu@bluesoft.co.kr');
+            $me = $this->member('siyu@bluesoft.co.kr', $query)['data'];
+            $this->assertSame($row['total'], $me['total']);
+            $this->assertSame($row['breakdown'], $me['breakdown']);
+        }
+    }
+
+    public function test_반응_근거에는_그날_남긴_수를_싣는다(): void
+    {
+        $tid = $this->topic();
+        $this->post(['topics', (string)$tid, 'complete'], $this->admin());
+        foreach (['like', 'apply', 'easy', 'new'] as $kind) {
+            $this->post(['topics', (string)$tid, 'emotions', $kind], $this->user());
+        }
+
+        $event = $this->member('siyu@bluesoft.co.kr')['data']['events'][0];
+        $this->assertSame('reaction', $event['kind']);
+        $this->assertSame(4, $event['count']);
+        $this->assertSame(3, $event['points']);
+    }
+
+    public function test_한_사람_근거도_관리자만_본다(): void
+    {
+        $this->assertSame(403, $this->get(['score', 'member'], $this->user(), ['email' => 'siyu@bluesoft.co.kr'])['status']);
+        $this->assertSame(422, $this->get(['score', 'member'], $this->admin())['status']);
     }
 }

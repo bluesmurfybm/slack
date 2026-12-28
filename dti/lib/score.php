@@ -19,28 +19,33 @@ function dti_score_events(PDO $pdo): array {
 
     $out = [];
     foreach (dti_presentation_all_with_topics($pdo) as $pres) {
-        if ($pres['presenter_email'] === '') continue;
+        // 점수는 끝난 발표에서만 나온다. 자료도 마찬가지다 — 예약 중에 준 점수는 예약을 취소하면
+        // 사라져서 지난 기간 점수가 흔들린다(포상 근거로 쓸 수 없다)
+        if ($pres['presenter_email'] === '' || $pres['done_date'] === '') continue;
         $topic = $topics[$pres['topic_id']] ?? null;
         if ($topic === null) continue;
 
-        // 자료 등록 시각은 저장하지 않아 발표일, 없으면 예약 시각으로 귀속한다
-        $date = $pres['done_date'] !== '' ? $pres['done_date'] : substr($pres['created_at'], 0, 10);
+        // 자료 등록 시각은 저장하지 않아 자료 점수도 발표일로 귀속한다
+        $date = $pres['done_date'];
+        $source = ['topic_id' => (int)$topic['id'], 'title' => $topic['title']];
 
-        if ($pres['done_date'] !== '') {
-            $out[] = dti_score_event($pres['presenter_email'], $date, 'done', DTI_SCORE_DONE);
-            if ($topic['requirement'] === 'required') {
-                $out[] = dti_score_event($pres['presenter_email'], $date, 'required', DTI_SCORE_REQUIRED_BONUS);
-            }
+        $out[] = dti_score_event($pres['presenter_email'], $date, 'done', DTI_SCORE_DONE, $source);
+        if ($topic['requirement'] === 'required') {
+            $out[] = dti_score_event($pres['presenter_email'], $date, 'required', DTI_SCORE_REQUIRED_BONUS, $source);
         }
-        // 자료를 몇 건 올렸든 배점은 한 번이다
-        if (!empty($materials[$pres['topic_id']]['material'])) {
-            $out[] = dti_score_event($pres['presenter_email'], $date, 'material', DTI_SCORE_MATERIAL);
+        // 발표용 자료 칸만 본다(스캔 원본 제외). 같은 내용을 두 번 올리거나 pptx·pdf 로 나눠 올려도
+        // 발표 하나에 한 번이다 — 파일을 비교하지 않고 발표 단위로 세므로 중복 판정이 필요 없다
+        $files = $materials[$pres['topic_id']]['material'] ?? [];
+        if ($files) {
+            $out[] = dti_score_event($pres['presenter_email'], $date, 'material', DTI_SCORE_MATERIAL, $source + [
+                'files' => array_map(static fn (array $m) => $m['name'] ?: ($m['kind'] === 'link' ? '링크' : '파일'), $files),
+            ]);
         }
     }
 
     foreach (dti_emotion_daily_counts($pdo) as $row) {
         $points = min($row['count'], DTI_SCORE_REACTION_DAILY_CAP) * DTI_SCORE_REACTION;
-        $out[] = dti_score_event($row['email'], $row['date'], 'reaction', $points);
+        $out[] = dti_score_event($row['email'], $row['date'], 'reaction', $points, ['count' => $row['count']]);
     }
 
     return $out;
@@ -69,8 +74,35 @@ function dti_score_summary(PDO $pdo, array $members, string $start = '', string 
     return $out;
 }
 
-function dti_score_event(string $email, string $date, string $kind, int $points): array {
-    return ['email' => $email, 'date' => $date, 'kind' => $kind, 'points' => $points];
+/**
+ * 한 사람의 점수와 그 근거. 포상 근거로 쓸 수 있도록 점수 한 줄마다 어느 발표·어느 날에서
+ * 왔는지 함께 내려 준다. 합계는 dti_score_summary() 와 같은 사건에서 나온다.
+ */
+function dti_score_member(PDO $pdo, array $members, string $email, string $start = '', string $end = ''): array {
+    $row = dti_score_empty_row($email, dti_members_name_of($members, $email) ?: $email);
+    $row['events'] = [];
+
+    foreach (dti_score_events($pdo) as $event) {
+        if (strcasecmp($event['email'], $email) !== 0) continue;
+        if (($start !== '' && $event['date'] < $start) || ($end !== '' && $event['date'] > $end)) {
+            continue;
+        }
+        $row['total'] += $event['points'];
+        $row['breakdown'][$event['kind']] += $event['points'];
+        unset($event['email']);
+        $row['events'][] = $event;
+    }
+
+    $order = array_flip(DTI_SCORE_KINDS);
+    usort($row['events'], static fn (array $a, array $b) =>
+        [$b['date'], $order[$a['kind']]] <=> [$a['date'], $order[$b['kind']]]);
+
+    return $row;
+}
+
+/** $source 는 근거다 — topic_id·title(발표), files(자료 이름), count(그날 남긴 반응 수) */
+function dti_score_event(string $email, string $date, string $kind, int $points, array $source = []): array {
+    return ['email' => $email, 'date' => $date, 'kind' => $kind, 'points' => $points, ...$source];
 }
 
 function dti_score_empty_row(string $email, string $name): array {

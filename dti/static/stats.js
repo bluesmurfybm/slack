@@ -61,9 +61,12 @@ function statsData() {
 
   const byPresenter = {};
   done.forEach(t => {
-    if (t.presenter) byPresenter[t.presenter] = (byPresenter[t.presenter] || 0) + 1;
+    if (!t.presenter_email) return;
+    const key = t.presenter_email.toLowerCase();
+    byPresenter[key] ??= { email: t.presenter_email, name: t.presenter || t.presenter_email, v: 0 };
+    byPresenter[key].v++;
   });
-  const rank = Object.entries(byPresenter).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const rank = Object.values(byPresenter).sort((a, b) => b.v - a.v).slice(0, 5);
 
   const fields = [...new Set(all.map(t => t.field).filter(Boolean))]
     .map(f => {
@@ -76,7 +79,43 @@ function statsData() {
     .sort((a, b) => b.v - a.v);
 
   return { round, all, done, bars, cur, prev, waiting, spoke: spoke.size, headcount,
-           rate, likes, teams, rank, fields, reactions };
+           rate, likes, teams, rank, fields, reactions, people: memberActivity(all) };
+}
+
+// 명단 전원과, 명단에서 빠졌어도 발표 기록이 있는 사람. 발표가 없는 사람도 보여야 참여를 챙길 수 있다
+function memberActivity(rows) {
+  const people = new Map();
+  const add = (email, name) => {
+    const key = String(email).toLowerCase();
+    if (!people.has(key)) people.set(key, { email, name: name || email, done: 0, planned: 0, material: 0, received: 0 });
+    return people.get(key);
+  };
+  (typeof MEMBERS !== "undefined" ? MEMBERS : []).forEach(m => add(m.email, m.name));
+  rows.filter(t => t.presenter_email).forEach(t => {
+    const p = add(t.presenter_email, t.presenter);
+    if (t.done_date) {
+      p.done++;
+      p.received += EMOTIONS.reduce((s, e) => s + emotionCount(t, e.kind), 0);
+    } else {
+      p.planned++;
+    }
+    if ((t.materials || []).length) p.material++;
+  });
+  return [...people.values()].sort((a, b) =>
+    b.done - a.done || b.planned - a.planned || a.name.localeCompare(b.name, "ko"));
+}
+
+function memberActivityHtml(people) {
+  if (!people.length) return "";
+  return `<div class="box2" style="margin-top:14px">
+    <h3>구성원별 활동 <span class="muted" style="font-weight:600">· 이름을 누르면 발표 이력과 점수 근거를 봅니다</span></h3>
+    <table class="rtable">
+      <thead><tr><th>구성원</th><th>발표 완료</th><th>발표 예정</th><th>자료 올린 발표</th><th>받은 반응</th></tr></thead>
+      <tbody>${people.map(p => `<tr class="click" ${memberAttrs(p.email, p.name, "")}>
+        <th>${esc(p.name)}</th><td>${p.done}</td><td>${p.planned}</td><td>${p.material}</td><td>${p.received}</td>
+      </tr>`).join("")}</tbody>
+    </table>
+  </div>`;
 }
 
 function deltaHtml(cur, prev, before, same) {
@@ -153,9 +192,9 @@ function statsHtml() {
         : '<p class="muted">팀 데이터가 없습니다.</p>'}
       <h3 style="margin-top:22px">발표 랭킹</h3>
       ${d.rank.length
-        ? d.rank.map(([n, v], i) =>
-            `<div class="rank"><span class="n">${i + 1}</span>
-             <span class="nm">${esc(n)}</span><span class="v">${v}회</span></div>`).join("")
+        ? d.rank.map((r, i) =>
+            `<div class="rank click" ${memberAttrs(r.email, r.name, "")}><span class="n">${i + 1}</span>
+             <span class="nm">${esc(r.name)}</span><span class="v">${r.v}회</span></div>`).join("")
         : '<p class="muted">아직 발표 기록이 없습니다.</p>'}
     </div>
   </div>
@@ -174,6 +213,7 @@ function statsHtml() {
          <span class="v">${r.v}</span></div>`).join("")}
     </div>
   </div>
+  ${memberActivityHtml(d.people)}
   ${roundCompareHtml()}`;
 }
 

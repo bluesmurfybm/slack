@@ -19,8 +19,8 @@ const DTI_PAGE_SCRIPTS = [
     'archive' => DTI_ADMIN_LIST_SCRIPTS,
     'rounds' => [],
     'fields' => ['admin'],
-    'stats' => ['assign', 'stats'],
-    'score' => ['score'],
+    'stats' => ['assign', 'member', 'stats'],
+    'score' => ['member', 'score'],
 ];
 
 function dti_page(string $key): array {
