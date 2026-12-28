@@ -332,7 +332,7 @@ li.empty .big{font-size:15px;font-weight:600;color:var(--tx-secondary);margin-bo
   display:flex;flex-direction:column;height:88vh;animation:pop .16s ease;
 }
 /* 전체화면 — 실제 전체화면과 CSS 대체(.is-pseudo)가 같은 .is-full 을 쓴다.
-   상단 바는 숨겨 두고, 내려올 때 자료를 밀지 않고 위를 덮는다 */
+   상단 바는 숨겨 두고 ▾ 버튼(.viewer-unfold)으로만 연다. 내려올 때 자료를 밀지 않고 위를 덮는다 */
 .viewer.is-full{max-width:none;width:100%;height:100%;border:none;border-radius:0;position:relative;overflow:hidden;
   background:var(--bg-subtle)}
 .viewer.is-pseudo{position:fixed;inset:0;z-index:60;height:100vh;height:100dvh;
@@ -343,6 +343,11 @@ li.empty .big{font-size:15px;font-weight:600;color:var(--tx-secondary);margin-bo
   transform:translateY(-100%);transition:transform .16s ease}
 .viewer.is-pseudo .viewer-head{top:env(safe-area-inset-top);left:env(safe-area-inset-left);right:env(safe-area-inset-right)}
 .viewer.is-full.show-head .viewer-head{transform:none}
+.viewer:not(.is-full) .viewer-fold,.viewer:not(.is-full) .viewer-unfold,.viewer.show-head .viewer-unfold{display:none}
+.viewer-unfold{position:absolute;z-index:3;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));
+  width:32px;height:32px;border:none;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;
+  font-size:16px;line-height:1;cursor:pointer;opacity:.4;transition:opacity .16s ease}
+.viewer-unfold:hover,.viewer-unfold:focus-visible{opacity:1}
 .viewer-head{
   display:flex;justify-content:space-between;align-items:center;gap:12px;
   padding:14px 18px;border-bottom:1px solid var(--bo-primary);
