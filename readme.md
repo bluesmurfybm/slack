@@ -47,7 +47,7 @@ Bluesoft 사내 포털. 로그인 하나로 **BlueBooks(book, 도서구매신청
 │   ├── styles/moodle.css
 │   └── watch/                   주 1회 수집·요약 배치 (systemd timer)
 │       ├── run_weekly.py        진입점: 수집 → 스냅샷 → 요약 → MySQL INSERT → 슬랙 알림
-│       ├── collectors/          moodleorg(PAG 코스 WS) · tracker(Jira) · github · devdocs · moodlecom(RSS)
+│       ├── collectors/          moodleorg(PAG 코스 WS) · tracker(Jira) · github · devdocs · moodlecom(사이트맵)
 │       ├── core/                config(pydantic-settings) · http · items · snapshot · store(PyMySQL)
 │       ├── summarizer.py        anthropic SDK → claude CLI → 요약 없음 순으로 폴백
 │       ├── var/                 state.json · snapshots/ · pages/ (gitignore)

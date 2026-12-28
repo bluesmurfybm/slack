@@ -68,10 +68,43 @@ moodle.org **Technical Transformation PAG** 코스(id 17257), Moodle Tracker(Jir
   (`run_weekly.py::apply_impacts`).
 - **DB 접속 정보는 두 번 적지 않는다.** `DB_HOST` 등이 없으면 배치가 `php -r` 로 포털 `config.php`
   의 `db` 배열을 읽는다(`core/config.py::_db_from_php`). 서버에 php CLI 가 있어야 한다.
-- **테스트**: `cd moodle/watch && python -m pytest`(47건, 외부 호출은 전부 가짜 HTTP). `ruff check .`
+- **테스트**: `cd moodle/watch && python -m pytest`(72건, 외부 호출은 전부 가짜 HTTP). `ruff check .`
   무경고. 실제 API 로 돌려보려면 `python run_weekly.py --dry-run --no-summary --since 2026-09-01`
   (moodle.org 외 4개 소스는 익명으로 된다. GitHub 는 시간당 60회 제한 — `GITHUB_TOKEN` 을 주면 5000회).
   로컬에서 버튼까지 써 보려면 터미널 하나에 `python run_weekly.py --serve` 를 켜 두고 화면에서 누른다.
+
+## 주목 플러그인 (Moodle Marketplace)
+
+`market.php` — [Moodle Marketplace](https://marketplace.moodle.com/) 에 새로 등록됐거나 많이 쓰이는
+플러그인을 매주 모아 수치와 함께 코스모스 관점으로 검토한 목록이다. 메인 화면의 **🧩 주목 플러그인**
+버튼으로 들어간다.
+
+- **언제 도는가**: 주간 배치(`run_weekly.py`)가 리포트를 저장한 뒤 이어서 돈다. systemd 유닛을
+  따로 만들 필요가 없다. 화면의 요약하기(갱신)·`--dry-run`·실패한 주간 실행 뒤에는 돌지 않는다.
+  따로 돌리려면 `python run_weekly.py --market`, 주간 배치에서 빼려면 `--no-market` 이나
+  `MARKET_WEEKLY=false`. 여기서 실패해도 주간 리포트에는 영향이 없다.
+- **무엇을 읽는가**(`watch/collectors/marketplace.py`, 공개 HTML 만):
+  신규 등록 순 목록(`/?s=recently_published`) → 설치 수 순 목록(`/?s=aggsites`) → 고른 플러그인의
+  상세 페이지(90일 다운로드·분류·설명·배지). 등록일은 페이지에 없어
+  `download.moodle.org/api/1.3/pluglist.php` 의 가장 이른 버전 날짜로 추정한다.
+- **요청 간격 10초**: 사이트 `robots.txt` 가 `Crawl-delay: 10`, `Disallow: /api` 다. `/api` 는 부르지
+  않고 요청 사이를 `MARKET_DELAY`(기본 10초) 띄운다. 기본 설정으로 70회 안팎, **12분쯤** 걸린다.
+- **상세를 읽는 대상**: 신규는 아직 못 읽은 것부터 설치 수 많은 순으로 `MARKET_DETAIL_NEW`(40)개,
+  설치 상위는 `MARKET_DETAIL_TOP`(12)개. 못 읽은 신규는 목록 값만 저장돼 화면에 '검토 전' 으로
+  보이고 다음 주에 이어서 읽는다.
+- **검토**: 상세를 읽은 플러그인을 요약 모델(주간 요약과 같은 백엔드)에 넘겨 플러그인마다 내용 요약·
+  주목도(고/중/저)·이유·주제어를, 전체로는 헤드라인과 개요를 받는다(`summarizer.review_market`).
+  검토가 실패하면 수치만 저장하고 이전 검토는 그대로 둔다(`partial`).
+- **테이블**: `moodle_market_plugin`(플러그인당 1행, 최신 값) + `moodle_market_stat`(날짜별 설치 수·
+  90일 다운로드 — 화면의 '설치 증가' 계산용) + `moodle_market_run`(실행 이력·개요). DDL 은
+  `watch/core/marketstore.py` 와 `db.php::moodle_market_db` 두 곳에 있다.
+- **화면**: 신규 등록 / 설치 상위 / 전체, 등록 기간(7·14·30·90일·전체), 정렬(주목도·90일 다운로드·
+  설치 사이트·설치 증가·최근 등록). 주목도·4.5 지원·무료·분류 칩은 브라우저에서 거른다.
+- **한계**: 좋아요(즐겨찾기) 수는 Marketplace 가 공개하지 않는다. 다운로드는 사이트가 주는 '최근
+  90일' 한 가지다. 설치 사이트 수는 월 단위 집계라 갓 등록된 플러그인은 0 으로 나온다. '설치 증가' 는
+  이 배치가 남긴 기록끼리 비교하므로 두 번째 수집부터 보인다.
+- 설정은 `watch/core/config.py` 의 `market_*`(환경변수 `MARKET_DAYS` 등). 슬랙 웹훅이 있으면 주목도
+  '고' 플러그인 상위 5개를 알린다.
 
 ---
 

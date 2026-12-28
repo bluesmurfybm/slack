@@ -73,6 +73,15 @@ class Settings(BaseSettings):
     tracker_max_pages: int = 6
     github_max_pages: int = 5
 
+    # Moodle Marketplace 주목 플러그인(collectors/marketplace.py). 주간 배치 뒤에 이어서 돈다.
+    market_weekly: bool = True
+    market_days: int = 30 # 이 기간 안에 새로 등록된 플러그인을 본다
+    market_delay: float = 10.0 # 요청 간격(초). 사이트 robots.txt 의 Crawl-delay
+    market_max_pages: int = 15 # 신규 등록 순 목록을 최대 몇 쪽(쪽당 24개)까지 읽을지
+    market_top_pages: int = 2 # 설치 수 순 목록 쪽수
+    market_detail_new: int = 40 # 상세(90일 다운로드·설명)를 읽을 신규 플러그인 수
+    market_detail_top: int = 12 # 상세를 읽을 설치 상위 플러그인 수
+
     @property
     def data_path(self) -> Path:
         return Path(self.data_dir)

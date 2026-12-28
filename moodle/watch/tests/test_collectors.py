@@ -126,23 +126,52 @@ def test_devdocs_single_md_links_to_the_site(settings):
     assert r.items[0].url == "https://moodledev.io/devupdate"
 
 
-RSS = """<?xml version="1.0"?><rss><channel>
-<item><title>Moodle 5.2.2 released</title><link>https://moodle.com/news/a</link>
-<pubDate>Tue, 02 Sep 2026 09:00:00 +0000</pubDate><category>Releases</category>
-<description><![CDATA[<p>Security &amp; fixes</p>]]></description></item>
-<item><title>Old</title><link>https://moodle.com/news/b</link>
-<pubDate>Tue, 05 Aug 2026 09:00:00 +0000</pubDate><description>x</description></item>
-</channel></rss>"""
+NEWS = "https://moodle.com/news"
+SITEMAP = f"""<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>{NEWS}/new/</loc><lastmod>2026-09-02T17:00:01+08:00</lastmod></url>
+<url><loc>{NEWS}/edited/</loc><lastmod>2026-09-03T10:00:00+08:00</lastmod></url>
+<url><loc>{NEWS}/broken/</loc><lastmod>2026-09-04T10:00:00+08:00</lastmod></url>
+<url><loc>{NEWS}/old/</loc><lastmod>2026-08-05T10:00:00+08:00</lastmod></url>
+</urlset>"""
 
 
-def test_moodlecom_keeps_only_items_in_period(settings):
-    r = moodlecom.collect(make_ctx(settings, {"https://moodle.com/feed/": RSS}))
-    assert r.stats == {"feed_items": 2, "in_period": 1}
+def _article(title, published):
+    return (f'<html><head><meta name="description" content="Security &amp; fixes"/>'
+            f'<meta property="og:title" content="{title} - Moodle"/>'
+            f'<meta content="{published}" property="article:published_time"/></head></html>')
+
+
+def test_moodlecom_reads_the_sitemap_and_keeps_only_articles_published_in_period(settings):
+    def broken(params):
+        raise requests.HTTPError("500")
+
+    ctx = make_ctx(settings, {
+        moodlecom.SITEMAP: SITEMAP,
+        f"{NEWS}/new/": _article("Moodle 5.2.2 released", "2026-09-02T17:00:00+08:00"),
+        f"{NEWS}/edited/": _article("Old post, edited this week", "2026-05-01T09:00:00+08:00"),
+        f"{NEWS}/broken/": broken,
+    })
+    r = moodlecom.collect(ctx)
+
+    assert r.status == "ok"
+    assert r.stats == {"sitemap_urls": 4, "checked": 3, "in_period": 1}
+    assert f"{NEWS}/old/" not in [u for u, _ in ctx.http.calls]   # 수정일이 구간 밖이면 열지도 않는다
     it = r.items[0]
     assert it.title == "Moodle 5.2.2 released"
+    assert it.url == f"{NEWS}/new/"
     assert it.excerpt == "Security & fixes"
-    assert it.meta["categories"] == ["Releases"]
     assert it.published_at == "2026-09-02T09:00:00+00:00"
+    assert "1건을 열지 못함" in r.note
+    assert "/broken/" in r.note
+
+
+def test_moodlecom_caps_the_number_of_pages_it_opens(settings, monkeypatch):
+    monkeypatch.setattr(moodlecom, "MAX_PAGES", 2)
+    ctx = make_ctx(settings, {moodlecom.SITEMAP: SITEMAP,
+                              NEWS: _article("x", "2026-09-02T17:00:00+08:00")})
+    r = moodlecom.collect(ctx)
+    assert r.stats["checked"] == 2
+    assert "1건 건너뜀" in r.note
 
 
 def test_moodleorg_is_skipped_without_a_token(settings):

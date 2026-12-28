@@ -6,6 +6,7 @@
     python run_weekly.py --requests            # 화면에서 남긴 갱신 요청을 처리(systemd path 유닛)
     python run_weekly.py --serve               # 로컬: 요청 파일을 기다리며 계속 처리
     python run_weekly.py --dry-run             # DB 에 넣지 않고 스냅샷·요약만
+    python run_weekly.py --market              # Marketplace 주목 플러그인만 수집·검토(약 10분)
 """
 
 import argparse
@@ -17,6 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import digest as digest_mod
+import market
 import notify
 import refresh_queue
 import summarizer
@@ -265,6 +267,17 @@ def run(settings: Settings, opts: RunOptions, conn_factory=None) -> dict:
     return report
 
 
+def run_market(settings: Settings, *, dry_run: bool = False) -> dict:
+    """Marketplace 주목 플러그인. 여기서 실패해도 주간 리포트는 이미 저장돼 있다."""
+    try:
+        result = market.run(settings, dry_run=dry_run)
+    except Exception as e:
+        logger.exception("[marketplace] 실행 실패")
+        result = {"status": "failed", "note": f"{type(e).__name__}: {e}"}
+    logger.info("[marketplace] %s", json.dumps(result, ensure_ascii=False))
+    return result
+
+
 def _refresh_runner(settings: Settings, conn_factory=None):
     def runner(week: str, requested_by: str) -> dict:
         return run(settings, RunOptions(week=week, refresh=True, trigger="manual",
@@ -288,6 +301,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check-token", action="store_true",
                     help="moodle.org 토큰이 살아 있는지만 확인해 var/token_status.json 에 남긴다"
                          "(금요일 오후 timer 용). 무효면 종료 코드 1")
+    ap.add_argument("--market", action="store_true",
+                    help="Marketplace 주목 플러그인만 수집·검토한다(주간 리포트는 만들지 않는다)")
+    ap.add_argument("--no-market", action="store_true",
+                    help="주간 배치 뒤에 이어지는 Marketplace 수집을 건너뛴다")
     ap.add_argument("--trigger", default="cli", choices=["cli", "timer", "manual"],
                     help="실행 이력에 남길 실행 주체")
     ap.add_argument("--dry-run", action="store_true", help="DB 에 저장하지 않는다")
@@ -318,6 +335,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(st, ensure_ascii=False))
         return 0 if st["ok"] else 1
 
+    if a.market:
+        result = run_market(settings, dry_run=a.dry_run)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["status"] != "failed" else 1
+
     opts = RunOptions(since=_parse_dt(a.since), until=_parse_dt(a.until),
                       week=a.refresh or a.week, dry_run=a.dry_run, trigger=a.trigger,
                       refresh=bool(a.refresh))
@@ -325,6 +347,10 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps({k: report.get(k) for k in ("week", "run_no", "status", "headline",
                                                  "item_count", "new_items", "model")},
                      ensure_ascii=False))
+    # 갱신(화면의 요약하기)·시험 실행에는 붙이지 않는다 — 10분쯤 걸리고 주 1회면 충분하다
+    if (settings.market_weekly and report["status"] != "failed"
+            and not (a.no_market or a.refresh or a.dry_run)):
+        run_market(settings)
     return 0 if report["status"] != "failed" else 1
 
 
