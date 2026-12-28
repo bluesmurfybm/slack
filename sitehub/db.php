@@ -1,6 +1,6 @@
 <?php
 /**
- * sitehub(BlueLab SiteHub) 모듈 DB.
+ * sitehub(SiteHub) 모듈 DB.
  *
  *  사이트 기준이다. `lab_sites` 가 마스터(1행 = 사이트 1개)이고 나머지는 전부 site_id 로 그 아래에 매달린다.
  *    - lab_sites           사이트 — 이름·고객사·URL·호스팅·스택·저장소·유지보수 방법(서술형)
@@ -10,17 +10,20 @@
  *    - lab_site_monitors   BLUMO 감시 주소 N건 (monitor=1 인 사이트의 것을 monitor_run.php 가 점검) — monitor_*.php
  *    - lab_monitor_state / _checks / _incidents   감시 상태(목록의 초록/빨강 원) · 점검 기록 · 확정된 장애
  *    - lab_history         Slack 리스트 'BlueLab-유지보수처리목록' 동기화 결과 (site_id 로 매칭, NULL 이면 미매칭)
+ *    - lab_report_templates / lab_reports   유지보수 내역서 양식(.hwpx, 사이트당 하나)과 만든 내역서 — report_lib.php
+ *    - lab_bill_settings / lab_bills        대금청구서 사이트별 채우기 규칙과 만든 청구서 (양식은 공통 templates/bill.xlsx) — bill_lib.php
  *    - lab_sync_meta       동기화 워터마크
  *  FK 는 걸지 않고 site_id + JOIN 으로 다룬다(저장소 관례). 계약 상태는 저장하지 않고 종료일로 파생한다.
  *
  *  ※ slack/db.php 의 db() 를 부르지 않고 자체 연결을 만든다. slack 쪽은 requests 등 무거운 마이그레이션이
  *    딸려 있고, sitehub 는 slack 토큰 없이도 써야 하기 때문. 비밀번호 암호화는 access 모듈과 같은
- *    포맷(enc:v1)·같은 키를 쓰지만 access/db.php 도 include 하지 않는다 — 그 파일은 include 시점에
+ *    포맷(enc:v1)을 쓰지만 access/db.php 도 include 하지 않는다 — 그 파일은 include 시점에
  *    access 마이그레이션을 돌린다.
  */
 
 require_once __DIR__ . '/../core/db.php';   // add_column_if_missing() 재사용
 require_once __DIR__ . '/audit_lib.php';     // 변경 기록 (누가 언제 무엇을)
+require_once __DIR__ . '/notice_lib.php';
 require_once __DIR__ . '/monitor_lib.php';   // BLUMO 감시 (점검 엔진 monitor_engine.php 포함)
 
 function sitehub_db() {
@@ -100,7 +103,7 @@ function sitehub_schema() {
                 'host'       => "VARCHAR(500) NOT NULL DEFAULT '' COMMENT '호스트 또는 URL'",
                 'port'       => "VARCHAR(10) NOT NULL DEFAULT '' COMMENT '포트 (비우면 기본)'",
                 'login_id'   => "VARCHAR(200) NOT NULL DEFAULT '' COMMENT '아이디'",
-                'login_pw'   => "TEXT NULL COMMENT '비밀번호 — enc:v1:<base64(iv|tag|cipher)> AES-256-GCM, config.php key'",
+                'login_pw'   => "TEXT NULL COMMENT '비밀번호 — enc:v1:<base64(iv|tag|cipher)> AES-256-GCM, config.php sitehub_key'",
                 'expires_on' => "DATE NULL COMMENT '만료일 — 호스팅·도메인·SSL 만 (30일 전부터 목록 위에 안내)'",
                 'note'       => "TEXT NULL COMMENT '메모'",
                 'sort_no'    => "INT NOT NULL DEFAULT 0 COMMENT '사이트 안에서의 순서'",
@@ -134,7 +137,7 @@ function sitehub_schema() {
             'cols' => [
                 'id'           => "INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '계약 id'",
                 'site_id'      => "INT UNSIGNED NOT NULL COMMENT 'lab_sites.id (FK 없이 JOIN)'",
-                'kind'         => "VARCHAR(20) NOT NULL DEFAULT 'annual' COMMENT '형태 annual=연간, monthly=월간, case=건별, hosting=호스팅만, free=무상, none=미계약'",
+                'kind'         => "VARCHAR(20) NOT NULL DEFAULT 'annual' COMMENT '형태 annual=연간, monthly=월간, case=건별, hosting=호스팅만, dev=개발중, free=무상, none=미계약'",
                 'start_date'   => "DATE NULL COMMENT '계약 시작일'",
                 'end_date'     => "DATE NULL COMMENT '계약 종료일 — 계약중/만료 임박(30일)/만료 판정 기준'",
                 'amount'       => "BIGINT NULL COMMENT '연간 금액 (원) — 1년 기준 계약 금액. 월·분기로 나눠 받아도 1년 합계 (납부 주기는 billing)'",
@@ -183,6 +186,7 @@ function sitehub_schema() {
                 'slow_ms'    => "INT NULL COMMENT '느림 기준 ms (NULL=BLUMO 기본값)'",
                 'timeout'    => "INT NULL COMMENT '대기 한도 초 (NULL=BLUMO 기본값)'",
                 'min_size'   => "INT NULL COMMENT '최소 응답 크기 bytes (NULL=BLUMO 기본값)'",
+                'disk_quota_mb' => "INT NULL COMMENT '호스팅 용량 한도 MB — 에이전트가 잰 사이트 폴더 용량을 이것과 비교해 알린다 (NULL=용량 알림 없음)'",
                 'note'       => "TEXT NULL COMMENT '메모'",
                 'enabled'    => "TINYINT(1) NOT NULL DEFAULT 1 COMMENT '0=자동 점검 멈춤 (사이트 감시는 켠 채 이 주소만 잠깐 뺄 때)'",
                 'mute_until' => "DATETIME NULL COMMENT '이 시각까지 알림 무음 — 점검·기록은 계속'",
@@ -208,6 +212,7 @@ function sitehub_schema() {
                 'code'       => "INT NULL COMMENT 'HTTP 상태 코드'",
                 'total_ms'   => "INT NULL COMMENT '응답 시간 ms'",
                 'cert_days'  => "INT NULL COMMENT 'SSL 인증서 남은 날'",
+                'disk_level' => "VARCHAR(10) NOT NULL DEFAULT '' COMMENT '용량 단계 — 빈값=정상 · warn=경고 비율 넘음 · over=한도 넘음. 단계가 오를 때만 알린다 (blumo_usage)'",
                 'checked_at' => "DATETIME NULL COMMENT '마지막 점검 시각'",
                 'updated_at' => "DATETIME NULL COMMENT '이 행을 바꾼 시각'",
             ],
@@ -234,6 +239,22 @@ function sitehub_schema() {
                 'snippet'    => "TEXT NULL COMMENT '오류 당시 화면 앞부분 (정상이면 NULL)'",
             ],
             'keys' => ['PRIMARY KEY (`id`)', 'KEY `ix_monitor_at` (`monitor_id`, `at`)', 'KEY `ix_at` (`at`)'],
+        ],
+        'lab_monitor_usage' => [
+            'comment' => '감시 주소별 사이트 폴더 용량 — 하루 한 행(그날 마지막 값). 에이전트 v1.1 이상이 잰 값. 추이 그래프용, 2년 지나면 지운다',
+            'cols' => [
+                'monitor_id'  => "INT UNSIGNED NOT NULL COMMENT 'lab_site_monitors.id'",
+                'day'         => "DATE NOT NULL COMMENT '날짜'",
+                'site_id'     => "INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'lab_sites.id'",
+                'site_mb'     => "DECIMAL(12,1) NOT NULL DEFAULT 0 COMMENT '사이트 폴더(에이전트가 있는 폴더) 전체 MB'",
+                'upload_mb'   => "DECIMAL(12,1) NOT NULL DEFAULT 0 COMMENT '업로드 폴더(uploads·files·data) MB'",
+                'files'       => "INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '파일 수'",
+                'free_mb'     => "BIGINT NULL COMMENT '디스크 여유 MB (서버 디스크 전체 기준 — 계정 한도가 아님)'",
+                'used_pct'    => "DECIMAL(5,1) NULL COMMENT '디스크 사용률 % (서버 디스크 전체 기준)'",
+                'measured_at' => "DATETIME NULL COMMENT '에이전트가 용량을 잰 시각'",
+                'updated_at'  => "DATETIME NOT NULL COMMENT '이 행을 바꾼 점검 시각'",
+            ],
+            'keys' => ['PRIMARY KEY (`monitor_id`, `day`)', 'KEY `ix_site` (`site_id`)'],
         ],
         'lab_monitor_incidents' => [
             'comment' => '확정된 장애 — 시작·복구. 점검 기록을 지워도 이건 남긴다',
@@ -339,6 +360,70 @@ function sitehub_schema() {
             ],
             'keys' => ['PRIMARY KEY (`id`)', 'KEY `ix_site_at` (`site_id`, `at`)'],
         ],
+        'lab_report_templates' => [
+            'comment' => '유지보수 내역서 양식 — 사이트당 하나. 고객사에 내던 한글(.hwpx) 내역서를 올려 두고 기간을 채워 만든다 (report_lib.php)',
+            'cols' => [
+                'site_id'    => "INT UNSIGNED NOT NULL COMMENT 'lab_sites.id'",
+                'file_name'  => "VARCHAR(255) NOT NULL DEFAULT '' COMMENT '올린 파일 이름'",
+                'file_path'  => "VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'var/sitehub/reports/tpl/ 안의 저장 이름'",
+                'file_size'  => "INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '파일 크기 bytes'",
+                'analysis'   => "MEDIUMTEXT NULL COMMENT '양식에서 찾은 것 JSON — 제목·표 칸 수·견본 행·이름표 값'",
+                'settings'   => "MEDIUMTEXT NULL COMMENT '채우기 규칙 JSON — 정기 점검 요일·문구·결과, 월 정기점검 문구, 이력 상태·기준일, 점검자 등'",
+                'created_at' => "DATETIME NOT NULL COMMENT '처음 올린 시각'",
+                'updated_at' => "DATETIME NULL COMMENT '마지막으로 올리거나 규칙을 바꾼 시각'",
+                'updated_by' => "VARCHAR(200) NULL COMMENT '마지막 수정자 portal_users.email'",
+            ],
+            'keys' => ['PRIMARY KEY (`site_id`)'],
+        ],
+        'lab_reports' => [
+            'comment' => '만든 유지보수 내역서 — 기간·행·파일. 다시 받거나 불러와 고쳐 만들 수 있다',
+            'cols' => [
+                'id'           => "INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '내역서 id'",
+                'site_id'      => "INT UNSIGNED NOT NULL COMMENT 'lab_sites.id'",
+                'period_from'  => "DATE NOT NULL COMMENT '기간 시작'",
+                'period_to'    => "DATE NOT NULL COMMENT '기간 끝'",
+                'report_date'  => "DATE NULL COMMENT '내역서의 일자 칸'",
+                'title'        => "VARCHAR(300) NOT NULL DEFAULT '' COMMENT '채운 제목'",
+                'items'        => "MEDIUMTEXT NULL COMMENT '내용 행 JSON [{date, lines[], result}]'",
+                'fields'       => "TEXT NULL COMMENT '머리 칸 JSON {target, inspector, remark}'",
+                'row_count'    => "INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '내용 행 수'",
+                'file_name'    => "VARCHAR(255) NOT NULL DEFAULT '' COMMENT '내려받을 파일 이름'",
+                'file_path'    => "VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'var/sitehub/reports/out/ 안의 저장 이름'",
+                'created_at'   => "DATETIME NOT NULL COMMENT '만든 시각'",
+                'created_by'   => "VARCHAR(200) NOT NULL DEFAULT '' COMMENT '만든 사람 portal_users.email'",
+                'created_name' => "VARCHAR(100) NOT NULL DEFAULT '' COMMENT '만든 사람 이름 (그때 이름)'",
+            ],
+            'keys' => ['PRIMARY KEY (`id`)', 'KEY `ix_site` (`site_id`, `period_to`)'],
+        ],
+        'lab_bill_settings' => [
+            'comment' => '대금청구서 사이트별 채우기 규칙 — 수신·참조·건명/품명 틀·월 단가·담당자 등. 양식은 모든 사이트 공통(templates/bill.xlsx, bill_lib.php)',
+            'cols' => [
+                'site_id'    => "INT UNSIGNED NOT NULL COMMENT 'lab_sites.id'",
+                'settings'   => "MEDIUMTEXT NULL COMMENT '채우기 규칙 JSON — recipient, ref, org, subject, item, spec, unit, manager, price(월 단가, 0=계약에서), q_start, day_blank, rounding, font'",
+                'updated_at' => "DATETIME NULL COMMENT '마지막으로 규칙을 바꾼 시각'",
+                'updated_by' => "VARCHAR(200) NULL COMMENT '마지막 수정자 portal_users.email'",
+            ],
+            'keys' => ['PRIMARY KEY (`site_id`)'],
+        ],
+        'lab_bills' => [
+            'comment' => '만든 대금청구서 — 기간·채운 값·합계·파일. 다시 받거나 불러와 고쳐 만들 수 있다',
+            'cols' => [
+                'id'           => "INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '청구서 id'",
+                'site_id'      => "INT UNSIGNED NOT NULL COMMENT 'lab_sites.id'",
+                'period_from'  => "DATE NOT NULL COMMENT '청구 기간 시작'",
+                'period_to'    => "DATE NOT NULL COMMENT '청구 기간 끝'",
+                'bill_date'    => "DATE NULL COMMENT '청구 날짜 (일을 비우는 설정이면 연·월만 쓴다)'",
+                'subject'      => "VARCHAR(300) NOT NULL DEFAULT '' COMMENT '건명'",
+                'data'         => "MEDIUMTEXT NULL COMMENT '채운 값 JSON {recipient, ref, subject, manager, items[{name, spec, unit, qty, price}], bill_date, day_blank}'",
+                'total'        => "BIGINT NOT NULL DEFAULT 0 COMMENT '합계 (원, VAT 포함)'",
+                'file_name'    => "VARCHAR(255) NOT NULL DEFAULT '' COMMENT '내려받을 파일 이름'",
+                'file_path'    => "VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'var/sitehub/reports/bill/ 안의 저장 이름'",
+                'created_at'   => "DATETIME NOT NULL COMMENT '만든 시각'",
+                'created_by'   => "VARCHAR(200) NOT NULL DEFAULT '' COMMENT '만든 사람 portal_users.email'",
+                'created_name' => "VARCHAR(100) NOT NULL DEFAULT '' COMMENT '만든 사람 이름 (그때 이름)'",
+            ],
+            'keys' => ['PRIMARY KEY (`id`)', 'KEY `ix_site` (`site_id`, `period_to`)'],
+        ],
         'lab_sync_meta' => [
             'comment' => 'sitehub 동기화 워터마크 — updated_max_<listId>, last_sync_at, schema_comments',
             'cols' => [
@@ -392,6 +477,8 @@ function sitehub_migrate(PDO $pdo) {
         }
         $pdo->exec("INSERT INTO lab_sync_meta (k, v) VALUES ('audit_seed', '1') ON DUPLICATE KEY UPDATE v = '1'");
     }
+    add_column_if_missing($pdo, "ALTER TABLE lab_site_monitors ADD COLUMN `disk_quota_mb` {$schema['lab_site_monitors']['cols']['disk_quota_mb']} AFTER `min_size`");
+    add_column_if_missing($pdo, "ALTER TABLE lab_monitor_state ADD COLUMN `disk_level` {$schema['lab_monitor_state']['cols']['disk_level']} AFTER `cert_days`");
     foreach (['parent_id', 'priority', 'channel', 'paid', 'remark', 'req_at'] as $c) {
         add_column_if_missing($pdo, "ALTER TABLE lab_history ADD COLUMN `{$c}` {$schema['lab_history']['cols'][$c]}");
     }
@@ -438,17 +525,27 @@ function sitehub_has_index(PDO $pdo, $table, $name) {
     return (bool)$st->fetchColumn();
 }
 
-/* ── 암호화 (access 모듈과 같은 포맷·같은 키) ───────────────────────────────────
+/* ── 암호화 (access 모듈과 같은 포맷) ───────────────────────────────────────────
    저장 형태 enc:v1:<base64(iv|tag|cipher)>. 접두사가 없으면 아직 안 옮긴 평문으로 보고 그대로 돌려준다. */
 
-function sitehub_key() {
-    static $key = null;
-    if ($key === null) {
+function sitehub_keys() {
+    static $keys = null;
+    if ($keys === null) {
         $cfg = require __DIR__ . '/../config.php';
-        $key = base64_decode($cfg['key']);
-        if ($key === false || strlen($key) !== 32) throw new RuntimeException('config.php 의 key 가 32바이트 base64 가 아닙니다.');
+        $keys = [];
+        foreach (['sitehub_key', 'key'] as $name) { // 공용 key 로 암호화해 둔 예전 값도 풀려야 한다
+            if (empty($cfg[$name])) continue;
+            $k = base64_decode($cfg[$name], true);
+            if ($k === false || strlen($k) !== 32) throw new RuntimeException("config.php 의 {$name} 가 32바이트 base64 가 아닙니다.");
+            if (!in_array($k, $keys, true)) $keys[] = $k;
+        }
+        if (!$keys) throw new RuntimeException('config.php 에 sitehub_key 도 key 도 없습니다.');
     }
-    return $key;
+    return $keys;
+}
+
+function sitehub_key() {
+    return sitehub_keys()[0];
 }
 
 function sitehub_is_enc($v) {
@@ -470,9 +567,11 @@ function sitehub_dec($v) {
     if (!sitehub_is_enc($v)) return $v;
     $raw = base64_decode(substr($v, 7), true);
     if ($raw === false || strlen($raw) < 29) return '';
-    $p = openssl_decrypt(substr($raw, 28), 'aes-256-gcm', sitehub_key(), OPENSSL_RAW_DATA,
-                         substr($raw, 0, 12), substr($raw, 12, 16));
-    return $p === false ? '' : $p;              // 키가 바뀌었으면 빈 값(원문을 흘리지 않는다)
+    foreach (sitehub_keys() as $key) {
+        $p = openssl_decrypt(substr($raw, 28), 'aes-256-gcm', $key, OPENSSL_RAW_DATA, substr($raw, 0, 12), substr($raw, 12, 16));
+        if ($p !== false) return $p;
+    }
+    return '';   // 어느 키로도 안 풀리면 빈 값(원문을 흘리지 않는다)
 }
 
 /** 아직 평문으로 남아 있는 비밀번호만 골라 암호화한다 (여러 번 돌려도 안전) */
@@ -489,7 +588,8 @@ function sitehub_encrypt_secrets(PDO $pdo) {
 /* ── 칸 정의 — 상세 드로어·시트 폼·검색·API 화이트리스트가 전부 이 한 곳을 본다 ──────────
    type: input(한 줄) · area(여러 줄) · url(링크) · pw(가림+복사) · select(options) · date · number ·
          bool(스위치) · staff(portal_users 다중 선택)
-   copy: 1 이면 복사 버튼. required: 1 이면 빈 값 거절. hint: 입력 도움말. */
+   copy: 1 이면 복사 버튼. required: 1 이면 빈 값 거절. hint: 입력 도움말.
+   kinds: 그 종류일 때만 보임 · hide_kinds: 그 종류면 숨김(그 칸들에 값이 있으면 숨기지 않는다) · big_kinds: 그 종류면 입력창 6배 — 폼에서만. */
 
 function sitehub_field_groups() {
     return [
@@ -505,7 +605,7 @@ function sitehub_field_groups() {
             ['key' => 'our_staff',   'label' => '블루소프트 담당자', 'type' => 'staff'],
             ['key' => 'slack_names', 'label' => 'Slack 표기',      'type' => 'input', 'hint' => '리스트에서 이 사이트를 부르는 이름. 여러 개면 쉼표 — 이력 매칭에 쓴다'],
         ]],
-        ['key' => 'method', 'title' => '유지보수 방법', 'fields' => [
+        ['key' => 'method', 'title' => '작업 방법', 'fields' => [
             ['key' => 'deploy',  'label' => '배포 방법',        'type' => 'area', 'copy' => 1],
             ['key' => 'backup',  'label' => '백업 위치·방법',   'type' => 'area'],
             ['key' => 'caution', 'label' => '작업 시 주의사항', 'type' => 'area'],
@@ -547,7 +647,7 @@ function sitehub_contact_roles() {
 }
 
 function sitehub_contract_kinds() {
-    return ['annual' => '연간', 'monthly' => '월간', 'case' => '건별', 'hosting' => '호스팅만', 'free' => '무상', 'none' => '미계약'];
+    return ['annual' => '연간', 'monthly' => '월간', 'case' => '건별', 'hosting' => '호스팅만', 'dev' => '개발중', 'free' => '무상', 'none' => '미계약'];
 }
 
 function sitehub_cost_kinds() {
@@ -560,13 +660,13 @@ function sitehub_sub_fields($table = null) {
         'accounts' => ['table' => 'lab_site_accounts', 'title' => '접속 정보', 'one' => '접속 정보', 'fields' => [
             ['key' => 'kind',     'label' => '종류',        'type' => 'select', 'options' => sitehub_account_kinds(), 'required' => 1],
             ['key' => 'label',    'label' => '라벨',        'type' => 'input',  'hint' => '예: 카페24 관리자, 운영 DB'],
-            ['key' => 'host',     'label' => '호스트 / URL', 'type' => 'input', 'copy' => 1],
-            ['key' => 'port',     'label' => '포트',        'type' => 'input'],
-            ['key' => 'login_id', 'label' => '아이디',      'type' => 'input',  'copy' => 1],
-            ['key' => 'login_pw', 'label' => '비밀번호',    'type' => 'pw',     'copy' => 1],
+            ['key' => 'host',     'label' => '호스트 / URL', 'type' => 'input', 'copy' => 1, 'hide_kinds' => ['etc']],
+            ['key' => 'port',     'label' => '포트',        'type' => 'input', 'hide_kinds' => ['etc']],
+            ['key' => 'login_id', 'label' => '아이디',      'type' => 'input',  'copy' => 1, 'hide_kinds' => ['etc']],
+            ['key' => 'login_pw', 'label' => '비밀번호',    'type' => 'pw',     'copy' => 1, 'hide_kinds' => ['etc']],
             ['key' => 'expires_on', 'label' => '만료일',    'type' => 'date', 'kinds' => SITEHUB_EXPIRY_KINDS,
              'hint' => '호스팅·도메인·SSL 의 만료(갱신) 날짜 — 30일 전부터 사이트 목록 위에 안내한다'],
-            ['key' => 'note',     'label' => '메모',        'type' => 'area'],
+            ['key' => 'note',     'label' => '메모',        'type' => 'area', 'big_kinds' => ['etc']],
         ]],
         'contacts' => ['table' => 'lab_site_contacts', 'title' => '담당자', 'one' => '담당자', 'fields' => [
             ['key' => 'name',   'label' => '이름',      'type' => 'input', 'required' => 1],
@@ -604,13 +704,15 @@ function sitehub_sub_fields($table = null) {
              'hint' => 'BLUMO 가 5분마다 여는 주소. http/https 를 빼면 https 로 본다'],
             ['key' => 'label',      'label' => '구분',           'type' => 'input', 'hint' => '주소가 둘 이상일 때만 — 예: 국문, 영문'],
             ['key' => 'expect',     'label' => '정상 판정 문구', 'type' => 'input',
-             'hint' => '정상 페이지에 반드시 있는 글(보통 사이트 제목). 없으면 200 이어도 화면 이상으로 본다. 비우면 응답 크기로만'],
+             'hint' => '정상 페이지에 반드시 있는 글(보통 사이트 제목). 없으면 200 이어도 화면 이상으로 본다. 비우면 응답 크기로만. 주소가 다른 곳으로 넘어가면 마지막 화면에서 찾는다'],
             ['key' => 'health',     'label' => '에이전트 주소',  'type' => 'url', 'hint' => '사이트에 올린 blumo-agent.php — 붙이면 DB·디스크·세션·에러로그까지 원인을 본다'],
             ['key' => 'health_key', 'label' => '에이전트 키',    'type' => 'pw', 'gen' => 1, 'copy' => 1,
              'hint' => '사이트마다 다른 키. 바꾸면 사이트에 올린 에이전트 파일도 다시 올려야 한다'],
             ['key' => 'slow_ms',    'label' => '느림 기준(ms)',  'type' => 'number', 'hint' => '비우면 BLUMO 기본값'],
             ['key' => 'timeout',    'label' => '대기 한도(초)',  'type' => 'number', 'hint' => '비우면 BLUMO 기본값'],
             ['key' => 'min_size',   'label' => '최소 응답 크기(bytes)', 'type' => 'number', 'hint' => '이보다 작으면 백지로 본다. 비우면 기본값'],
+            ['key' => 'disk_quota_mb', 'label' => '용량 한도(MB)', 'type' => 'number',
+             'hint' => '호스팅 계약 용량 — 10GB 면 10240. 에이전트(v1.1 이상)가 잰 사이트 폴더 용량이 이 값의 경고 비율(BLUMO 설정)을 넘으면 알린다. 비우면 용량 알림 없음'],
             ['key' => 'note',       'label' => '메모',           'type' => 'area'],
         ]],
     ];
@@ -619,7 +721,7 @@ function sitehub_sub_fields($table = null) {
 }
 
 /* ── 처리 절차(런북) ─────────────────────────────────────────────────────────
-   site_id=0 은 공통 절차 — 모든 사이트의 '유지보수 방법' 탭에 같이 보인다. 하위 테이블 공통 경로(sub_save)를 안 타고 proc_* 액션을 쓴다. */
+   site_id=0 은 공통 절차 — 모든 사이트의 '작업 방법' 탭에 같이 보인다. 하위 테이블 공통 경로(sub_save)를 안 타고 proc_* 액션을 쓴다. */
 
 function sitehub_procedure_categories() {
     return ['content' => '콘텐츠 수정', 'account' => '계정·권한', 'board' => '게시판·회원', 'deploy' => '배포·서버',
@@ -753,15 +855,16 @@ function sitehub_load_sites(PDO $pdo, ?array $ids = null, bool $includeArchived 
         foreach (['repo', 'deploy', 'backup', 'caution', 'note', 'archive_note'] as $c) $r[$c] = (string)($r[$c] ?? '');
         $r['accounts'] = $r['contacts'] = $r['contracts'] = $r['costs'] = $r['monitors'] = [];
         $r['history_count'] = 0;
+        $r['history_open'] = ['todo' => 0, 'doing' => 0, 'review' => 0];
+        $r['history_open_last'] = $r['history_last'] = null;
         $sites[$r['id']] = $r;
     }
     if (!$sites) return [];
 
     $in   = implode(',', array_keys($sites));
-    $kindOrder = "FIELD(kind, " . implode(',', array_map(fn($k) => $pdo->quote($k), array_keys(sitehub_account_kinds()))) . "), sort_no, id";
     foreach (sitehub_sub_fields() as $key => $def) {
-        // 계약은 최신(종료일이 늦은) 것이 위. 접속정보는 종류 순서(sitehub_account_kinds 순) 뒤 사람이 정한 순서, 담당자는 사람이 정한 순서.
-        $order = $key === 'accounts' ? $kindOrder : ($key === 'contracts' ? 'end_date IS NULL, end_date DESC, id DESC' : ($key === 'costs' ? 'paid_on IS NULL, paid_on DESC, id DESC' : 'sort_no, id'));
+        // 계약은 최신(종료일이 늦은) 것이 위. 접속정보는 최근에 등록·수정한 것이 위, 담당자는 사람이 정한 순서.
+        $order = $key === 'accounts' ? 'COALESCE(updated_at, created_at) DESC, id DESC' : ($key === 'contracts' ? 'end_date IS NULL, end_date DESC, id DESC' : ($key === 'costs' ? 'paid_on IS NULL, paid_on DESC, id DESC' : 'sort_no, id'));
         $rows = $pdo->query("SELECT * FROM `{$def['table']}` WHERE site_id IN ({$in}) ORDER BY {$order}")->fetchAll();
         foreach ($rows as $row) {
             $row['id']      = (int)$row['id'];
@@ -781,6 +884,18 @@ function sitehub_load_sites(PDO $pdo, ?array $ids = null, bool $includeArchived 
     // 이력 건수는 요청(최상위 항목)만 — 하위 항목은 그 요청의 세부 작업이다
     foreach ($pdo->query("SELECT site_id, COUNT(*) n FROM lab_history WHERE archived = 0 AND parent_id IS NULL AND site_id IN ({$in}) GROUP BY site_id") as $h) {
         $sites[(int)$h['site_id']]['history_count'] = (int)$h['n'];
+    }
+    // 남은 유지보수 작업 — 처리상태 라벨이 '1_시작전/2_작업중/4_검토중' 처럼 번호가 붙어 있어 LIKE 로 가른다
+    foreach ($pdo->query("SELECT site_id, SUM(status LIKE '%시작전%') todo, SUM(status LIKE '%작업중%' OR status LIKE '%진행중%') doing,
+                                 SUM(status LIKE '%검토중%') review,
+                                 MAX(CASE WHEN status LIKE '%시작전%' OR status LIKE '%작업중%' OR status LIKE '%진행중%' OR status LIKE '%검토중%'
+                                          THEN COALESCE(req_at, date) END) open_last,
+                                 MAX(COALESCE(req_at, date)) last
+                            FROM lab_history WHERE archived = 0 AND parent_id IS NULL AND site_id IN ({$in}) GROUP BY site_id") as $h) {
+        $sid = (int)$h['site_id'];
+        $sites[$sid]['history_open'] = ['todo' => (int)$h['todo'], 'doing' => (int)$h['doing'], 'review' => (int)$h['review']];
+        $sites[$sid]['history_open_last'] = $h['open_last'] === null ? null : (string)$h['open_last'];
+        $sites[$sid]['history_last'] = $h['last'] === null ? null : (string)$h['last'];
     }
     sitehub_monitor_attach($pdo, $sites);
     foreach ($sites as &$s) {

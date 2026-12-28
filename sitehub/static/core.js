@@ -8,13 +8,20 @@ const APP = {
   filter: { q: "", status: "", hosting: "", stack: "", expiry: false },   // expiry: 만료 안내 대상(호스팅·도메인·SSL 30일 안)만
   view: "active",       // active=사용 중 · archive=보관함. 보관된 사이트는 archived=1 — 삭제 대신 여기로 옮긴다
   layout: "list",
+  sort: "contract",     // contract=계약 만료일순 · name=가나다순 · work=신규 유지보수건순
   open: { id: null, tab: "basic" },   // 드로어에 열린 사이트 — 주소 ?site=&tab= 와 같이 움직인다
+  notice: {},           // { site_id: 안 읽은 변경 알림 수 } — notice_lib.php::sitehub_notice_unread
 };
 
 const LAYOUT_KEY = "sitehub-list-layout";
 try {
   const saved = localStorage.getItem(LAYOUT_KEY);
   if (saved === "card" || saved === "list") APP.layout = saved;
+} catch (e) { }
+const SORT_KEY = "sitehub-list-sort";
+try {
+  const saved = localStorage.getItem(SORT_KEY);
+  if (saved === "contract" || saved === "name" || saved === "work") APP.sort = saved;
 } catch (e) { }
 
 const $ = id => document.getElementById(id);
@@ -127,7 +134,7 @@ const siteById = id => APP.sites.find(s => s.id === Number(id)) || null;
 function statusBadge(s, withDday) {
   const cs = s.contract_status || { code: "none", label: "미계약", dday: null };
   const cls = { active: "lv-recommended", soon: "warn", expired: "lv-required", none: "off" }[cs.code] || "off";
-  const kindWord = { free: "무상", case: "건별", hosting: "호스팅만" }[cs.kind];
+  const kindWord = { free: "무상", case: "건별", hosting: "호스팅만", dev: "개발중" }[cs.kind];
   let txt = kindWord ? (cs.code === "active" ? kindWord : kindWord + " " + cs.label) : cs.label;
   if (withDday !== false && cs.dday !== null && cs.dday !== undefined && cs.code !== "none") {
     txt += " " + (cs.dday < 0 ? "D+" + (-cs.dday) : cs.dday === 0 ? "D-day" : "D-" + cs.dday);
@@ -149,6 +156,10 @@ function expiryBadge(x, withKind) {
 /* ── BLUMO 감시 원 ── 감시 대상(monitor=1)만. 서버가 준 monitor_status.code: up 초록 · down 빨강 ·
    unknown/empty/paused 회색(점검 전·BLUMO 보고 끊김·감시 주소 없음·BLUMO 에서 멈춤). 글자 없이 원만, 뜻은 title 로. */
 const MON_WORD = { up: "정상", down: "장애", unknown: "확인 필요", empty: "감시 주소 없음", paused: "자동 점검 멈춤" };
+// 살아 있지만 정상(OK)은 아닌 판정 — 화면에서 '경고' 색으로 그린다 (monitor_engine.php BLUMO_UP_CLASSES 에서 OK 를 뺀 것).
+// BOT_CHECK = 사람 확인(봇 차단) 화면: 서버는 응답하지만 내용을 검사하지 못한 상태
+const MON_WARN_CLASSES = ["SLOW", "TLS_EXPIRING", "BOT_CHECK"];
+const monClassSev = c => (c === "OK" ? "ok" : MON_WARN_CLASSES.includes(c) ? "warn" : "down");
 function monitorDot(ms, extraTitle) {
   if (!ms) return "";
   const code = MON_WORD[ms.code] ? ms.code : "unknown";

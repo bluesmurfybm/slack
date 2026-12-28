@@ -9,8 +9,9 @@ if (!isset($me)) {
     exit;
 }
 require_once __DIR__ . '/../../core/worksystems.php';
+require_once __DIR__ . '/../notice_lib.php';
 // 페이지마다 바꾸는 머리 — 기본은 목록 화면(index.php)
-$pageTitle = $pageTitle ?? 'BlueLab SiteHub';
+$pageTitle = $pageTitle ?? 'SiteHub';
 $pageLede  = $pageLede ?? '유지보수 사이트의 주소 · 계정 · 담당자 · 계약 · 처리 이력';
 $canStats  = $canStats ?? sitehub_can_stats($me);
 ?>
@@ -21,13 +22,13 @@ $canStats  = $canStats ?? sitehub_can_stats($me);
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title><?= sitehub_h($pageTitle) ?></title>
-  <link rel="icon" href="../styles/favicon.ico">
+  <link rel="icon" type="image/svg+xml" href="../styles/favicons/sitehub.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet"
     href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
-  <link rel="stylesheet" href="../styles/topbar.css">
+  <link rel="stylesheet" href="../styles/topbar.css?v=<?= (int)@filemtime(__DIR__ . '/../../styles/topbar.css') ?>">
   <link rel="stylesheet" href="<?= sitehub_asset('styles/style.css') ?>">
 </head>
 
@@ -36,30 +37,11 @@ $canStats  = $canStats ?? sitehub_can_stats($me);
     <div class="topbar-in">
       <a class="logo" href="../index.php" style="text-decoration:none"><b>blue</b><span class="dash">-</span>iWorks</a>
       <div class="top-right">
-        <div class="user-menu" id="hdrUserMenu">
-          <div class="user-chip" onclick="toggleUserMenu(event)" title="메뉴">
-            <span class="avatar" style="background:<?= sitehub_h(user_color($me)) ?>"><?= sitehub_h(mb_substr($me['name'], 0, 1)) ?></span>
-            <span class="nm"><?= sitehub_h($me['name']) ?></span>
-            <span class="user-caret">▾</span>
-          </div>
-          <div class="dd-menu" id="hdrUserDd">
-            <a href="../index.php?view=profile">👤 마이페이지</a>
-            <div class="dd-sep"></div>
-            <?= work_systems_menu('../', 'sitehub') ?>
-            <div class="dd-sep"></div>
-            <a href="../api/logout.php">🚪 로그아웃</a>
-          </div>
-        </div>
+        <?= sitehub_notice_bell($me) ?>
+        <?= portal_user_menu('../', 'sitehub') ?>
       </div>
     </div>
   </div>
-  <script>
-    function toggleUserMenu(e) { if (e) e.stopPropagation(); document.getElementById("hdrUserMenu").classList.toggle("open"); }
-    document.addEventListener("click", function (e) {
-      var um = document.getElementById("hdrUserMenu");
-      if (um && !um.contains(e.target)) um.classList.remove("open");
-    });
-  </script>
   <header class="site">
     <div class="site-inner">
       <div class="brand">
@@ -75,6 +57,12 @@ $canStats  = $canStats ?? sitehub_can_stats($me);
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>
           감시
         </a>
+<?php require_once __DIR__ . '/../renew_lib.php'; if (sitehub_can_renew($me)): ?>
+        <a class="btn-ghost sh-statlink" href="renew.php" title="유지보수 재계약 보드(임시) — 지정된 계정에만 보입니다">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6h6M20 20v-6h-6" /><path d="M20 10a8 8 0 0 0-14.5-3.5L4 10m0 4a8 8 0 0 0 14.5 3.5L20 14" /></svg>
+          재계약
+        </a>
+<?php endif; ?>
 <?php if ($canStats): ?>
         <a class="btn-ghost sh-statlink" href="stats.php" title="통계 — 지정된 계정에만 보입니다">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>

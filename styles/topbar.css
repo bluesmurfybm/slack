@@ -31,18 +31,26 @@ html{scrollbar-gutter:stable}
 .topbar .dd-menu{position:absolute;right:0;top:calc(100% + 8px);min-width:190px;background:#fff;
   border:1px solid #E2E9F6;border-radius:14px;box-shadow:0 1px 2px rgba(16,35,90,.05), 0 12px 32px -18px rgba(16,35,90,.35);
   padding:6px;opacity:0;visibility:hidden;transform:translateY(-4px);transition:opacity .12s ease,transform .12s ease;z-index:60;
-  font-family:'Pretendard',system-ui,sans-serif}
+  font-family:'Pretendard',system-ui,sans-serif;
+  /* 메뉴 전체가 화면 높이를 넘지 않게 한다. 넘치는 만큼은 업무 시스템 칸(.dd-systems)이 줄어들며
+     스크롤하고, 위아래 항목(마이페이지·로그아웃 등)은 늘 보인다. 80px = 상단바 + 아래 여백.
+     화면이 아주 낮아 그래도 안 담기면 메뉴 전체가 스크롤한다. */
+  display:flex;flex-direction:column;box-sizing:border-box;
+  max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);overflow-y:auto;overscroll-behavior:contain}
+.topbar .dd-menu > *{flex-shrink:0}
 .topbar .user-menu.open .dd-menu{opacity:1;visibility:visible;transform:none}
 .topbar .dd-menu a{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:9px;
   font-size:13.5px;color:#16223B;text-decoration:none;white-space:nowrap}
 .topbar .dd-menu a:hover{background:#EEF3FB}
+/* 조건부 항목(앱으로 설치) — display:flex 가 hidden 속성을 이기지 않게 */
+.topbar .dd-menu a[hidden]{display:none}
 .topbar .dd-menu .dd-sep{height:1px;background:#E2E9F6;margin:5px 6px}
 .topbar .dd-menu .dd-label{font-size:11px;color:#63719A;padding:6px 11px 2px}
 /* 지금 보고 있는 업무 시스템 — 드롭다운에서 자기 자리를 표시한다 */
 .topbar .dd-menu a.on{background:#EEF3FB;color:#1C5DE5;font-weight:600}
 /* 업무 시스템 — 메인 카드와 같은 묶음·순서(core/worksystems.php::work_systems_menu_data).
    묶음이 늘면 메뉴가 길어지므로 이 칸만 스크롤한다. 마이페이지·로그아웃은 늘 보인다. */
-.topbar .dd-menu .dd-systems{max-height:calc(100vh - 260px);overflow-y:auto;overscroll-behavior:contain;
+.topbar .dd-menu .dd-systems{flex:0 1 auto;min-height:96px;overflow-y:auto;overscroll-behavior:contain;
   scrollbar-width:thin;scrollbar-color:transparent transparent;transition:scrollbar-color .15s ease}
 /* 스크롤 막대는 가늘게, 평소엔 숨겼다가 메뉴에 손이 갈 때만 옅게 보인다.
    크롬·엣지 121+ 와 파이어폭스는 위 scrollbar-* 를, 그 전 웹킷은 아래 규칙을 쓴다. */
@@ -58,3 +66,27 @@ html{scrollbar-gutter:stable}
 .topbar .dd-menu .dd-badge{min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;
   border-radius:999px;background:#E5484D;color:#fff;font-size:10.5px;font-weight:700;line-height:18px;text-align:center}
 .topbar .dd-menu .dd-badge[hidden]{display:none}
+/* 상단바 종 — 그 모듈의 안 읽은 알림(core/worksystems.php::work_systems_bell).
+   모양은 studio(.ba-bell)·sitehub(.sh-bell) 의 종과 같다. 색은 메뉴 배지(.dd-badge)와 같은 빨강 */
+.topbar .tb-bell{position:relative;font-family:'Pretendard',system-ui,sans-serif}
+.topbar .tb-bell__btn{position:relative;width:36px;height:36px;margin:0;padding:0;border-radius:50%;border:0;background:transparent;
+  cursor:pointer;display:grid;place-items:center;color:#63719A}
+.topbar .tb-bell__btn:hover,.topbar .tb-bell.open .tb-bell__btn{background:#EEF3FB}
+.topbar .tb-bell__btn:focus-visible{outline:2px solid #4C8DFF;outline-offset:2px}
+.topbar .tb-bell__btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.topbar .tb-bell.has-new .tb-bell__btn{color:#1C5DE5}
+.topbar .tb-bell__n{position:absolute;top:2px;right:0;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;
+  background:#E5484D;color:#fff;font-size:10.5px;font-weight:700;line-height:16px;text-align:center}
+.topbar .tb-bell__pop{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:60;width:320px;max-width:calc(100vw - 32px);
+  background:#fff;border:1px solid #E2E9F6;border-radius:14px;box-shadow:0 1px 2px rgba(16,35,90,.05), 0 12px 32px -18px rgba(16,35,90,.35);
+  padding:6px;text-align:left}
+.topbar .tb-bell:hover .tb-bell__pop,.topbar .tb-bell:focus-within .tb-bell__pop,.topbar .tb-bell.open .tb-bell__pop{display:block}
+.topbar .tb-bell__head{padding:8px 10px 6px;font-size:12.5px;font-weight:700;color:#16223B}
+.topbar .tb-bell__head em{font-style:normal;color:#E5484D;margin-left:4px}
+.topbar .tb-bell__item{display:grid;gap:2px;padding:8px 10px;border-radius:9px;text-decoration:none;color:#16223B;font-size:13px}
+.topbar .tb-bell__item:hover,.topbar .tb-bell__item:focus-visible{background:#EEF3FB;outline:none}
+.topbar .tb-bell__item b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topbar .tb-bell__item span{color:#63719A;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topbar .tb-bell__item i{font-style:normal;color:#8A97AB;font-size:11px}
+.topbar .tb-bell__empty{margin:0;padding:10px;color:#63719A;font-size:12.5px}
+.topbar .tb-bell__all{display:block;border-top:1px solid #E2E9F6;margin-top:4px;padding:9px 10px 6px;font-size:12px;color:#1C5DE5;text-decoration:none}

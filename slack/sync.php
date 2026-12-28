@@ -76,6 +76,7 @@ $kindBackfill = !$full && meta_get('kind_backfill_v1') === null;
 if ($kindBackfill) $full = true;
 
 $inserted = 0; $updated = 0; $skipped = 0; $scanned = 0; $deleted = 0; $archivedNow = 0;
+$pending = [];   // Slack 목록에서 빠졌는데 보관·삭제 어느 쪽인지 확답을 못 받은 항목: 응답 종류 → 건수
 $changedIds = []; $errors = [];
 
 foreach ($boards as $listId => $b) {
@@ -135,14 +136,20 @@ foreach ($boards as $listId => $b) {
             if (!empty($info['ok']) && !empty($rec['archived'])) {
                 $pdo->prepare("UPDATE requests SET archived=1 WHERE id=?")->execute([$rid]);
                 $archivedNow++;
-            } elseif (($info['error'] ?? '') === 'record_not_found') {
-                // Slack 이 '없다' 고 확답한 것만 지운다. 예전엔 보관 확답이 아니면 다 지워서
+            } elseif (in_array($info['error'] ?? '', ['record_deleted', 'record_not_found'], true)) {
+                // Slack 이 '없다' 고 확답한 것만 지운다. 확답은 두 가지다 — 삭제된 항목(record_deleted)과 리스트에 없는 항목(record_not_found).
+                // record_not_found 만 보던 때는 Slack 에서 지운 항목이 record_deleted 로 답해 현황판에 계속 남았다.
+                // 예전엔 보관 확답이 아니면 다 지워서
                 // 일시 오류(ratelimited·네트워크)에도 항목이 DB 에서 사라졌고, 증분 동기화는 바뀐 항목만
                 // 다시 넣으므로 전체 동기화 전까지 현황판에서 빠져 있었다.
                 $pdo->prepare("DELETE FROM requests WHERE id=?")->execute([$rid]);
                 $deleted++;
+            } else {
+                // 그 밖(ok 인데 보관 아님 = 아직 살아 있음 / 일시 오류)은 그대로 두고 다음 동기화 때 다시 본다.
+                // 어떤 답이었는지는 결과에 남긴다 — 계속 남는 항목이 있으면 여기서 이유가 보인다.
+                $k = !empty($info['ok']) ? 'alive' : (string)($info['error'] ?? 'unknown');
+                $pending[$k] = ($pending[$k] ?? 0) + 1;
             }
-            // 그 밖(ok 인데 보관 아님 = 아직 살아 있음 / 일시 오류)은 그대로 두고 다음 동기화 때 다시 본다
         }
     }
     if (!empty($data['maxUpdated'])) meta_set('list_updated_max_' . $listId, $data['maxUpdated']);
@@ -184,11 +191,13 @@ if (($inserted + $updated + $deleted) > 0) meta_set('data_changed_at', $complete
 
 $result = ['ok' => true, 'mode' => $full ? 'full' : 'incremental', 'scanned' => $scanned,
            'changed' => $inserted + $updated, 'inserted' => $inserted, 'updated' => $updated,
-           'deleted' => $deleted, 'archived' => $archivedNow, 'skipped' => $skipped, 'errors' => $errors, 'synced_at' => $now];
+           'deleted' => $deleted, 'archived' => $archivedNow, 'pending' => $pending, 'skipped' => $skipped, 'errors' => $errors, 'synced_at' => $now];
 
 if ($isCli) {
     echo "[{$result['mode']}] 스캔 {$scanned} 변경 " . ($inserted + $updated)
        . " (신규 {$inserted} 갱신 {$updated} 삭제 {$deleted} 보존 {$skipped})"
+       . ($archivedNow ? " 보관 {$archivedNow}" : "")
+       . ($pending ? " 삭제확인보류:" . json_encode($pending, JSON_UNESCAPED_UNICODE) : "")
        . ($errors ? " 오류:" . json_encode($errors, JSON_UNESCAPED_UNICODE) : "") . "\n";
 } else {
     echo json_encode($result, JSON_UNESCAPED_UNICODE);

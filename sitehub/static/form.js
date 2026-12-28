@@ -9,7 +9,7 @@ function fieldControl(f, value) {
   const k = esc(f.key);
   switch (f.type) {
     case "area":
-      return `<textarea data-k="${k}" rows="3">${esc(v)}</textarea>`;
+      return `<textarea data-k="${k}" rows="${f.rows || 3}">${esc(v)}</textarea>`;
     case "pw": {
       const box = `<div class="pwwrap"><input type="password" data-k="${k}" value="${esc(v)}" autocomplete="new-password">
         <button type="button" class="eye" title="표시" onclick="toggleEye(this)">${EYE_OFF}</button></div>`;
@@ -39,8 +39,9 @@ function fieldControl(f, value) {
 }
 
 function fieldHtml(f, value) {
-  // kinds 가 있는 칸(접속정보 만료일)은 그 종류를 골랐을 때만 보인다 — openSubForm 이 토글
-  return `<div class="field"${f.kinds ? ` data-kinds="${esc(f.kinds.join(","))}"` : ""}><label>${esc(f.label)}${f.required ? ' <span style="color:var(--nega50)">*</span>' : ""}</label>
+  // kinds 가 있는 칸(접속정보 만료일)은 그 종류를 골랐을 때만, hide_kinds 는 그 종류면 숨긴다. big_kinds 는 그 종류면 입력창을 6배로 — openSubForm 이 토글
+  const kindAttr = (name, list) => list ? ` data-${name}="${esc(list.join(","))}"` : "";
+  return `<div class="field"${kindAttr("kinds", f.kinds)}${kindAttr("hide-kinds", f.hide_kinds)}${kindAttr("big-kinds", f.big_kinds)}><label>${esc(f.label)}${f.required ? ' <span style="color:var(--nega50)">*</span>' : ""}</label>
     ${fieldControl(f, value)}${f.hint ? `<span class="fhint">${esc(f.hint)}</span>` : ""}</div>`;
 }
 
@@ -86,7 +87,9 @@ async function probeMonitor(btn) {
     const j = await postJSON({ action: "monitor_probe", url: u.value });
     out.innerHTML = `<b>HTTP ${j.code}</b> · ${Number(j.ms).toLocaleString("ko-KR")}ms · ${Number(j.size).toLocaleString("ko-KR")}bytes · 제목: ${esc(j.title || "(없음)")}`
       + (j.final_url && j.final_url.replace(/\/$/, "") !== j.url.replace(/\/$/, "") ? `<br><span class="sh-mon-warn">다른 주소로 넘어갑니다 → ${esc(j.final_url)}</span>` : "")
-      + (j.size < 1000 ? `<br><span class="sh-mon-warn">응답이 작습니다 — 안내·이동 페이지면 실제 첫 화면 주소로 바꾸세요</span>` : "");
+      + (j.bot === "strong" ? `<br><span class="sh-mon-warn">사람 확인(봇 차단) 화면이 열렸습니다 — 이 화면의 제목은 정상 판정 문구로 쓸 수 없습니다. 브라우저로 연 첫 화면에 늘 있는 글(사이트 이름 등)을 직접 적으세요</span>`
+        : j.bot === "weak" ? `<br><span class="sh-mon-warn">‘자동등록방지’ 글이 있습니다 — 사람 확인 화면일 수 있으니 위 제목이 실제 사이트 제목인지 확인하세요</span>`
+        : j.size < 1000 ? `<br><span class="sh-mon-warn">응답이 작습니다 — 안내·이동 페이지면 실제 첫 화면 주소로 바꾸세요</span>` : "");
     u.value = j.url;
     if (ex && !ex.value.trim() && j.expect) ex.value = j.expect;
   } catch (e) {
@@ -164,15 +167,15 @@ function openSubForm(table, siteId, rowId) {
   const pairs = [];
   for (let i = 0; i < narrow.length; i += 2) pairs.push(narrow.slice(i, i + 2));
   const pwNote = isEdit && table === "accounts" ? `<span class="fhint">비밀번호를 지우고 저장하면 비밀번호가 비워집니다. 눈 아이콘으로 값을 확인할 수 있습니다.</span>`
-    : isEdit && table === "monitors" ? `<span class="fhint">에이전트 키를 비워 두면 기존 키를 그대로 둡니다.</span>` : "";
+    : isEdit && table === "monitors" ? `<span class="fhint">에이전트 키는 눈 아이콘으로 확인할 수 있습니다. 비워 두면 기존 키를 그대로 둡니다.</span>` : "";
   const probe = table === "monitors" ? `<div class="sh-probe"><button type="button" class="btn-mini" onclick="probeMonitor(this)">주소 열어 확인</button>
       <span class="sh-probe-out fhint">주소를 한 번 열어 응답과 페이지 제목을 봅니다. 정상 판정 문구가 비어 있으면 제목으로 채웁니다.</span></div>` : "";
   openSheet(`
     <div class="sheet-head"><div><span class="k">${esc(site.name)}</span><h2>${esc(def.one)} ${isEdit ? "수정" : "추가"}</h2></div>
       <button type="button" class="btn-mini ghost" onclick="closeSheet()">✕</button></div>
     <div class="sheet-body" id="subForm">
-      ${pairs.map((p, i) => `<div class="two">${p.map(f => fieldHtml(f, row ? (f.type === "pw" && table !== "accounts" ? "" : row[f.key]) : defaultFor(f))).join("")}</div>${i === 0 ? probe : ""}`).join("")}
-      ${pwNote}
+      ${pairs.map((p, i) => `<div class="two">${p.map(f => fieldHtml(f, row ? row[f.key] : defaultFor(f))).join("")}</div>${i === 0 ? probe : ""}`).join("")}
+      ${pwNote && table === "accounts" ? `<div data-hide-kinds="etc">${pwNote}</div>` : pwNote}
       ${def.fields.filter(wide).map(f => fieldHtml(f, row?.[f.key])).join("")}
     </div>
     <div class="sheet-foot">
@@ -190,7 +193,18 @@ function openSubForm(table, siteId, rowId) {
     }
   }
   const kindSel = form.querySelector('select[data-k="kind"]');
-  const applyKinds = () => form.querySelectorAll("[data-kinds]").forEach(el => { el.hidden = !kindSel || !el.dataset.kinds.split(",").includes(kindSel.value); });
+  const kindIn = list => !!kindSel && (list || "").split(",").includes(kindSel.value);
+  const applyKinds = () => {
+    form.querySelectorAll("[data-kinds]").forEach(el => { el.hidden = !kindIn(el.dataset.kinds); });
+    // 숨길 칸 중 하나라도 값이 있으면 전부 보여 준다 — 이미 적어 둔 호스트·아이디·비밀번호를 못 보고 못 고치는 일이 없게
+    const filled = [...form.querySelectorAll(".field[data-hide-kinds] [data-k]")].some(c => c.value !== "");
+    form.querySelectorAll("[data-hide-kinds]").forEach(el => { el.hidden = !filled && kindIn(el.dataset.hideKinds); });
+    form.querySelectorAll(".two").forEach(row => { row.hidden = [...row.children].every(c => c.hidden); });
+    form.querySelectorAll("[data-big-kinds] textarea").forEach(ta => {
+      ta.dataset.rows = ta.dataset.rows || ta.rows;
+      ta.rows = ta.dataset.rows * (kindIn(ta.closest("[data-big-kinds]").dataset.bigKinds) ? 6 : 1);
+    });
+  };
   if (kindSel) { kindSel.addEventListener("change", applyKinds); applyKinds(); }
 }
 

@@ -192,6 +192,7 @@ async function doConnect() {
 }
 $('btnDisconnect').onclick = async () => { await api('api.php?a=disconnect', { method: 'POST' }); applySession(null, []); $('files').innerHTML = ''; status('연결 끊김'); };
 function applySession(school, servers) {
+  if (!school && S.tail) { $('chkTail').checked = false; $('chkTail').onchange(); }
   S.school = school; S.servers = servers; S.file = ''; S.selected = new Set(); logdirCache = {}; allowedDirs = [];
   setOff('btnDisconnect', school ? '' : '접속된 대학 없음');
   // 접속 중인 대학: 이름 + 무들 버전 뱃지 + 테스트서버 주소 (버전은 자동완성과 같은 모양의 뱃지)
@@ -207,6 +208,72 @@ function renderServers() {
 }
 $('chkSync').onchange = () => S.sync = $('chkSync').checked;
 $('chkMerge').onchange = () => { S.merge = $('chkMerge').checked; rebuildPanes(); };
+
+// ---------------------------------------------------------------- 실시간 따라가기 (tail -f)
+//  2초마다 각 패널의 소스가 파일 끝(eof)에 있으면 info 로 크기를 보고, 커졌으면 그 뒤만 읽어 덧붙인다.
+//  화면이 맨 아래(마지막 10줄 안)일 때만 따라 내려가고, 위를 보고 있으면 자리를 지킨다. 검색 결과 뷰·읽는 중에는 건너뛴다.
+S.tail = false; let tailTimer = null; let tailBusy = false; const TAIL_MS = 2000; let tailRtt = 0;   // tailRtt: 마지막 확인에 걸린 시간(ms)
+// 지연 안내: 확인 주기 + 서버 왕복(포털 → 엔진 → 테스트서버 → 운영서버). 실측으로 갱신한다
+function tailNote() {
+  const delay = Math.ceil((TAIL_MS + tailRtt) / 1000);
+  $('tailNote').textContent = `실시간이 아닙니다 — 테스트서버를 거쳐 운영서버를 읽는 구조라 새 줄은 약 ${delay}초(확인 주기 ${TAIL_MS / 1000}초 + 서버 왕복 ${(tailRtt / 1000).toFixed(1)}초) 늦게 보입니다.`;
+  $('tailNote').hidden = !S.tail;
+  document.querySelectorAll('#lv .pane .ph .tail').forEach(el => el.textContent = `따라가는 중 · 약 ${delay}초 지연`);
+}
+$('chkTail').onchange = () => {
+  S.tail = $('chkTail').checked; $('lv').classList.toggle('tailing', S.tail);
+  clearInterval(tailTimer); tailTimer = null;
+  if (S.tail) {
+    tailTimer = setInterval(tailTick, TAIL_MS); status('따라가기(tail -f) 켬 — 모든 서버 패널을 파일 끝에 맞추고 새 줄을 덧붙입니다. 실제 로그보다 몇 초 늦습니다'); tailNote();
+    Promise.all(S.panes.filter(p => !p.hitsMode).map(p => gotoEnd(p))).then(tailTick);   // 운영서버가 여러 대면 전부 끝으로
+  }
+  else { status('따라가기(tail -f) 끔'); tailNote(); }
+};
+// 특정 위치로 가는 동작(시간 이동·결과 클릭)은 따라가기와 충돌하므로 끈다
+function tailOff(why) { if (!S.tail) return; $('chkTail').checked = false; $('chkTail').onchange(); status(`따라가기를 껐습니다 — ${why}`); }
+// 결과 뷰 따라가기: 검색한 시점 이후를 같은 조건으로 다시 grep 해 새 일치 줄만 덧붙인다 (tail -f | grep)
+async function tailGrep(pane) {
+  if (!S.liveGrep) return;
+  let added = false;
+  for (const sid of pane.sids) {
+    const from = S.liveGrep.from[sid]; if (from == null) continue;
+    let size; try { size = (await api(`api.php?a=info&server=${sid}&path=${encodeURIComponent(filePath())}`)).size; } catch (e) { continue; }
+    if (size <= from) { if (size < from) S.liveGrep.from[sid] = size; continue; }      // 로테이션으로 줄면 처음부터
+    let r; try { r = await api(`api.php?a=grep&server=${sid}&path=${encodeURIComponent(filePath())}&q=${encodeURIComponent(S.liveGrep.q)}&mode=${S.liveGrep.mode}&from=${from}&max=300`); } catch (e) { continue; }
+    S.liveGrep.from[sid] = size;
+    for (const [off, text] of r.hits) { const l = mkLine(off, text, ''); l.sid = sid; S.hits.push(l); added = true; }
+  }
+  if (!added || !S.tail) return;
+  S.hits.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : a.sid - b.sid || a.off - b.off);
+  $('sInfo').textContent = `${S.hits.length}건 ▾`;
+  renderHitsView(pane); scrollToIndex(pane, Math.max(0, pane.lines.length - 1));
+}
+async function tailTick() {
+  if (!S.tail || tailBusy || !S.panes.length) return;
+  tailBusy = true; const t0 = performance.now();
+  try {
+    for (const pane of S.panes) {
+      if (pane.loading || pane.extending) continue;
+      if (pane.hitsMode) { await tailGrep(pane); continue; }   // 검색 결과 뷰: 새 일치 줄만 이어 붙인다
+      const b = pane.body;
+      let grew = false;
+      for (const sid of pane.sids) {
+        const s = pane.src[sid]; if (!s.eof || !s.info || s.error) continue;   // 끝까지 읽어 둔 소스만 따라간다 (실패한 서버는 제외)
+        let info; try { info = await api(`api.php?a=info&server=${sid}&path=${encodeURIComponent(filePath())}`); } catch (e) { continue; }
+        if (info.size <= s.size) { if (info.size < s.size) { s.size = info.size; s.end = Math.min(s.end, info.size); } continue; }   // 로테이션으로 줄면 끝 위치를 맞춘다
+        s.size = info.size; s.eof = false;
+        while (!s.eof) { if (!(await extendSrc(sid, s, 1))) break; }         // 커진 만큼 끝까지 읽는다
+        if (s.lines.length > MAX_LINES) { const n = s.lines.length - MAX_LINES; s.lines.splice(0, n); s.start = s.lines[0].off; s.bof = false; }
+        grew = true;
+      }
+      if (!grew || !S.tail) continue;
+      compose(pane); render(pane);
+      scrollToIndex(pane, Math.max(0, pane.lines.length - 1));   // 따라가는 동안은 패널마다 항상 마지막 줄
+    }
+  } catch (e) { status('따라가기 갱신 실패: ' + e.message, true); }
+  tailRtt = Math.round(performance.now() - t0); if (S.tail) tailNote();
+  tailBusy = false;
+}
 
 // ---------------------------------------------------------------- 파일 목록
 $('btnFiles').onclick = loadFiles;
@@ -240,7 +307,8 @@ function renderFiles() {
     ? `<div class="item dir" data-d="${esc(f.name)}"><span class="n" title="${esc(f.name)}">📁 ${esc(f.name)}/</span><span class="has">${f.has.map(s => `<b class="s${s % 9}">S${s}</b>`).join('')}</span></div>`
     : `<div class="item file${f.name === S.file ? ' sel' : ''}${isCompressed(f.name) ? ' off' : ''}" data-n="${esc(f.name)}" title="${isCompressed(f.name) ? '압축 파일은 열 수 없습니다 (텍스트 로그만)' : esc(f.name)}"><div class="n">${hl(f.name, q)}</div><div class="meta"><span>${fmtSize(f.size)}</span><span>${fmtTime(f.mtime)}</span><span class="has">${f.has.length === sids.length ? '' : f.has.map(s => `<b class="s${s % 9}">S${s}</b>`).join('')}</span></div></div>`).join('')
     + (all.length ? (q && !files.some(f => f.type !== 'd') ? `<div class="hint" style="padding:6px">"${esc(q)}" 에 맞는 파일 없음</div>` : '') : '<div class="hint" style="padding:6px">파일 없음 — 아래 "설정에서 찾은 로그 위치"를 눌러 보세요</div>')
-    + S.fileErrs.map(r => `<div class="hint" style="padding:4px 6px;color:var(--err)">${esc(r.error)}</div>`).join('');
+    + S.fileErrs.map(r => `<div class="hint" style="padding:4px 6px;color:#b91c1c">S${r.sid}: ${esc(r.error)} <a href="#" class="retryList" data-sid="${r.sid}">↻ 이 서버 목록 다시</a></div>`).join('');
+  $('files').querySelectorAll('.retryList').forEach(a => a.onclick = e => { e.preventDefault(); loadFiles(); });
   $('files').querySelectorAll('.item.dir').forEach(el => el.onclick = () => { const d = el.dataset.d; $('logDir').value = d === '..' ? (S.logDir.replace(/\/[^/]*$/, '') || '/') : S.logDir.replace(/\/$/, '') + '/' + d; loadFiles(); });
   $('files').querySelectorAll('.item:not(.dir)').forEach(el => el.onclick = () => { if (isCompressed(el.dataset.n)) { status('압축 파일은 열 수 없습니다 — 텍스트 로그만 볼 수 있습니다', true); return; } S.file = el.dataset.n; $('files').querySelectorAll('.item').forEach(x => x.classList.toggle('sel', x === el)); rebuildPanes(); });
 }
@@ -279,7 +347,7 @@ function createPane(sid, sids) {
   const cols = (sid == null ? '38px ' : '') + '140px 118px minmax(0,1fr) 170px';
   el.style.setProperty('--cols', cols);
   const title = sid == null ? `병합 (${sids.map(s => 'S' + s).join(' + ')})` : `<span class="s${sid % 9}">S${sid}</span> ${esc(srvName(sid))}`;
-  el.innerHTML = `<div class="ph"><span class="nm">${title}</span><span class="hint">${esc(S.file)}</span><span class="busy">● 읽는 중</span><span class="pos"></span></div>
+  el.innerHTML = `<div class="ph"><span class="nm">${title}</span><span class="hint">${esc(S.file)}</span><span class="tail" title="테스트서버를 거쳐 읽는 구조라 실제 로그보다 늦게 보입니다">따라가는 중</span><span class="busy">● 읽는 중</span><span class="pos"></span></div>
     <div class="cols">${sid == null ? '<span>서버</span>' : ''}<span>시간</span><span>IP</span><span>메시지</span><span>User-Agent</span></div>
     <div class="body"><div class="rows"></div></div>
     <div class="pf"><button data-a="first" title="파일 처음">⏮</button><input type="range" min="0" max="1000" value="1000"><button data-a="last" title="파일 끝">⏭</button><button data-a="reload" title="다시 읽기(파일이 커졌으면 끝으로)">↻</button></div>`;
@@ -309,16 +377,39 @@ function applyLayout(pane) {
 }
 function setLoading(pane, on) { pane.loading += on ? 1 : -1; pane.el.classList.toggle('loading', pane.loading > 0); }
 
+// 파일 열기. 서버마다 따로 시도해서, 한 서버가 실패해도 나머지는 열리고 실패한 서버에는 "이 서버만 다시 읽기" 단추가 붙는다
 async function openPane(pane) {
   setLoading(pane, true);
-  try {
-    await Promise.all(pane.sids.map(async sid => {
-      const s = pane.src[sid];
-      s.info = await api(`api.php?a=info&server=${sid}&path=${encodeURIComponent(filePath())}`);
-      s.size = s.info.size;
-    }));
-    await gotoEnd(pane);
-  } catch (e) { pane.rows.innerHTML = `<div class="empty">${esc(e.message)}${/없습니다/.test(e.message) ? '<br><span class="hint">이 서버에는 같은 경로에 파일이 없습니다. 왼쪽 목록의 S번호로 어느 서버에 있는지 확인하거나, "설정에서 찾은 로그 위치"로 이동해 보세요.</span>' : ''}</div>`; status(e.message, true); }
+  await Promise.all(pane.sids.map(sid => openSrc(pane, sid)));
+  if (pane.sids.some(sid => !pane.src[sid].error)) { try { await gotoEnd(pane); } catch (e) { status(e.message, true); } }
+  renderErrors(pane);
+  setLoading(pane, false);
+}
+// 한 서버의 파일 정보를 읽는다. 실패하면 s.error 에 남긴다 (화면은 renderErrors 가 그린다)
+async function openSrc(pane, sid) {
+  const s = pane.src[sid];
+  try { s.info = await api(`api.php?a=info&server=${sid}&path=${encodeURIComponent(filePath())}`); s.size = s.info.size; s.error = ''; }
+  catch (e) { s.info = null; s.lines = []; s.start = s.end = s.size = 0; s.bof = s.eof = true; s.error = e.message; status(e.message, true); }
+}
+// 실패한 서버 안내 + "이 서버만 다시 읽기". 단일 패널이면 본문 자리에, 병합 패널이면 위쪽 띠로
+function renderErrors(pane) {
+  const bad = pane.sids.filter(sid => pane.src[sid].error);
+  pane.el.querySelectorAll('.srcerr').forEach(el => el.remove());
+  if (!bad.length) return;
+  const box = document.createElement('div'); box.className = 'srcerr';
+  box.innerHTML = bad.map(sid => { const m = pane.src[sid].error; return `<div class="line"><span class="s${sid % 9}">S${sid}</span> <span class="msg">${esc(m)}</span>${/없습니다/.test(m) ? '<span class="hint"> — 같은 경로에 파일이 없는 서버입니다. 왼쪽 목록의 S번호로 확인하거나 "설정에서 찾은 로그 위치"로 이동</span>' : ''} <button type="button" data-retry="${sid}">↻ 이 서버만 다시 읽기</button></div>`; }).join('');
+  box.querySelectorAll('[data-retry]').forEach(b => b.onclick = () => retrySrc(pane, +b.dataset.retry));
+  pane.body.insertBefore(box, pane.rows);
+  if (pane.sid != null) pane.rows.innerHTML = '';   // 단일 패널: 본문은 비워 둔다
+}
+async function retrySrc(pane, sid) {
+  setLoading(pane, true); status(`S${sid} 파일을 다시 읽는 중...`);
+  await openSrc(pane, sid);
+  if (!pane.src[sid].error) {
+    try { await loadSrcAt(sid, pane.src[sid], pane.src[sid].size); compose(pane); render(pane); scrollToIndex(pane, Math.max(0, pane.lines.length - 1)); status(`S${sid} 다시 읽음`); }
+    catch (e) { pane.src[sid].error = e.message; status(e.message, true); }
+  }
+  renderErrors(pane);
   setLoading(pane, false);
 }
 async function fetchChunk(sid, start, end) {
@@ -414,7 +505,7 @@ async function gotoEnd(pane) {
   const g = ++pane.gen;
   setLoading(pane, true);
   try {
-    await Promise.all(pane.sids.map(sid => loadSrcAt(sid, pane.src[sid], pane.src[sid].size)));
+    await Promise.all(pane.sids.filter(sid => !pane.src[sid].error).map(sid => loadSrcAt(sid, pane.src[sid], pane.src[sid].size)));
     if (g !== pane.gen) throw 0;
     compose(pane); render(pane); scrollToIndex(pane, pane.lines.length);
   } catch (e) { if (e !== 0) status(e.message, true); }
@@ -431,7 +522,7 @@ async function gotoKey(pane, key, force, hit) {
   const g = ++pane.gen;   // 더 새로운 이동/스크롤이 생기면 이 결과는 버린다
   setLoading(pane, true);
   try {
-    const loaded = await Promise.all(pane.sids.map(async sid => {
+    const loaded = await Promise.all(pane.sids.filter(sid => !pane.src[sid].error).map(async sid => {
       const s = { ...pane.src[sid] };
       const off = (hit && hit.sid === sid) ? hit.off : (await api(`api.php?a=seek&server=${sid}&path=${encodeURIComponent(filePath())}&key=${key}`)).offset;
       await loadSrcAt(sid, s, off);
@@ -458,6 +549,7 @@ function onScroll(pane) {
   if (isProgrammatic(pane)) { updatePos(pane); return; }                           // 코드가 움직인 스크롤 → 동기화 트리거 아님
   pane.gen++;           // 사용자가 스크롤 중이면 진행 중이던 자동 이동은 취소
   updatePos(pane);
+  if (S.tail) return;   // 따라가는 중: 다음 틱에 다시 끝으로 간다. 동기화·앞뒤 적재는 하지 않는다
   const b = pane.body;
   if (b.scrollTop < ROW_H * 10) extend(pane, -1);
   else if (b.scrollTop + b.clientHeight > b.scrollHeight - ROW_H * 10) extend(pane, 1);
@@ -538,10 +630,12 @@ async function doSearch(fromCurrent) {
     const key = parseTimeInput(q, topKey(pane) || mainSrc(pane).info?.last || '');
     if (!key) { status('시간 형식을 인식하지 못했습니다', true); return; }
     S.searchTerm = ''; $('results').innerHTML = ''; $('sInfo').hidden = true; $('resultsBox').hidden = true; status(fmtKey(key) + ' 로 이동');
+    tailOff('시간 이동');
     for (const p of S.panes) gotoKey(p, key, true);
     return;
   }
   S.searchType = type; S.searchTerm = type === 'regex' ? '' : q;
+  S.liveGrep = null;   // 새 검색이면 이어 보기 기준을 다시 잡는다
   const mode = type === 'ip' ? 'W' : type === 'regex' ? 'E' : 'F';
   const sids = S.merge ? S.panes[0].sids : S.panes.map(p => p.sid);
   const fromOf = sid => { if (!fromCurrent) return 0; const p = S.merge ? S.panes[0] : S.panes.find(x => x.sid === sid); const i = Math.floor(p.body.scrollTop / ROW_H); const l = p.lines.slice(i).find(l => l.sid === sid); return l ? l.off + 1 : 0; };
@@ -560,6 +654,9 @@ async function doSearch(fromCurrent) {
     $('results').innerHTML = items.map((l, i) => `<div class="item" data-i="${i}"><div class="l1"><span class="s${l.sid % 9}">S${l.sid}</span><span class="t">${l.time || ''}</span><span class="ip">${esc(l.ip)}</span></div><div class="l2">${esc(l.kind === 'access' ? `${l.status} ${l.req}` : l.kind === 'error' ? l.msg : l.raw)}</div></div>`).join('');
     $('results').querySelectorAll('.item').forEach(el => el.onclick = () => jumpTo(items[+el.dataset.i], el));
     S.hits = items;
+    // 결과 뷰 따라가기(tail -f | grep)용: 각 서버의 '검색한 시점의 파일 크기' 부터 이어서 grep 한다
+    S.liveGrep = { q, mode, from: {} };
+    await Promise.all(sids.map(async sid => { try { S.liveGrep.from[sid] = (await api(`api.php?a=info&server=${sid}&path=${encodeURIComponent(filePath())}`)).size; } catch (e) { S.liveGrep.from[sid] = 0; } }));
     if ($('chkOnlyHits').checked) S.panes.forEach(renderHitsView);
     else S.panes.forEach(p => render(p));
   } catch (e) { $('sInfo').hidden = true; $('resultsBox').hidden = true; status('검색 실패: ' + e.message, true); }
@@ -580,6 +677,7 @@ $('chkOnlyHits').onchange = () => { if ($('chkOnlyHits').checked) { if (S.hits) 
 
 $('sInfo').onclick = () => { $('resultsBox').hidden = !$('resultsBox').hidden; };
 async function jumpTo(l, el) {
+  tailOff('원문 위치로 이동');
   if (S.panes.some(p => p.hitsMode)) { $('chkOnlyHits').checked = false; leaveHitsView(); }   // 결과 클릭 = 원문 위치로
   $('results').querySelectorAll('.item').forEach(x => x.classList.toggle('sel', x === el));
   const pane = S.merge ? S.panes[0] : S.panes.find(p => p.sid === l.sid); if (!pane) return;

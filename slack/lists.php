@@ -209,6 +209,7 @@ const TEAM = {
 };
 function teamColor(s){ return TEAM[s] || {bg:"#eceff1", fg:"#455a64"}; }
 let DATA = [], openId = null, filter = "";
+let openIn = null;       // 상세를 그릴 목록("list"/"unlist") — 미지정 항목은 두 목록에 다 있어서 누른 쪽 한 곳에만 그린다
 let fboardTab = "all";   // 상단 리스트 탭 (all/블루소프트/와이오즈)
 let archivedMode = false, archPage = 0, archPageSize = 300, archTotal = 0, archLoading = false;   // 보관 보기(페이지네이션)
 const BOARDS_F = ["블루소프트","와이오즈"];
@@ -450,8 +451,8 @@ function filteredItems(){   return DATA.filter(r => visible(r) && matchBase(r, t
 const INIT_STATUS = { "블루소프트":"등록", "와이오즈":"시작 전" };   // 보드별 '미지정 대상' 초기상태
 function unassignedItems(){ return DATA.filter(r => visible(r) && matchBase(r, false) && (!r.asg || r.asg === '—') && r.status === (INIT_STATUS[r.board] || '등록')); }
 
-function rowHtml(r){
-  const p = pal(r.status), open = openId === r.id, unread = !r.is_read;
+function rowHtml(r, detailId){   // detailId = 이 목록에서 상세를 펼칠 항목(없으면 null)
+  const p = pal(r.status), open = detailId === r.id, unread = !r.is_read;
   const row = `
     <div class="row${unread?' unread':' read'}${r.is_pinned?' pinned':''}${r.is_hidden?' hid':''}${open?' open':''}" data-id="${esc(r.id)}" ${open?'style="background:var(--bg2)"':''}>
       <input type="checkbox" class="chk" data-id="${esc(r.id)}" ${selected.has(r.id)?'checked':''}>
@@ -496,8 +497,8 @@ function rowHtml(r){
         ${attHtml(r.attachments)}
         <div class="links">
           ${LIST_URL?`<button type="button" class="slack-link copyLink" data-url="${esc(LIST_URL)}?record_id=${esc(r.id)}">링크 복사</button>`:''}
-          ${r.momo?`<a href="${esc(r.momo)}" target="_blank" rel="noopener">모모 이슈</a>`:''}
           ${r.lms?`<a href="${esc(r.lms)}" target="_blank" rel="noopener">LMS 링크</a>`:''}
+          ${accessSchoolsFor(r.lms).length?`<button type="button" class="accBtn" data-lms="${escAttr(r.lms)}">🔑 접속정보</button>`:''}
           <a href="similar/similar.php?id=${encodeURIComponent(r.id)}" target="_blank" rel="noopener">🔍 유사 이력</a>
           <button type="button" class="rdBtn" data-id="${esc(r.id)}" data-read="${r.is_read?0:1}">${r.is_read?'안읽음으로':'읽음으로'}</button>
           <button type="button" class="doHide" data-id="${esc(r.id)}" data-hide="${r.is_hidden?0:1}">${r.is_hidden ? ICON.eye+'숨김 해제' : ICON.eyeOff+'숨기기'}</button>
@@ -1078,6 +1079,7 @@ function bindRows(box){
       const id = el.dataset.id;
       const opening = (openId !== id);
       openId = opening ? id : null;
+      openIn = box.id === "unlist" ? "unlist" : "list";
       if(opening){
         const r = DATA.find(x=>x.id===id);   // 댓글 패널 상태는 마지막 값 유지(showCmts)
         if(r && !r.is_read && loadUi().autoRead!==false) markRead(id, 1, false);   // 설정: 열면 자동 읽음
@@ -1226,9 +1228,9 @@ function bindLightbox(scope){
   });
 }
 
-function paint(box, items){
+function paint(box, items, detailId){
   if(items.length === 0){ box.innerHTML = '<div class="err">표시할 항목이 없습니다.</div>'; return; }
-  box.innerHTML = items.map(rowHtml).join("");
+  box.innerHTML = items.map(r => rowHtml(r, detailId)).join("");
   bindRows(box);
   resolveMentions(box);   // 본문 멘션 이름 해석
 }
@@ -1334,12 +1336,17 @@ function render(){
   const uc = DATA.filter(r=>!r.is_read && !r.is_hidden).length;
   document.title = (uc>0 ? `(${uc}) ` : "") + "유지보수 요청";
   updateSelUI(items);   // 선택 개수/액션 버튼/전체선택 체크 상태 갱신
-  paint(document.getElementById("list"), items);
+  const showUn = splitOn && !archivedMode;      // 미지정 패널(좌측) — 보관 모드에선 숨김
+  const un = showUn ? unassignedItems() : [];
+  // 미지정 항목은 전체 목록과 미지정 패널 양쪽에 있다. 상세를 두 곳에 그리면 모달 뒤 목록도 같이 펼쳐지고,
+  // 댓글 영역 id(cmts-…)가 겹쳐 댓글이 안 보이는 쪽에 채워진다(모달은 '불러오는 중'에서 멈춤) → 누른 쪽 한 곳에만
+  const inList = !!openId && items.some(r=>r.id===openId), inUn = !!openId && un.some(r=>r.id===openId);
+  const detailIn = inUn && (openIn==="unlist" || !inList) ? "unlist" : (inList ? "list" : null);
+  paint(document.getElementById("list"), items, detailIn==="list" ? openId : null);
 
-  if(splitOn && !archivedMode){                 // 미지정 패널(좌측) — 보관 모드에선 숨김
-    const un = unassignedItems();
+  if(showUn){
     document.getElementById("uncount").textContent = un.length + "건";
-    paint(document.getElementById("unlist"), un);
+    paint(document.getElementById("unlist"), un, detailIn==="unlist" ? openId : null);
   }
   applyCmtSize();   // 댓글 영역 사용자 지정 크기 복원
   placeDetail();    // 상세 보기: 모달 모드면 상세를 팝업으로 이동
@@ -1401,6 +1408,183 @@ document.addEventListener("keydown", e=>{   // ESC → 상세(모달/드로어/�
   if(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||""))) return;
   closeDetailModal();
 });
+
+/* ===== Slack 리스트 링크 → 화면 안 팝업 =====
+   본문·댓글의 coursemos.slack.com/lists/…?record_id=Rec… 링크는 Slack 으로 보내지 않고 이 화면에서 그 요청을 띄운다
+   (coursemos 계정이 아니면 Slack 링크로 들어갈 수 없다). 상세 모달 위에 뜨고, 머리글을 끌어 옮기고 오른쪽 아래 모서리로 크기를 바꾼다.
+   Ctrl/Shift+클릭은 원래대로 새 탭(Slack). 위치·크기는 기억한다. */
+const REC_LINK_RE = /^https:\/\/[\w-]+\.slack\.com\/lists\/[^?#]+\?(?:[^#]*&)?record_id=(Rec[0-9A-Za-z]+)/;
+const RECPOP_KEY = "slackapi_recpop";
+document.body.insertAdjacentHTML("beforeend", `
+  <div id="recPop" class="rec-pop" role="dialog" hidden>
+    <div class="rp-head" title="끌어서 옮기기">
+      <span class="rp-title"></span>
+      <button type="button" class="rp-main" title="이 요청을 목록에서 열기">목록에서 열기</button>
+      <a class="rp-slack" target="_blank" rel="noopener" title="Slack 에서 열기">Slack</a>
+      <button type="button" class="rp-close" title="닫기 (Esc)">✕</button>
+    </div>
+    <div class="rp-body"></div>
+  </div>`);
+const recPop = document.getElementById("recPop");
+let recPopSeq = 0;   // 팝업 안에서 다른 링크를 연달아 누르면 늦게 온 이전 응답은 버린다
+function placeRecPop(){
+  let s = {}; try{ s = JSON.parse(localStorage.getItem(RECPOP_KEY)||"{}")||{}; }catch(e){}
+  const w = Math.min(s.w||760, innerWidth-16), h = Math.min(s.h||Math.round(innerHeight*0.78), innerHeight-16);
+  const x = s.x!=null ? s.x : Math.round((innerWidth-w)/2)+40, y = s.y!=null ? s.y : 56;
+  Object.assign(recPop.style, { width:w+"px", height:h+"px",
+    left:Math.max(0, Math.min(x, innerWidth-w))+"px", top:Math.max(0, Math.min(y, innerHeight-48))+"px" });
+}
+function saveRecPop(){
+  const b = recPop.getBoundingClientRect();
+  try{ localStorage.setItem(RECPOP_KEY, JSON.stringify({x:Math.round(b.left), y:Math.round(b.top), w:Math.round(b.width), h:Math.round(b.height)})); }catch(e){}
+}
+function closeRecPop(){ recPopSeq++; recPop.hidden = true; recPop.querySelector(".rp-body").innerHTML = ""; }
+async function openRecPop(id, href){
+  const seq = ++recPopSeq, body = recPop.querySelector(".rp-body"), title = recPop.querySelector(".rp-title");
+  recPop.dataset.id = id;
+  Object.assign(recPop.querySelector(".rp-slack"), { href, textContent:"Slack", title:"Slack 에서 열기" });
+  recPop.querySelector(".rp-main").hidden = true;
+  title.textContent = "불러오는 중…";
+  body.innerHTML = '<div class="cmt-loading">불러오는 중…</div>';
+  if(recPop.hidden){ recPop.hidden = false; placeRecPop(); }
+  let r = DATA.find(x=>x.id===id);
+  if(!r){   // 지금 목록에 없는 요청(보관·다른 탭 등) → 서버에서 1건
+    try{ r = ((await (await fetch("data.php?id="+encodeURIComponent(id), {cache:"no-store"})).json()).rows||[])[0]; }catch(e){}
+  }
+  if(seq!==recPopSeq) return;
+  if(!r){
+    title.textContent = "찾을 수 없는 요청";
+    body.innerHTML = '<div class="cmt-empty">이 화면에 없는 요청입니다 (다른 리스트이거나 아직 동기화 전). 위의 Slack 링크로 열어 보세요.</div>';
+    return;
+  }
+  title.textContent = r.title || "";
+  recPop.querySelector(".rp-main").hidden = !DATA.some(x=>x.id===id) || archivedMode !== !!r.archived;
+  body.innerHTML = `
+    <div class="meta">${metaItem('요청자', r.req||'—')}${metaItem('진행상태', r.status||'—')}${metaItem('처리담당자', r.asg||'—')}
+      ${metaItem('요청일', r.date?fmtYmd(r.date):fmtDate(r.created))}${r.done?metaItem('완료일', fmtYmd(r.done)):''}${metaItem('갱신', fmtDT(r.updated))}${r.archived?metaItem('구분', '🗄️ 보관'):''}</div>
+    <div class="body-card">${mrkdwn(r.body)}</div>
+    ${attHtml(r.attachments)}
+    <div class="rp-cmts-title">💬 댓글${r.cmt_count>0?` <span class="cmts-n">${r.cmt_count}</span>`:''}</div>
+    <div class="rp-cmts"><div class="cmt-loading">댓글 불러오는 중…</div></div>`;
+  bindLightbox(body); resolveMentions(body);
+  let html;
+  try{
+    const j = await (await fetch("comments.php?request_id="+encodeURIComponent(id), {cache:"no-store"})).json();
+    Object.assign(MENTION_NAMES, j.users || {});
+    html = cmtHtml(j.comments || []);
+  }catch(e){ html = '<div class="cmt-empty">댓글을 불러오지 못했습니다.</div>'; }
+  if(seq!==recPopSeq) return;
+  const box = body.querySelector(".rp-cmts"); box.innerHTML = html; bindLightbox(box); resolveMentions(box);
+}
+document.addEventListener("click", e=>{   // 캡처 단계: 행 클릭 등 다른 처리보다 먼저 가로챈다
+  const a = e.target.closest && e.target.closest("a[href]"); if(!a || a.classList.contains("rp-slack")) return;
+  const m = REC_LINK_RE.exec(a.href); if(!m) return;
+  if(e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation();
+  openRecPop(m[1], a.href);
+}, true);
+recPop.querySelector(".rp-close").addEventListener("click", closeRecPop);
+
+/* ===== 접속정보(EnvHub) 팝업 =====
+   상세의 LMS 링크 도메인이 EnvHub(access/access.php)에 등록된 학교 운영 주소(schools.ops)와 같으면 '🔑 접속정보' 버튼을 붙이고,
+   누르면 그 학교 접속 정보를 위의 같은 팝업(끌어서 이동)으로 띄운다.
+   처음엔 학교별 운영 주소만 받고(비밀값 없음), 비밀번호가 든 정보는 버튼을 누를 때 그 학교 것만 받는다. */
+var ACCESS_HOSTS = null;   // 호스트 → [{school_id, name}]. var: 위쪽 rowHtml 이 이 줄보다 먼저 불려도 오류 없이 null
+const hostOf = u => { try{ return new URL(/^[a-z]+:\/\//i.test(u) ? u : "http://"+u).hostname.toLowerCase().replace(/^www\./, ""); }catch(e){ return ""; } };
+function accessSchoolsFor(lms){ const h = lms && ACCESS_HOSTS ? hostOf(lms) : ""; return (h && ACCESS_HOSTS[h]) || []; }
+async function loadAccessHosts(){
+  try{
+    const j = await (await fetch("../access/access_api.php?hosts=1", {cache:"no-store"})).json();
+    if(!j || !j.ok) return;
+    const m = {};
+    (j.rows||[]).forEach(s=>{ const h = hostOf(s.ops); if(h) (m[h] = m[h] || []).push(s); });
+    ACCESS_HOSTS = m;
+    if(openId) render();   // 이미 열린 상세에 버튼 붙이기
+  }catch(e){ /* 접속정보는 부가 기능 — 실패하면 버튼만 안 보인다 */ }
+}
+loadAccessHosts();
+/* EnvHub 서식 칸(Editor.js JSON) → 평문 */
+function accText(v){
+  v = (v||"").trim();
+  if(v.charAt(0)!=="{") return v;
+  let d; try{ d = JSON.parse(v); }catch(e){ return v; }
+  if(!d || !Array.isArray(d.blocks)) return v;
+  const strip = h=>{ const x=document.createElement("div"); x.innerHTML=h||""; return (x.textContent||"").replace(/ /g," "); };
+  const item = it => typeof it==="string" ? strip(it) : [strip(it&&it.content), ...((it&&it.items)||[]).map(item)].filter(Boolean).join("\n");
+  return d.blocks.map(b=>{ const t=(b&&b.data)||{}; return b&&b.type==="list" ? (t.items||[]).map(it=>"• "+item(it)).join("\n") : strip(t.text); })
+    .join("\n").replace(/\n{3,}/g,"\n\n").trim();
+}
+async function copyTxt(text, btn){
+  try{ await navigator.clipboard.writeText(text); }
+  catch(_){ const ta=document.createElement("textarea"); ta.value=text; ta.style.cssText="position:fixed;opacity:0"; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+  if(btn){ const o=btn.textContent; btn.textContent="✅"; setTimeout(()=>{ btn.textContent=o; }, 1000); }
+}
+async function openAccessPop(lms){
+  const schools = accessSchoolsFor(lms); if(!schools.length) return;
+  const seq = ++recPopSeq, body = recPop.querySelector(".rp-body"), title = recPop.querySelector(".rp-title");
+  title.textContent = "🔑 " + schools.map(s=>s.name).join(", ") + " 접속정보";
+  recPop.querySelector(".rp-main").hidden = true;
+  Object.assign(recPop.querySelector(".rp-slack"), { href:"../access/access.php", textContent:"EnvHub", title:"EnvHub 에서 열기(수정은 여기서)" });
+  body.innerHTML = '<div class="cmt-loading">불러오는 중…</div>';
+  if(recPop.hidden){ recPop.hidden = false; placeRecPop(); }
+  const parts = [];
+  for(const s of schools){
+    try{
+      const j = await (await fetch("../access/access_api.php?school_id="+encodeURIComponent(s.school_id), {cache:"no-store"})).json();
+      if(!j.ok) throw new Error(j.error||"실패");
+      (j.rows||[]).forEach(row=>parts.push(accessHtml(row, j.groups||[], schools.length>1 || j.rows.length>1)));
+    }catch(e){ parts.push(`<div class="cmt-empty">${esc(s.name)}: 접속정보를 불러오지 못했습니다 (${esc(e.message)})</div>`); }
+  }
+  if(seq!==recPopSeq) return;
+  body.innerHTML = parts.join("") || '<div class="cmt-empty">등록된 접속정보가 없습니다.</div>';
+}
+function accessHtml(row, groups, withName){
+  if(!row.access_id) return `<div class="acc-blk">${withName?`<div class="acc-nm">${esc(row.name)}</div>`:''}<div class="cmt-empty">아직 접속정보가 등록되지 않았습니다.</div></div>`;
+  const cell = f=>{
+    if(f.type==="check" || f.key==="name") return "";
+    const raw = f.type==="rich" ? accText(row[f.key]) : String(row[f.key]||"").trim();
+    if(!raw) return "";
+    const pw = f.type==="pw";
+    const shown = f.type==="url" ? `<a href="${escAttr(raw)}" target="_blank" rel="noopener">${esc(raw)}</a>`
+                : pw ? `<span class="acc-pw" data-v="${escAttr(raw)}">••••••••</span>` : esc(raw);
+    return `<div class="acc-row"><div class="acc-k">${esc(f.label)}</div><div class="acc-v">${shown}</div>
+      <div class="acc-btns">${pw?'<button type="button" class="acc-eye" title="보기">보기</button>':''}${(pw||f.copy||f.type==="url"||f.key.endsWith("_id"))?`<button type="button" class="acc-cp" data-cp="${escAttr(raw)}">복사</button>`:''}</div></div>`;
+  };
+  return `<div class="acc-blk">${withName?`<div class="acc-nm">${esc(row.name)}${row.ver?` <span class="acc-ver">${esc(row.ver)}</span>`:''}</div>`:''}
+    ${groups.map(g=>{ const rows = g.fields.map(cell).join(""); return rows ? `<div class="acc-sec">${esc(g.title)}</div>${rows}` : ""; }).join("")}</div>`;
+}
+document.addEventListener("click", e=>{
+  const b = e.target.closest && e.target.closest(".accBtn, .acc-cp, .acc-eye"); if(!b) return;
+  e.stopPropagation();
+  if(b.classList.contains("accBtn")) openAccessPop(b.dataset.lms);
+  else if(b.classList.contains("acc-cp")) copyTxt(b.dataset.cp, b);
+  else { const v = b.closest(".acc-row").querySelector(".acc-pw"); const show = v.textContent.startsWith("•");
+         v.textContent = show ? v.dataset.v : "••••••••"; b.textContent = show ? "숨기기" : "보기"; }
+});
+recPop.querySelector(".rp-main").addEventListener("click", ()=>{ const id = recPop.dataset.id; closeRecPop(); openRecent(id); });
+recPop.addEventListener("mouseup", saveRecPop);   // 모서리로 크기 바꾼 뒤 기억
+(function(){   // 머리글 끌어서 옮기기
+  const head = recPop.querySelector(".rp-head"); let sx, sy, ox, oy;
+  head.addEventListener("pointerdown", e=>{
+    if(e.button !== 0 || e.target.closest("button, a")) return;
+    const b = recPop.getBoundingClientRect(); sx = e.clientX; sy = e.clientY; ox = b.left; oy = b.top;
+    head.setPointerCapture(e.pointerId); head.classList.add("dragging");
+  });
+  head.addEventListener("pointermove", e=>{
+    if(!head.hasPointerCapture(e.pointerId)) return;
+    const w = recPop.offsetWidth;
+    recPop.style.left = Math.max(-w+80, Math.min(innerWidth-80, ox + e.clientX - sx)) + "px";   // 머리글 일부는 항상 화면 안
+    recPop.style.top  = Math.max(0, Math.min(innerHeight-40, oy + e.clientY - sy)) + "px";
+  });
+  const end = e=>{ if(head.hasPointerCapture(e.pointerId)){ head.releasePointerCapture(e.pointerId); head.classList.remove("dragging"); saveRecPop(); } };
+  head.addEventListener("pointerup", end); head.addEventListener("pointercancel", end);
+})();
+document.addEventListener("keydown", e=>{   // ESC → 팝업 먼저 닫기(상세 모달은 그대로). 사진 보기·입력 중엔 양보
+  if(e.key !== "Escape" || recPop.hidden) return;
+  if(document.getElementById("lightbox").classList.contains("open")) return;
+  const t = e.target; if(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName||""))) return;
+  e.stopImmediatePropagation(); closeRecPop();
+}, true);
 
 /* 선택 항목 일괄 읽음/안읽음 */
 async function bulkRead(read){
@@ -1999,7 +2183,7 @@ function openRecent(id){
   document.getElementById("recentDd").classList.remove("open");
   const r = DATA.find(x=>x.id===id);
   if(!r){ alert("목록에 없는 항목입니다. 동기화 후 다시 시도하세요."); return; }
-  openId = id;
+  openId = id; openIn = "list";   // 미지정 항목이어도 전체 목록 쪽에 펼친다
   // 현재 필터/탭/검색에 안 보이면 필터를 풀어 강제로 보이게
   if(!filteredItems().some(x=>x.id===id)){
     FILT = { priority:emptyFilt(), team:emptyFilt(), kind:emptyFilt(), status:emptyFilt(), asg:emptyFilt() };
@@ -2011,7 +2195,8 @@ function openRecent(id){
   if(r && !r.is_read && loadUi().autoRead!==false) markRead(id, 1, false);
   render();
   if(showCmts) loadComments(id);
-  setTimeout(()=>{ const el=document.querySelector('.row[data-id="'+(window.CSS&&CSS.escape?CSS.escape(id):id)+'"]'); if(el) el.scrollIntoView({behavior:"smooth", block:"center"}); }, 60);
+  setTimeout(()=>{ const sel='.row[data-id="'+(window.CSS&&CSS.escape?CSS.escape(id):id)+'"]';
+    const el=document.querySelector(sel+'.open') || document.querySelector(sel); if(el) el.scrollIntoView({behavior:"smooth", block:"center"}); }, 60);   // 상세가 펼쳐진 쪽 행으로
 }
 (function(){
   const dd=document.getElementById("recentDd");

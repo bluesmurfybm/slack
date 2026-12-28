@@ -10,9 +10,15 @@ rem  이 창 하나가 ① envlogd(127.0.0.1:8766, 유휴 종료 없음) ② pli
 rem  포털 서버 config.php 에는 'envlog_autostart' => false 를 둔다(서버에서 자기 데몬을 띄우지 않도록).
 rem  서버 sshd 는 기본값(AllowTcpForwarding yes)이면 된다. 터널은 서버의 127.0.0.1 에만 묶인다.
 rem  엔진 출력은 var\relay.log 에 남는다 (접속 실패 원인을 나중에 볼 수 있게).
+rem
+rem  비밀번호 정기 변경(csmspwcycle)도 이 엔진 프로세스 안에서 같이 돈다 — 따로 띄울 것이 없다.
+rem  ..\..\csmspwcycle\worker\.env 가 있을 때만 켜진다(.env.example 참고). 로그는 csmspwcycle\worker\var\worker.log
+rem  슬랙 티켓 AI 의 조치 작업기(slackai)도 같다 — ..\..\slackai\worker\.env 에 SLACKAI_ACTION_ALLOW 를 적었을 때만 켜진다.
 rem ============================================================================
 setlocal
-set PORTAL_HOST=35.184.155.46
+set PORTAL_HOST=8.230.4.174
+rem 서버 호스트키 지문 — 서버를 옮기면 IP 와 함께 바꾼다. -batch 는 저장된 호스트키가 없으면 바로 끝나므로 여기서 직접 준다
+set PORTAL_HOSTKEY=SHA256:t9uUFRBZRUsfqdKuD3mIY5+QkCdXhedQYOXzmjQxGLI
 set PORTAL_USER=amitoa
 set PORTAL_KEY=G:\01_Bluesoft\0000_iWorks\02_산출물\gcp_key.ppk
 set PORT=8766
@@ -45,12 +51,30 @@ echo ========================================================
 rem ① 엔진 — 최소화된 창에서 백그라운드. 유휴 종료 끔(중계 PC 는 계속 떠 있어야 한다)
 set ENVLOG_EXIT_IDLE=0
 set ENVLOG_PORT=%PORT%
+del var\status.txt >nul 2>&1
 start "EnvLog 엔진 (envlogd)" /min cmd /c "venv\Scripts\python.exe envlogd.py --port %PORT% >> var\relay.log 2>&1"
 
 rem ② 역방향 터널 — 끊기면 10초 뒤 다시 연결
+rem 엔진이 시작하면서 적어 둔 동작 상태(var\status.txt)를 보여 준다. 20초 안에 안 생기면 엔진이 뜨지 못한 것이다
+set WAITED=0
+:waitstatus
+if exist var\status.txt goto showstatus
+if %WAITED% geq 20 goto nostatus
+set /a WAITED+=1
+timeout /t 1 /nobreak >nul
+goto waitstatus
+:showstatus
+echo   지금 이 엔진에서 도는 것:
+type var\status.txt
+echo ========================================================
+goto loop
+:nostatus
+echo   [알림] 엔진이 20초 안에 뜨지 않았습니다. var\relay.log 끝부분을 확인하세요.
+echo ========================================================
+
 :loop
 echo [%date% %time%] 터널 연결...
-"%PLINK%" -batch -N -i "%PORTAL_KEY%" -R 127.0.0.1:%PORT%:127.0.0.1:%PORT% %PORTAL_USER%@%PORTAL_HOST%
-echo [%date% %time%] 터널이 끊겼습니다. 10초 뒤 다시 연결합니다. (Ctrl+C 로 종료)
+"%PLINK%" -ssh -batch -N -hostkey "%PORTAL_HOSTKEY%" -i "%PORTAL_KEY%" -R 127.0.0.1:%PORT%:127.0.0.1:%PORT% %PORTAL_USER%@%PORTAL_HOST%
+echo [%date% %time%] 터널이 끊겼습니다 ^(plink 종료 코드 %errorlevel%^). 10초 뒤 다시 연결합니다. (Ctrl+C 로 종료)
 timeout /t 10 /nobreak >nul
 goto loop

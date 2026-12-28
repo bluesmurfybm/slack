@@ -1,6 +1,6 @@
 <?php
 /**
- * sitehub(BlueLab SiteHub) 모듈 가드.
+ * sitehub(SiteHub) 모듈 가드.
  *  - 포털(blue-iWorks) 로그인만 요구한다. slack 모듈처럼 개인 Slack 토큰까지 강제하지 않는다
  *    — 사이트 정보 조회는 슬랙과 무관해서 토큰 없는 사람이 막히면 안 된다. 토큰은 이력 동기화(sync.php)에만 쓴다.
  */
@@ -72,5 +72,14 @@ function sitehub_stats_emails(): array {
 }
 
 function sitehub_can_stats(?array $u): bool {
-    return $u !== null && !empty($u['email']) && in_array(strtolower((string)$u['email']), sitehub_stats_emails(), true);
+    if ($u === null) return false;
+    $emails = sitehub_stats_emails();
+    if (!$emails) return true;   // config.php 에서 빈 목록([])으로 두면 로그인한 누구나 본다
+    return !empty($u['email']) && in_array(strtolower((string)$u['email']), $emails, true);
+}
+
+/** BLUMO 설정·연동, Slack 쓰기 도구 — 웹훅 주소가 실려 통계를 열어도(빈 목록) 기본 계정만 */
+function sitehub_can_manage(?array $u): bool {
+    $emails = sitehub_stats_emails() ?: SITEHUB_STATS_DEFAULT_EMAILS;
+    return $u !== null && !empty($u['email']) && in_array(strtolower((string)$u['email']), $emails, true);
 }

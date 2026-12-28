@@ -1,9 +1,3 @@
-pymysql>=1.1
-pydantic>=2.7
-pydantic-settings>=2.3
-anthropic>=0.50
-slack_bolt>=1.21
-slack_sdk>=3.33
-openai>=1.50
+# 워커 실행에는 표준 라이브러리만 쓴다. 아래는 테스트·검사용이다.
 pytest>=8
 ruff>=0.6

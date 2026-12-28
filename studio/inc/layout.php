@@ -24,7 +24,6 @@ function bs_layout_head(
     string $desc = '',
     string $nav = ''
 ): void {
-    $avatarChar  = mb_substr($user['name'] !== '' ? $user['name'] : '?', 0, 1);
     $avatarColor = $user['color'] ?? '#63719A';
     ?>
 <!DOCTYPE html>
@@ -39,7 +38,7 @@ function bs_layout_head(
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
-<link rel="stylesheet" href="../styles/topbar.css">
+<link rel="stylesheet" href="../styles/topbar.css?v=<?= (int)@filemtime(__DIR__ . '/../../styles/topbar.css') ?>">
 <link rel="stylesheet" href="assets/assign.css?v=<?= bs_asset_v('assets/assign.css') ?>">
 </head>
 <body>
@@ -51,23 +50,17 @@ function bs_layout_head(
       <b>blue</b><span class="dash">-</span>iWorks
     </a>
     <div class="top-right">
-      <div class="user-menu" id="hdrUserMenu">
-        <div class="user-chip" onclick="baToggleUserMenu(event)" title="메뉴">
-          <span class="avatar" style="background:<?= h($avatarColor) ?>"><?= h($avatarChar) ?></span>
-          <span class="nm"><?= h($user['name']) ?></span>
-          <span class="user-caret">&#9662;</span>
-        </div>
-        <div class="dd-menu" id="hdrUserDd">
-          <a href="../index.php">&#128100; 마이페이지</a>
-          <?php // 구성원 목록이 관리자 묶음으로 가서(2026-10-16) 본인 프로파일 가는 길을 여기 둔다. ?>
-          <a href="member_profile.php">&#128202; 내 프로파일</a>
-          <div class="dd-sep"></div>
-          <?php // core/worksystems.php — studio 가 현재 위치로 표시된다 ?>
-          <?= work_systems_menu('../', BS_MODULE_KEY) ?>
-          <div class="dd-sep"></div>
-          <a href="javascript:void(0)" onclick="baLogout()">&#128682; 로그아웃</a>
-        </div>
-      </div>
+      <?= bs_layout_bell() ?>
+      <?php
+      // 포털·다른 모듈과 같은 사용자 메뉴(core/usermenu.php). 이름·색은 studio 가 아는 값을 넘긴다 —
+      // '사용자로 보기' 중에는 포털 로그인과 다를 수 있다.
+      // 구성원 목록이 관리자 묶음으로 가서(2026-10-16) 본인 프로파일 가는 길을 여기 둔다.
+      ?>
+      <?= portal_user_menu('../', BS_MODULE_KEY, [
+          'name'  => $user['name'] !== '' ? $user['name'] : '?',
+          'color' => $avatarColor,
+          'extra' => [['label' => '📊 내 프로파일', 'href' => 'member_profile.php']],
+      ]) ?>
     </div>
   </div>
 </div>
@@ -110,6 +103,63 @@ function bs_layout_head(
 }
 
 /**
+ * 상단바 종 — BlueStudio 에서 온 안 읽은 알림 (032, 2026-11-02).
+ *
+ * 포털 메인에만 종이 있어서, studio 안에 있는 동안에는 새 아이디어가 올라와도
+ * 몰랐다. 숫자 배지에 마우스를 올리거나 누르면 최근 소식 제목이 펼쳐진다.
+ * 알림 원본은 포털 알림함(portal_notification)이다 — 따로 세지 않는다.
+ *
+ * 곁가지라 실패하면 아무것도 그리지 않는다. 화면은 떠야 한다.
+ */
+function bs_layout_bell(): string
+{
+    $uid = (int)($_SESSION['portal_uid'] ?? 0);
+    $me  = bs_current_user();
+    if (!$uid || !$me || !empty($me['view_as'])) {
+        return '';   // 남의 눈으로 볼 때 내 알림을 섞지 않는다
+    }
+    try {
+        require_once BS_PORTAL_ROOT . '/core/push.php';
+        $st = portal_db()->prepare(
+            "SELECT title, body, url, created_at FROM portal_notification
+              WHERE user_id = ? AND read_at IS NULL AND kind LIKE 'studio.%'
+              ORDER BY id DESC LIMIT 6");
+        $st->execute([$uid]);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        $cnt  = portal_db()->prepare(
+            "SELECT COUNT(*) FROM portal_notification WHERE user_id = ? AND read_at IS NULL AND kind LIKE 'studio.%'");
+        $cnt->execute([$uid]);
+        $n = (int)$cnt->fetchColumn();
+    } catch (Throwable $e) {
+        error_log('[BlueStudio] 상단 종: ' . $e->getMessage());
+        return '';
+    }
+
+    $tip = push_tile_tip($n, array_map(static fn($r) => mb_strimwidth((string)$r['title'], 0, 60, '…'),
+                                      array_slice($rows, 0, 3)));
+    $items = '';
+    foreach ($rows as $r) {
+        $href = preg_match('#^https?://#i', (string)$r['url']) ? (string)$r['url'] : '../' . ltrim((string)$r['url'], '/');
+        $items .= '<a class="ba-bell__item" href="' . h($href) . '">'
+            . '<b>' . h((string)$r['title']) . '</b>'
+            . ($r['body'] !== '' ? '<span>' . h(mb_strimwidth((string)$r['body'], 0, 80, '…')) . '</span>' : '')
+            . '<i>' . h(bs_date((string)$r['created_at'], 'm-d H:i')) . '</i></a>';
+    }
+    return '<div class="ba-bell' . ($n ? ' has-new' : '') . '">'
+        . '<button type="button" class="ba-bell__btn" aria-haspopup="true" aria-expanded="false"'
+        . ' aria-label="BlueStudio 알림 ' . $n . '건" title="' . h($tip) . '"'
+        . ' onclick="var p=this.parentNode;p.classList.toggle(\'open\');this.setAttribute(\'aria-expanded\',p.classList.contains(\'open\'))">'
+        . '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>'
+        . ($n ? '<span class="ba-bell__n">' . ($n > 99 ? '99+' : $n) . '</span>' : '')
+        . '</button>'
+        . '<div class="ba-bell__pop" role="menu">'
+        . '<div class="ba-bell__head">BlueStudio 새 소식' . ($n ? ' <em>' . $n . '</em>' : '') . '</div>'
+        . ($items ?: '<p class="ba-bell__empty">새 소식이 없습니다.</p>')
+        . '<a class="ba-bell__all" href="../index.php">포털 알림함에서 모두 보기</a>'
+        . '</div></div>';
+}
+
+/**
  * 모듈 안 화면 이동 — 대메뉴 [구성원][관리자] + 서브 메뉴 (2026-10-16, BlueCart 와 같은 짜임).
  *
  *   머리말 오른쪽  대메뉴   구성원 | 관리자          ← 관리자에게만 보인다
@@ -129,6 +179,7 @@ const BS_NAV_GROUPS = [
         'dashboard' => ['index.php',        '대시보드', 'home'],   // 아이콘만 그린다
         'project'   => ['project_list.php', '프로젝트'],
         'rnd'       => ['rnd_board.php',    'R&D 과제'],
+        'idea'      => ['idea_board.php',   '아이디어'],   // 032 — 과제가 되기 전의 생각
     ]],
     'admin' => ['label' => '관리자', 'items' => [
         'member'    => ['member_list.php',  '구성원 관리'],
@@ -210,23 +261,6 @@ function bs_layout_foot(array $extraScripts = []): void
   <div class="ba-toast" id="ba-toast" role="status" hidden></div>
 </div>
 
-<script>
-// 상단바 드롭다운 — 포털/BlueCart 와 같은 동작.
-function baToggleUserMenu(e) {
-  if (e) e.stopPropagation();
-  document.getElementById('hdrUserMenu').classList.toggle('open');
-}
-document.addEventListener('click', function (e) {
-  var um = document.getElementById('hdrUserMenu');
-  if (um && !um.contains(e.target)) um.classList.remove('open');
-});
-// 로그아웃은 포털 엔드포인트를 그대로 쓴다(포털 index.php 와 같은 방식).
-function baLogout() {
-  fetch('../api/logout.php', { method: 'POST' })
-    .catch(function () {})
-    .then(function () { location.href = '../index.php'; });
-}
-</script>
 <script src="assets/assign.js?v=<?= bs_asset_v('assets/assign.js') ?>"></script>
 <?php foreach ($extraScripts as $src): ?>
 <script src="<?= h($src) ?>?v=<?= bs_asset_v($src) ?>"></script>
@@ -312,20 +346,24 @@ function bs_placeholder(string $heading, string $phase, array $todo = []): void
  *   내려받기  파일로 올린 것
  *
  * $s 는 sources() 한 줄 (has_file · mime · parsed_len · id · title).
+ * download_url 이 있으면 그 주소로 받는다 (033 — 아이디어 자료는 api/idea_file.php).
  */
 function bs_source_acts_html(array $s): string
 {
     $hasFile = !empty($s['has_file']);
     $canSee  = ($hasFile && in_array((string)($s['mime'] ?? ''), BS_VIEWABLE_MIME, true))
             || (int)($s['parsed_len'] ?? 0) > 0;
+    $dl      = (string)($s['download_url'] ?? '');
     $h = '';
     if ($canSee) {
         $h .= '<button type="button" class="ba-btn ba-btn--sm" data-src-view="' . (int)$s['id'] . '"'
             . ' data-mime="' . h((string)($s['mime'] ?? '')) . '" data-file="' . ($hasFile ? '1' : '0') . '"'
+            . ($dl !== '' ? ' data-src-url="' . h($dl) . '"' : '')
             . ' data-title="' . h((string)$s['title']) . '">보기</button>';
     }
     if ($hasFile) {
-        $h .= '<a class="ba-btn ba-btn--sm" href="api/source_download.php?id=' . (int)$s['id'] . '">내려받기</a>';
+        $h .= '<a class="ba-btn ba-btn--sm" href="'
+            . h($dl !== '' ? $dl : 'api/source_download.php?id=' . (int)$s['id']) . '">내려받기</a>';
     }
     return $h === '' ? '' : '<span class="ba-src__acts">' . $h . '</span>';
 }

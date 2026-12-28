@@ -41,7 +41,7 @@ button:disabled { opacity:.5; cursor:default; }
 
 /* 툴바 */
 .tools { display:flex; gap:8px; align-items:center; margin-bottom:10px; flex-wrap:wrap; }
-.tools #fvpn { max-width:190px; }
+.tools #fvpn, .tools #fsso { max-width:190px; }
 .chip { height:30px; padding:0 12px; border:1px solid var(--line); border-radius:16px;
         background:var(--bg); color:var(--muted); font-size:13px; }
 .chip.on { background:var(--info-bg); border-color:var(--info); color:var(--info); font-weight:600; }
@@ -88,6 +88,10 @@ tr.r.ended, .card.ended { opacity:.6; }
 /* 같은 칸에 붙는 짧은 숫자 칸 — 운영 서버 OS 버전 옆 대수 */
 .dcell .dnum { display:flex; align-items:center; gap:6px; flex:none; font-size:13px; color:var(--txt); white-space:nowrap; }
 .dcell .dnum input { width:64px; height:32px; text-align:right; font-family:Consolas, "D2Coding", monospace; font-size:13px; }
+/* 서식 칸 위에 붙는 짧은 글 칸 — 개발·운영 DB 의 종류·버전 */
+.dcell .dsubs { display:flex; gap:12px; margin-bottom:6px; }
+.dcell .dtxt { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--txt); }
+.dcell .dtxt input { width:220px; height:32px; font-size:13px; }
 .gtag { font-size:11px; color:var(--muted); background:var(--bg2); border:1px solid var(--line);
         border-radius:8px; padding:0 6px; margin-left:4px; white-space:nowrap; }
 .ptag { display:inline-block; font-size:11px; font-weight:600; color:#8a4b12; background:#fdf0e2;
@@ -108,13 +112,19 @@ tr.r.ended, .card.ended { opacity:.6; }
 .atag { display:inline-block; flex:none; font-size:10px; font-weight:700; border-radius:5px;
         padding:1px 6px; line-height:1.5; margin:2px 4px 2px 0; vertical-align:middle;
         max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.atag.csms  { color:#1b6b4a; background:#e3f4ec; border:1px solid #bfe3d2; }
-.atag.admin { color:#2f5aa8; background:#e6edfb; border:1px solid #c6d6f2; }
-.atag.other { color:#a1442b; background:#fceae4; border:1px solid #f2c9bb; }
+/* 계정 칩 색 = 서버. 운영은 붉은 계열(조심), 테스트는 파란 계열. 버튼 테두리도 같은 색을 띤다
+   — 아이디가 비어 칩이 없는 곳도 어느 서버 버튼인지 보이게. */
+.atag.ops { color:#a1442b; background:#fceae4; border:1px solid #f2c9bb; }
+.atag.dev { color:#2f5aa8; background:#e6edfb; border:1px solid #c6d6f2; }
+.lgrp { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.lgrp > .atag, .lgrp > .cp { margin:0; }
+.lgrp.ops > .cp:not(:hover):not(.done):not(.fail) { border-color:#f2c9bb; }
+.lgrp.dev > .cp:not(:hover):not(.done):not(.fail) { border-color:#c6d6f2; }
 @media (prefers-color-scheme: dark) {
-  .atag.csms  { color:#7fd4ab; background:#12301f; border-color:#204a33; }
-  .atag.admin { color:#9dbdf2; background:#182740; border-color:#2a4162; }
-  .atag.other { color:#f0a58b; background:#3a1f16; border-color:#5b3225; }
+  .atag.ops { color:#f0a58b; background:#3a1f16; border-color:#5b3225; }
+  .atag.dev { color:#9dbdf2; background:#182740; border-color:#2a4162; }
+  .lgrp.ops > .cp:not(:hover):not(.done):not(.fail) { border-color:#5b3225; }
+  .lgrp.dev > .cp:not(:hover):not(.done):not(.fail) { border-color:#2a4162; }
 }
 .mono { font-family:Consolas, "D2Coding", monospace; font-size:12px; color:var(--txt);
         display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -231,6 +241,8 @@ pre.val.note { margin-top:6px; padding-top:6px; border-top:1px dashed var(--line
         border-top:1px solid var(--line); padding-top:12px; margin-top:4px; }
 .esec:first-child { border-top:0; padding-top:0; margin-top:0; }
 .ehint { font-weight:400; color:var(--hint); }
+/* 입력칸 아래 안내 문구(칸 정의의 hint) — 상세 패널·추가/수정 모달 공통 */
+.fhint { margin-top:6px; font-size:11.5px; line-height:1.6; color:var(--hint); white-space:pre-line; }
 .ecell { display:flex; flex-direction:column; gap:4px; min-width:0; }
 .ecell.full { grid-column:span 1; }
 .ecell > span { font-size:11.5px; color:var(--muted); }
@@ -362,6 +374,43 @@ pre.val.note { margin-top:6px; padding-top:6px; border-top:1px dashed var(--line
 }
 /* 블록을 통째로 드래그 선택했을 때의 배경도 같은 이유로 덮어쓴다 */
 .ejholder .ce-block--selected .ce-block__content { background:var(--info-bg); }
+
+/* 최근 본 학교 — 왼쪽에서 밀려 나오는 메뉴 */
+.rv { position:fixed; top:var(--rv-top, 0); bottom:0; left:0; width:260px; z-index:90; display:flex; flex-direction:column;
+      background:var(--bg2); border-right:1px solid var(--line); transform:translateX(-100%);
+      transition:transform .25s ease; }
+.rv-open .rv { transform:none; box-shadow:2px 0 14px rgba(0,0,0,.12); }
+.rv-head { display:flex; align-items:center; justify-content:space-between; padding:14px 14px 8px;
+           font-size:13px; font-weight:600; color:var(--txt); }
+.rv-head button { border:0; background:none; height:24px; padding:0 6px; color:var(--muted); font-size:14px; }
+.rv-list { flex:1; overflow-y:auto; padding:0 8px 8px; }
+.rv-item { display:flex; align-items:center; gap:6px; padding:7px 8px; border-radius:8px; cursor:pointer; }
+.rv-item:hover { background:var(--info-bg); }
+.rv-main { flex:1; min-width:0; }
+.rv-name { font-size:13px; color:var(--txt); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rv-name .vtag { margin-left:5px; }
+.rv-time { font-size:11px; color:var(--hint); margin-top:1px; }
+.rv-item.off .rv-name { color:var(--hint); }
+.rv-off { font-size:10px; font-weight:700; color:var(--hint); margin-left:5px; }
+.rv-x { border:0; background:none; height:22px; width:22px; padding:0; color:var(--hint); border-radius:6px; opacity:0; }
+.rv-item:hover .rv-x, .rv-x:focus-visible { opacity:1; }
+.rv-x:hover { background:var(--line); color:var(--txt); }
+.rv-empty { padding:24px 12px; text-align:center; font-size:12.5px; color:var(--hint); line-height:1.6; }
+.rv-foot { padding:8px 14px 12px; border-top:1px solid var(--line); }
+.rv-foot button { width:100%; color:var(--muted); }
+.rv-handle { position:fixed; left:0; top:50%; transform:translateY(-50%); z-index:91; width:16px; height:64px; padding:0;
+             border:1px solid var(--info); border-left:0; border-radius:0 10px 10px 0; background:var(--info);
+             color:var(--bg); font-size:11px; display:flex; align-items:center; justify-content:center;
+             transition:left .25s ease; }
+.rv-handle:hover { background:var(--info-bg); color:var(--info); }
+.rv-open .rv-handle { left:260px; }
+.rv-back { display:none; }
+.wrap { transition:margin-left .25s ease; }
+@media (min-width:761px) { .rv-open .wrap { margin-left:260px; } }
+@media (max-width:760px) {
+  .rv-open .rv-back { display:block; position:fixed; inset:0; z-index:89; background:rgba(0,0,0,.4); }
+  .rv-item .rv-x { opacity:1; }
+}
 
 /* 토스트 */
 .toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); z-index:200;

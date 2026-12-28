@@ -1,6 +1,6 @@
-// 상세 드로어 — 사이트 한 곳의 모든 것. 탭 여덟 개, 주소 ?site=<id>&tab=<key> 와 같이 움직인다.
+// 상세 드로어 — 사이트 한 곳의 모든 것. 탭은 TABS, 주소 ?site=<id>&tab=<key> 와 같이 움직인다.
 
-const TABS = [["basic", "기본"], ["accounts", "접속 정보"], ["contacts", "담당자"], ["contracts", "계약"], ["costs", "비용"], ["method", "유지보수 방법"], ["monitor", "감시 설정"], ["history", "이력"], ["changes", "변경 이력"]];
+const TABS = [["basic", "기본"], ["accounts", "접속 정보"], ["contacts", "담당자"], ["contracts", "계약"], ["costs", "비용"], ["method", "작업 방법"], ["monitor", "감시"], ["history", "이력"], ["report", "보고서"], ["changes", "변경 이력"]];
 const ICON_PENCIL = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
 
 function openDrawer(id, tab, push = true) {
@@ -12,11 +12,13 @@ function openDrawer(id, tab, push = true) {
   if (view !== APP.view) { APP.view = view; APP.filter.status = ""; buildFilters(); render(); }
   APP.open.id = s.id;
   if (tab) APP.open.tab = tab;
+  noticeSeen(s.id);
   if (!TABS.some(t => t[0] === APP.open.tab)) APP.open.tab = "basic";
   writeURL(push && !wasOpen);
   const d = $("drawer");
   const scrollTop = wasOpen ? (d.querySelector(".d-body") || {}).scrollTop || 0 : 0;
   d.innerHTML = drawerHtml(s);
+  wheelScrollTabs(d.querySelector(".tabs"));
   d.classList.add("open");
   d.setAttribute("aria-hidden", "false");
   $("scrim").classList.add("open");
@@ -30,6 +32,14 @@ function revealTab() {
   const nav = document.querySelector("#drawer .tabs"), on = nav && nav.querySelector("a.on");
   if (!on) return;
   if (on.offsetLeft + on.offsetWidth > nav.scrollLeft + nav.clientWidth || on.offsetLeft < nav.scrollLeft) nav.scrollLeft = on.offsetLeft - 22;
+}
+
+function wheelScrollTabs(nav) {
+  nav.addEventListener("wheel", e => {
+    if (nav.scrollWidth <= nav.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    nav.scrollLeft += e.deltaY;
+  }, { passive: false });
 }
 
 function hideDrawer() {
@@ -88,7 +98,7 @@ function lastEditLine(s) {
 function tabCount(s, k) {
   if (k === "monitor") return Number(s.monitor) ? " " + monitorDot(s.monitor_status) : "";
   const n = k === "history" ? s.history_count : (Array.isArray(s[k]) ? s[k].length : 0);
-  return n ? ` <span class="muted" style="font-size:11px">${n}</span>` : "";
+  return n ? ` <span class="muted" style="font-size:calc(11px + var(--fs-up,0px))">${n}</span>` : "";
 }
 
 function renderTab(s) {
@@ -98,9 +108,23 @@ function renderTab(s) {
   else if (tab === "method") body.innerHTML = kvSection(s, "method") + procSection(s);
   else if (tab === "history") { body.innerHTML = `<div class="d-sec"><div class="sh-synced">불러오는 중…</div></div>`; loadHistory(s); }
   else if (tab === "changes") { body.innerHTML = `<div class="d-sec"><div class="sh-synced">불러오는 중…</div></div>`; loadChanges(s); }
-  else if (tab === "monitor") { body.innerHTML = monitorSection(s); if (SH.canStats && !APP.blumoLink) loadBlumoLink().then(() => { if (APP.open.id === s.id && APP.open.tab === "monitor") refreshDrawer(); }); }
+  else if (tab === "report") { body.innerHTML = `<div class="d-sec"><div class="sh-synced">불러오는 중…</div></div>`; loadReport(s); }
+  else if (tab === "monitor") { body.innerHTML = monitorSection(s); if (SH.canManage && !APP.blumoLink) loadBlumoLink().then(() => { if (APP.open.id === s.id && APP.open.tab === "monitor") refreshDrawer(); }); }
   else body.innerHTML = subSection(s, tab);
 }
+
+/* ── 긴 메모·이력 내용 접기 ── CSS 가 80px 로 자른다. 탭을 그리는 곳이 여럿이라 드로어를 지켜보다 넘치는 것에만 표시를 붙인다 */
+const CLIP_SEL = ".sh-rows .n, .sh-hist-row .sh-hist-line, .sh-hist-row .s";
+function markClipped() {
+  document.querySelectorAll("#drawer :is(" + CLIP_SEL + "):not(.unclip)").forEach(el => el.classList.toggle("is-clipped", el.scrollHeight > el.clientHeight + 1));
+}
+new MutationObserver(markClipped).observe($("drawer"), { childList: true, subtree: true });
+document.addEventListener("click", e => {
+  const el = e.target.closest && e.target.closest("#drawer .is-clipped");
+  if (!el || String(getSelection()) !== "") return;   // 글자를 긁어 복사하는 중이면 접지 않는다
+  if (el.classList.contains("s") && e.target.closest("button, a")) return;   // 복사·하위 작업 버튼은 제 할 일만
+  el.classList.toggle("unclip");
+});
 
 /* ── 기본 · 유지보수 방법: dl.kv, 칸을 누르면 그 자리에서 고친다 ── */
 function kvSection(s, groupKey) {
@@ -146,7 +170,7 @@ function editCell(e, siteId, key, force) {
     ctl.focus();
     if (ctl.tagName === "INPUT" && ctl.type === "text") ctl.select();
     ctl.addEventListener("keydown", ev => {
-      if (ev.key === "Escape") { ev.preventDefault(); refreshDrawer(); }
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); refreshDrawer(); }
       if (ev.key === "Enter" && ctl.tagName !== "TEXTAREA") { ev.preventDefault(); saveCell(siteId, key, dd.querySelector(".btn-mini.primary")); }
     });
   }
@@ -300,7 +324,7 @@ function monitorSection(s) {
     : (on ? `<ul class="sh-rows"><li class="empty">감시 주소가 없습니다. ‘+ 감시 주소’로 넣으세요.</li></ul>` : "");
   const list = (on || ms.length) ? `<div class="sh-sec-head" style="margin-top:14px"><h4>감시 주소 ${ms.length ? `<span class="muted">${ms.length}</span>` : ""}</h4>
       <button type="button" class="btn-mini primary" onclick="openSubForm('monitors', ${s.id})">+ 감시 주소</button></div>${rows}` : "";
-  const sugg = SH.canStats ? seedSuggestions(s) : "";
+  const sugg = SH.canManage ? seedSuggestions(s) : "";
   const foot = `<p class="sh-mon-foot">${monBlumoLine(APP.blumo)}<br>모든 사이트의 감시 현황·장애 이력은 <a href="monitor.php">BLUMO 감시</a> 화면에서 봅니다.</p>`;
   return `<div class="d-sec">${head}${sugg}${list}${foot}</div>`;
 }
@@ -317,15 +341,16 @@ function monitorRow(s, m, on) {
     if (st.status === "down") parts.push(`<b class="sh-neg">장애</b> ${esc(st.cause || st.class)}${st.since ? ` · ${esc(String(st.since).slice(5, 16))}부터` : ""}`);
     else if (w.code === "unknown") parts.push(`<b>확인 필요</b> <span class="muted">${esc(w.text)}</span>`);
     else if (st.class === "OK") parts.push(`<b class="sh-pos">정상</b>`);
-    else parts.push(`<b class="sh-warn">${["SLOW", "TLS_EXPIRING"].includes(st.class) ? "경고" : "확인 중"}</b> <span class="badge sh-st-soon">${esc(st.class)}</span> ${esc(st.cause || "")}`);
+    else parts.push(`<b class="sh-warn">${st.class === "BOT_CHECK" ? "정상 추정" : MON_WARN_CLASSES.includes(st.class) ? "경고" : "확인 중"}</b> <span class="badge sh-st-soon">${esc(st.class)}</span> ${esc(st.cause || "")}`);
     if (st.total_ms !== null) parts.push(`${Number(st.total_ms).toLocaleString("ko-KR")}ms`);
     if (st.cert_days !== null) parts.push(`SSL ${st.cert_days}일`);
     if (st.avail_24h !== null && st.avail_24h !== undefined) parts.push(`24시간 ${st.avail_24h}%`);
+    if (st.usage) parts.push(monUsageText(st, m.disk_quota_mb));
     if (st.checked_at) parts.push(`${esc(agoText(st.checked_at))} 점검`);
     line = parts.join(" · ");
   }
   if (m.mute_until) line += ` <span class="badge off" title="알림만 끔 — 점검은 계속">알림 무음 ~${esc(String(m.mute_until).slice(5, 16))}</span>`;
-  const opts = [m.slow_ms ? `느림 ${Number(m.slow_ms).toLocaleString("ko-KR")}ms` : "", m.timeout ? `대기 ${m.timeout}초` : "", m.min_size ? `최소 ${Number(m.min_size).toLocaleString("ko-KR")}bytes` : ""].filter(Boolean);
+  const opts = [m.slow_ms ? `느림 ${Number(m.slow_ms).toLocaleString("ko-KR")}ms` : "", m.timeout ? `대기 ${m.timeout}초` : "", m.min_size ? `최소 ${Number(m.min_size).toLocaleString("ko-KR")}bytes` : "", m.disk_quota_mb ? `용량 한도 ${monMB(m.disk_quota_mb)}` : ""].filter(Boolean);
   const shown = (m.url || "").replace(/^https?:\/\//, "").replace(/\/$/, "");
   return `<li>
     <div>
@@ -334,7 +359,7 @@ function monitorRow(s, m, on) {
       <div class="s">
         <span><b>정상 판정 문구</b> ${m.expect ? esc(m.expect) : `<span class="muted">없음 — 응답 크기로만 판단</span>`}</span>
         ${opts.length ? `<span><b>기준</b> ${esc(opts.join(" · "))}</span>` : ""}
-        <span><b>에이전트</b> ${m.health ? `<a href="${esc(m.health)}" target="_blank" rel="noopener">${esc(m.health.replace(/^https?:\/\//, ""))}</a> ${cpBtn(m.health, "복사", "에이전트 주소 복사")} ` : `<span class="muted">주소 없음</span> `}<button type="button" class="btn-mini ghost" onclick="downloadAgent(${s.id}, ${m.id})" title="키가 들어간 blumo-agent.php — 사이트 최상위에 올린다">blumo-agent.php 받기</button></span>
+        <span><b>에이전트</b> ${m.health ? `<a href="${esc(m.health)}" target="_blank" rel="noopener">${esc(m.health.replace(/^https?:\/\//, ""))}</a> ${cpBtn(m.health_key ? m.health + (m.health.includes("?") ? "&" : "?") + "key=" + encodeURIComponent(m.health_key) : m.health, "복사", "에이전트 주소 복사 (키 포함)")} ` : `<span class="muted">주소 없음</span> `}<button type="button" class="btn-mini ghost" onclick="downloadAgent(${s.id}, ${m.id})" title="키가 들어간 blumo-agent.php — 사이트 최상위에 올린다">blumo-agent.php 받기</button></span>
         ${m.health_key ? `<span><b>에이전트 키</b> ${cpBtn(m.health_key, "복사", "에이전트 키 복사")}</span>` : ""}
       </div>
       ${m.note ? `<div class="n">${esc(m.note)}</div>` : ""}
@@ -436,9 +461,10 @@ function historyRow(h, kids = []) {
   const files = (h.attachments || []).length ? `<span><b>첨부</b> ${h.attachments.length}건</span>` : "";
   const kidsBtn = kids.length ? `<button type="button" class="btn-mini ghost sh-kids-btn" onclick="this.closest('li').classList.toggle('open')">하위 작업 ${kids.length}</button>` : "";
   const sub = asg + done + files + histProcChips(h) + kidsBtn;
-  return `<li data-id="${esc(h.id)}">
+  return `<li class="sh-hist-row" data-id="${esc(h.id)}">
     <div>
-      <div class="t">${historyStatusBadge(h.status)}${date}<button type="button" class="linkish sh-hist-head" onclick="this.closest('li').classList.toggle('open')" title="${esc(h.title || "")}">${esc(head)}</button>${prio}</div>
+      <div class="t">${historyStatusBadge(h.status)}${date}${prio}</div>
+      <div class="sh-hist-line"><button type="button" class="linkish sh-hist-head" onclick="this.closest('li').classList.toggle('open')" title="${esc(h.title || "")}">${esc(head)}</button></div>
       ${sub ? `<div class="s">${sub}</div>` : ""}
       ${body ? `<div class="sh-hist-body">${esc(body)}</div>` : ""}
       ${kids.length ? `<ul class="sh-hist-kids">${kids.map(k => `<li>${esc(k.title || k.site_text || "(내용 없음)")}${k.remark ? `<span class="muted"> · ${esc(k.remark)}</span>` : ""}</li>`).join("")}</ul>` : ""}
@@ -463,7 +489,7 @@ async function openHistForm(siteId, id) {
     sel("channel", "요청구분"),
     { key: "body", label: "작업내용", type: "area", required: 1 },
     sel("status", "처리상태"), sel("paid", "무/유상"), sel("priority", "우선순위"),
-    { key: "remark", label: "완료시간 · 비고", type: "text" },
+    { key: "remark", label: "완료시간 · 비고", type: "area", rows: 5 },
   ];
   const v = row ? { req_at: row.req_at ? String(row.req_at).slice(0, 16) : (row.date || ""), channel: row.channel, body: row.body, status: row.status, paid: row.paid, priority: row.priority, remark: row.remark }
     : { req_at: HIST_NOW(), channel: "", body: "", status: (APP.histOpts.status || []).find(x => /시작전/.test(x)) || "", paid: "", priority: "", remark: "" };
@@ -520,7 +546,7 @@ async function deleteHist(id) {
 
 /* ── 변경 이력 — api.php?changes=<id> (audit_lib.php). 한 번 저장에 칸이 여럿 바뀌면 한 묶음으로 보인다. ── */
 const CHG_ACTION = { create: "추가", update: "수정", delete: "삭제", archive: "보관", restore: "복원", import: "엑셀 가져오기" };
-const CHG_TARGET = { site: "사이트", accounts: "접속 정보", contacts: "담당자", contracts: "계약", costs: "비용", monitors: "감시 주소", procedures: "처리 절차" };
+const CHG_TARGET = { site: "사이트", accounts: "접속 정보", contacts: "담당자", contracts: "계약", costs: "비용", monitors: "감시 주소", procedures: "처리 절차", report_tpl: "내역서 양식", reports: "유지보수 내역서", bill_cfg: "청구서 규칙", bills: "청구서" };
 
 async function loadChanges(s) {
   try {

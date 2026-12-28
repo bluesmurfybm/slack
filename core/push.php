@@ -90,6 +90,7 @@ function push_kinds(): array
                 'label'   => (string)($r['label'] ?? $r['key']),
                 'desc'    => (string)($r['desc'] ?? ''),
                 'default' => !empty($r['default']),
+                'hidden'  => !empty($r['hidden']),
             ];
         }
     }
@@ -466,37 +467,50 @@ function push_set_pref(int $userId, string $kind, bool $enabled): void
  * 기기가 없어도 들어간다. 알림함(portal_notification)은 사람 기준이기 때문이다.
  *
  * @param array|string|null $to  이메일·portal_users.id 의 배열(또는 콤마 문자열). null 이면 켜 둔 전원
+ * @param array|string|null $except  같은 꼴로 뺄 사람(보통 바꾼 사람 본인)
  * @return array<int,array{id:int,email:string}>
  */
-function push_target_users(string $kind, $to = null): array
+function push_target_users(string $kind, $to = null, $except = null): array
 {
     $kindRow = push_kind($kind);
-    if (!$kindRow) return [];
+    if (!$kindRow || $kindRow['hidden']) return [];   // 숨긴 종류는 끈 기능 — 예전에 켜 둔 사람에게도 보내지 않는다
 
     $sql = "SELECT u.id, u.email
               FROM portal_users u
          LEFT JOIN portal_push_pref p ON p.user_id = u.id AND p.kind = ?
-             WHERE COALESCE(p.enabled, ?) = 1";
+             WHERE COALESCE(p.enabled, ?) = 1 AND " . portal_bot_hide_sql('u.email');
     $args = [$kind, $kindRow['default'] ? 1 : 0];
 
     if ($to !== null) {
-        if (is_string($to)) $to = preg_split('/\s*,\s*/', trim($to), -1, PREG_SPLIT_NO_EMPTY);
-        $emails = []; $ids = [];
-        foreach ((array)$to as $t) {
-            if (is_int($t) || ctype_digit((string)$t)) $ids[] = (int)$t;
-            elseif (trim((string)$t) !== '') $emails[] = strtolower(trim((string)$t));
-        }
-        if (!$emails && !$ids) return [];
-        $or = [];
-        if ($emails) { $or[] = 'LOWER(u.email) IN (' . implode(',', array_fill(0, count($emails), '?')) . ')'; array_push($args, ...$emails); }
-        if ($ids)    { $or[] = 'u.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')';          array_push($args, ...$ids); }
-        $sql .= ' AND (' . implode(' OR ', $or) . ')';
+        [$or, $whoArgs] = push_who_sql($to);
+        if (!$or) return [];
+        $sql .= ' AND (' . $or . ')';
+        array_push($args, ...$whoArgs);
+    }
+    if ($except !== null) {
+        [$or, $whoArgs] = push_who_sql($except);
+        if ($or) { $sql .= ' AND NOT (' . $or . ')'; array_push($args, ...$whoArgs); }
     }
     $sql .= ' ORDER BY u.id';
 
     $st = portal_db()->prepare($sql);
     $st->execute($args);
     return array_map(static fn ($u) => ['id' => (int)$u['id'], 'email' => $u['email']], $st->fetchAll());
+}
+
+/** 이메일·id 목록 → [portal_users u 조건 SQL, 인자]. 비면 ['', []] */
+function push_who_sql($who): array
+{
+    if (is_string($who)) $who = preg_split('/\s*,\s*/', trim($who), -1, PREG_SPLIT_NO_EMPTY);
+    $emails = []; $ids = [];
+    foreach ((array)$who as $t) {
+        if (is_int($t) || ctype_digit((string)$t)) $ids[] = (int)$t;
+        elseif (trim((string)$t) !== '') $emails[] = strtolower(trim((string)$t));
+    }
+    $or = [];
+    if ($emails) $or[] = 'LOWER(u.email) IN (' . implode(',', array_fill(0, count($emails), '?')) . ')';
+    if ($ids) $or[] = 'u.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')';
+    return [implode(' OR ', $or), array_merge($emails, $ids)];
 }
 
 /** 이 사람들의 구독(기기) 전부. */
@@ -615,6 +629,49 @@ function push_tile_badges(int $userId, array $systems): array
         error_log('[push] 카드 배지: ' . $e->getMessage());
         return [];
     }
+}
+
+/**
+ * 카드 배지 툴팁에 띄울 최근 안 읽은 알림 제목 — 카드 key => [제목, …] (최신 순).
+ *
+ * 숫자만 보이면 "무슨 일이지" 를 알려고 들어가 봐야 한다. 제목 몇 줄이면 지금
+ * 열어 볼지 판단할 수 있다(2026-11-02, BlueStudio 아이디어 요청). 배지를 단
+ * 카드만, 카드마다 $per 건까지.
+ *
+ * @param array $systems work_systems() 의 결과
+ * @return array<string, list<string>>
+ */
+function push_tile_previews(int $userId, array $systems, int $per = 3): array
+{
+    $want = [];
+    foreach ($systems as $s) {
+        if (($s['badge'] ?? '') === 'inbox') $want[$s['key']] = true;
+    }
+    if (!$want) return [];
+    try {
+        // 안 읽은 것이 수백 건이어도 카드마다 몇 줄이면 된다 — 최근 것만 넉넉히 긁는다.
+        $st = portal_db()->prepare("SELECT kind, title FROM portal_notification
+                                     WHERE user_id = ? AND read_at IS NULL ORDER BY id DESC LIMIT 200");
+        $st->execute([$userId]);
+        $out = [];
+        foreach ($st->fetchAll() as $r) {
+            $sys = push_kind($r['kind'])['sys'] ?? 'portal';
+            if (!isset($want[$sys]) || count($out[$sys] ?? []) >= $per) continue;
+            $out[$sys][] = mb_strimwidth((string)$r['title'], 0, 60, '…');
+        }
+        return $out;
+    } catch (Throwable $e) {
+        error_log('[push] 카드 배지 제목: ' . $e->getMessage());
+        return [];
+    }
+}
+
+/** 배지 툴팁 글 — "안 읽은 알림 N건" 아래에 최근 제목. 메뉴(PHP)와 포털(JS)이 같은 모양을 쓴다. */
+function push_tile_tip(int $n, array $titles): string
+{
+    $tip = "안 읽은 알림 {$n}건";
+    foreach ($titles as $t) $tip .= "\n· " . $t;
+    return $tip;
 }
 
 /**
@@ -768,7 +825,7 @@ function push_request_headers(string $endpoint, int $length, int $ttl, string $u
  * WAMP 등 Windows PHP 는 CA 묶음이 설정돼 있지 않아 그대로 두면 모든 발송이
  * "SSL certificate problem: unable to get local issuer certificate" 로 실패한다.
  * php.ini 에 설정이 있으면 그것을, 없으면 저장소에 있는 Mozilla 묶음
- * (slackai/vendor/cacert.pem — slackai/slack_lib.php 의 slackCurlSslOpts 와 같은 파일)을 쓴다.
+ * (core/cacert.pem — slack/slack_lib.php 의 slackCurlCaOpts 와 같은 파일)을 쓴다.
  * 리눅스는 보통 시스템 묶음이 있어 null(curl 기본값)로 충분하다.
  *
  * 검증을 끄지는 않는다. 끄면 중간에서 VAPID 서명(JWT)을 가로채 우리 이름으로 보낼 수 있다.
@@ -778,7 +835,7 @@ function push_ca_file(): ?string
     static $ca = false;
     if ($ca !== false) return $ca;
     foreach ([ini_get('curl.cainfo'), ini_get('openssl.cafile'),
-              dirname(__DIR__) . '/slackai/vendor/cacert.pem'] as $f) {
+              __DIR__ . '/cacert.pem'] as $f) {
         if ($f && is_file($f)) return $ca = $f;
     }
     return $ca = null;
@@ -817,6 +874,7 @@ function push_http_post(string $endpoint, string $body, array $headers): array
  *   tag     같은 tag 의 알림은 기기에서 하나로 겹쳐진다(예: 'dti-topic-12')
  *   icon    아이콘 주소(포털 루트 기준). 비면 sw.js 기본값
  *   to      이메일·portal_users.id 배열 또는 콤마 문자열. 생략하면 이 종류를 켜 둔 전원
+ *   except  같은 꼴로 받는 사람에서 뺄 사람(보통 바꾼 사람 본인)
  *   ttl     초. 기본 하루
  *   urgency very-low|low|normal|high
  *   _subs   (시험용) DB 대신 쓸 구독 행 배열 — 주면 DB 를 전혀 건드리지 않는다
@@ -855,7 +913,7 @@ function push_send(array $opts): array
         // 사람마다 페이로드가 다르다(알림함 번호). 시험(_subs)은 DB 없이 한 벌만 쓴다.
         $payloads = [];
         if ($useDb) {
-            foreach (push_target_users($kind, $opts['to'] ?? null) as $u) {
+            foreach (push_target_users($kind, $opts['to'] ?? null, $opts['except'] ?? null) as $u) {
                 $nid = push_inbox_add($u['id'], $kind, $title, (string)($opts['body'] ?? ''), $url);
                 if ($nid) $r['notified']++;
                 $payloads[$u['id']] = push_payload(['nid' => $nid] + $opts);

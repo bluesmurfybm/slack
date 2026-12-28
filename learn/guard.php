@@ -55,7 +55,7 @@ function learn_members() {
     static $rows = null;
     if ($rows !== null) return $rows;
     $rows = [];
-    foreach (portal_db()->query("SELECT name, email FROM portal_users ORDER BY id")->fetchAll() as $r) {
+    foreach (portal_db()->query("SELECT name, email FROM portal_users WHERE " . portal_bot_hide_sql('email') . " ORDER BY id")->fetchAll() as $r) {
         $rows[] = ['name' => $r['name'], 'email' => $r['email']];
     }
     return $rows;

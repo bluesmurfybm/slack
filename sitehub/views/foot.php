@@ -10,14 +10,14 @@ if (!isset($me)) {
 $scripts = $scripts ?? ['core'];
 $cfg = sitehub_config();
 ?>
-  <div class="scrim" id="scrim" onclick="closeDrawer()"></div>
+  <div class="scrim" id="scrim" onclick="if(isBackdropClick(event))closeDrawer()"></div>
   <aside class="drawer" id="drawer" aria-hidden="true"></aside>
 
-  <div class="overlay" id="overlay" onclick="if(event.target===this)closeSheet()">
+  <div class="overlay" id="overlay" onclick="if(isBackdropClick(event))closeSheet()">
     <div class="sheet" id="sheet"></div>
   </div>
 
-  <div class="overlay" id="askOverlay" onclick="if(event.target===this)closeAsk(false)">
+  <div class="overlay" id="askOverlay" onclick="if(isBackdropClick(event))closeAsk(false)">
     <div class="cdialog">
       <h3 id="askTitle"></h3>
       <p id="askText"></p>
@@ -37,6 +37,7 @@ $cfg = sitehub_config();
       canSync: <?= json_encode(!empty($canSync)) ?>,
       autoSyncMin: <?= (int)($cfg['sitehub_auto_sync_min'] ?? 10) ?>,   // 화면을 연 사람이 있으면 마지막 동기화가 이 분 넘게 지났을 때 뒤에서 동기화 (0 이면 끔)
       canStats: <?= json_encode(sitehub_can_stats($me)) ?>,   // 요약 네 칸 · 통계 화면 — 지정 계정만 (API 도 403)
+      canManage: <?= json_encode(sitehub_can_manage($me)) ?>,   // BLUMO 설정·연동 — 통계를 열어도 기본 계정만 (API 도 403)
       groups: <?= json_encode(sitehub_field_groups(), JSON_UNESCAPED_UNICODE) ?>,
       subs: <?= json_encode(sitehub_sub_fields(), JSON_UNESCAPED_UNICODE) ?>,
       procFields: <?= json_encode(sitehub_procedure_fields(), JSON_UNESCAPED_UNICODE) ?>,
@@ -47,6 +48,7 @@ $cfg = sitehub_config();
       titleIsSite: <?= json_encode(is_array($lc) && ($lc['title'] ?? '') !== '' && ($lc['title'] ?? '') === ($lc['site'] ?? null)) ?>,   // 리스트 제목 열 = 업체명이면 이력 머리로 작업내용을 쓴다
     };
   </script>
+  <script src="<?= sitehub_asset('static/backdrop.js') ?>"></script>
   <?php foreach ($scripts as $script): ?>
   <script src="<?= sitehub_asset("static/{$script}.js") ?>"></script>
   <?php endforeach; ?>

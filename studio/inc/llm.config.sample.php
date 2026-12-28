@@ -69,7 +69,7 @@ return new FixtureLlmClient([[
 //   피그마 사고(명세서 11.2-X) 를 겪은 뒤라 그 통제를 버리는 것은
 //   권하지 않습니다.
 //
-// 다른 백엔드를 붙일 때 지킬 것 (slackai/worker/llm/anthropic_llm.py 와 같게):
+// 다른 백엔드를 붙일 때 지킬 것:
 //   · 일시적 오류(429, 5xx, 연결 실패, 형식 깨짐)는 LlmError(retryable: true)
 //   · 거부·설정 누락·입력 초과는 LlmError(retryable: false)
 //   · 구조화 출력을 지원하면 $schema 를 그대로 넘기고, 아니면 프롬프트에 싣는다

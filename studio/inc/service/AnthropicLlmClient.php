@@ -21,9 +21,7 @@
  * │ 피그마와 똑같이 동작한다. 새로 만든 것이 없다.                    │
  * └──────────────────────────────────────────────────────────────────┘
  *
- * 오류 구분은 slackai/worker/llm/anthropic_llm.py 와 같게 맞췄다. 그쪽은
- * 파이썬 SDK 를, 여기는 맨 curl 을 쓴다 — BlueStudio 는 의존 라이브러리를
- * 두지 않는다.
+ * SDK 없이 맨 curl 을 쓴다 — BlueStudio 는 의존 라이브러리를 두지 않는다.
  */
 
 declare(strict_types=1);
@@ -42,7 +40,7 @@ final class AnthropicLlmClient implements LlmClient
     private const VERSION  = '2023-06-01';
 
     /**
-     * 단가(USD / 100만 토큰). slackai/worker/core/costs.py 와 같은 표다.
+     * 단가(USD / 100만 토큰).
      *
      * **단가는 바뀐다.** 틀려도 호출이 막히지는 않게 두었다 — 모르는 모델은
      * 0 으로 적고, 그래프에 비용이 0 으로 보이면 여기를 고치라는 뜻이다.

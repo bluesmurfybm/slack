@@ -6,24 +6,50 @@
  *  - 점검 한 번 = 외부에서 주소를 열어 증상을 가르고(DNS/TLS/상태코드/트래픽 차단/백지…),
  *    에이전트(blumo-agent.php)가 붙어 있으면 DB·디스크·세션·에러로그로 원인까지 한 줄로 만든다.
  *  - 기록: lab_monitor_checks(점검마다) · lab_monitor_state(주소별 현재 상태) · lab_monitor_incidents(확정된 장애).
- *  - 알림: 상태가 바뀔 때만 웹훅(Slack #blumo). confirm_failures 회 연속 실패해야 장애로 확정, 장애가 이어지면
- *    repeat_alert_min 분마다 재알림, 복구되면 지속시간과 함께 알림. 무음(mute_until) 중이면 기록만.
+ *  - 알림: 상태가 바뀔 때만 웹훅(Slack #blumo). confirm_failures 회 연속 실패해야 장애로 확정해 한 번 알리고,
+ *    장애가 이어져도 다시 보내지 않는다. 복구되면 지속시간과 함께 알림. 무음(mute_until) 중이면 기록만.
+ *    포털 알림(sitehub_notice_down)은 장애가 확정될 때 한 번만. repeat_alert_min 은 느림 경고(alert_on_warn) 재알림 간격 — SSL 만료 임박은 하루 한 번(전날부터 네 번).
  *  - 설정은 lab_sync_meta 의 blumo_* (웹훅 주소는 enc:v1 암호문). 화면은 monitor.php › 설정(지정 계정).
  *  - 자동 점검은 작업 스케줄러가 monitor_run.php 를 5분마다 부른다(tools/monitor-task.bat).
  *
  * 함수 이름 blumo_* — 판정 규칙(blumo_classify · blumo_cause)은 예전 BLUMO 와 같다. 바꾸면 장애 이력의 뜻이 달라진다.
+ * 요청은 브라우저처럼 보낸다(BLUMO_UA + Accept 머리글). 403·406 이면 브라우저 UA 그대로 한 번 더 열어
+ * 봇 차단(UA 규칙)인지 IP·서버 설정 차단인지 가르고, 원인 줄에 그 결과와 응답한 서버 IP 를 붙인다(blumo_probe_note).
+ *
+ * 주소 이동은 끝까지 따라가 마지막 화면으로 판정한다 — HTTP 3xx 는 curl 이(5번까지), 첫 화면이 글 없이 다른 주소로 넘기기만 하는
+ * 화면(meta refresh · location.href)이면 그 주소를 한 번 더 연다(BLUMO_CLIENT_HOPS 번까지, 쿠키는 이어 간다). 정상 판정 문구는 마지막 화면에서 찾는다.
+ * 사람 확인(봇 차단) 화면이 200 으로 오면 BOT_CHECK — 서버는 응답하고 있으니 장애로 치지 않되(BLUMO_UP_CLASSES) 내용은 검사하지 못한 상태다.
+ * 백지·변조(CONTENT_MISMATCH · EMPTY_BODY) 경보와 섞이지 않게 따로 둔다. 확인 화면을 풀려고 하지는 않는다(브라우저 UA 로 한 번 다시 열어 볼 뿐).
  */
 
 const BLUMO_DEFAULTS = [
     'timeout' => 15, 'health_timeout' => 20, 'slow_ms' => 5000, 'cert_warn_days' => 14,
     'confirm_failures' => 2, 'repeat_alert_min' => 60, 'alert_on_warn' => 0, 'webhook_format' => 'slack',
-    'retention_days' => 180,
+    'retention_days' => 180, 'disk_warn_pct' => 85,
 ];
 const BLUMO_RANGES = [   // 설정 화면에서 받는 값의 범위
     'timeout' => [3, 60], 'health_timeout' => [3, 60], 'slow_ms' => [500, 60000], 'cert_warn_days' => [1, 90],
-    'confirm_failures' => [1, 10], 'repeat_alert_min' => [5, 1440], 'retention_days' => [30, 730],
+    'confirm_failures' => [1, 10], 'repeat_alert_min' => [5, 1440], 'retention_days' => [30, 730], 'disk_warn_pct' => [50, 99],
 ];
-const BLUMO_UP_CLASSES = ['OK', 'SLOW', 'TLS_EXPIRING'];   // 이 셋은 '살아 있음' — 장애가 아니다
+const BLUMO_UP_CLASSES = ['OK', 'SLOW', 'TLS_EXPIRING', 'BOT_CHECK'];   // '살아 있음' — 장애가 아니다
+const BLUMO_WARN_CLASSES = ['SLOW', 'TLS_EXPIRING'];   // 경고 알림(alert_on_warn)을 보내는 것 — BOT_CHECK 는 계속 그 상태라 알리지 않고 화면에만 보인다
+// 'Blumo/1.0' 만 보내면 Mozilla 로 시작하지 않는 UA·Accept 없는 요청을 막는 사이트(.htaccess 봇 차단)가 멀쩡해도 403 을 준다
+const BLUMO_BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const BLUMO_UA = BLUMO_BROWSER_UA . ' Blumo/1.0 (+bluesoft.co.kr)';
+const BLUMO_ACCEPT = ['Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language: ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7'];
+const BLUMO_RETRY_CODES = [403, 406];   // 봇 차단이 주로 쓰는 코드 — 이때만 브라우저 UA 로 재확인
+const BLUMO_CERT_URGENT_DAYS = 1;      // SSL 만료까지 남은 날이 이 이하면 경고를 하루 네 번(6시간마다), 그 전에는 하루 한 번
+const BLUMO_CLIENT_HOPS = 3;            // 화면 안의 이동(meta refresh · location.href)을 따라가는 횟수
+/**
+ * 사람 확인(봇 차단) 화면의 글. 200 으로 오고 본문에 이 글이 있으면 BOT_CHECK.
+ *  - strong: 확인 화면에만 나오는 글 — 정상 판정 문구를 안 적은 주소에서도 본다.
+ *  - weak:   정상 화면의 글쓰기·문의 폼(캡차)에도 나오는 글 — 정상 판정 문구를 못 찾았거나 본문이 너무 작을 때만 본다.
+ * 정상 판정 문구가 본문에 있으면 어느 쪽 글이 있어도 정상 화면이다. 사이트를 더 보면 여기에 글을 더한다(대소문자 무시).
+ */
+const BLUMO_BOT_MARKERS = [
+    'strong' => ['Please prove that you are human'],
+    'weak'   => ['자동등록방지'],
+];
 
 /** config.php — 화면은 guard.php 의 sitehub_config(), CLI(monitor_run.php)는 세션 없이 직접 읽는다 */
 function blumo_site_config(): array {
@@ -93,48 +119,184 @@ function blumo_target_row(array $m): array {
     $m['name'] = trim($m['site_name'] . ($m['label'] !== '' ? ' (' . $m['label'] . ')' : ''));
     $m['url'] = sitehub_monitor_url($m['url']);
     $m['health_key'] = sitehub_dec((string)$m['health_key']);
-    foreach (['slow_ms', 'timeout', 'min_size'] as $c) $m[$c] = $m[$c] === null ? null : (int)$m[$c];
+    foreach (['slow_ms', 'timeout', 'min_size', 'disk_quota_mb'] as $c) $m[$c] = $m[$c] === null ? null : (int)$m[$c];
     return $m;
 }
 
 /* ── 점검 ─────────────────────────────────────────────────────────────────────── */
 
 function blumo_probe(array $m, array $cfg): array {
+    $r = blumo_fetch($m, $cfg, BLUMO_UA);
+    $r['class'] = blumo_classify($m, $cfg, $r);
+    if (!$r['errno'] && in_array($r['code'], BLUMO_RETRY_CODES, true)) {
+        $b = blumo_fetch($m, $cfg, BLUMO_BROWSER_UA, true);
+        if (!$b['errno'] && $b['code'] >= 200 && $b['code'] < 400) {
+            $b['ua_retry'] = 'ok';
+            $b['ts'] = $r['ts'];
+            $r = $b;
+        } else {
+            $r['ua_retry'] = $b['errno'] ? 'err' : (string)$b['code'];
+        }
+        $r['class'] = blumo_classify($m, $cfg, $r);
+    } elseif ($r['class'] === 'BOT_CHECK') {
+        // 사람 확인 화면 — 'Blumo' 가 든 UA 만 막는 규칙인지 브라우저 UA 로 한 번 더 열어 본다. 그래도 확인 화면이면 그대로 BOT_CHECK
+        $b = blumo_fetch($m, $cfg, BLUMO_BROWSER_UA, true);
+        $bc = $b['errno'] ? '' : blumo_classify($m, $cfg, $b);
+        if ($bc !== '' && $bc !== 'BOT_CHECK' && $b['code'] >= 200 && $b['code'] < 400) {
+            $b['ua_retry'] = 'ok';
+            $b['ts'] = $r['ts'];
+            $b['class'] = $bc;
+            $r = $b;
+        } else {
+            $r['ua_retry'] = 'bot';
+        }
+    }
+    return $r;
+}
+
+/**
+ * 주소를 연다. $browser 면 브라우저가 첫 화면을 열 때 붙이는 머리글까지 보낸다.
+ * HTTP 리다이렉트는 curl 이 따라가고, 받은 화면이 '다른 주소로 넘기기만 하는 화면'이면(blumo_client_redirect) 같은 핸들로 그 주소를 이어 연다 —
+ * 쿠키 엔진을 켜 두어 중간에 받은 쿠키가 다음 요청에 실린다(쿠키를 심고 되돌리는 사이트가 무한 이동이 되지 않게).
+ * 응답시간(total_ms)은 이동을 다 합친 값이고 나머지 구간 시간·크기·IP 는 마지막 요청의 것이다.
+ */
+function blumo_fetch(array $m, array $cfg, string $ua, bool $browser = false): array {
     $timeout = $m['timeout'] ?? $cfg['timeout'];
     $body = '';
+    $headers = BLUMO_ACCEPT;
+    if ($browser) array_push($headers, 'Upgrade-Insecure-Requests: 1', 'Sec-Fetch-Dest: document', 'Sec-Fetch-Mode: navigate', 'Sec-Fetch-Site: none', 'Sec-Fetch-User: ?1');
     $ch = curl_init();
     curl_setopt_array($ch, [
-        CURLOPT_URL => $m['url'], CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5,
+        CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5, CURLOPT_COOKIEFILE => '',
         CURLOPT_CONNECTTIMEOUT => min(10, $timeout), CURLOPT_TIMEOUT => $timeout,
         CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_CERTINFO => true, CURLOPT_ENCODING => '',
-        CURLOPT_USERAGENT => 'Blumo/1.0 (+bluesoft.co.kr)', CURLOPT_HEADER => false,
+        CURLOPT_USERAGENT => $ua, CURLOPT_HTTPHEADER => $headers, CURLOPT_HEADER => false,
         CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$body) {
             if (strlen($body) < 131072) $body .= $chunk;   // 앞 128KB만
             return strlen($chunk);
         },
     ]);
     blumo_ca($ch, $cfg);
-    curl_exec($ch);
-    $errno = curl_errno($ch);
-    $err = curl_error($ch);
-    $i = curl_getinfo($ch);
+    $url = $m['url'];
+    $ts = time();
+    $total = 0.0; $cert = null; $hops = [];
+    $deadline = microtime(true) + $timeout;   // 이동을 다 합쳐도 주소 하나의 제한 시간을 넘기지 않는다
+    while (true) {
+        $body = '';
+        curl_setopt($ch, CURLOPT_URL, $url);
+        if ($hops) {
+            curl_setopt($ch, CURLOPT_REFERER, end($hops));
+            curl_setopt($ch, CURLOPT_TIMEOUT, max(1, (int)ceil($deadline - microtime(true))));
+        }
+        curl_exec($ch);
+        $errno = curl_errno($ch);
+        $err = curl_error($ch);
+        $i = curl_getinfo($ch);
+        $total += isset($i['total_time']) ? (float)$i['total_time'] : 0.0;
+        $cert = blumo_cert_days($i) ?? $cert;
+        $here = (string)($i['url'] ?? $url);
+        if ($errno || count($hops) >= BLUMO_CLIENT_HOPS || microtime(true) >= $deadline) break;
+        $next = blumo_client_redirect($body, $here, (int)($i['http_code'] ?? 0));
+        if ($next === null || $next === $here || in_array($next, $hops, true)) break;
+        $hops[] = $here;
+        $url = $next;
+    }
     curl_close($ch);
 
     $g = fn($k) => isset($i[$k]) ? (float)$i[$k] : 0.0;
     $appc = $g('appconnect_time') > 0 ? $g('appconnect_time') : $g('connect_time');
     $r = [
-        'ts' => time(), 'errno' => $errno, 'err' => $err,
-        'code' => (int)($i['http_code'] ?? 0), 'final_url' => $i['url'] ?? $m['url'],
+        'ts' => $ts, 'errno' => $errno, 'err' => $err, 'url' => $m['url'],
+        'code' => (int)($i['http_code'] ?? 0), 'final_url' => $i['url'] ?? $url,
         'dns_ms' => (int)round($g('namelookup_time') * 1000),
         'connect_ms' => (int)round(($g('connect_time') - $g('namelookup_time')) * 1000),
         'tls_ms' => (int)round(($appc - $g('connect_time')) * 1000),
         'ttfb_ms' => (int)round($g('starttransfer_time') * 1000),
-        'total_ms' => (int)round($g('total_time') * 1000),
+        'total_ms' => (int)round($total * 1000),
         'size' => isset($i['size_download']) ? (int)$i['size_download'] : strlen($body),
-        'cert_days' => blumo_cert_days($i), 'body' => $body, 'health' => null,
+        'cert_days' => $cert, 'body' => $body, 'health' => null,
+        'ip' => (string)($i['primary_ip'] ?? ''),
+        'hops' => count($hops),
     ];
-    $r['class'] = blumo_classify($m, $cfg, $r);
     return $r;
+}
+
+/** 본문에 사람 확인(봇 차단) 화면의 글이 있으면 그 글, 없으면 null. $weak 면 약한 글(정상 화면의 폼에도 나오는 것)까지 본다 */
+function blumo_bot_marker(string $body, bool $weak): ?string {
+    foreach (array_merge(BLUMO_BOT_MARKERS['strong'], $weak ? BLUMO_BOT_MARKERS['weak'] : []) as $s) {
+        if ($s !== '' && stripos($body, $s) !== false) return $s;
+    }
+    if (!preg_match('//u', $body)) {   // EUC-KR 화면 — 한글 글은 바꿔서 한 번 더
+        $u = (string)@mb_convert_encoding($body, 'UTF-8', 'EUC-KR');
+        if ($u !== '' && preg_match('//u', $u)) return blumo_bot_marker($u, $weak);
+    }
+    return null;
+}
+
+/** 화면에 보이는 글만 — script · style · 주석 · 태그를 걷어 낸다 */
+function blumo_visible_text(string $body): string {
+    $t = preg_replace('#<(script|style|noscript|head)\b.*?</\1>#is', ' ', $body) ?? $body;
+    $t = preg_replace('#<!--.*?-->#s', ' ', $t) ?? $t;
+    return trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($t), ENT_QUOTES)) ?? '');
+}
+
+/**
+ * 받은 화면이 '다른 주소로 넘기기만 하는 화면'이면 넘어갈 주소(절대 주소), 아니면 null.
+ *  - meta refresh: 5초 안에 다른 주소로 넘기는 것만(몇 분마다 새로 고치는 화면은 아님).
+ *  - 스크립트 이동(location.href = · location.replace()): 보이는 글이 거의 없는 화면(100자 미만)에서만 — 글이 있는 화면의 스크립트는 조건부 이동일 수 있다.
+ * 사람 확인 화면은 따라가지 않는다(그 화면 그대로 BOT_CHECK 로 판정).
+ */
+function blumo_client_redirect(string $body, string $base, int $code): ?string {
+    if ($code < 200 || $code >= 300 || $body === '' || strlen($body) > 65536) return null;
+    if (blumo_bot_marker($body, true) !== null) return null;
+    $to = null;
+    if (preg_match('#<meta\b[^>]*http-equiv\s*=\s*["\']?refresh["\']?[^>]*>#i', $body, $tag)
+        && preg_match('#content\s*=\s*(["\'])\s*(\d+(?:\.\d+)?)\s*[;,]\s*(?:url\s*=\s*)?[\'"]?([^"\'>]+?)[\'"]?\s*\1#i', $tag[0], $mm)
+        && (float)$mm[2] <= 5) {
+        $to = $mm[3];
+    } elseif (mb_strlen(blumo_visible_text($body)) < 100) {
+        $obj = '(?:(?:window|document|top|self|parent)\s*\.\s*)?location';
+        if (preg_match('#' . $obj . '(?:\s*\.\s*href)?\s*=\s*(["\'])([^"\'\s]+)\1#i', $body, $mm)
+            || preg_match('#' . $obj . '\s*\.\s*(?:replace|assign)\s*\(\s*(["\'])([^"\'\s]+)\1\s*\)#i', $body, $mm)) $to = $mm[2];
+    }
+    if ($to === null) return null;
+    return blumo_abs_url($base, html_entity_decode(trim($to), ENT_QUOTES));
+}
+
+/** 상대 주소 → 절대 주소(http·https 만). 못 만들면 null */
+function blumo_abs_url(string $base, string $rel): ?string {
+    if ($rel === '' || $rel[0] === '#') return null;
+    if (preg_match('#^[a-z][a-z0-9+.\-]*:#i', $rel)) return preg_match('#^https?://[^/\s]+#i', $rel) ? $rel : null;
+    $b = parse_url($base);
+    if (empty($b['scheme']) || empty($b['host'])) return null;
+    $origin = $b['scheme'] . '://' . $b['host'] . (isset($b['port']) ? ':' . $b['port'] : '');
+    if (strncmp($rel, '//', 2) === 0) return $b['scheme'] . ':' . $rel;
+    $path = $b['path'] ?? '/';
+    if ($rel[0] === '?') return $origin . $path . $rel;
+    if ($rel[0] !== '/') $rel = substr($path, 0, (int)strrpos($path, '/') + 1) . $rel;
+    // ./ 와 ../ 정리 (쿼리 앞까지만)
+    $q = '';
+    if (($p = strcspn($rel, '?#')) < strlen($rel)) { $q = substr($rel, $p); $rel = substr($rel, 0, $p); }
+    $out = [];
+    foreach (explode('/', $rel) as $seg) {
+        if ($seg === '..') { if (count($out) > 1) array_pop($out); }
+        elseif ($seg !== '.') $out[] = $seg;
+    }
+    if (strpos($q, '#') !== false) $q = substr($q, 0, (int)strpos($q, '#'));
+    return $origin . implode('/', $out) . $q;
+}
+
+/** 원인 줄 뒤에 붙이는 확인 결과 — UA 재확인 결과와, 오류로 답한 서버의 IP(DNS 가 엉뚱한 서버를 가리키는지 볼 수 있게) */
+function blumo_probe_note(array $r): string {
+    $retry = $r['ua_retry'] ?? null;
+    $n = [];
+    if ($retry === 'bot') $n[] = '브라우저 UA 로도 같은 확인 화면';
+    elseif ($retry !== null && $retry !== 'ok') $n[] = '브라우저 UA 로도 ' . ($retry === 'err' ? '실패' : $retry) . ' — UA 가 아닌 IP·서버 설정 차단';
+    if ($r['code'] >= 400 && ($r['ip'] ?? '') !== '') $n[] = '응답 서버 ' . $r['ip'];
+    // 내용으로 판정한 결과는 어느 화면을 보고 한 말인지 — 적어 둔 주소와 다른 곳에서 끝났으면 마지막 주소를 적는다
+    if (in_array($r['class'] ?? '', ['CONTENT_MISMATCH', 'EMPTY_BODY', 'BOT_CHECK'], true) && ($r['final_url'] ?? '') !== '' && ($r['url'] ?? '') !== ''
+        && sitehub_monitor_key($r['final_url']) !== sitehub_monitor_key($r['url'])) $n[] = '마지막 주소 ' . preg_replace('#^https?://#i', '', $r['final_url']);
+    return ($retry === 'ok' ? ' (Blumo 점검 요청만 차단 — 브라우저 UA 로는 정상)' : '') . ($n ? ' | ' . implode(' · ', $n) : '');
 }
 
 function blumo_cert_days(array $i): ?int {
@@ -180,9 +342,16 @@ function blumo_classify(array $m, array $cfg, array $r): string {
     if ($r['code'] === 404) return 'HTTP_404';
     if ($r['code'] === 0) return 'NO_RESPONSE';
     if ($r['code'] >= 400) return 'HTTP_' . $r['code'];
-    // 7. 200 인데 내용이 비정상 (백지 / 변조 / 템플릿 깨짐)
-    if ($r['size'] < ($m['min_size'] ?? 500)) return 'EMPTY_BODY';
-    if (($m['expect'] ?? '') !== '' && strpos($body, $m['expect']) === false) return 'CONTENT_MISMATCH';
+    // 7. 200 인데 내용이 비정상 (백지 / 변조 / 템플릿 깨짐) — 그중 사람 확인(봇 차단) 화면은 따로 가른다.
+    //    정상 판정 문구가 본문에 있으면 캡차가 달린 폼이 있어도 정상 화면이고, 문구를 안 적은 주소는 확인 화면에만 나오는 글로만 본다
+    $expect = (string)($m['expect'] ?? '');
+    $small = $r['size'] < ($m['min_size'] ?? 500);
+    $miss = $expect !== '' && strpos($body, $expect) === false;
+    if ($small || $miss) {
+        if (($expect === '' || $miss) && blumo_bot_marker($body, true) !== null) return 'BOT_CHECK';
+        return $small ? 'EMPTY_BODY' : 'CONTENT_MISMATCH';
+    }
+    if ($expect === '' && blumo_bot_marker($body, false) !== null) return 'BOT_CHECK';
     // 8. 인증서 만료 임박
     if ($r['cert_days'] !== null && $r['cert_days'] <= $cfg['cert_warn_days']) return 'TLS_EXPIRING';
     // 9. 느림
@@ -191,13 +360,25 @@ function blumo_classify(array $m, array $cfg, array $r): string {
 }
 
 /** 에이전트 — 여기서 "증상"이 "원인"으로 바뀐다 */
-function blumo_health(array $m, array $cfg, array $r): array {
-    $url = $m['health'] . (strpos($m['health'], '?') === false ? '?' : '&') . 'key=' . rawurlencode($m['health_key']);
+/** PHP 에러를 "직전 점검 이후"만 세게 할 기준 — 에이전트가 응답하지 않은 점검은 그 사이 에러를 못 봤으니 건너뛴다 */
+function blumo_last_agent_ts(PDO $pdo, int $monitorId): ?int {
+    $st = $pdo->prepare("SELECT at, health FROM lab_monitor_checks WHERE monitor_id = ? ORDER BY at DESC LIMIT 30");
+    $st->execute([$monitorId]);
+    foreach ($st as $row) {
+        $h = $row['health'] ? json_decode($row['health'], true) : null;
+        if (is_array($h) && isset($h['checks'])) return strtotime($row['at']) ?: null;
+    }
+    return null;
+}
+
+function blumo_health(array $m, array $cfg, array $r, ?int $since = null): array {
+    $url = $m['health'] . (strpos($m['health'], '?') === false ? '?' : '&') . 'key=' . rawurlencode($m['health_key'])
+         . ($since ? '&since=' . $since : '');
     $ch = curl_init();
     curl_setopt_array($ch, [
         CURLOPT_URL => $url, CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3,
         CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => $cfg['health_timeout'],
-        CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_USERAGENT => 'Blumo/1.0 (+bluesoft.co.kr)',
+        CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_USERAGENT => BLUMO_UA, CURLOPT_HTTPHEADER => BLUMO_ACCEPT,
     ]);
     blumo_ca($ch, $cfg);
     $out = curl_exec($ch);
@@ -221,7 +402,14 @@ function blumo_cause(array $r): string {
         elseif (($c['errorlog']['recent'] ?? 0) > 0) $hint = 'PHP 에러 ' . $c['errorlog']['recent'] . '건 (' . substr((string)($c['errorlog']['last'] ?? ''), 0, 120) . ')';
         elseif (($c['database']['status'] ?? '') === 'warn') $hint = 'DB 경고: ' . ($c['database']['error'] ?? '') . (isset($c['database']['connections']) ? ' [' . $c['database']['connections'] . ']' : '');
     } elseif (is_array($h) && ($h['status'] ?? '') === 'unreachable') {
-        $hint = '에이전트 응답 없음 → 웹서버/PHP 레벨 문제';
+        $hc = (int)($h['http'] ?? 0);
+        $hint = match (true) {
+            $hc === 0   => '에이전트 연결 안 됨(시간 초과·차단)',
+            $hc === 403 => '에이전트도 403 — 방화벽/WAF/IP 차단',
+            $hc === 404 => '에이전트 404 — 파일이 없거나 키가 다름(에이전트를 다시 받아 올리기)',
+            $hc >= 500  => "에이전트 {$hc} — 에이전트 PHP 오류(PHP 버전·권한)",
+            default     => "에이전트 HTTP {$hc}",
+        };
     }
     $map = [
         'OK' => '정상', 'SLOW' => '응답 지연',
@@ -236,6 +424,7 @@ function blumo_cause(array $r): string {
         'APP_DB_ERROR' => 'DB 연결 실패 메시지가 화면에 노출됨',
         'PHP_FATAL' => 'PHP 치명적 오류 노출',
         'CONTENT_MISMATCH' => '200이지만 기대 문구 없음 — 백지/변조/템플릿 깨짐',
+        'BOT_CHECK' => '사람 확인(봇 차단) 화면 — 서버는 응답 중, 정상 추정 · 내용 검사는 못 함',
         'EMPTY_BODY' => '응답 본문이 비정상적으로 작음', 'NO_RESPONSE' => '응답 없음',
         'HTTP_403' => '403 — 접근 차단(권한/방화벽/WAF)', 'HTTP_404' => '404 — 경로 또는 리라이트 설정 문제',
         'HTTP_500' => '500 — 애플리케이션 오류', 'HTTP_502' => '502 — 백엔드(PHP-FPM) 응답 불가',
@@ -251,10 +440,11 @@ function blumo_cause(array $r): string {
 /** 주소 하나 점검 → 기록 · 상태 · 알림. 사람이 누른 점검도 같은 길 */
 function blumo_check(PDO $pdo, array $m, array $cfg): array {
     $r = blumo_probe($m, $cfg);
-    if (($m['health'] ?? '') !== '' && ($m['health_key'] ?? '') !== '') $r = blumo_health($m, $cfg, $r);
-    $r['cause'] = blumo_cause($r);
+    if (($m['health'] ?? '') !== '' && ($m['health_key'] ?? '') !== '') $r = blumo_health($m, $cfg, $r, blumo_last_agent_ts($pdo, (int)$m['id']));
+    $r['cause'] = blumo_cause($r) . blumo_probe_note($r);
     blumo_store($pdo, $m, $r);
     blumo_state($pdo, $cfg, $m, $r);
+    blumo_usage($pdo, $cfg, $m, $r);
     return $r;
 }
 
@@ -272,7 +462,7 @@ function blumo_store(PDO $pdo, array $m, array $r): void {
 /** 상태 전이 + 알림. 무음(mute_until) 중이면 기록·상태만 바꾸고 알림은 보내지 않는다 */
 function blumo_state(PDO $pdo, array $cfg, array $m, array $r): void {
     $isDown = !in_array($r['class'], BLUMO_UP_CLASSES, true);
-    $isWarn = in_array($r['class'], ['SLOW', 'TLS_EXPIRING'], true);
+    $isWarn = in_array($r['class'], BLUMO_WARN_CLASSES, true);
     $now = time();
     $st = $pdo->prepare("SELECT * FROM lab_monitor_state WHERE monitor_id = ?");
     $st->execute([$m['id']]);
@@ -284,16 +474,15 @@ function blumo_state(PDO $pdo, array $cfg, array $m, array $r): void {
     $status = $row['status'] ?: 'up';
     $alert = $row['last_alert'] ? strtotime($row['last_alert']) : 0;
     $since = $row['since'] ? strtotime($row['since']) : $now;
-    $repeat = $cfg['repeat_alert_min'] * 60;
+    // SSL 만료 임박은 만료일까지 계속 그 상태라 재알림 간격(repeat_alert_min)을 쓰면 매시간 울린다 — 하루 한 번, 남은 날이 1일 이하면 하루 네 번
+    $repeat = $r['class'] === 'TLS_EXPIRING' ? ($r['cert_days'] !== null && $r['cert_days'] <= BLUMO_CERT_URGENT_DAYS ? 6 : 24) * 3600 : $cfg['repeat_alert_min'] * 60;
 
     if ($isDown && $fail >= $cfg['confirm_failures'] && $status !== 'down') {
         $status = 'down';
         $pdo->prepare("INSERT INTO lab_monitor_incidents (monitor_id, site_id, started, class, cause) VALUES (?,?,?,?,?)")
             ->execute([$m['id'], $m['site_id'], date('Y-m-d H:i:s', $now), $r['class'], mb_substr($r['cause'], 0, 500)]);
         $send('장애 발생 · ' . $m['name'], blumo_msg($m, $r, null), 'down');
-        $alert = $now;
-    } elseif ($isDown && $status === 'down' && $now - $alert >= $repeat) {
-        $send('장애 지속 · ' . $m['name'] . ' (' . blumo_dur($now - $since) . ')', blumo_msg($m, $r, null), 'down');
+        if (!$muted) sitehub_notice_down($m, $r);
         $alert = $now;
     } elseif (!$isDown && $status === 'down') {
         $dur = blumo_dur($now - $since);
@@ -314,6 +503,74 @@ function blumo_state(PDO $pdo, array $cfg, array $m, array $r): void {
                      cert_days=VALUES(cert_days), checked_at=VALUES(checked_at), updated_at=NOW()")
         ->execute([$m['id'], $m['site_id'], $status, date('Y-m-d H:i:s', $since), $fail, $alert ? date('Y-m-d H:i:s', $alert) : null,
                    $r['class'], mb_substr($r['cause'], 0, 500), $r['code'], $r['total_ms'], $r['cert_days'], date('Y-m-d H:i:s', $r['ts'])]);
+}
+
+/* ── 폴더 용량 ─────────────────────────────────────────────────────────────────
+   판정(class)·장애와는 따로 간다 — 용량이 차도 사이트는 살아 있으니 장애 이력에 넣지 않는다.
+   에이전트 v1.1 의 checks.usage 를 하루 한 행으로 남기고, 한도(disk_quota_mb)의 경고 비율·100% 를
+   처음 넘을 때만 웹훅. 단계가 내려가면(정리했으면) 해소 알림. 무음이면 단계만 바꾸고 보내지 않는다. */
+
+/** 에이전트 응답의 용량 — 아직 한 번도 다 못 쟀거나 옛 에이전트면 null */
+function blumo_usage_of(array $r): ?array {
+    $c = is_array($r['health'] ?? null) ? ($r['health']['checks'] ?? null) : null;
+    $u = is_array($c) ? ($c['usage'] ?? null) : null;
+    if (!is_array($u) || !isset($u['site_mb'])) return null;
+    $fs = is_array($c['filesystem'] ?? null) ? $c['filesystem'] : [];
+    $at = isset($u['measured_at']) ? strtotime((string)$u['measured_at']) : false;
+    return ['site_mb' => (float)$u['site_mb'], 'upload_mb' => (float)($u['upload_mb'] ?? 0), 'files' => (int)($u['files'] ?? 0),
+            'free_mb' => isset($fs['free_mb']) ? (int)$fs['free_mb'] : null, 'used_pct' => isset($fs['used_pct']) ? (float)$fs['used_pct'] : null,
+            'measured_at' => $at ? date('Y-m-d H:i:s', $at) : null];
+}
+
+/** 한도 대비 단계 — '' · warn · over */
+function blumo_disk_level(?int $quota, float $siteMb, int $warnPct): string {
+    if (!$quota || $quota <= 0) return '';
+    $pct = $siteMb / $quota * 100;
+    if ($pct >= 100) return 'over';
+    return $pct >= $warnPct ? 'warn' : '';
+}
+
+function blumo_mb(float $mb): string {
+    return $mb >= 1024 ? rtrim(rtrim(number_format($mb / 1024, 1), '0'), '.') . 'GB' : number_format($mb, $mb < 10 ? 1 : 0) . 'MB';
+}
+
+function blumo_usage(PDO $pdo, array $cfg, array $m, array $r): void {
+    $u = blumo_usage_of($r);
+    if (!$u) return;
+    $pdo->prepare("INSERT INTO lab_monitor_usage (monitor_id, day, site_id, site_mb, upload_mb, files, free_mb, used_pct, measured_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)
+                   ON DUPLICATE KEY UPDATE site_id=VALUES(site_id), site_mb=VALUES(site_mb), upload_mb=VALUES(upload_mb), files=VALUES(files),
+                     free_mb=VALUES(free_mb), used_pct=VALUES(used_pct), measured_at=VALUES(measured_at), updated_at=VALUES(updated_at)")
+        ->execute([$m['id'], date('Y-m-d', $r['ts']), $m['site_id'], $u['site_mb'], $u['upload_mb'], $u['files'], $u['free_mb'], $u['used_pct'],
+                   $u['measured_at'], date('Y-m-d H:i:s', $r['ts'])]);
+
+    $quota = $m['disk_quota_mb'] ?? null;
+    $level = blumo_disk_level($quota, $u['site_mb'], (int)$cfg['disk_warn_pct']);
+    $st = $pdo->prepare("SELECT disk_level FROM lab_monitor_state WHERE monitor_id = ?");
+    $st->execute([$m['id']]);
+    $old = (string)$st->fetchColumn();
+    if ($level === $old) return;
+    $pdo->prepare("UPDATE lab_monitor_state SET disk_level = ? WHERE monitor_id = ?")->execute([$level, $m['id']]);
+    if (!$quota) return;   // 한도를 지운 것 — 해소 알림을 보내면 오해한다
+
+    $muted = !empty($m['mute_until']) && strtotime($m['mute_until']) > time();
+    if ($muted) return;
+    $rank = ['' => 0, 'warn' => 1, 'over' => 2];
+    $pct = round($u['site_mb'] / $quota * 100, 1);
+    $body = blumo_usage_msg($m, $u, $quota, $pct);
+    if ($rank[$level] > $rank[$old]) {
+        blumo_webhook($cfg, ($level === 'over' ? '용량 한도 초과 · ' : '용량 경고 · ') . $m['name'], $body, $level === 'over' ? 'down' : 'warn');
+    } else {
+        blumo_webhook($cfg, ($level === '' ? '용량 경고 해소 · ' : '용량 한도 아래로 · ') . $m['name'], $body, $level === '' ? 'up' : 'warn');
+    }
+}
+
+function blumo_usage_msg(array $m, array $u, int $quota, float $pct): string {
+    $l = [$m['name'] . ' — 사이트 폴더 ' . blumo_mb($u['site_mb']) . ' / 한도 ' . blumo_mb((float)$quota) . ' (' . $pct . '%)', 'URL: ' . $m['url']];
+    if ($u['upload_mb'] > 0) $l[] = '업로드 폴더 ' . blumo_mb($u['upload_mb']) . ' · 파일 ' . number_format($u['files']) . '개';
+    if ($u['free_mb'] !== null) $l[] = '서버 디스크 여유 ' . blumo_mb((float)$u['free_mb']) . ($u['used_pct'] !== null ? ' (사용 ' . $u['used_pct'] . '%)' : '');
+    if ($u['measured_at']) $l[] = '측정 시각: ' . $u['measured_at'];
+    return implode("\n", $l);
 }
 
 function blumo_msg(array $m, array $r, ?string $dur): string {
@@ -440,6 +697,7 @@ function blumo_prune(PDO $pdo, array $cfg): void {
     if (blumo_meta_get($pdo, 'pruned_on') === date('Y-m-d')) return;
     blumo_meta_set($pdo, 'pruned_on', date('Y-m-d'));
     $pdo->prepare("DELETE FROM lab_monitor_checks WHERE at < ?")->execute([date('Y-m-d H:i:s', time() - $cfg['retention_days'] * 86400)]);
+    $pdo->prepare("DELETE FROM lab_monitor_usage WHERE day < ?")->execute([date('Y-m-d', time() - 730 * 86400)]);
 }
 
 /** 화면의 '전체 지금 점검' — 웹 요청이 길어지지 않게 CLI 를 뒤로 띄운다. 띄웠으면 true, 아니면 오류 문장 */
@@ -503,8 +761,12 @@ function blumo_probe_url(PDO $pdo, string $url): array {
     $title = preg_match('#<title[^>]*>(.*?)</title>#is', $body, $mm) ? trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($mm[1]), ENT_QUOTES, 'UTF-8'))) : '';
     // '사이트명 | 페이지명' 처럼 길면 앞머리만 — 페이지마다 바뀌는 뒷부분 때문에 오판하지 않게
     $expect = trim(preg_split('/\s+[|\-–—:·]\s+|\s*\|\s*/u', $title)[0] ?? '');
+    // 사람 확인(봇 차단) 화면이 열렸으면 그 화면의 제목을 정상 판정 문구로 권하지 않는다 — 그 문구로 두면 확인 화면만 떠도 늘 '정상'이 된다.
+    // strong=확인 화면이 확실 · weak=캡차가 달린 정상 화면일 수도 있어 문구는 주되 화면에서 확인하라고 알린다
+    $bot = blumo_bot_marker($body, false) !== null ? 'strong' : (blumo_bot_marker($body, true) !== null ? 'weak' : '');
+    if ($bot === 'strong') $expect = '';
     return ['url' => $u, 'final_url' => $r['final_url'], 'code' => $r['code'], 'class' => $r['class'], 'ms' => $r['total_ms'],
-            'size' => $r['size'], 'cert_days' => $r['cert_days'], 'title' => mb_substr($title, 0, 200), 'expect' => mb_substr($expect, 0, 200)];
+            'size' => $r['size'], 'cert_days' => $r['cert_days'], 'title' => mb_substr($title, 0, 200), 'expect' => mb_substr($expect, 0, 200), 'bot' => $bot];
 }
 
 /* ── 환경 진단 (설정 화면) ─────────────────────────────────────────────────────────── */
@@ -517,6 +779,12 @@ function blumo_doctor(PDO $pdo): array {
     $o[] = 'CA 묶음 ' . $cfg['ca_bundle'] . (is_file($cfg['ca_bundle']) ? '' : '  ← 파일 없음! https 점검이 전부 TLS_FAIL 이 됩니다');
     $php = blumo_php_cli();
     $o[] = '점검용 PHP ' . ($php !== '' ? $php : '못 찾음 — config.php 에 sitehub_php_cli 경로 지정 필요 (전체 지금 점검이 안 됨)');
+    $ch = curl_init('https://api.ipify.org');
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2]);
+    blumo_ca($ch, $cfg);
+    $ip = trim((string)curl_exec($ch));
+    curl_close($ch);
+    $o[] = '나가는 IP ' . (filter_var($ip, FILTER_VALIDATE_IP) ? $ip . ' — 사이트가 403 이면 호스팅의 해외 IP 차단·방화벽 허용 목록에 이 IP 를 넣는다' : '확인 실패');
     $targets = [];
     if ($cfg['webhook_url'] !== '') { $u = parse_url($cfg['webhook_url']); $targets['웹훅 호스트'] = 'https://' . ($u['host'] ?? '') . '/'; }
     $targets['일반 HTTPS 사이트'] = 'https://www.google.com/';
@@ -538,89 +806,4 @@ function blumo_doctor(PDO $pdo): array {
     $auto = blumo_meta_get($pdo, 'last_auto_run');
     $o[] = '마지막 자동 점검 ' . ($auto ?: '없음 — 작업 스케줄러 등록 필요 (sitehub/tools/monitor-task.bat)');
     return $o;
-}
-
-/* ── 예전 BLUMO(blumo.sqlite) 가져오기 — 설정(웹훅·기준·일시정지)과 점검 기록 ───────────────────────── */
-
-function blumo_legacy_path(): string {
-    $cfg = blumo_site_config();
-    if (!empty($cfg['sitehub_blumo_legacy_db'])) return (string)$cfg['sitehub_blumo_legacy_db'];
-    // 예전 BLUMO 폴더(D:\00_CIboard_package\004_blumo)는 지웠다 — 그 blumo.sqlite 를 여기에 복사해 두었다 (var/ 는 gitignore · 웹 차단)
-    return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'var' . DIRECTORY_SEPARATOR . 'sitehub' . DIRECTORY_SEPARATOR . 'blumo_legacy.sqlite';
-}
-
-/**
- * 예전 BLUMO 를 읽어 온다. 감시 주소는 'BLUMO 기존 대상 연결'(blumo_seed.php)로 먼저 붙여 두어야 한다 —
- * 기록은 BLUMO 사이트 이름 → BLUMO id → 그 blumo_id 를 가진 감시 주소로 옮긴다. 이미 옮긴 기록은 다시 넣지 않는다.
- */
-function blumo_legacy_import(PDO $pdo, string $path, bool $withSettings, bool $withHistory): array {
-    if (!extension_loaded('pdo_sqlite')) throw new Exception('이 PHP 에 pdo_sqlite 확장이 없어 blumo.sqlite 를 읽을 수 없습니다. 웹훅 주소는 설정에 직접 넣어 주세요.');
-    if (!is_file($path)) throw new Exception('파일이 없습니다: ' . $path);
-    $old = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-    $old->exec('PRAGMA busy_timeout=5000');
-    $out = ['settings' => [], 'checks' => 0, 'incidents' => 0, 'states' => 0, 'unmapped' => []];
-    if ($withSettings) {
-        $set = [];
-        foreach ($old->query("SELECT key, value FROM settings") as $r) $set[$r['key']] = $r['value'];
-        foreach (array_keys(BLUMO_RANGES) as $k) {
-            if (isset($set[$k]) && $set[$k] !== '' && $k !== 'retention_days') { blumo_meta_set($pdo, $k, (int)$set[$k]); $out['settings'][] = $k; }
-        }
-        if (isset($set['alert_on_warn'])) { blumo_meta_set($pdo, 'alert_on_warn', $set['alert_on_warn'] === '1' ? 1 : 0); $out['settings'][] = 'alert_on_warn'; }
-        if (!empty($set['webhook_url'])) { blumo_meta_set($pdo, 'webhook_url', sitehub_enc($set['webhook_url'])); $out['settings'][] = 'webhook_url'; }
-        if (!empty($set['webhook_format'])) { blumo_meta_set($pdo, 'webhook_format', $set['webhook_format']); $out['settings'][] = 'webhook_format'; }
-        if (isset($set['paused'])) { blumo_meta_set($pdo, 'paused', $set['paused'] === '1' ? '1' : '0'); $out['settings'][] = 'paused'; }
-    }
-    if ($withHistory) {
-        $map = [];   // BLUMO 이름 → 감시 주소 (BLUMO id 로, 없으면 같은 주소로)
-        $byBid = []; $byUrl = [];
-        foreach ($pdo->query("SELECT id, site_id, blumo_id, url FROM lab_site_monitors") as $m) {
-            if ($m['blumo_id'] !== null) $byBid[(int)$m['blumo_id']] = $m;
-            $byUrl[sitehub_monitor_key($m['url'])] = $byUrl[sitehub_monitor_key($m['url'])] ?? $m;
-        }
-        foreach ($old->query("SELECT id, name, url FROM sites") as $s) {
-            $hit = $byBid[(int)$s['id']] ?? ($byUrl[sitehub_monitor_key((string)$s['url'])] ?? null);
-            if ($hit) $map[$s['name']] = $hit; else $out['unmapped'][] = $s['name'];
-        }
-        $dt = fn($ts) => $ts ? date('Y-m-d H:i:s', (int)$ts) : null;
-        $has = $pdo->prepare("SELECT 1 FROM lab_monitor_checks WHERE monitor_id = ? AND at = ? AND class = ? LIMIT 1");
-        $ins = $pdo->prepare("INSERT INTO lab_monitor_checks (monitor_id, site_id, at, class, cause, code, dns_ms, connect_ms, tls_ms, ttfb_ms, total_ms, size, cert_days, health, snippet)
-                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
-        $pdo->beginTransaction();
-        foreach ($old->query("SELECT * FROM checks ORDER BY id") as $c) {
-            $m = $map[$c['site']] ?? null;
-            if (!$m) continue;
-            $has->execute([$m['id'], $dt($c['ts']), $c['class']]);
-            if ($has->fetchColumn()) continue;
-            $ins->execute([$m['id'], $m['site_id'], $dt($c['ts']), $c['class'], mb_substr((string)$c['cause'], 0, 500), $c['code'], $c['dns_ms'], $c['connect_ms'],
-                           $c['tls_ms'], $c['ttfb_ms'], $c['total_ms'], $c['size'], $c['cert_days'], $c['health'], $c['snippet']]);
-            $out['checks']++;
-        }
-        $hasI = $pdo->prepare("SELECT 1 FROM lab_monitor_incidents WHERE monitor_id = ? AND started = ? LIMIT 1");
-        $insI = $pdo->prepare("INSERT INTO lab_monitor_incidents (monitor_id, site_id, started, ended, class, cause) VALUES (?,?,?,?,?,?)");
-        foreach ($old->query("SELECT * FROM incidents ORDER BY id") as $i) {
-            $m = $map[$i['site']] ?? null;
-            if (!$m) continue;
-            $hasI->execute([$m['id'], $dt($i['started'])]);
-            if ($hasI->fetchColumn()) continue;
-            $insI->execute([$m['id'], $m['site_id'], $dt($i['started']), $dt($i['ended']), $i['class'], mb_substr((string)$i['cause'], 0, 500)]);
-            $out['incidents']++;
-        }
-        // 현재 상태 — 여기에 아직 상태가 없는 주소만 (새로 점검한 게 이긴다)
-        $last = [];
-        foreach ($old->query("SELECT c.* FROM checks c JOIN (SELECT site, MAX(id) mx FROM checks GROUP BY site) x ON c.id = x.mx") as $c) $last[$c['site']] = $c;
-        $insS = $pdo->prepare("INSERT IGNORE INTO lab_monitor_state (monitor_id, site_id, status, since, fail_count, last_alert, class, cause, code, total_ms, cert_days, checked_at, updated_at)
-                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NOW())");
-        foreach ($old->query("SELECT * FROM state") as $s) {
-            $m = $map[$s['site']] ?? null;
-            if (!$m) continue;
-            $c = $last[$s['site']] ?? [];
-            $insS->execute([$m['id'], $m['site_id'], $s['status'] ?: 'up', $dt($s['since']), (int)$s['fail_count'], $dt($s['last_alert']),
-                            $c['class'] ?? (string)$s['last_class'], mb_substr((string)($c['cause'] ?? ''), 0, 500), $c['code'] ?? null, $c['total_ms'] ?? null,
-                            $c['cert_days'] ?? null, $dt($c['ts'] ?? null)]);
-            $out['states'] += $insS->rowCount();
-        }
-        $pdo->commit();
-    }
-    blumo_meta_set($pdo, 'legacy_import_at', date('Y-m-d H:i:s'));
-    return $out;
 }
