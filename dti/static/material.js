@@ -236,30 +236,13 @@ function syncViewerFull() {
 document.addEventListener("fullscreenchange", syncViewerFull);
 document.addEventListener("webkitfullscreenchange", syncViewerFull);
 
-// 전체화면에서 숨겨 둔 상단 바는 탭하거나 마우스를 움직이면 잠깐 내려온다
-let VIEW_HEAD_TIMER = 0;
-
+// 전체화면의 상단 바는 버튼으로만 여닫는다 — 마우스 움직임이나 탭에 반응하면 발표 중에 자료를 가린다
 function showViewerHead(show) {
-  const v = viewerEl();
-  clearTimeout(VIEW_HEAD_TIMER);
-  v.classList.toggle("show-head", show);
-  if (!show) return;
-  VIEW_HEAD_TIMER = setTimeout(() => {
-    if (v.querySelector(".viewer-head").matches(":hover")) showViewerHead(true);
-    else v.classList.remove("show-head");
-  }, 3500);
+  viewerEl().classList.toggle("show-head", show);
 }
 
 function onViewerBodyClick(e) {
-  if (e.target.closest(".pdfv-bar")) return;
-  if (pdfvTap(e)) return;
-  const v = viewerEl();
-  if (v.classList.contains("is-full")) showViewerHead(!v.classList.contains("show-head"));
-}
-
-// 터치의 pointermove 까지 받으면 탭으로 숨긴 바가 다시 나오므로 mouse 만 본다
-function onViewerPointerMove(e) {
-  if (e.pointerType === "mouse" && viewerEl().classList.contains("is-full")) showViewerHead(true);
+  if (!e.target.closest(".pdfv-bar")) pdfvTap(e);
 }
 
 function onViewerEsc(e) {
@@ -271,14 +254,12 @@ function closeViewer() {
   const v = viewerEl();
   if (fsElement()) fsExit();
   v.classList.remove("is-pseudo", "is-full", "show-head");
-  clearTimeout(VIEW_HEAD_TIMER);
   document.getElementById("viewOverlay").classList.remove("open");
   pdfvClose();
   document.getElementById("viewBody").innerHTML = "";
 }
 
 document.getElementById("viewBody").addEventListener("click", onViewerBodyClick);
-viewerEl().addEventListener("pointermove", onViewerPointerMove);
 document.addEventListener("keydown", onViewerEsc);
 
 let PICKED_FILES = [];
