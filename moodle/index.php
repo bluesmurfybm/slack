@@ -38,7 +38,6 @@ $refresh = $report ? moodle_refresh_state($report['week']) : null;   // 갱신 �
 $runCount = $report ? max(1, (int)$report['run_count']) : 1;
 $isLatest = $report && $weeks && $weeks[0]['week'] === $report['week'];
 $flashErr = isset($_GET['err']) ? (string)$_GET['err'] : '';
-$queued   = isset($_GET['queued']);
 // 관리자(요약하기·갱신 이력·상태 배지·처리 상태)와 일반 화면. 관리자는 ?as=user 로 일반 화면을 미리 본다.
 $isAdmin    = moodle_is_admin($me['email']);
 $viewAsUser = $isAdmin && (($_GET['as'] ?? '') === 'user');
@@ -219,8 +218,6 @@ $stale = $busy && (($refresh['state'] === 'pending' && $waitMin >= 3) || ($refre
           </div>
         <?php elseif ($showAdmin && $refresh && $refresh['state'] === 'failed'): ?>
           <div class="note">마지막 요약 요청이 실패했습니다: <?= h($refresh['error'] ?? '사유 없음') ?> — 요약하기를 다시 누르면 재시도합니다.</div>
-        <?php elseif ($showAdmin && $queued): ?>
-          <div class="pending">요청을 남겼지만 아직 배치가 집어가지 않았습니다. 서버에서는 <code>moodle-watch-refresh.path</code>, 로컬에서는 <code>run_weekly.py --serve</code> 가 떠 있어야 합니다.</div>
         <?php endif; ?>
         <?php if ($report['headline']): ?><div class="headline"><?= moodle_md_inline($report['headline']) ?></div><?php endif; ?>
         <?php if ($showAdmin && $report['note']): ?><div class="note"><?= $runCount > 1 && $report['summary_md'] ? '마지막 갱신은 요약을 만들지 못해 이전 요약을 그대로 두었습니다 — ' : '' ?><?= h($report['note']) ?></div><?php endif; ?>
