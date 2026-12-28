@@ -33,7 +33,7 @@ final class repo_test extends TestCase
         $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
             VALUES ('job-old', '옛 작업', 'a@bluesoft.co.kr', '[]', '지시', 100)");
         $jobid = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn();
-        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) VALUES ({$jobid}, 'p1', '', '조각')");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) VALUES ({$jobid}, 'p1', '', '태스크')");
         $pid = (int)$this->pdo->query("SELECT id FROM bcl_pieces WHERE piece_key = 'p1'")->fetchColumn();
         $this->pdo->exec("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started)
             VALUES ({$pid}, 1, 'n1', 'acct1', 'running', 100)");
@@ -42,7 +42,7 @@ final class repo_test extends TestCase
         bcl_migrate($this->pdo);
 
         $job = bcl_job_get($this->pdo, 'job-old');
-        $this->assertSame(['sonnet', 'medium', null], [$job['model'], $job['effort'], $job['fail_reason']]);
+        $this->assertSame(['auto', 'auto', null], [$job['model'], $job['effort'], $job['fail_reason']]);
         $attempt = $job['pieces'][0]['attempts'][0];
         $this->assertSame([null, null], [$attempt['model_used'], $attempt['effort_used']]);
         $this->assertNull($this->pdo->query("SELECT peer_key FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn());
@@ -50,6 +50,31 @@ final class repo_test extends TestCase
             WHERE table_schema = DATABASE() AND column_name IN ('model', 'effort', 'fail_reason', 'peer_key', 'leader_user', 'model_used', 'effort_used')
             AND table_name IN ('bcl_jobs', 'bcl_attempts') ORDER BY column_name")->fetchAll(\PDO::FETCH_KEY_PAIR);
         $this->assertSame(['effort', 'effort_used', 'fail_reason', 'leader_user', 'model', 'model_used', 'peer_key'], array_keys($comments));
+        $this->assertNotContains('', $comments);
+    }
+
+    /** bcl_migrate: bcl_pieces.after_keys, bcl_attempts.ok 가 없던 테이블에 열 추가, 이전 태스크는 after [], 이전 시도는 ok null */
+    public function test_migrate_after_ok_열_추가()
+    {
+        $this->pdo->exec("ALTER TABLE bcl_pieces DROP COLUMN after_keys, ALGORITHM=COPY");
+        $this->pdo->exec("ALTER TABLE bcl_attempts DROP COLUMN ok, ALGORITHM=COPY");
+        $this->pdo->exec("INSERT INTO bcl_jobs (job_key, title, submitter, repos, instructions, created_at)
+            VALUES ('job-old', '옛 작업', 'a@bluesoft.co.kr', '[]', '지시', 100)");
+        $jobid = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = 'job-old'")->fetchColumn();
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) VALUES ({$jobid}, 'p1', '', '태스크')");
+        $pid = (int)$this->pdo->query("SELECT id FROM bcl_pieces WHERE piece_key = 'p1'")->fetchColumn();
+        $this->pdo->exec("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started)
+            VALUES ({$pid}, 1, 'n1', 'acct1', 'done', 100)");
+
+        bcl_migrate($this->pdo);
+        bcl_migrate($this->pdo);
+
+        $piece = bcl_job_get($this->pdo, 'job-old')['pieces'][0];
+        $this->assertSame([[], null, null], [$piece['after'], $piece['ok'], $piece['attempts'][0]['ok']]);
+        $comments = $this->pdo->query("SELECT column_name, column_comment FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND column_name IN ('after_keys', 'ok')
+            AND table_name IN ('bcl_pieces', 'bcl_attempts') ORDER BY column_name")->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertSame(['after_keys', 'ok'], array_keys($comments));
         $this->assertNotContains('', $comments);
     }
 
@@ -180,8 +205,8 @@ final class repo_test extends TestCase
             'submitter' => 'ljy@bluesoft.co.kr',
             'repos' => ['lms-a', 'lms-b'],
             'instructions' => '결석 표시를 고친다',
-            'model' => 'sonnet',
-            'effort' => 'medium',
+            'model' => 'auto',
+            'effort' => 'auto',
             'state' => 'open',
             'leader' => null,
             'epoch' => 0,
@@ -228,21 +253,39 @@ final class repo_test extends TestCase
         $this->assertNull(bcl_job_get($this->pdo, 'job-999999'));
     }
 
-    /** bcl_job_get: pieces 와 attempts 모양, 끝나기 전 attempt 의 null 값 */
-    public function test_job_get_조각과_시도()
+    /** bcl_job_get: 저장된 after_keys 가 문자열 목록이 아니면 after [] */
+    public function test_job_get_손상된_after_keys()
     {
         $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
         $jobid = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
-        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
-            VALUES ({$jobid}, 'p1', 'lms-a', '첫 조각', 'done'), ({$jobid}, 'p2', 'lms-a', '둘째 조각', 'running')");
+        $stored = ['s' => '"a"', 'o' => '{"x":"a"}', 'm' => '[1,"a"]', 'bad' => '{not json', 'n' => null];
+        $insert = $this->pdo->prepare("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, after_keys, state)
+            VALUES (?, ?, 'lms-a', '태스크', ?, 'pending')");
+        foreach ($stored as $piece => $after) {
+            $insert->execute([$jobid, $piece, $after]);
+        }
+
+        $job = bcl_job_get($this->pdo, $key);
+
+        $after = array_column($job['pieces'], 'after', 'piece_id');
+        $this->assertSame(['s' => [], 'o' => [], 'm' => ['a'], 'bad' => [], 'n' => []], $after);
+    }
+
+    /** bcl_job_get: pieces 와 attempts 모양, 끝나기 전 attempt 의 null 값 */
+    public function test_job_get_태스크와_시도()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $jobid = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, after_keys, state)
+            VALUES ({$jobid}, 'p1', 'lms-a', '첫 태스크', NULL, 'done'), ({$jobid}, 'p2', 'lms-a', '둘째 태스크', '[\"p1\"]', 'running')");
         $p1 = (int)$this->pdo->query("SELECT id FROM bcl_pieces WHERE piece_key = 'p1'")->fetchColumn();
         $p2 = (int)$this->pdo->query("SELECT id FROM bcl_pieces WHERE piece_key = 'p2'")->fetchColumn();
         $this->pdo->exec("INSERT INTO bcl_attempts
-            (piece_id, attempt_no, node_id, account, token_user, status, started, ended, result_path, patch_path, log_path, redactions, closed_by, model_used, effort_used)
+            (piece_id, attempt_no, node_id, account, token_user, status, started, ended, result_path, patch_path, log_path, redactions, closed_by, model_used, effort_used, ok)
             VALUES
-            ({$p1}, 1, 'n1', 'acct1', 'a@bluesoft.co.kr', 'lost', 100, 105, NULL, NULL, NULL, NULL, 'n2', NULL, NULL),
-            ({$p1}, 2, 'n2', 'acct2', 'b@bluesoft.co.kr', 'done', 110, 120, '/f/p1-2.result.txt', '/f/p1-2.patch', '/f/p1-2.log.json', '{\"secret_assign\":2}', NULL, 'opus', 'high'),
-            ({$p2}, 1, 'n1', 'acct1', 'a@bluesoft.co.kr', 'running', 130, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)");
+            ({$p1}, 1, 'n1', 'acct1', 'a@bluesoft.co.kr', 'lost', 100, 105, NULL, NULL, NULL, NULL, 'n2', NULL, NULL, 1),
+            ({$p1}, 2, 'n2', 'acct2', 'b@bluesoft.co.kr', 'done', 110, 120, '/f/p1-2.result.txt', '/f/p1-2.patch', '/f/p1-2.log.json', '{\"secret_assign\":2}', NULL, 'opus', 'high', 0),
+            ({$p2}, 1, 'n1', 'acct1', 'a@bluesoft.co.kr', 'running', 130, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)");
 
         $job = bcl_job_get($this->pdo, $key);
 
@@ -250,8 +293,12 @@ final class repo_test extends TestCase
             [
                 'piece_id' => 'p1',
                 'repo' => 'lms-a',
-                'desc' => '첫 조각',
+                'desc' => '첫 태스크',
+                'after' => [],
+                'model' => null,
+                'effort' => null,
                 'state' => 'done',
+                'ok' => false,
                 'attempts' => [
                     [
                         'attempt_no' => 1,
@@ -267,6 +314,7 @@ final class repo_test extends TestCase
                         'closed_by' => 'n2',
                         'model_used' => null,
                         'effort_used' => null,
+                        'ok' => true,
                     ],
                     [
                         'attempt_no' => 2,
@@ -282,14 +330,19 @@ final class repo_test extends TestCase
                         'closed_by' => null,
                         'model_used' => 'opus',
                         'effort_used' => 'high',
+                        'ok' => false,
                     ],
                 ],
             ],
             [
                 'piece_id' => 'p2',
                 'repo' => 'lms-a',
-                'desc' => '둘째 조각',
+                'desc' => '둘째 태스크',
+                'after' => ['p1'],
+                'model' => null,
+                'effort' => null,
                 'state' => 'running',
+                'ok' => null,
                 'attempts' => [
                     [
                         'attempt_no' => 1,
@@ -305,6 +358,7 @@ final class repo_test extends TestCase
                         'closed_by' => null,
                         'model_used' => null,
                         'effort_used' => null,
+                        'ok' => null,
                     ],
                 ],
             ],
@@ -317,7 +371,7 @@ final class repo_test extends TestCase
         $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
         $jobid = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
         $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
-            VALUES ({$jobid}, 'p1', 'lms-a', '조각', 'done')");
+            VALUES ({$jobid}, 'p1', 'lms-a', '태스크', 'done')");
         $pid = (int)$this->pdo->query("SELECT id FROM bcl_pieces WHERE piece_key = 'p1'")->fetchColumn();
         $this->pdo->exec("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, status, started, ended, redactions)
             VALUES ({$pid}, 1, 'n1', 'acct1', 'done', 100, 110, '{}')");
@@ -389,8 +443,8 @@ final class repo_test extends TestCase
         bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', null, '지시');
     }
 
-    /** bcl_jobs_shape: repo 가 빈 조각도 repo "" 로 조회 */
-    public function test_jobs_shape_repo_빈_조각()
+    /** bcl_jobs_shape: repo 가 빈 태스크도 repo "" 로 조회 */
+    public function test_jobs_shape_repo_빈_태스크()
     {
         $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
         $id = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
@@ -582,6 +636,88 @@ final class repo_test extends TestCase
         $this->assertSame([], bcl_nodes_live($this->pdo, 1000));
     }
 
+    /** bcl_nodes_recent: 살아 있는 PC 먼저(live true), 꺼진 PC 는 뒤(live false), 10분 넘은 PC 제외 */
+    public function test_nodes_recent_live_먼저()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('PC-B', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 999),
+            ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 700),
+            ('PC-C', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 300)");
+
+        $nodes = bcl_nodes_recent($this->pdo, 1000);
+
+        $this->assertSame(['PC-B', 'PC-A'], array_column($nodes, 'node_id'));
+        $this->assertSame([true, false], array_column($nodes, 'live'));
+    }
+
+    /** bcl_nodes_recent: 같은 live 안에서는 node_id 순 */
+    public function test_nodes_recent_node_id_순()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('PC-Z', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 999),
+            ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 999)");
+
+        $this->assertSame(['PC-A', 'PC-Z'], array_column(bcl_nodes_recent($this->pdo, 1000), 'node_id'));
+    }
+
+    /** bcl_nodes_recent: last_seen 이 now - 600 이면 포함, now - 601 이면 제외 */
+    public function test_nodes_recent_경계()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('n-600', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 400),
+            ('n-601', 'acct1', 'a@bluesoft.co.kr', '', 1, 1024, 0, '[]', 399)");
+
+        $this->assertSame(['n-600'], array_column(bcl_nodes_recent($this->pdo, 1000), 'node_id'));
+    }
+
+    /** bcl_jobs_led_by_node: 열려 있고 리스가 남은 작업만 leader 별로 */
+    public function test_jobs_led_by_node_열린_작업만()
+    {
+        $open = bcl_job_create($this->pdo, '열림', 'a@bluesoft.co.kr', [], '지시');
+        $done = bcl_job_create($this->pdo, '끝남', 'a@bluesoft.co.kr', [], '지시');
+        $expired = bcl_job_create($this->pdo, '리스 지남', 'a@bluesoft.co.kr', [], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-A', epoch = 1, lease_until = 1010 WHERE job_key = '{$open}'");
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-A', epoch = 1, lease_until = 1010, state = 'done' WHERE job_key = '{$done}'");
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-B', epoch = 1, lease_until = 999 WHERE job_key = '{$expired}'");
+
+        $this->assertSame(['PC-A' => [$open]], bcl_jobs_led_by_node($this->pdo, 1000));
+    }
+
+    /** bcl_jobs_led_by_node: lease_until 이 now 와 같으면 포함 */
+    public function test_jobs_led_by_node_리스_경계()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-A', epoch = 1, lease_until = 1000 WHERE job_key = '{$key}'");
+
+        $this->assertSame(['PC-A' => [$key]], bcl_jobs_led_by_node($this->pdo, 1000));
+    }
+
+    /** bcl_pieces_count_open: 열린 작업의 running·pending 태스크 수와 열린 작업 수 */
+    public function test_pieces_count_open()
+    {
+        $open = bcl_job_create($this->pdo, '열림', 'a@bluesoft.co.kr', [], '지시');
+        $closed = bcl_job_create($this->pdo, '끝남', 'a@bluesoft.co.kr', [], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET state = 'done' WHERE job_key = '{$closed}'");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+            SELECT id, 'a', 'r', 'd', 'running' FROM bcl_jobs WHERE job_key = '{$open}'");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+            SELECT id, 'b', 'r', 'd', 'pending' FROM bcl_jobs WHERE job_key = '{$open}'");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+            SELECT id, 'c', 'r', 'd', 'pending' FROM bcl_jobs WHERE job_key = '{$open}'");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+            SELECT id, 'd', 'r', 'd', 'done' FROM bcl_jobs WHERE job_key = '{$open}'");
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+            SELECT id, 'e', 'r', 'd', 'pending' FROM bcl_jobs WHERE job_key = '{$closed}'");
+
+        $this->assertSame(['running' => 1, 'pending' => 2, 'open_jobs' => 1], bcl_pieces_count_open($this->pdo));
+    }
+
+    /** bcl_pieces_count_open: 열린 작업이 없으면 0 */
+    public function test_pieces_count_open_없음()
+    {
+        $this->assertSame(['running' => 0, 'pending' => 0, 'open_jobs' => 0], bcl_pieces_count_open($this->pdo));
+    }
+
     /** bcl_job_cancel: 등록한 사람이 open 작업을 취소하면 failed, fail_reason 취소됨, finished_at now */
     public function test_job_cancel_등록자()
     {
@@ -622,6 +758,85 @@ final class repo_test extends TestCase
         }
 
         $this->assertTrue(portal_api_temp_token_exists($this->pdo, 'bluecluster:' . $key));
+    }
+
+    /** bcl_job_retry: failed 작업의 state open, fail_reason·finished_at null, lease_until 0 */
+    public function test_job_retry_등록자()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET state = 'failed', fail_reason = '태스크 p1 3번 실패', finished_at = 1000, lease_until = 900 WHERE job_key = '{$key}'");
+
+        bcl_job_retry($this->pdo, $key, 'a@bluesoft.co.kr', false);
+
+        $row = $this->pdo->query("SELECT state, fail_reason, finished_at, lease_until FROM bcl_jobs WHERE job_key = '{$key}'")->fetch();
+        $this->assertSame(['open', null, null, 0], [$row['state'], $row['fail_reason'], $row['finished_at'], (int)$row['lease_until']]);
+    }
+
+    /** bcl_job_retry: done 이 아닌 태스크의 lost 시도만 closed_by (재시도) */
+    public function test_job_retry_closed_by()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $job_id = (int)$this->pdo->query("SELECT id FROM bcl_jobs WHERE job_key = '{$key}'")->fetchColumn();
+        $this->pdo->exec("UPDATE bcl_jobs SET state = 'failed' WHERE id = {$job_id}");
+        $this->pdo->exec("INSERT INTO bcl_pieces (id, job_id, piece_key, repo, piece_desc, state) VALUES (501, {$job_id}, 'p1', 'lms-a', 'd', 'pending'), (502, {$job_id}, 'p2', 'lms-a', 'd', 'done')");
+        $this->pdo->exec("INSERT INTO bcl_attempts (id, piece_id, attempt_no, node_id, account, status, started, closed_by) VALUES
+            (601, 501, 1, 'PC-A', 'acc', 'lost', 1, NULL),
+            (602, 501, 2, 'PC-A', 'acc', 'lost', 2, 'PC-B'),
+            (603, 501, 3, 'PC-A', 'acc', 'stopped_by_owner', 3, NULL),
+            (604, 502, 1, 'PC-A', 'acc', 'lost', 1, NULL),
+            (605, 502, 2, 'PC-A', 'acc', 'done', 2, NULL)");
+
+        bcl_job_retry($this->pdo, $key, 'a@bluesoft.co.kr', false);
+
+        $closed = $this->pdo->query("SELECT id, closed_by FROM bcl_attempts ORDER BY id")->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertSame([601 => '(재시도)', 602 => 'PC-B', 603 => null, 604 => null, 605 => null], $closed);
+    }
+
+    /** bcl_job_retry: 포털 관리자는 다른 사람의 failed 작업도 다시 시도 */
+    public function test_job_retry_관리자()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET state = 'failed' WHERE job_key = '{$key}'");
+
+        bcl_job_retry($this->pdo, $key, 'admin@bluesoft.co.kr', true);
+
+        $this->assertSame('open', bcl_job_get($this->pdo, $key)['state']);
+    }
+
+    /**
+     * bcl_job_retry: 다시 시도할 수 없는 작업 거절
+     * @dataProvider retry_rejected
+     */
+    public function test_job_retry_거절($state, $email)
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET state = '{$state}' WHERE job_key = '{$key}'");
+
+        try {
+            bcl_job_retry($this->pdo, $key, $email, false);
+            $this->fail('예외가 나지 않음');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('작업을 다시 시도할 수 없음', $e->getMessage());
+        }
+
+        $this->assertSame($state, bcl_job_get($this->pdo, $key)['state']);
+    }
+
+    public static function retry_rejected()
+    {
+        return [
+            'open' => ['open', 'a@bluesoft.co.kr'],
+            'done' => ['done', 'a@bluesoft.co.kr'],
+            '다른 사용자' => ['failed', 'b@bluesoft.co.kr'],
+        ];
+    }
+
+    /** bcl_job_retry: 없는 job_key 거절 */
+    public function test_job_retry_없는_작업()
+    {
+        $this->expectExceptionMessage('등록되지 않은 작업');
+
+        bcl_job_retry($this->pdo, 'job-999999', 'a@bluesoft.co.kr', false);
     }
 
     /** bcl_job_cancel: 포털 관리자는 다른 사람의 open 작업도 취소 */
@@ -672,7 +887,7 @@ final class repo_test extends TestCase
     public function test_job_cancel_failed()
     {
         $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['lms-a'], '지시');
-        $this->pdo->exec("UPDATE bcl_jobs SET state = 'failed', fail_reason = '조각 나누기 실패' WHERE job_key = '{$key}'");
+        $this->pdo->exec("UPDATE bcl_jobs SET state = 'failed', fail_reason = '태스크 나누기 실패' WHERE job_key = '{$key}'");
 
         try {
             bcl_job_cancel($this->pdo, $key, 'a@bluesoft.co.kr', true, 1000);
@@ -682,7 +897,7 @@ final class repo_test extends TestCase
         }
 
         $job = bcl_job_get($this->pdo, $key);
-        $this->assertSame(['failed', '조각 나누기 실패'], [$job['state'], $job['fail_reason']]);
+        $this->assertSame(['failed', '태스크 나누기 실패'], [$job['state'], $job['fail_reason']]);
     }
 
     /** bcl_job_cancel: 없는 job_key 는 예외 */

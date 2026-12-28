@@ -21,7 +21,7 @@ if (!$canStats) {
     $pageLede = '';
     include __DIR__ . '/views/head.php';
     echo '<main class="wrap"><ul class="list" style="margin-top:24px"><li class="empty"><div class="big">통계는 지정된 계정만 볼 수 있습니다</div>'
-       . '사이트 목록은 <a href="index.php">BlueLab SiteHub</a> 에서 볼 수 있습니다.</li></ul></main>';
+       . '사이트 목록은 <a href="index.php">SiteHub</a> 에서 볼 수 있습니다.</li></ul></main>';
     $scripts = ['core'];
     include __DIR__ . '/views/foot.php';
     exit;

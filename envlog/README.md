@@ -182,6 +182,9 @@ api.php 는 어차피 `127.0.0.1:8766` 으로 HTTP 만 보내므로 코드 변�
   `envlogd.py` 가 시작할 때 작업기(`csmspwcycle/worker/pwc_worker.py`)를 스레드로 켠다. 따로 실행할 파일은 없다.
   작업기가 켜져 있으면 엔진은 유휴 종료를 하지 않는다. 엔진을 다시 띄우면 진행 중이던 비밀번호 변경도 멈추고,
   멈춘 줄은 30분 뒤 화면에 '작업기 중단'으로 남는다. 자세한 것은 [csmspwcycle/README.md](../csmspwcycle/README.md).
+- **슬랙 티켓 AI 의 조치 작업기(slackai)도 같은 방식으로 같이 돈다.** `slackai/worker/.env` 가 있고 그 안의
+  `SLACKAI_ACTION_ALLOW` 가 `preview`·`apply` 일 때만 `slackai/worker/slackai_worker.py` 를 스레드로 켠다.
+  자세한 것은 [slackai/README.md](../slackai/README.md).
 
 ## 개발 PC 에서 돌려 보기
 

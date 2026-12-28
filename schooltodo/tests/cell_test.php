@@ -228,6 +228,24 @@ final class cell_test extends TestCase
         $this->assertSame('금요일 배포', $res['data']['rows'][0]['note']);
     }
 
+    /** schooltodo_cell_save: 시트보다 나중에 등록된 셀 없는 대학에 note 만 보내면 status 해당없음 */
+    public function test_나중에_등록된_대학의_새_셀에_note_만_보내면_해당없음(): void
+    {
+        $this->pdo->exec("INSERT INTO schools (id, name, ver, active, created_at) VALUES (1, '가대', '4.5', 1, '2026-12-01 09:00:00')");
+        $this->pdo->exec("INSERT INTO schooltodo_sheets (id, title, created_at) VALUES (10, 'jQuery', '2026-11-17 10:00:00')");
+
+        $res = schooltodo_handle(
+            ['config' => $this->config, 'pdo' => $this->pdo, 'identity' => ['email' => 'user1@bluesoft.co.kr', 'name' => '사용자', 'color' => '']],
+            ['method' => 'PUT', 'seg' => ['sheets', '10', 'cells'], 'body' => ['items' => [
+                ['school_id' => 1, 'note' => '신규 구축'],
+            ]], 'query' => []]
+        );
+
+        $this->assertSame(200, $res['status']);
+        $this->assertSame('해당없음', $res['data']['rows'][0]['status']);
+        $this->assertSame('신규 구축', $res['data']['rows'][0]['note']);
+    }
+
     /** schooltodo_cell_save: status 도 note 도 없는 요청 오류 */
     public function test_status_와_note_가_없으면_422(): void
     {

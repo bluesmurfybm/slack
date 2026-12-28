@@ -1,7 +1,8 @@
 <?php
 /**
  * 슬랙 메시지 1건 처리 — bot.py 가 메시지마다 실행한다.
- *   입력  stdin JSON {channel, ts, user, text}, 환경변수 SLACK_BOT_TOKEN
+ *   입력  stdin JSON {channel, ts, user, text}, 환경변수 SLACK_BOT_TOKEN,
+ *         CSMSPWDLOG_NOTIFY(선택 — 계정이 비어 있는 대학을 요청했을 때 알릴 사람)
  *   출력  마지막 줄 JSON {ok, results:[{host, result}]}
  *   --dry-run  Slack 호출·DB 기록 없이, 비밀번호를 가린 DM 문구를 같이 출력한다.
  *
@@ -45,7 +46,7 @@ try {
         }
     }
 
-    $results = [];
+    $results = []; $targets = null;
     foreach ($hosts as $h) {
         // 등록되지 않은 주소는 요청이 아니다 — DM 도 기록도 남기지 않는다
         $schools = csmspwdlog_find($pdo, $h['host']);
@@ -63,18 +64,22 @@ try {
             $id = (int)$pdo->lastInsertId();
         }
 
-        $blocks = []; $hasAccount = false;
+        $blocks = []; $hasAccount = false; $lacking = [];
         foreach ($schools as $s) {
             $acc = csmspwdlog_accounts($pdo, $s['school_id'], $s['env']);
             if ($acc) $hasAccount = true;
+            $miss = csmspwdlog_missing($acc);
+            if ($miss !== '') $lacking[] = ['school' => $s, 'missing' => $miss];
             $blocks[] = csmspwdlog_dm_text($s, $acc, $dry);
         }
         $result = $hasAccount ? 'sent' : 'no_info';
         $dm = implode("\n\n", $blocks);
+        // 계정이 비어 있으면 담당자(CSMSPWDLOG_NOTIFY)에게도 알린다 — 채워 넣을 수 있게
+        $notify = $lacking ? csmspwdlog_notify_text($name, $user, $lacking) : '';
 
         $detail = count($schools) > 1 ? '대학 ' . count($schools) . '곳 일치' : '';
         if ($dry) {
-            $results[] = ['host' => $h['host'], 'result' => $result, 'text' => $dm];
+            $results[] = ['host' => $h['host'], 'result' => $result, 'text' => $dm] + ($notify !== '' ? ['notify' => $notify] : []);
             continue;
         }
 
@@ -83,6 +88,14 @@ try {
             $err = 'dm: ' . (string)($r['error'] ?? 'unknown');
             if ($result === 'sent') $result = 'dm_failed';
             $detail = trim($detail . ' ' . $err);
+        }
+        if ($notify !== '') {
+            $targets ??= csmspwdlog_notify_targets((string)getenv('CSMSPWDLOG_NOTIFY'), $token);
+            foreach ($targets as $t) {
+                if ($t === $user) continue;   // 요청한 본인은 방금 같은 내용을 받았다
+                $r = csmspwdlog_slack('chat.postMessage', $token, ['channel' => $t, 'text' => $notify, 'unfurl_links' => 'false', 'unfurl_media' => 'false']);
+                if (empty($r['ok'])) $detail = trim($detail . ' 담당자 알림 실패: ' . (string)($r['error'] ?? 'unknown'));
+            }
         }
 
         $first = $schools[0];

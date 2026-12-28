@@ -114,7 +114,8 @@ $bootJson = json_encode([
             <tr>
               <th class="c-no"></th>
               <?php foreach (['name' => '대학', 'ver' => '버전', 'vpn' => 'VPN', 'status' => '상태', 'note' => '메모', 'updated_at' => '갱신'] as $col => $label): ?>
-              <th class="c-<?= $col === 'updated_at' ? 'by' : $col ?>" data-col="<?= $col ?>" onclick="sortBy('<?= $col ?>')">
+              <th class="c-<?= $col === 'updated_at' ? 'by' : $col ?>" data-col="<?= $col ?>" onclick="clickSortHead('<?= $col ?>')"
+                title="누를 때마다 오름차순 → 내림차순 → 정렬에서 빠짐. 여러 열을 누르면 누른 순서대로 정렬 기준이 됨">
                 <span class="th-in"><span><?= $label ?> <span class="arrow"></span></span>
                   <button type="button" class="colbtn" onclick="openColMenu(event, '<?= $col ?>')" aria-label="<?= $label ?> 열 메뉴">▾</button></span>
               </th>
@@ -122,6 +123,29 @@ $bootJson = json_encode([
             </tr>
           </thead>
           <tbody id="gridBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="schoolArea" style="display:none">
+      <div class="toolbar">
+        <div class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M21 21l-4.3-4.3" />
+          </svg>
+          <input id="svQ" type="text" placeholder="대학 이름·코드·버전 검색" oninput="renderSchoolMatrix()" autocomplete="off">
+        </div>
+        <div class="chips" id="svFilter"></div>
+        <div class="toolbar-right">
+          <label class="hide-ex" title="보관한 할일도 열과 개수에 넣습니다">
+            <input type="checkbox" id="svArchived" onchange="setSchoolArchived(this.checked)"> 보관한 할일 포함</label>
+        </div>
+      </div>
+      <div class="grid-wrap mx-wrap">
+        <table class="grid mx">
+          <thead id="mxHead"></thead>
+          <tbody id="mxBody"></tbody>
         </table>
       </div>
     </div>
@@ -240,7 +264,7 @@ $bootJson = json_encode([
   </div>
 
   <script>const SCHOOLTODO_BOOT = <?= $bootJson ?>;</script>
-  <?php foreach (['core', 'sheets', 'grid', 'celebrate', 'main', 'sync'] as $script): ?>
+  <?php foreach (['core', 'sheets', 'grid', 'schools', 'celebrate', 'main', 'sync'] as $script): ?>
   <script src="<?= schooltodo_asset("static/{$script}.js") ?>"></script>
   <?php endforeach; ?>
 </body>

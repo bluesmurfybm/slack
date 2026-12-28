@@ -47,7 +47,7 @@ Bluesoft 사내 포털. 로그인 하나로 **BlueBooks(book, 도서구매신청
 │   ├── styles/moodle.css
 │   └── watch/                   주 1회 수집·요약 배치 (systemd timer)
 │       ├── run_weekly.py        진입점: 수집 → 스냅샷 → 요약 → MySQL INSERT → 슬랙 알림
-│       ├── collectors/          moodleorg(PAG 코스 WS) · tracker(Jira) · github · devdocs · moodlecom(RSS)
+│       ├── collectors/          moodleorg(PAG 코스 WS) · tracker(Jira) · github · devdocs · moodlecom(사이트맵)
 │       ├── core/                config(pydantic-settings) · http · items · snapshot · store(PyMySQL)
 │       ├── summarizer.py        anthropic SDK → claude CLI → 요약 없음 순으로 폴백
 │       ├── var/                 state.json · snapshots/ · pages/ (gitignore)
@@ -70,7 +70,11 @@ Bluesoft 사내 포털. 로그인 하나로 **BlueBooks(book, 도서구매신청
 │   ├── guard.php, static/, styles/
 │   └── daemon/                  ★ 상주 SSH 로그 엔진(Python, 127.0.0.1:8766) — envlogd.py · ssh_jump.py · envlog_remote.sh
 │
-├── sitehub/                     BlueLab SiteHub — PHP, 포털 세션·DB 공유. 유지보수 사이트 정보(사이트 기준). sitehub/README.md
+├── sitequote/                   SiteQuote — PHP, sitehub DB 공유. 홈페이지 문의 견적 · 유지보수 갱신 견적 · 계약. sitequote/README.md
+│
+├── siteblog/                    SiteBlog — PHP, sitehub DB 공유. 사진 · 주제로 블로그 AI 초안을 쓰고 블루소프트 홈페이지에 등록. siteblog/README.md
+│
+├── sitehub/                     SiteHub — PHP, 포털 세션·DB 공유. 유지보수 사이트 정보(사이트 기준). sitehub/README.md
 │   ├── index.php                화면 한 장 — 요약 · 툴바 · 목록(리스트/카드) · 상세 드로어 · 시트
 │   ├── api.php                  JSON API (access_api.php 와 같은 모양)
 │   ├── import_xlsx.php          호스팅 정보_v.xlsx → 사이트·접속정보·담당자·계약 시딩 (CLI / 화면 업로드)
@@ -1053,7 +1057,9 @@ DELETE api/event_words.php?kind=…       한 종류를 기본값으로         
 | onwatch (OnWatch · 수시 감시) | [onwatch/README.md](onwatch/README.md) |
 | envlog (Coursemos EnvLog · 운영 웹서버 로그 뷰어) | [envlog/README.md](envlog/README.md) |
 | access (Coursemos EnvHub · 학교 접속 정보) | [access/README.md](access/README.md) |
-| sitehub (BlueLab SiteHub) | [sitehub/README.md](sitehub/README.md) |
+| sitehub (SiteHub) | [sitehub/README.md](sitehub/README.md) |
+| sitequote (SiteQuote) | [sitequote/README.md](sitequote/README.md) |
+| siteblog (SiteBlog · 홈페이지 블로그 AI 초안 · 등록) | [siteblog/README.md](siteblog/README.md) |
 | schooltodo (Coursemos TaskSheet · 대학 일괄 할일) | [schooltodo/README.md](schooltodo/README.md) |
 | bluecluster (ClusterAgent · 작성 중) | [bluecluster/README.md](bluecluster/README.md) |
 | csmspwdlog (Coursemos PwdLog · 슬랙 관리자 계정 요청 이력) | [csmspwdlog/README.md](csmspwdlog/README.md) |
@@ -1121,7 +1127,7 @@ return [
     'comment_channel' => 'C083TU7F0BZ',
     'list_url'        => 'https://coursemos.slack.com/lists/T04LNBX6L/F083TU7F0BZ',
 
-    // sitehub(BlueLab SiteHub) — Slack 리스트 'BlueLab-유지보수처리목록'. 워크스페이스는 thebluesoft.slack.com 이라
+    // sitehub(SiteHub) — Slack 리스트 'BlueLab-유지보수처리목록'. 워크스페이스는 thebluesoft.slack.com 이라
     // 포털의 개인 토큰(coursemos)으로는 못 읽는다 → 토큰은 config.local.php 의 'sitehub_slack_token'.
     // 비어 있으면 이력 동기화만 꺼지고 나머지 화면은 그대로 쓴다.
     'sitehub_list_id'     => '',   // 예: F0XXXXXXXXX

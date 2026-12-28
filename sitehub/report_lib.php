@@ -15,7 +15,9 @@
  */
 
 const SITEHUB_REPORT_MAX_BYTES = 20 * 1024 * 1024;
+const SITEHUB_REPORT_TITLE_SCAN = 2;   // 제목 찾는 규칙을 바꾸면 올린다 — 이미 올린 양식도 다음에 열 때 다시 찾는다
 const SITEHUB_REPORT_DEFAULTS = [
+    'title'       => '',                                // 내역서 제목 (비우면 양식 제목). 안의 달은 만들 때 고른 기간으로 바꾼다
     'weekday'     => 5,                                 // 정기 점검 요일 (ISO 1=월 … 7=일, 0=정기 점검 줄 없음)
     'mon_text'    => '- 모니터링',
     'mon_result'  => '이상없음',
@@ -360,28 +362,51 @@ function sh_hx_label_any(array $docs, array $T, string $re): ?DOMElement {
     return null;
 }
 
-/** 제목 문단 — 'YYYY년 M월 ~ M월' 기간이 든 문단(유지보수·내역 글이 있는 것 먼저) */
 const SH_HX_PERIOD_RE = '/(\d{4})\s*년\s*(\d{1,2})\s*월(?:\s*(\d{1,2})\s*일)?\s*[~∼～\-–]\s*(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월(?:\s*(\d{1,2})\s*일)?/u';
+/** 제목 안의 기간 — 연도가 없거나('1월 ~ 3월') 한 달만 적은 것('2026년 9월')까지. 'M월 D일' 하루짜리 날짜는 아니다. 묶음 번호는 SH_HX_PERIOD_RE 와 같다 */
+const SH_HX_MONTH_RE = '/(?:(\d{4})\s*년\s*)?(?<!\d)(\d{1,2})\s*월(?:(?:\s*(\d{1,2})\s*일)?\s*[~∼～\-–]\s*(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월(?:\s*(\d{1,2})\s*일)?|(?!\s*\d{1,2}\s*일))/u';
+const SH_HX_YEAR_RE = '/(?<!\d)20\d{2}(?!\d)/u';
 
+/** 제목 문단 — 기간이 든 문단 먼저, 다음은 달만 든 제목, 없으면 '…내역서·보고서' 로 끝나는 문단 */
 function sh_hx_title_para(array $docs, ?array $T): ?DOMElement {
-    $skip = [];
-    if ($T) for ($i = $T['start']; $i < $T['end']; $i++) $skip[spl_object_id($T['rows'][$i])] = true;
+    $rowNo = [];
+    if ($T) foreach ($T['rows'] as $i => $tr) $rowNo[spl_object_id($tr)] = $i;
     $cands = [];
     foreach ($docs as $doc) {
         $xp = new DOMXPath($doc);
         foreach ($xp->query('//*[local-name()="p"]') as $p) {
             $tr = $p;
             while ($tr && !($tr instanceof DOMElement && $tr->localName === 'tr')) $tr = $tr->parentNode;
-            if ($tr && isset($skip[spl_object_id($tr)])) continue;
-            $text = sh_hx_para_text($p);
-            if (!preg_match(SH_HX_PERIOD_RE, $text)) continue;
+            $row = $tr ? ($rowNo[spl_object_id($tr)] ?? null) : null;
+            if ($row !== null && $row >= $T['start'] && $row < $T['end']) continue;
+            $text = trim(sh_hx_para_text($p));
             $score = (mb_strpos($text, '유지보수') !== false ? 2 : 0) + (mb_strpos($text, '내역') !== false ? 1 : 0);
-            $cands[] = [$score, $p];
+            if (preg_match(SH_HX_PERIOD_RE, $text)) { $cands[] = [100 + $score, $p]; continue; }
+            if ($row !== null && $row >= $T['header']) continue;   // '9월 점검내용' 같은 표 머리·비고 글을 제목으로 보지 않는다
+            $named = (bool)preg_match('/(내역서|보고서|결과서|확인서|점검표)\s*[\])>」』]?$/u', $text);
+            if (preg_match(SH_HX_MONTH_RE, $text) && ($named || preg_match('/유지보수|내역|보고|점검/u', $text))) $cands[] = [50 + $score + ($named ? 4 : 0), $p];
+            elseif ($named) $cands[] = [$score, $p];
         }
     }
     if (!$cands) return null;
     usort($cands, fn($a, $b) => $b[0] <=> $a[0]);
     return $cands[0][1];
+}
+
+/** 양식 제목에서 찾은 것 — 글·글자 크기·기간(연도를 알 때만) */
+function sitehub_report_title_info(array $docs, ?array $T, ?DOMDocument $head): array {
+    $p = sh_hx_title_para($docs, $T);
+    $title = $p ? trim(sh_hx_para_text($p)) : '';
+    $period = null;
+    if ($title !== '' && preg_match(SH_HX_MONTH_RE, $title, $m)) {
+        $y = (int)(($m[1] ?? '') !== '' ? $m[1] : (preg_match(SH_HX_YEAR_RE, $title, $ym) ? $ym[0] : 0));
+        $endM = ($m[5] ?? '') !== '' ? (int)$m[5] : (int)$m[2];
+        if ($y && min((int)$m[2], $endM) >= 1 && max((int)$m[2], $endM) <= 12) {
+            $period = ['from' => sprintf('%04d-%02d', $y, $m[2]), 'to' => sprintf('%04d-%02d', ($m[4] ?? '') !== '' ? $m[4] : $y, $endM)];
+            if ($period['to'] < $period['from']) $period['to'] = sprintf('%04d-%02d', $y + 1, $endM);
+        }
+    }
+    return ['title' => $title, 'title_size' => $p && $head ? sh_hx_title_size($head, $p) : null, 'period' => $period, 'title_scan' => SITEHUB_REPORT_TITLE_SCAN];
 }
 
 /* ── 양식 읽기 ─────────────────────────────────────────────────────────────────── */
@@ -493,39 +518,59 @@ function sitehub_report_analyze(string $path): array {
     $s['inspector'] = (string)$inspector;
     $s['remark'] = (string)$remark;
 
-    $titleP = sh_hx_title_para($docs, $T);
-    $titleSize = $titleP && $head ? sh_hx_title_size($head, $titleP) : null;
-    $title = $titleP ? trim(sh_hx_para_text($titleP)) : '';
-    $period = null;
-    if ($title && preg_match(SH_HX_PERIOD_RE, $title, $m)) {
-        $period = ['from' => sprintf('%04d-%02d', $m[1], $m[2]), 'to' => sprintf('%04d-%02d', $m[4] !== '' && $m[4] !== null ? $m[4] : $m[1], $m[5])];
-        if ($period['to'] < $period['from']) $period['to'] = sprintf('%04d-%02d', (int)$m[1] + 1, $m[5]);
-    }
-
     return [
         'analysis' => [
-            'title' => $title, 'title_size' => $titleSize, 'period' => $period, 'columns' => $cols, 'has_result' => $hasResult,
+            'columns' => $cols, 'has_result' => $hasResult,
             'head' => array_map(fn($tc) => trim(preg_replace('/\s+/u', ' ', sh_hx_cell_text($tc))), $headCells),
             'sample_rows' => count($samples), 'samples' => array_slice($samples, 0, 6),
             'fields' => ['date' => $dateText, 'target' => $target, 'inspector' => $inspector, 'remark' => $remark],
-        ],
+        ] + sitehub_report_title_info($docs, $T, $head),
         'settings' => $s,
     ];
 }
 
 /* ── 채우기 ─────────────────────────────────────────────────────────────────────── */
 
-/** 'YYYY년 M월 ~ M월' 기간 글 — 양식이 끝 연도·일까지 적었으면 같은 모양으로 */
+/** 기간 글 — 여러 달이면 'YYYY년 M월 ~ M월', 한 달이면 'YYYY년 M월'. 연도·일은 원래 글에 적힌 모양을 따른다 */
 function sitehub_report_period_text(array $m, string $from, string $to): string {
     $f = strtotime($from); $t = strtotime($to);
-    $endYear = ($m[4] ?? '') !== '' || date('Y', $f) !== date('Y', $t);
+    $hasYear = ($m[1] ?? '') !== '';
+    $endYear = ($m[4] ?? '') !== '' || ($hasYear && date('Y', $f) !== date('Y', $t));
     $days = ($m[3] ?? '') !== '';
-    return date('Y', $f) . '년 ' . date('n', $f) . '월' . ($days ? ' ' . date('j', $f) . '일' : '')
-         . ' ~ ' . ($endYear ? date('Y', $t) . '년 ' : '') . date('n', $t) . '월' . ($days ? ' ' . date('j', $t) . '일' : '');
+    $start = ($hasYear ? date('Y', $f) . '년 ' : '') . date('n', $f) . '월' . ($days ? ' ' . date('j', $f) . '일' : '');
+    if (!$days && date('Y-m', $f) === date('Y-m', $t)) return $start;
+    return $start . ' ~ ' . ($endYear ? date('Y', $t) . '년 ' : '') . date('n', $t) . '월' . ($days ? ' ' . date('j', $t) . '일' : '');
+}
+
+/** 제목의 기간을 고른 기간으로 — 달이 없는 제목은 그대로. '2026년도 유지보수 내역서(9월)' 처럼 떨어져 있는 연도도 함께 옮긴다 */
+function sitehub_report_title_text(string $title, string $from, string $to): string {
+    if (!preg_match(SH_HX_MONTH_RE, $title, $m)) return $title;
+    $title = preg_replace_callback(SH_HX_MONTH_RE, fn($m) => sitehub_report_period_text($m, $from, $to), $title, 1);
+    return ($m[1] ?? '') !== '' ? $title : preg_replace(SH_HX_YEAR_RE, substr($from, 0, 4), $title, 1);
+}
+
+/** 이 기간의 제목 — 규칙에 적은 제목이 있으면 그것, 없으면 양식 제목 */
+function sitehub_report_title(?array $tpl, string $from, string $to): string {
+    if (!$tpl) return '';
+    $base = trim((string)($tpl['settings']['title'] ?? '')) ?: (string)($tpl['analysis']['title'] ?? '');
+    return sitehub_report_title_text($base, $from, $to);
+}
+
+/** 제목 문단 채우기 — 기간만 다르면 그 자리만 바꿔 조각마다의 글자 모양을 살리고, 글이 다르면 통째로 바꾼다 */
+function sitehub_report_fill_title(DOMElement $p, string $title, string $from, string $to): string {
+    $text = sh_hx_para_text($p);
+    $auto = sitehub_report_title_text($text, $from, $to);
+    $want = trim($title) !== '' ? trim($title) : trim($auto);
+    if ($want === trim($auto) && preg_match(SH_HX_MONTH_RE, $text, $m)) {
+        sh_hx_para_replace($p, SH_HX_MONTH_RE, fn($m) => sitehub_report_period_text($m, $from, $to));
+        if (($m[1] ?? '') === '') sh_hx_para_replace($p, SH_HX_YEAR_RE, fn() => substr($from, 0, 4));
+    }
+    if (trim(sh_hx_para_text($p)) !== $want) sh_hx_para_set($p, (preg_match('/^[ \x{3000}]+/u', $text, $l) ? $l[0] : '') . $want);
+    return $want;
 }
 
 /**
- * 양식에 채워 새 파일로 — $r: from, to(Y-m-d), report_date, target, inspector, remark, rows[{date, lines[], result}], settings
+ * 양식에 채워 새 파일로 — $r: from, to(Y-m-d), title(비우면 양식 제목의 기간만 바꿈), report_date, target, inspector, remark, rows[{date, lines[], result}], settings
  * 내용 행은 양식의 첫 내용 행을 복제한다. 행 번호(rowAddr)·행 수(rowCnt)는 다시 매긴다.
  */
 function sitehub_report_fill(string $tplPath, string $outPath, array $r): array {
@@ -602,12 +647,7 @@ function sitehub_report_fill(string $tplPath, string $outPath, array $r): array 
         }
         if ($tbl->getAttribute('pageBreak') === 'NONE' && count($gen) > $T['end'] - $T['start']) $tbl->setAttribute('pageBreak', 'CELL');   // 늘어난 표가 쪽을 넘으면 나뉘게
 
-        // 제목 기간
-        $title = '';
-        if ($titleP) {
-            sh_hx_para_replace($titleP, SH_HX_PERIOD_RE, fn($m) => sitehub_report_period_text($m, $r['from'], $r['to']));
-            $title = trim(sh_hx_para_text($titleP));
-        }
+        $title = $titleP ? sitehub_report_fill_title($titleP, (string)($r['title'] ?? ''), $r['from'], $r['to']) : '';
 
         foreach ($docs as $name => $doc) {
             $zip->addFromString($name, $doc->saveXML());
@@ -864,13 +904,12 @@ function sitehub_report_tpl(PDO $pdo, int $siteId): ?array {
     $t['analysis'] = json_decode((string)$t['analysis'], true) ?: [];
     $t['settings'] = (json_decode((string)$t['settings'], true) ?: []) + SITEHUB_REPORT_DEFAULTS;
     $t['exists'] = is_file(sitehub_report_dir('tpl') . '/' . $t['file_path']);
-    if ($t['exists'] && !array_key_exists('title_size', $t['analysis'])) {   // 제목 크기를 기록하기 전에 올린 양식 — 한 번 재서 남긴다
+    if ($t['exists'] && (int)($t['analysis']['title_scan'] ?? 0) < SITEHUB_REPORT_TITLE_SCAN) {   // 예전 규칙으로 읽은 양식 — 제목만 한 번 다시 찾아 남긴다
         try {
             [$zip, $docs] = sitehub_hwpx_open(sitehub_report_dir('tpl') . '/' . $t['file_path']);
             $head = sh_hx_header($zip);
             $zip->close();
-            $p = sh_hx_title_para($docs, sh_hx_find_table($docs));
-            $t['analysis']['title_size'] = $p && $head ? sh_hx_title_size($head, $p) : null;
+            $t['analysis'] = sitehub_report_title_info($docs, sh_hx_find_table($docs), $head) + $t['analysis'];
             $pdo->prepare("UPDATE lab_report_templates SET analysis = ? WHERE site_id = ?")->execute([json_encode($t['analysis'], JSON_UNESCAPED_UNICODE), $siteId]);
         } catch (Throwable $e) { /* 못 재면 표시만 빠진다 */ }
     }
@@ -931,6 +970,10 @@ function sitehub_report_tpl_save(PDO $pdo, array $me, int $siteId, array $file):
     return sitehub_report_tpl($pdo, $siteId);
 }
 
+function sitehub_report_clean_title($v): string {
+    return mb_substr(trim((string)preg_replace('/\s+/u', ' ', (string)$v)), 0, 300);
+}
+
 /** 규칙 저장 — 아는 칸만, 범위 안의 값만 */
 function sitehub_report_clean_settings(array $in, array $base): array {
     $s = $base + SITEHUB_REPORT_DEFAULTS;
@@ -938,6 +981,7 @@ function sitehub_report_clean_settings(array $in, array $base): array {
     foreach (['mon_text' => 200, 'mon_result' => 60, 'month_text' => 500, 'work_result' => 60, 'inline_sep' => 10, 'target' => 300, 'inspector' => 100, 'remark' => 1000] as $k => $max) {
         if (array_key_exists($k, $in)) $s[$k] = mb_substr(str_replace("\r", '', (string)$in[$k]), 0, $max);
     }
+    if (array_key_exists('title', $in)) $s['title'] = sitehub_report_clean_title($in['title']);
     foreach (['month_on', 'incidents', 'holiday_shift'] as $k) if (array_key_exists($k, $in)) $s[$k] = $in[$k] ? 1 : 0;
     if (isset($in['hist_status'])) $s['hist_status'] = $in['hist_status'] === 'open' ? 'open' : 'done';
     if (isset($in['hist_date'])) $s['hist_date'] = $in['hist_date'] === 'req' ? 'req' : 'done';
@@ -996,7 +1040,7 @@ function sitehub_report_build(PDO $pdo, array $me, array $site, array $in): arra
     $stored = 'site' . (int)$site['id'] . '_' . date('YmdHis') . '_' . bin2hex(random_bytes(3)) . '.hwpx';
     $out = sitehub_report_dir('out') . '/' . $stored;
     $res = sitehub_report_fill(sitehub_report_dir('tpl') . '/' . $tpl['file_path'], $out,
-        ['from' => $from, 'to' => $to, 'report_date' => $reportDate, 'rows' => $rows, 'settings' => $tpl['settings']] + $fields);
+        ['from' => $from, 'to' => $to, 'title' => sitehub_report_clean_title($in['title'] ?? '') ?: sitehub_report_title($tpl, $from, $to), 'report_date' => $reportDate, 'rows' => $rows, 'settings' => $tpl['settings']] + $fields);
     // PDF 는 채운 hwpx 를 다시 읽어 그린다 — 실패해도 hwpx 는 남기고 이유만 알린다(받을 때 다시 만들어 본다)
     $pdfError = null;
     try { sitehub_report_make_pdf($out, $res['title']); } catch (Throwable $e) { $pdfError = $e->getMessage(); }

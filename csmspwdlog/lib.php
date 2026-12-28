@@ -149,6 +149,47 @@ function csmspwdlog_dm_text(array $school, array $accounts, bool $mask = false):
     return implode("\n", $lines);
 }
 
+/** 계정에서 빠진 것 → '계정 없음' | 'ID 미입력' | '비밀번호 미입력' | 'ID·비밀번호 일부 미입력' | ''(다 있음) */
+function csmspwdlog_missing(array $accounts): string {
+    if (!$accounts) return '계정 없음';
+    $noId = false; $noPw = false;
+    foreach ($accounts as $a) {
+        if ($a['id'] === '') $noId = true;
+        if ($a['pw'] === '') $noPw = true;
+    }
+    if ($noId && $noPw) return 'ID·비밀번호 일부 미입력';
+    return $noId ? 'ID 미입력' : ($noPw ? '비밀번호 미입력' : '');
+}
+
+/**
+ * 계정이 비어 있는 대학을 누가 요청했는지 담당자에게 알리는 DM 문구. 계정 값은 싣지 않는다.
+ * $items: [['school'=>csmspwdlog_find 의 한 줄, 'missing'=>csmspwdlog_missing 결과], …]
+ */
+function csmspwdlog_notify_text(string $name, string $userId, array $items): string {
+    $lines = [':warning: *EnvHub 에 관리자 계정이 비어 있는 대학을 요청했습니다*',
+              '요청자: ' . trim(csmspwdlog_slack_esc($name) . " <@{$userId}>")];
+    foreach ($items as $it) {
+        $s = $it['school'];
+        $lines[] = sprintf('• *%s*%s · %s · %s — %s', csmspwdlog_slack_esc($s['name']),
+                           $s['ver'] !== '' ? ' (' . csmspwdlog_slack_esc($s['ver']) . ')' : '',
+                           $s['env'] === 'ops' ? '운영' : '테스트', csmspwdlog_slack_esc($s['url']), $it['missing']);
+    }
+    return implode("\n", $lines);
+}
+
+/** 알림 받을 사람(쉼표 구분, 슬랙 멤버 ID 또는 이메일) → 슬랙 멤버 ID 목록. 이메일은 users.lookupByEmail 로 찾는다. */
+function csmspwdlog_notify_targets(string $spec, string $token): array {
+    $out = [];
+    foreach (preg_split('~[,\s]+~', trim($spec), -1, PREG_SPLIT_NO_EMPTY) as $t) {
+        if (strpos($t, '@') !== false) {
+            $r = csmspwdlog_slack('users.lookupByEmail', $token, ['email' => $t]);
+            $t = !empty($r['ok']) ? (string)($r['user']['id'] ?? '') : '';
+        }
+        if (preg_match('~^[UW][A-Z0-9]{5,}$~', $t)) $out[$t] = true;
+    }
+    return array_keys($out);
+}
+
 function csmspwdlog_curl_ca(): array {
     if (is_file((string)ini_get('curl.cainfo'))) return [];
     foreach ([(string)ini_get('openssl.cafile'), dirname(__DIR__) . '/core/cacert.pem'] as $ca) {

@@ -1,6 +1,6 @@
 <?php
 /**
- * ClusterAgent — 시도 하나의 결과·리더와 문답·변경 내용 보기.
+ * ClusterAgent — 시도 하나의 결과·리더와 문답·서버 명령·변경 내용 보기.
  */
 require_once __DIR__ . '/inc/bootstrap.php';
 require_once __DIR__ . '/inc/layout.php';
@@ -21,19 +21,23 @@ if (!$attempt) {
     exit;
 }
 
-$tab = bcl_page_attempt_tab($_GET['tab'] ?? null);
 $running = $attempt['status'] === 'running';
+$tab = bcl_page_attempt_tab($_GET['tab'] ?? null, $running);
+$live = bcl_page_live(bcl_db(), $attempt['attempt_id'], 0);
 $messages = $attempt['log'] === null ? [] : bcl_page_conversation($attempt['log']['text']);
+$talk = bcl_page_split_conversation($messages ?? []);
 $patch_lines = $attempt['patch'] === null ? [] : bcl_page_patch_lines($attempt['patch']['text']);
 $patch_files = count(array_filter($patch_lines, fn($line) => str_starts_with($line['text'], '+++ ')));
 $has_result = $attempt['result'] !== null && $attempt['result']['text'] !== '';
 
-$counts = ['result' => null, 'chat' => $messages ? count($messages) : null, 'patch' => $patch_files ?: null];
-$filled = ['result' => $has_result, 'chat' => $messages !== [], 'patch' => $patch_lines !== []];
-$file_kind = ['result' => 'result', 'chat' => 'log', 'patch' => 'patch'];
+$counts = ['live' => null, 'result' => null, 'chat' => intdiv(count($talk['chat']) + 1, 2) ?: null, 'remote' => count($talk['remote']) ?: null, 'patch' => $patch_files ?: null];
+$filled = ['live' => $running || $live['next'] > 0, 'result' => $has_result, 'chat' => $talk['chat'] !== [], 'remote' => $talk['remote'] !== [], 'patch' => $patch_lines !== []];
+$file_kind = ['live' => '', 'result' => 'result', 'chat' => 'log', 'remote' => 'log', 'patch' => 'patch'];
 $notes = [
+    'live' => '작업 PC 의 Claude 가 하는 말과 도구 사용을 몇 초 간격으로 받아 보여 줍니다.',
     'result' => '작업 PC 의 Claude 가 마지막에 남긴 답입니다.',
-    'chat' => '작업 PC 가 묻고(왼쪽) 리더 PC 가 답한(오른쪽) 내용입니다.',
+    'chat' => '태스크를 맡은 Claude 가 막혔을 때 묻고 리더가 답한 내용입니다.',
+    'remote' => '이 태스크가 대학 서버에서 실행한 명령입니다.',
     'patch' => '이 시도가 바꾼 코드입니다.' . ($patch_files ? " 파일 {$patch_files}개." : ''),
 ];
 $kind = $file_kind[$tab];
@@ -41,7 +45,7 @@ $download = 'download.php?attempt=' . $attempt['attempt_id'] . '&kind=' . $kind;
 
 bcl_page_head($me, "{$attempt['piece_id']} #{$attempt['attempt_no']} · {$attempt['job_title']} · ClusterAgent");
 ?>
-<div class="wrap" <?= $running ? 'data-refresh="5"' : '' ?>>
+<div class="wrap" <?= $running && $tab !== 'live' ? 'data-refresh="5"' : '' ?>>
   <div class="crumb">
     <a href="index.php">ClusterAgent</a> <span>›</span>
     <a href="view.php?id=<?= h(urlencode($attempt['job_id'])) ?>"><?= h($attempt['job_title']) ?></a> <span>›</span>
@@ -76,9 +80,20 @@ bcl_page_head($me, "{$attempt['piece_id']} #{$attempt['attempt_no']} · {$attemp
       <?php if (in_array($kind, $attempt['files'], true)): ?><a class="btn small" href="<?= h($download) ?>">원본 내려받기</a><?php endif; ?>
     </div>
 
-    <?php if ($tab === 'result'): ?>
+    <?php if ($tab === 'live'): ?>
+      <div class="live<?= $running ? ' on' : '' ?>" data-attempt="<?= (int)$attempt['attempt_id'] ?>"<?= $running ? ' data-reload-on-end' : '' ?>>
+        <div class="live-bar">
+          <span class="live-dot"></span>
+          <span class="live-state"><?= $running ? '실행 중' : '끝난 시도' ?></span>
+          <span class="live-pc"><?= h($attempt['node_id']) ?></span>
+          <label class="live-follow"><input type="checkbox" checked> 새 출력 따라가기</label>
+        </div>
+        <pre class="live-out" tabindex="0" aria-live="off"></pre>
+        <p class="live-empty"><?= $running ? '아직 받은 출력이 없습니다. 노드가 보내는 대로 여기에 나옵니다.' : '이 시도는 실시간 출력을 남기지 않았습니다. 노드 프로그램이 옛 버전이면 보내지 않습니다.' ?></p>
+      </div>
+    <?php elseif ($tab === 'result'): ?>
       <?php if ($has_result): ?>
-        <pre class="md-src"><?= h($attempt['result']['text']) ?></pre>
+        <pre class="md-src"><?= h(bcl_page_md_src($attempt['result']['text'])) ?></pre>
         <?php if ($attempt['result']['cut']): ?><p class="cut-note">앞부분만 보입니다. 전체는 원본을 내려받아 확인하세요.</p><?php endif; ?>
       <?php else: ?>
         <p class="panel-empty"><?= $running ? '아직 진행 중입니다. 끝나면 여기에 결과가 나옵니다.' : '남긴 결과가 없습니다.' ?></p>
@@ -87,16 +102,33 @@ bcl_page_head($me, "{$attempt['piece_id']} #{$attempt['attempt_no']} · {$attemp
     <?php elseif ($tab === 'chat'): ?>
       <?php if ($messages === null): ?>
         <p class="panel-empty">대화 기록을 읽을 수 없습니다. 원본을 내려받아 확인하세요.</p>
-      <?php elseif (!$messages): ?>
+      <?php elseif (!$talk['chat']): ?>
         <p class="panel-empty">리더에게 물은 것이 없습니다.</p>
       <?php else: ?>
         <div class="chat">
-          <?php foreach ($messages as $message): ?>
-            <?php $ask = $message['from'] === $attempt['node_id']; ?>
+          <?php foreach ($talk['chat'] as $i => $message): ?>
+            <?php $ask = $i % 2 === 0; ?>
             <div class="msg <?= $ask ? 'ask' : 'answer' ?>">
-              <div class="msg-meta"><b><?= $ask ? '작업 PC' : '리더' ?></b> <?= h($message['from']) ?> · <?= h(bcl_page_time($message['t'])) ?></div>
-              <div class="msg-text"><?= h($message['text']) ?></div>
+              <div class="msg-meta"><b><?= $ask ? '질문' : '리더의 답' ?></b> <?= h(bcl_page_time($message['t'])) ?></div>
+              <pre class="md-src msg-text"><?= h(bcl_page_md_src($message['text'])) ?></pre>
             </div>
+          <?php endforeach; ?>
+        </div>
+      <?php endif; ?>
+
+    <?php elseif ($tab === 'remote'): ?>
+      <?php if ($messages === null): ?>
+        <p class="panel-empty">대화 기록을 읽을 수 없습니다. 원본을 내려받아 확인하세요.</p>
+      <?php elseif (!$talk['remote']): ?>
+        <p class="panel-empty"><?= $running ? '아직 진행 중입니다. 끝나면 여기에 나옵니다.' : '서버에서 실행한 명령이 없습니다.' ?></p>
+      <?php else: ?>
+        <div class="cmds">
+          <?php foreach ($talk['remote'] as $command): ?>
+            <details class="cmd">
+              <summary><b><?= h($command['target']) ?></b><code><?= h(mb_strimwidth($command['command'], 0, 160, '…', 'UTF-8')) ?></code><span><?= h(bcl_page_time($command['t'])) ?></span></summary>
+              <pre><?= h($command['command']) ?></pre>
+              <p><?= h($command['outcome']) ?></p>
+            </details>
           <?php endforeach; ?>
         </div>
       <?php endif; ?>
@@ -111,7 +143,7 @@ bcl_page_head($me, "{$attempt['piece_id']} #{$attempt['attempt_no']} · {$attemp
     <?php endif; ?>
   </section>
 </div>
-<?php if ($tab === 'result' && $has_result): ?>
+<?php if (($tab === 'result' && $has_result) || ($tab === 'chat' && $talk['chat'])): ?>
 <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
 <?php endif; ?>

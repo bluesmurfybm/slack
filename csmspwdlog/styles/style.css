@@ -25,8 +25,9 @@ th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line);
 th { background:var(--bg2); color:var(--muted); font-weight:600; font-size:12px; white-space:nowrap; }
 tbody tr:last-child td { border-bottom:0; }
 tbody tr:hover { background:var(--bg2); }
+.c-no { width:64px; white-space:nowrap; text-align:center; font-variant-numeric:tabular-nums; color:#8a8f98; }
 .c-at { width:140px; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.c-ver { width:70px; white-space:nowrap; }
+.c-ver { width:70px; white-space:nowrap; text-align:center; }
 .c-env { width:80px; }
 .c-res { width:170px; }
 .c-url { word-break:break-all; color:var(--muted); }

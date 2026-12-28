@@ -9,6 +9,7 @@
 function schooltodo_sheets_all($ctx, $withArchived = false) {
     $pdo = $ctx['pdo'];
     $envs = schooltodo_school_envs($pdo);
+    $created = schooltodo_school_created($pdo);
     $cells = [];
     foreach ($pdo->query("SELECT sheet_id, school_id, `status` FROM schooltodo_cells") as $r) {
         $cells[(int)$r['sheet_id']][(int)$r['school_id']] = $r['status'];
@@ -16,15 +17,29 @@ function schooltodo_sheets_all($ctx, $withArchived = false) {
 
     $favorites = schooltodo_favorite_ids($pdo, schooltodo_my_id($ctx['identity']));
     $sheets = [];
-    $where = $withArchived ? '' : "WHERE archived_at = ''";
-    foreach ($pdo->query("SELECT * FROM schooltodo_sheets {$where} ORDER BY id") as $r) {
-        if (!schooltodo_can_view($pdo, $ctx['identity'], $r)) continue;
+    foreach (schooltodo_sheets_visible($ctx, $withArchived) as $r) {
         $stages = schooltodo_stages($r);
         $rows = [];
         foreach ($envs as $schoolId => $env) {
-            $rows[] = schooltodo_stage_row($stages, $env, $cells[(int)$r['id']][$schoolId] ?? SCHOOLTODO_STATUS_TODO);
+            $rows[] = schooltodo_stage_row($stages, $env, $cells[(int)$r['id']][$schoolId] ?? schooltodo_status_unset($r, $created[$schoolId]));
         }
         $sheets[] = schooltodo_sheet_out($r, schooltodo_summary($stages, $rows), $favorites);
+    }
+    return $sheets;
+}
+
+/**
+ * 요청한 사람이 볼 수 있는 시트.
+ * @param array{config: array<string, mixed>, pdo: PDO, identity: array<string, mixed>|null} $ctx
+ * @param bool $withArchived
+ * @return array<string, mixed>[] schooltodo_sheets 행
+ */
+function schooltodo_sheets_visible($ctx, $withArchived) {
+    $pdo = $ctx['pdo'];
+    $where = $withArchived ? '' : "WHERE archived_at = ''";
+    $sheets = [];
+    foreach ($pdo->query("SELECT * FROM schooltodo_sheets {$where} ORDER BY id") as $r) {
+        if (schooltodo_can_view($pdo, $ctx['identity'], $r)) $sheets[] = $r;
     }
     return $sheets;
 }
@@ -70,7 +85,7 @@ function schooltodo_sheet_rows($pdo, $sheet) {
     $sheetId = (int)$sheet['id'];
     $stages = schooltodo_stages($sheet);
     $access = schooltodo_school_access($pdo);
-    $st = $pdo->prepare("SELECT s.id AS school_id, s.name, s.ver, s.dev, s.ops, c.status, c.note, c.updated_by, c.updated_at
+    $st = $pdo->prepare("SELECT s.id AS school_id, s.name, s.ver, s.dev, s.ops, s.created_at, c.status, c.note, c.updated_by, c.updated_at
                          FROM schools s
                          LEFT JOIN schooltodo_cells c ON c.school_id = s.id AND c.sheet_id = ?
                          WHERE s.active = 1
@@ -80,14 +95,7 @@ function schooltodo_sheet_rows($pdo, $sheet) {
     $rows = [];
     foreach ($st as $r) {
         $a = $access[(int)$r['school_id']] ?? ['vpn' => [], 'repo' => '', 'test_srv' => false];
-        sort($a['vpn']);
-        $rows[] = [
-            'school_id' => (int)$r['school_id'],
-            'name' => (string)$r['name'],
-            'code' => schooltodo_school_code($a['repo'], (string)$r['dev']),
-            'ver' => (string)$r['ver'],
-            'vpn' => implode(', ', array_unique($a['vpn'])),
-        ] + schooltodo_stage_row($stages, schooltodo_school_env($r, $a), $r['status'] ?? SCHOOLTODO_STATUS_TODO) + [
+        $rows[] = schooltodo_school_out(['id' => $r['school_id']] + $r, $a) + schooltodo_stage_row($stages, schooltodo_school_env($r, $a), $r['status'] ?? schooltodo_status_unset($sheet, (string)$r['created_at'])) + [
             'note' => (string)($r['note'] ?? ''),
             'updated_by' => (string)($r['updated_by'] ?? ''),
             'updated_at' => (string)($r['updated_at'] ?? ''),
@@ -165,20 +173,28 @@ function schooltodo_sheet_detail($ctx, $id, $status, $sort = null) {
 /**
  * 대학 행을 정렬한다.
  * @param array[] $rows
- * @param string $sort
+ * @param string $sort 쉼표로 이은 정렬 열(내림차순은 앞에 -)
  * @param string[] $stages 시트의 단계
  * @return array[]
  */
 function schooltodo_rows_sort($rows, $sort, $stages) {
-    $desc = str_starts_with($sort, '-');
-    $key = $desc ? substr($sort, 1) : $sort;
-    if (!in_array($key, SCHOOLTODO_SORTS, true)) {
-        throw new SchooltodoError('sort 는 ' . implode(', ', SCHOOLTODO_SORTS) . ' 중 하나여야 합니다(내림차순은 앞에 -)', 422);
+    $dirs = [];
+    foreach (explode(',', $sort) as $item) {
+        $desc = str_starts_with($item, '-');
+        $key = $desc ? substr($item, 1) : $item;
+        if (!in_array($key, SCHOOLTODO_SORTS, true) || isset($dirs[$key])) {
+            throw new SchooltodoError('sort 는 ' . implode(', ', SCHOOLTODO_SORTS) . ' 중에서 골라 쉼표로 잇고, 같은 열은 한 번만 씁니다(내림차순은 앞에 -)', 422);
+        }
+        $dirs[$key] = $desc ? -1 : 1;
     }
-    $value = $key === 'status' ? fn($r) => array_search($r['status'], $stages, true) : fn($r) => $r[$key];
-    usort($rows, fn($a, $b) => ($desc ? -1 : 1) * strnatcmp((string)$value($a), (string)$value($b))
-        ?: strnatcmp($a['ver'], $b['ver'])
-        ?: strnatcmp($a['name'], $b['name']));
+    $value = fn($r, $key) => $key === 'status' ? array_search($r['status'], $stages, true) : $r[$key];
+    usort($rows, function ($a, $b) use ($dirs, $value) {
+        foreach ($dirs as $key => $dir) {
+            $c = strnatcmp((string)$value($a, $key), (string)$value($b, $key));
+            if ($c) return $dir * $c;
+        }
+        return strnatcmp($a['ver'], $b['ver']) ?: strnatcmp($a['name'], $b['name']);
+    });
     return $rows;
 }
 

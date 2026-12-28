@@ -1,6 +1,6 @@
 <?php
 /**
- * 작업·조각·시도·노드 조회와 작업 등록.
+ * 작업·태스크·시도·노드 조회와 작업 등록.
  */
 
 /**
@@ -24,8 +24,8 @@ function bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model 
     if (!is_array($repos) || array_filter($repos, fn($repo) => !is_string($repo) || $repo === '')) {
         throw new InvalidArgumentException('repos 값 오류');
     }
-    if (!in_array($model, BCL_MODELS, true)) throw new InvalidArgumentException('model 값 오류');
-    if (!in_array($effort, BCL_EFFORTS, true)) throw new InvalidArgumentException('effort 값 오류');
+    if (!in_array($model, [BCL_AUTO, ...BCL_MODELS], true)) throw new InvalidArgumentException('model 값 오류');
+    if (!in_array($effort, [BCL_AUTO, ...BCL_EFFORTS], true)) throw new InvalidArgumentException('effort 값 오류');
 
     $pdo->beginTransaction();
     try {
@@ -44,7 +44,7 @@ function bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model 
 }
 
 /**
- * 작업 하나를 조각·시도와 함께 가져온다.
+ * 작업 하나를 태스크·시도와 함께 가져온다.
  * @param PDO $pdo
  * @param string $job_key
  * @return array|null
@@ -120,6 +120,48 @@ function bcl_job_cancel($pdo, $job_key, $email, $is_admin, $now)
         $pdo->prepare("UPDATE bcl_jobs SET state = 'failed', fail_reason = ?, finished_at = ? WHERE id = ?")
             ->execute([BCL_CANCEL_REASON, $now, $job['id']]);
         portal_api_temp_token_delete($pdo, bcl_bot_token_ref($job_key));
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/**
+ * 다시 시도할 수 있는 작업인지.
+ * @param array{state: string, submitter: string} $job
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @return bool
+ */
+function bcl_job_retryable($job, $email, $is_admin)
+{
+    return $job['state'] === 'failed' && ($is_admin || strtolower($job['submitter']) === strtolower($email));
+}
+
+/**
+ * 실패한 작업을 다시 시도한다.
+ * @param PDO $pdo
+ * @param string $job_key
+ * @param string $email 포털 이메일
+ * @param bool $is_admin 포털 관리자인지
+ * @throws InvalidArgumentException 없는 작업이거나 다시 시도할 수 없을 때
+ */
+function bcl_job_retry($pdo, $job_key, $email, $is_admin)
+{
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare("SELECT id, state, submitter FROM bcl_jobs WHERE job_key = ? FOR UPDATE");
+        $st->execute([$job_key]);
+        $job = $st->fetch();
+        if (!$job) throw new InvalidArgumentException('등록되지 않은 작업');
+        if (!bcl_job_retryable($job, $email, $is_admin)) throw new InvalidArgumentException('작업을 다시 시도할 수 없음');
+
+        $pdo->prepare("UPDATE bcl_jobs SET state = 'open', fail_reason = NULL, finished_at = NULL, lease_until = 0 WHERE id = ?")
+            ->execute([$job['id']]);
+        $pdo->prepare("UPDATE bcl_attempts a JOIN bcl_pieces p ON p.id = a.piece_id SET a.closed_by = ?
+                        WHERE p.job_id = ? AND p.state <> 'done' AND a.status = 'lost' AND a.closed_by IS NULL")
+            ->execute([BCL_RETRY_CLOSED_BY, $job['id']]);
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
@@ -242,18 +284,100 @@ function bcl_nodes_live($pdo, $now)
     $st = $pdo->prepare("SELECT * FROM bcl_nodes WHERE last_seen >= ? ORDER BY node_id");
     $st->execute([$now - BCL_NODE_TTL_S]);
 
-    return array_map(function ($row) {
-        return [
-            'node_id' => $row['node_id'],
-            'account' => $row['account'],
-            'addr' => $row['addr'],
-            'free_cpu' => (float)$row['free_cpu'],
-            'free_mem' => (int)$row['free_mem'],
-            'running' => (int)$row['running'],
-            'attempts' => json_decode($row['attempts'], true),
-            'last_seen' => (int)$row['last_seen'],
-        ];
+    return array_map('bcl_node_shape', $st->fetchAll());
+}
+
+/**
+ * 노드 행을 규약의 node 모양으로 바꾼다.
+ * @param array $row bcl_nodes 행
+ * @return array{node_id: string, account: string, addr: string, free_cpu: float, free_mem: int, running: int, attempts: mixed, last_seen: int}
+ */
+function bcl_node_shape($row)
+{
+    return [
+        'node_id' => $row['node_id'],
+        'account' => $row['account'],
+        'addr' => $row['addr'],
+        'free_cpu' => (float)$row['free_cpu'],
+        'free_mem' => (int)$row['free_mem'],
+        'running' => (int)$row['running'],
+        'attempts' => json_decode($row['attempts'], true),
+        'last_seen' => (int)$row['last_seen'],
+    ];
+}
+
+/**
+ * 최근에 신호가 있던 노드 목록.
+ * @param PDO $pdo
+ * @param int $now
+ * @return array{node_id: string, account: string, addr: string, free_cpu: float, free_mem: int, running: int, attempts: mixed, last_seen: int, live: bool}[]
+ */
+function bcl_nodes_recent($pdo, $now)
+{
+    $st = $pdo->prepare("SELECT * FROM bcl_nodes WHERE last_seen >= ?
+                         ORDER BY (last_seen >= ?) DESC, node_id");
+    $st->execute([$now - BCL_NODE_RECENT_S, $now - BCL_NODE_TTL_S]);
+
+    return array_map(function ($row) use ($now) {
+        return bcl_node_shape($row) + ['live' => (int)$row['last_seen'] >= $now - BCL_NODE_TTL_S];
     }, $st->fetchAll());
+}
+
+/**
+ * 노드별로 리더를 맡고 있는 열린 작업 번호.
+ * @param PDO $pdo
+ * @param int $now
+ * @return array<string, string[]>
+ */
+function bcl_jobs_led_by_node($pdo, $now)
+{
+    $st = $pdo->prepare("SELECT leader, job_key FROM bcl_jobs
+                         WHERE state = 'open' AND leader IS NOT NULL AND lease_until >= ? ORDER BY id");
+    $st->execute([$now]);
+
+    $led = [];
+    foreach ($st->fetchAll() as $row) $led[$row['leader']][] = $row['job_key'];
+
+    return $led;
+}
+
+/**
+ * 열린 작업의 실행 중·대기 태스크 수와 열린 작업 수.
+ * @param PDO $pdo
+ * @return array{running: int, pending: int, open_jobs: int}
+ */
+function bcl_pieces_count_open($pdo)
+{
+    $counts = ['running' => 0, 'pending' => 0, 'open_jobs' => (int)$pdo->query("SELECT COUNT(*) FROM bcl_jobs WHERE state = 'open'")->fetchColumn()];
+
+    $rows = $pdo->query("SELECT p.state, COUNT(*) AS n FROM bcl_pieces p JOIN bcl_jobs j ON j.id = p.job_id
+                         WHERE j.state = 'open' AND p.state IN ('running', 'pending') GROUP BY p.state")->fetchAll();
+    foreach ($rows as $row) $counts[$row['state']] = (int)$row['n'];
+
+    return $counts;
+}
+
+/**
+ * 저장된 after_keys 값을 문자열 목록으로 푼다.
+ * @param string|null $json after_keys 열 값
+ * @return string[]
+ */
+function bcl_after_keys_decode($json)
+{
+    $keys = json_decode((string)$json, true);
+    if (!is_array($keys) || !array_is_list($keys)) return [];
+
+    return array_values(array_filter($keys, 'is_string'));
+}
+
+/**
+ * 뺀 태스크를 걸러 낸다.
+ * @param array[] $pieces
+ * @return array[]
+ */
+function bcl_pieces_in_plan($pieces)
+{
+    return array_values(array_filter($pieces, fn($piece) => $piece['state'] !== 'removed'));
 }
 
 /**
@@ -293,18 +417,27 @@ function bcl_jobs_shape($pdo, $jobs)
                 'closed_by' => $row['closed_by'],
                 'model_used' => $row['model_used'],
                 'effort_used' => $row['effort_used'],
+                'ok' => $row['ok'] === null ? null : (bool)$row['ok'],
             ];
         }
     }
 
     $pieces_by_job = [];
     foreach ($piece_rows as $row) {
+        $attempts = $attempts_by_piece[$row['id']] ?? [];
+        $done = array_filter($attempts, function ($attempt) {
+            return $attempt['status'] === 'done';
+        });
         $pieces_by_job[$row['job_id']][] = [
             'piece_id' => $row['piece_key'],
             'repo' => $row['repo'],
             'desc' => $row['piece_desc'],
+            'after' => bcl_after_keys_decode($row['after_keys']),
+            'model' => $row['model'],
+            'effort' => $row['effort'],
             'state' => $row['state'],
-            'attempts' => $attempts_by_piece[$row['id']] ?? [],
+            'ok' => $done ? end($done)['ok'] : null,
+            'attempts' => $attempts,
         ];
     }
 

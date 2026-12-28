@@ -37,6 +37,14 @@ $__bwCurrent = 'access';
 <body>
 <?php include __DIR__ . '/../slack/header.php'; ?>
 
+<aside class="rv" id="rv" aria-label="최근 본 학교">
+  <div class="rv-head"><span>최근 본 학교</span><button id="rvClose" type="button" title="닫기" aria-label="닫기">✕</button></div>
+  <div class="rv-list" id="rvList"></div>
+  <div class="rv-foot"><button id="rvClear" type="button">전체 지우기</button></div>
+</aside>
+<button class="rv-handle" id="rvHandle" type="button" title="최근 본 학교" aria-label="최근 본 학교 열기/닫기" aria-expanded="false">›</button>
+<div class="rv-back" id="rvBack"></div>
+
 <div class="wrap">
   <div class="head">
     <h1>🔑 Coursemos EnvHub <span class="badge" id="count"></span></h1>
@@ -112,6 +120,8 @@ $__bwCurrent = 'access';
 <div class="toast" id="toast" hidden></div>
 <!-- SSO 제품 자동 완성 후보 — buildSsoFilter 가 채운다 -->
 <datalist id="dl-ops_sso"></datalist>
+<datalist id="dl-dev_db_ver"></datalist>
+<datalist id="dl-ops_db_ver"></datalist>
 
 <script>
 /* 상세/편집 화면 구성(공통 / 테스트 서버 / 운영 서버)은 PHP 에서 내려받아 한 곳에서만 관리한다 */
@@ -465,6 +475,9 @@ function buildSsoFilter() {
   }
   $("dl-ops_sso").innerHTML = Object.values(full).sort((a, b) => a.localeCompare(b, "ko"))
     .map(v => `<option value="${escA(v)}">`).join("");
+  const dbVers = [...new Set(DATA.flatMap(r => [r.dev_db_ver, r.ops_db_ver]).map(v => (v || "").trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, "ko")).map(v => `<option value="${escA(v)}">`).join("");
+  $("dl-dev_db_ver").innerHTML = $("dl-ops_db_ver").innerHTML = dbVers;
 }
 function ssoMatch(r) {
   if (fsso === "all")  return true;
@@ -475,7 +488,7 @@ function ssoMatch(r) {
 
 function matches(r, q) {
   if (!q) return true;
-  return [r.name, r.ver, r.os, r.ops_os, r.vpn, r.ops_sso, r.dev, r.ops, r.repo,
+  return [r.name, r.ver, r.os, r.ops_os, r.vpn, r.ops_sso, r.dev_db_ver, r.ops_db_ver, r.dev, r.ops, r.repo,
           r.login_ops_id, r.login_ops, r.login_dev_id, r.login_dev,
           val(r, "note"), val(r, "dev_db"), val(r, "ops_db"), val(r, "haksa_db")]
     .some(v => (v || "").toLowerCase().includes(q));
@@ -642,6 +655,7 @@ function rowParts(r) {
     r.dev ? `<a class="link" href="${escA(r.dev)}" target="_blank" rel="noopener">개발 ↗</a>` : "",
     r.ops ? `<a class="link" href="${escA(r.ops)}" target="_blank" rel="noopener">운영 ↗</a>` : "",
   ].filter(Boolean).join("");
+  const school = `<a class="link" href="../slack/schools/schools_admin.php?school=${r.school_id}" target="_blank" rel="noopener">학교 정보 ↗</a>`;
 
   // 사이트 주소는 복사 대상이 아니다 — '사이트' 칸의 링크를 누르면 되기 때문
   // 계정 칩은 서버(운영/테스트)별 색이라 계정이 같아도 버튼마다 따로 붙인다
@@ -659,7 +673,7 @@ function rowParts(r) {
       `</span>`
     : "";
 
-  return { site, quick, repoCell, repoTitle: r.repo || "" };
+  return { site, school, quick, repoCell, repoTitle: r.repo || "" };
 }
 
 function cardHtml(r) {
@@ -674,7 +688,7 @@ function cardHtml(r) {
     </div>
     <div class="card-nm">${esc(r.name)}${isEnded(r) ? '<span class="etag">유지보수 종료</span>' : ""}</div>
     ${r.access_id ? "" : '<div class="sub warn">접속정보 없음</div>'}
-    <div class="card-site">${p.site || '<span class="muted">사이트 주소 없음</span>'}</div>
+    <div class="card-site">${p.site || '<span class="muted">사이트 주소 없음</span>'}${p.school}</div>
     <div class="card-cp">${p.quick || '<span class="muted">복사할 계정 정보 없음</span>'}</div>
     <div class="card-foot"><button class="more" type="button">${openKey === key ? "접기" : "상세"}</button></div>
   </div>`;
@@ -693,7 +707,7 @@ function rowHtml(r) {
     <td class="c-ver">${r.ver ? `<span class="vtag">${esc(r.ver)}</span>` : ""}</td>
     <td class="c-vpn">${r.vpn ? `<span class="ptag" title="${escA(r.vpn_note || r.vpn)}">${esc(r.vpn)}</span>` : dash}</td>
     <td class="c-repo" title="${escA(p.repoTitle)}">${p.repoCell || dash}</td>
-    <td class="c-site">${p.site || dash}</td>
+    <td class="c-site">${p.site || dash}${p.school}</td>
     <td class="c-copy"><div class="cpwrap">${p.quick || dash}</div></td>
     <td class="c-act"><button class="more" type="button">${openKey === key ? "접기" : "상세"}</button></td>
   </tr>`;
@@ -756,7 +770,7 @@ function groupCell(r, f) {
   }
 
   return `<div class="dcell" data-f="${escA(f.key)}" data-type="${escA(f.type)}">
-    <div class="dlabel"><span>${esc([f.label, ...partsOf(f).map(p => p.short || p.label)].join(" · "))}</span>
+    <div class="dlabel"><span>${esc(f.type === "rich" ? f.label : [f.label, ...partsOf(f).map(p => p.short || p.label)].join(" · "))}</span>
       <span class="dbtns">
         ${extra}
         ${f.type === "pw" ? `<button class="cp deye" type="button" title="표시/숨김">보기</button>` : ""}
@@ -772,18 +786,21 @@ function groupCell(r, f) {
 /* 칸 하나의 입력 요소. data-orig 에 원래 값을 담아 두고 그것과 달라지면 저장 버튼을 띄운다. */
 function cellControl(f, v, r) {
   if (f.type === "rich") {
-    return `<div class="ejholder dedit" data-ej="${escA(f.key)}" data-orig="${escA(v)}"></div>`;
+    const ej = `<div class="ejholder dedit" data-ej="${escA(f.key)}" data-orig="${escA(v)}"></div>`;
+    const parts = partsOf(f);
+    return parts.length ? `<div class="dsubs">${parts.map(p => subControl(p, r)).join("")}</div>` + ej : ej;
   }
   if (f.type === "pw") {
     return `<input class="dedit dpw" type="password" value="${escA(flatPw(v))}"
-                   data-orig="${escA(v)}" autocomplete="off">`;
+                   data-orig="${escA(v)}" autocomplete="new-password">`;
   }
   if (f.type === "area") {
     const ph = f.placeholder ? ` placeholder="${escA(f.placeholder)}"` : "";
-    return `<textarea class="dedit" rows="${f.rows || 3}"${ph} data-orig="${escA(v)}">${esc(v)}</textarea>`;
+    return `<textarea class="dedit" rows="${f.rows || 3}"${ph} data-orig="${escA(v)}">${esc(v)}</textarea>`
+         + (f.hint ? `<div class="fhint">${esc(f.hint)}</div>` : "");
   }
   // 학교명 중 26곳은 엑셀에서 온 줄바꿈이 들어 있다. input 은 줄바꿈을 못 담으므로 펴서 보여 준다.
-  const input = `<input class="dedit" type="text"${f.num ? ' inputmode="numeric"' : ""}${f.suggest ? ` list="dl-${escA(f.key)}" autocomplete="off"` : ""} value="${escA(flatPw(v))}" data-orig="${escA(v)}">`;
+  const input = `<input class="dedit" type="text" autocomplete="off"${f.num ? ' inputmode="numeric"' : ""}${f.suggest ? ` list="dl-${escA(f.key)}"` : ""} value="${escA(flatPw(v))}" data-orig="${escA(v)}">`;
   const parts = partsOf(f);
   const hint = f.hint ? `<div class="fhint">${esc(f.hint)}</div>` : "";
   if (!parts.length) return input + hint;
@@ -802,9 +819,9 @@ function subControl(p, r) {
       <input class="dsub" type="checkbox" data-sub="${escA(p.key)}"${on ? " checked" : ""} data-orig="${on ? "1" : "0"}"> ${esc(p.text || p.label)}
     </label>`;
   }
-  return `<label class="dnum" title="${escA(p.label)}">
-      <input class="dsub" type="text"${p.num ? ' inputmode="numeric"' : ""} data-sub="${escA(p.key)}" value="${escA(v)}" data-orig="${escA(v)}">${p.text ? " " + esc(p.text) : ""}
-    </label>`;
+  const input = `<input class="dsub" type="text" autocomplete="off"${numOf(p.key)}${suggestOf(p.key)}${placeholderOf(p.key)} data-sub="${escA(p.key)}" value="${escA(v)}" data-orig="${escA(v)}">`;
+  if (p.num) return `<label class="dnum" title="${escA(p.label)}">${input}${p.text ? " " + esc(p.text) : ""}</label>`;
+  return `<label class="dtxt" title="${escA(p.label)}">${esc(p.short || p.label)} :${input}</label>`;
 }
 
 /* 상세 패널의 편집 요소를 붙인다 — 서식 칸은 Editor.js, 나머지는 입력칸 감시 */
@@ -837,7 +854,7 @@ function bindDetail(box, r) {
       data: ejParse(el.dataset.orig) || textToDoc(el.dataset.orig),
       tools: ejTools(),
       inlineToolbar: ["bold", "Color", "strikethrough"],
-      onChange: () => markDirty(el.closest(".dcell")),
+      onChange: () => { el.dataset.changed = "1"; markDirty(el.closest(".dcell")); },
     });
   });
 
@@ -891,7 +908,9 @@ async function saveCell(cell, r) {
   const jobs = [[cell.dataset.f, value]];
   const subs = [...cell.querySelectorAll("input.dsub")];
   if (subs.length) {
-    if (value === cell.querySelector(".dedit").dataset.orig) jobs.pop();
+    const main = cell.querySelector(".dedit");
+    // 서식 칸은 불러올 때마다 블록 id 가 바뀌어 원래 값과 견줄 수 없다
+    if (cell.dataset.type === "rich" ? !main.dataset.changed : value === main.dataset.orig) jobs.pop();
     for (const sub of subs) {
       const sv = sub.type === "checkbox" ? (sub.checked ? "1" : "0") : sub.value.trim();
       if (sv !== sub.dataset.orig) jobs.push([sub.dataset.sub, sv]);
@@ -917,7 +936,7 @@ async function saveCell(cell, r) {
       if (j.access_id && !r.access_id) { r.access_id = j.access_id; openKey = "a" + j.access_id; }
     }
     if (jobs.length) toast("저장했습니다");
-    if (jobs.some(([k]) => k === "ops_sso")) buildSsoFilter();   // 새 제품명이 필터 후보에 바로 뜨게
+    if (jobs.some(([k]) => ["ops_sso", "dev_db_ver", "ops_db_ver"].includes(k))) buildSsoFilter();   // 새 제품명이 필터 후보에 바로 뜨게
     resetDetail();         // 저장된 값으로 상세를 새로 그린다
     render();
   } catch (e) {
@@ -950,7 +969,137 @@ function noticeSeen(key) {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "notice_seen", school_id: r.school_id }),
   }).catch(() => {});
+  recentTouch(r);
 }
+
+/* ── 최근 본 학교 메뉴 ─────────────────────────────────────── */
+let RECENT = [];
+let rvOpen = false;
+try { rvOpen = localStorage.getItem("access_recent_open") === "1"; } catch (e) {}
+
+function relTime(s) {
+  const t = new Date(String(s).replace(" ", "T"));
+  if (isNaN(t)) return "";
+  const now = new Date(), sec = (now - t) / 1000;
+  if (sec < 60) return "방금";
+  if (sec < 3600) return Math.floor(sec / 60) + "분 전";
+  const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((day(now) - day(t)) / 86400000);
+  if (days <= 0) return Math.floor(sec / 3600) + "시간 전";
+  if (days === 1) return "어제";
+  const p = n => String(n).padStart(2, "0");
+  return t.getFullYear() + "-" + p(t.getMonth() + 1) + "-" + p(t.getDate());
+}
+
+function nowStr() {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " +
+         p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+
+function renderRecent() {
+  const box = $("rvList");
+  $("rvClear").hidden = !RECENT.length;
+  if (!RECENT.length) {
+    box.innerHTML = `<div class="rv-empty">아직 본 학교가 없습니다.<br>학교를 펼쳐 보면 여기에 남습니다.</div>`;
+    return;
+  }
+  box.innerHTML = RECENT.map(x => {
+    const off = !Number(x.active);
+    return `<div class="rv-item${off ? " off" : ""}" data-id="${escA(x.school_id)}">
+      <div class="rv-main">
+        <div class="rv-name">${esc(x.name)}${x.ver ? `<span class="vtag">${esc(x.ver)}</span>` : ""}${off ? `<span class="rv-off">미사용</span>` : ""}</div>
+        <div class="rv-time">${esc(relTime(x.last_viewed_at))}</div>
+      </div>
+      <button class="rv-x" type="button" title="기록 삭제" aria-label="기록 삭제">✕</button>
+    </div>`;
+  }).join("");
+}
+
+async function loadRecent() {
+  try {
+    const j = await (await fetch("access_api.php?recent=1", { cache: "no-store" })).json();
+    RECENT = j && j.ok && Array.isArray(j.rows) ? j.rows : [];
+  } catch (e) { RECENT = []; }
+  renderRecent();
+}
+
+function recentTouch(r) {
+  RECENT = RECENT.filter(x => x.school_id !== r.school_id);
+  RECENT.unshift({
+    school_id: r.school_id, name: r.name, ver: r.ver,
+    active: isEnded(r) ? 0 : 1, last_viewed_at: nowStr(),
+  });
+  RECENT = RECENT.slice(0, 30);
+  renderRecent();
+}
+
+function setRecentOpen(v) {
+  rvOpen = v;
+  document.body.classList.toggle("rv-open", v);
+  $("rvHandle").setAttribute("aria-expanded", v ? "true" : "false");
+  $("rvHandle").textContent = v ? "‹" : "›";
+  try { localStorage.setItem("access_recent_open", v ? "1" : "0"); } catch (e) {}
+}
+
+async function openRecent(id) {
+  if (window.matchMedia("(max-width:760px)").matches) setRecentOpen(false);
+  let r = DATA.find(x => x.school_id === id);
+  if (!r) {
+    const off = $("showOff");
+    if (!off.checked) { off.checked = true; await load(); }
+    r = DATA.find(x => x.school_id === id);
+  }
+  if (!r) { toast("학교를 찾을 수 없습니다"); return; }
+  openKey = rowKey(r);
+  render();
+  if (ROWEL.get(openKey).classList.contains("hid")) { clearFilters(); applyFilter(); }
+  const el = ROWEL.get(openKey);
+  if (el) el.scrollIntoView({ block: "center" });
+  noticeSeen(openKey);
+}
+
+function clearFilters() {
+  $("search").value = "";
+  $("searchClear").hidden = true;
+  fver = "all"; fos.os = "all"; fos.ops_os = "all";
+  fvpn = "all"; fsso = "all";
+  $("fvpn").value = "all"; $("fsso").value = "all";
+  $("onlyMissing").checked = false;
+  buildVers(); buildOsFilter();
+}
+
+function postViewClear(id) {
+  const body = { action: "view_clear" };
+  if (id) body.school_id = id;
+  return fetch("access_api.php", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then(r => r.json()).catch(() => ({ ok: false }));
+}
+
+$("rvList").addEventListener("click", async e => {
+  const item = e.target.closest(".rv-item");
+  if (!item) return;
+  const id = parseInt(item.dataset.id, 10);
+  if (e.target.closest(".rv-x")) {
+    const j = await postViewClear(id);
+    if (!j.ok) { toast("지우지 못했습니다"); return; }
+    RECENT = RECENT.filter(x => x.school_id !== id);
+    renderRecent();
+    return;
+  }
+  openRecent(id);
+});
+$("rvClear").addEventListener("click", async () => {
+  if (!confirm("최근 본 학교 기록을 모두 지울까요?")) return;
+  const j = await postViewClear(0);
+  if (!j.ok) { toast("지우지 못했습니다"); return; }
+  RECENT = [];
+  renderRecent();
+});
+$("rvHandle").addEventListener("click", () => setRecentOpen(!rvOpen));
+$("rvClose").addEventListener("click", () => setRecentOpen(false));
+$("rvBack").addEventListener("click", () => setRecentOpen(false));
 
 /* 알림이 연 학교(?school=N) — 펼쳐서 보여 준다 */
 function openLinked() {
@@ -1030,7 +1179,7 @@ function hintOf(key) {
 /* 자동 완성 칸(SSO 제품)은 후보 목록(datalist)을 붙인다 */
 function suggestOf(key) {
   const f = ALLF.find(x => x.key === key);
-  return f && f.suggest ? ` list="dl-${escA(key)}" autocomplete="off"` : "";
+  return f && f.suggest ? ` list="dl-${escA(key)}"` : "";
 }
 
 function cellHtml(key, label, type, value) {
@@ -1046,7 +1195,7 @@ function cellHtml(key, label, type, value) {
     return `<label class="ecell">
       <span>${esc(label)}</span>
       <div class="pwbox">
-        <input data-k="${escA(key)}" type="password" value="${escA(flatPw(value))}" autocomplete="off">
+        <input data-k="${escA(key)}" type="password" value="${escA(flatPw(value))}" autocomplete="new-password">
         <button type="button" class="eye" data-eye="${escA(key)}" title="표시/숨김">${EYE_OFF}</button>
       </div>
     </label>`;
@@ -1054,7 +1203,7 @@ function cellHtml(key, label, type, value) {
   return `<label class="ecell${type === "area" ? " full" : ""}">
     <span>${esc(label)}</span>
     ${type === "area" ? `<textarea data-k="${escA(key)}" rows="${(ALLF.find(x => x.key === key) || {}).rows || 3}"${placeholderOf(key)}>${v}</textarea>`
-                      : `<input data-k="${escA(key)}" type="text"${numOf(key)}${suggestOf(key)} value="${escA(value || "")}">`}
+                      : `<input data-k="${escA(key)}" type="text" autocomplete="off"${numOf(key)}${suggestOf(key)}${placeholderOf(key)} value="${escA(value || "")}">`}
     ${hintOf(key)}
   </label>`;
 }
@@ -1367,7 +1516,8 @@ function closeModal() {
   document.querySelectorAll(".modal").forEach(m => m.hidden = true);
 }
 document.querySelectorAll(".modal").forEach(m => {
-  m.addEventListener("click", e => { if (e.target === m || e.target.hasAttribute("data-close")) closeModal(); });
+  m.addEventListener("mousedown", e => { if (e.target === m) closeModal(); });
+  m.addEventListener("click", e => { if (e.target.hasAttribute("data-close")) closeModal(); });
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
@@ -1409,6 +1559,12 @@ $("fsso").addEventListener("change", () => { fsso = $("fsso").value; applyFilter
 $("onlyMissing").addEventListener("change", applyFilter);
 $("showOff").addEventListener("change", load);
 
+/* 좁은 화면에서는 본문을 가리므로 저장된 열림 상태로 시작하지 않는다 */
+setRecentOpen(rvOpen && !window.matchMedia("(max-width:760px)").matches);
+const placeRecent = () => document.body.style.setProperty("--rv-top", document.querySelector(".topbar").offsetHeight + "px");
+placeRecent();
+window.addEventListener("resize", placeRecent);
+loadRecent();
 load().then(openLinked);
 </script>
 </body>

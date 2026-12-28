@@ -3,6 +3,21 @@
  * 화면이 쓰는 조회·등록·내려받기 로직.
  */
 
+require_once __DIR__ . '/graph.php';
+
+/** 태스크 그래프 상태의 한글 이름 */
+const BCL_GRAPH_LABELS = [
+    'succeeded' => '성공',
+    'failed' => '실패',
+    'running' => '실행 중',
+    'waiting' => '대기',
+    'blocked' => '앞 태스크 대기',
+    'skipped' => '실행 안 함',
+];
+
+/** 결과 앞부분의 최대 바이트 수 */
+const BCL_GRAPH_RESULT_BYTES = 4000;
+
 /** 내려받기 종류와 시도 열·파일 확장자 */
 const BCL_DOWNLOAD_KINDS = [
     'result' => ['column' => 'result_path', 'ext' => 'result.txt', 'label' => '결과'],
@@ -14,7 +29,7 @@ const BCL_DOWNLOAD_KINDS = [
 const BCL_VIEW_MAX_BYTES = 1048576;
 
 /** 시도 보기 화면 탭 */
-const BCL_ATTEMPT_TABS = ['result' => '결과', 'chat' => '리더와 문답', 'patch' => '변경 내용'];
+const BCL_ATTEMPT_TABS = ['live' => '실시간 출력', 'result' => '결과', 'chat' => '리더와 문답', 'remote' => '서버 명령', 'patch' => '변경 내용'];
 
 /**
  * 목록 탭 값.
@@ -30,11 +45,14 @@ function bcl_page_tab($raw)
 /**
  * 시도 보기 화면 탭 값.
  * @param mixed $raw 주소의 tab 값
- * @return string result·chat·patch
+ * @param bool $running 시도가 실행 중인지
+ * @return string 시도 보기 화면 탭
  */
-function bcl_page_attempt_tab($raw)
+function bcl_page_attempt_tab($raw, $running = false)
 {
-    return is_string($raw) && isset(BCL_ATTEMPT_TABS[$raw]) ? $raw : 'result';
+    if (is_string($raw) && isset(BCL_ATTEMPT_TABS[$raw])) return $raw;
+
+    return $running ? 'live' : 'result';
 }
 
 /**
@@ -56,7 +74,7 @@ function bcl_page_job_state_label($state)
  */
 function bcl_page_status_label($status)
 {
-    $labels = ['pending' => '대기', 'running' => '실행 중', 'done' => '완료', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
+    $labels = ['pending' => '대기', 'running' => '실행 중', 'done' => '완료', 'removed' => '뺀 태스크', 'stopped_by_owner' => '주인 중지', 'lost' => '유실'];
 
     return $labels[$status] ?? $status;
 }
@@ -116,13 +134,121 @@ function bcl_page_time($ts)
 }
 
 /**
- * 퍼센트 값을 화면 표기로 바꾼다.
- * @param int|float $value
+ * unix 시각을 '얼마 전' 표기로 바꾼다.
+ * @param int|null $ts
+ * @param int $now
  * @return string
  */
-function bcl_page_percent($value)
+function bcl_page_ago($ts, $now)
 {
-    return round($value) . ' %';
+    if ($ts === null) return '-';
+
+    $seconds = $now - $ts;
+    if ($seconds < 60) return '방금';
+    if ($seconds < 3600) return intdiv($seconds, 60) . '분 전';
+    if ($seconds < 86400) return intdiv($seconds, 3600) . '시간 전';
+
+    return intdiv($seconds, 86400) . '일 전';
+}
+
+/**
+ * 두 unix 시각 사이를 '몇 분 몇 초' 표기로 바꾼다.
+ * @param int|null $from
+ * @param int $to
+ * @return string
+ */
+function bcl_page_duration($from, $to)
+{
+    if ($from === null) return '-';
+
+    $seconds = max(0, $to - $from);
+    if ($seconds < 60) return $seconds . '초';
+    if ($seconds < 3600) return intdiv($seconds, 60) . '분 ' . ($seconds % 60) . '초';
+
+    return intdiv($seconds, 3600) . '시간 ' . intdiv($seconds % 3600, 60) . '분';
+}
+
+/**
+ * 태스크를 상태별로 센다.
+ * @param array{state: string, ok: bool|null}[] $pieces
+ * @return array{total: int, succeeded: int, failed: int, running: int}
+ */
+function bcl_page_piece_progress($pieces)
+{
+    $pieces = bcl_pieces_in_plan($pieces);
+    $progress = ['total' => count($pieces), 'succeeded' => 0, 'failed' => 0, 'running' => 0];
+    foreach ($pieces as $piece) {
+        if ($piece['state'] === 'running') $progress['running']++;
+        elseif ($piece['state'] === 'done') $progress[$piece['ok'] === false ? 'failed' : 'succeeded']++;
+    }
+
+    return $progress;
+}
+
+/**
+ * 시도 키를 작업 번호와 태스크 이름으로 나눈다.
+ * @param string $key
+ * @return array{job_id: string, piece_id: string}|null
+ */
+function bcl_page_attempt_key($key)
+{
+    if (!is_string($key) || !preg_match('#^([^/]+)/([^/]+)/\d+$#D', $key, $m)) return null;
+
+    return ['job_id' => $m[1], 'piece_id' => $m[2]];
+}
+
+/**
+ * 클러스터 요약 숫자와 PC별 카드 데이터.
+ * @param PDO $pdo
+ * @param int $now
+ * @return array{tiles: array{live_nodes: int, running_pieces: int, pending_pieces: int, open_jobs: int}, cards: array{node_id: string, account: string, addr: string, live: bool, leading: string[], pieces: array{job_id: string, piece_id: string}[], used_cpu: int, used_mem: int, last_seen: string, idle: bool}[]}
+ */
+function bcl_page_cluster($pdo, $now)
+{
+    $nodes = bcl_nodes_recent($pdo, $now);
+    $count = bcl_pieces_count_open($pdo);
+
+    $led = bcl_jobs_led_by_node($pdo, $now);
+    $cards = [];
+    foreach ($nodes as $node) {
+        $pieces = $node['live'] ? array_values(array_filter(array_map('bcl_page_attempt_key', (array)$node['attempts']))) : [];
+        $leading = $led[$node['node_id']] ?? [];
+        $cards[] = [
+            'node_id' => $node['node_id'],
+            'account' => $node['account'],
+            'addr' => $node['addr'],
+            'live' => $node['live'],
+            'leading' => $leading,
+            'pieces' => $pieces,
+            'used_cpu' => (int)round(100 - $node['free_cpu']),
+            'used_mem' => (int)round(100 - $node['free_mem']),
+            'last_seen' => bcl_page_time($node['last_seen']),
+            'idle' => $node['live'] && !$pieces && !$leading,
+        ];
+    }
+
+    return [
+        'tiles' => [
+            'live_nodes' => count(array_filter(array_column($nodes, 'live'))),
+            'running_pieces' => $count['running'],
+            'pending_pieces' => $count['pending'],
+            'open_jobs' => $count['open_jobs'],
+        ],
+        'cards' => $cards,
+    ];
+}
+
+/**
+ * 사용률의 부하 단계.
+ * @param int $used 사용 퍼센트
+ * @return string lo·mid·hi
+ */
+function bcl_page_load_level($used)
+{
+    if ($used >= 85) return 'hi';
+    if ($used >= 60) return 'mid';
+
+    return 'lo';
 }
 
 /**
@@ -156,25 +282,49 @@ function bcl_page_submit($pdo, $submitter, $input)
     $errors = [];
     if ($title === '') $errors[] = '제목을 입력하세요.';
     if ($instructions === '') $errors[] = '지시를 입력하세요.';
-    if (!in_array($model, BCL_MODELS, true)) $errors[] = '모델을 목록에서 고르세요.';
-    if (!in_array($effort, BCL_EFFORTS, true)) $errors[] = '추론 깊이를 목록에서 고르세요.';
+    if (!in_array($model, [BCL_AUTO, ...BCL_MODELS], true)) $errors[] = '모델을 목록에서 고르세요.';
+    if (!in_array($effort, [BCL_AUTO, ...BCL_EFFORTS], true)) $errors[] = '추론 깊이를 목록에서 고르세요.';
     if ($errors) return ['job_key' => null, 'errors' => $errors];
 
     return ['job_key' => bcl_job_create($pdo, $title, $submitter, $repos, $instructions, $model, $effort), 'errors' => []];
 }
 
 /**
- * 시도가 실제로 쓴 모델·추론 깊이가 작업 목표보다 낮은지.
- * @param array $job model, effort
+ * 목표값의 화면 이름.
+ * @param string $value
+ * @return string
+ */
+function bcl_page_target_label($value)
+{
+    return $value === BCL_AUTO ? '자동' : $value;
+}
+
+/**
+ * 태스크의 목표 모델·추론 깊이.
+ * @param array{model: string, effort: string} $job
+ * @param array{model: string|null, effort: string|null} $piece
+ * @return array{model: string, effort: string}
+ */
+function bcl_page_piece_target($job, $piece)
+{
+    return [
+        'model' => $job['model'] === BCL_AUTO ? $piece['model'] ?? BCL_AUTO : $job['model'],
+        'effort' => $job['effort'] === BCL_AUTO ? $piece['effort'] ?? BCL_AUTO : $job['effort'],
+    ];
+}
+
+/**
+ * 시도가 실제로 쓴 모델·추론 깊이가 목표보다 낮은지.
+ * @param array{model: string, effort: string} $target
  * @param array $attempt model_used, effort_used
  * @return bool
  */
-function bcl_page_lowered($job, $attempt)
+function bcl_page_lowered($target, $attempt)
 {
     if ($attempt['model_used'] === null || $attempt['effort_used'] === null) return false;
 
-    return array_search($attempt['model_used'], BCL_MODELS, true) < array_search($job['model'], BCL_MODELS, true)
-        || array_search($attempt['effort_used'], BCL_EFFORTS, true) < array_search($job['effort'], BCL_EFFORTS, true);
+    return array_search($attempt['model_used'], BCL_MODELS, true) < array_search($target['model'], BCL_MODELS, true)
+        || array_search($attempt['effort_used'], BCL_EFFORTS, true) < array_search($target['effort'], BCL_EFFORTS, true);
 }
 
 /**
@@ -234,7 +384,7 @@ function bcl_page_job_merge($job, $extra, $times, $files_dir = null)
             $attempt['token_user'] = $row['token_user'] ?? '';
             $attempt['files'] = [];
             foreach (BCL_DOWNLOAD_KINDS as $kind => $spec) {
-                if ($row && bcl_page_safe_path($row[$spec['column']], $base) !== null) $attempt['files'][] = $kind;
+                if ($row && bcl_files_safe_path($row[$spec['column']], $base) !== null) $attempt['files'][] = $kind;
             }
         }
         unset($attempt);
@@ -286,23 +436,7 @@ function bcl_page_download_path($pdo, $attempt_id, $kind, $files_dir = null)
     $stored = $st->fetchColumn();
     if (!$stored) return null;
 
-    return bcl_page_safe_path($stored, realpath($files_dir ?? bcl_files_dir()));
-}
-
-/**
- * 저장된 경로가 기준 폴더 안의 실제 파일이면 그 경로를 돌려준다.
- * @param string|null $stored 저장된 경로
- * @param string|false $base 기준 폴더의 realpath
- * @return string|null
- */
-function bcl_page_safe_path($stored, $base)
-{
-    if (!$stored || $base === false) return null;
-
-    $path = realpath($stored);
-    if ($path === false) return null;
-
-    return strpos($path, $base . DIRECTORY_SEPARATOR) === 0 && is_file($path) ? $path : null;
+    return bcl_files_safe_path($stored, realpath($files_dir ?? bcl_files_dir()));
 }
 
 /**
@@ -367,6 +501,32 @@ function bcl_page_conversation($json)
 }
 
 /**
+ * 대화 기록을 리더와 문답과 서버 명령으로 나눈다.
+ * @param array{t: int|null, from: string, to: string, text: string}[] $messages
+ * @return array{chat: array{t: int|null, from: string, to: string, text: string}[], remote: array{t: int|null, target: string, command: string, outcome: string}[]}
+ */
+function bcl_page_split_conversation($messages)
+{
+    $split = ['chat' => [], 'remote' => []];
+    foreach ($messages as $message) {
+        if (!str_starts_with($message['to'], 'remote:')) {
+            $split['chat'][] = $message;
+            continue;
+        }
+        $lines = explode("\n", $message['text']);
+        $outcome = array_pop($lines);
+        $split['remote'][] = [
+            't' => $message['t'],
+            'target' => substr($message['to'], 7),
+            'command' => preg_replace('/^\$ /', '', implode("\n", $lines)),
+            'outcome' => $outcome,
+        ];
+    }
+
+    return $split;
+}
+
+/**
  * 패치를 줄마다 종류를 붙여 나눈다.
  * @param string $patch unified diff
  * @return array[] ['kind' => file|hunk|add|del|ctx, 'text' => string] 목록
@@ -424,10 +584,149 @@ function bcl_page_attempt($pdo, $attempt_id, $files_dir = null)
     ];
     $base = realpath($files_dir ?? bcl_files_dir());
     foreach (BCL_DOWNLOAD_KINDS as $kind => $spec) {
-        $path = bcl_page_safe_path($row[$spec['column']], $base);
+        $path = bcl_files_safe_path($row[$spec['column']], $base);
         if ($path !== null) $attempt['files'][] = $kind;
         $attempt[$kind] = $path === null ? null : bcl_page_read_text($path);
     }
 
     return $attempt;
+}
+
+/**
+ * 작업에서 지금 실행 중인 시도.
+ * @param array $job bcl_page_job 결과
+ * @return array{piece_id: string, node_id: string, attempt_id: int}[]
+ */
+function bcl_page_running_attempts($job)
+{
+    $running = [];
+    foreach ($job['pieces'] as $piece) {
+        foreach ($piece['attempts'] as $attempt) {
+            if ($attempt['status'] === 'running' && $attempt['attempt_id'] !== null) {
+                $running[] = ['piece_id' => $piece['piece_id'], 'node_id' => $attempt['node_id'], 'attempt_id' => $attempt['attempt_id']];
+            }
+        }
+    }
+
+    return $running;
+}
+
+/**
+ * 노드가 쓴 글을 마크다운 원문으로 바꾼다.
+ * @param string $text
+ * @return string
+ */
+function bcl_page_md_src($text)
+{
+    return preg_replace('/^\[([^\]\n]+)\](?!\()[ \t]*\n?/m', "#### $1\n", $text);
+}
+
+/**
+ * 작업의 진행 상태가 바뀌면 달라지는 값.
+ * @param array $job bcl_page_job 결과
+ * @return string
+ */
+function bcl_page_job_sig($job)
+{
+    $pieces = array_map(fn($piece) => [$piece['piece_id'], $piece['state'], $piece['ok'], array_column($piece['attempts'], 'status')], $job['pieces']);
+
+    return md5(json_encode([$job['state'], $job['leader'], $pieces]));
+}
+
+/**
+ * 시도의 실시간 출력에서 $from 바이트 뒤쪽.
+ * @param PDO $pdo
+ * @param int $attempt_id bcl_attempts.id
+ * @param int $from 이미 받은 바이트 수
+ * @param string|null $files_dir 시도 결과 폴더
+ * @return array{text: string, next: int, running: bool}|null 시도가 없으면 null
+ */
+function bcl_page_live($pdo, $attempt_id, $from, $files_dir = null)
+{
+    $st = $pdo->prepare("SELECT j.job_key, p.piece_key, a.attempt_no, a.status
+                         FROM bcl_attempts a JOIN bcl_pieces p ON p.id = a.piece_id JOIN bcl_jobs j ON j.id = p.job_id
+                         WHERE a.id = ?");
+    $st->execute([$attempt_id]);
+    $row = $st->fetch();
+    if (!$row) return null;
+
+    $path = bcl_files_live_path($files_dir ?? bcl_files_dir(), $row['job_key'], $row['piece_key'], (int)$row['attempt_no']);
+    $from = max(0, min($from, bcl_files_live_size($path)));
+    $text = is_file($path) ? (string)@file_get_contents($path, false, null, $from) : '';
+
+    return ['text' => mb_scrub($text, 'UTF-8'), 'next' => $from + strlen($text), 'running' => $row['status'] === 'running'];
+}
+
+/**
+ * 태스크의 성공·실패 글.
+ * @param array{state: string, ok: bool|null} $piece
+ * @return string
+ */
+function bcl_page_piece_ok_label($piece)
+{
+    if ($piece['state'] !== 'done' || $piece['ok'] === null) return '';
+
+    return $piece['ok'] ? '성공' : '실패';
+}
+
+/**
+ * 태스크 그래프 데이터를 화면에 싣는 JSON 글로 바꾼다.
+ * @param array{layout: array, pieces: array[]} $graph
+ * @return string
+ */
+function bcl_page_graph_json($graph)
+{
+    return json_encode($graph, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+}
+
+/**
+ * 작업 상세의 태스크 그래프 데이터.
+ * @param array{state: string, pieces: array[]} $job
+ * @param string|null $files_dir 시도 결과 폴더
+ * @return array{layout: array, pieces: array[]}|null
+ */
+function bcl_page_job_graph($job, $files_dir = null)
+{
+    $pieces = bcl_pieces_in_plan($job['pieces']);
+    if (count($pieces) <= 1) return null;
+
+    $base = realpath($files_dir ?? bcl_files_dir());
+    $states = [];
+    foreach ($pieces as $piece) {
+        $states[$piece['piece_id']] = bcl_graph_state($piece, $pieces, $job['state']);
+    }
+
+    $nodes = [];
+    foreach ($pieces as $piece) {
+        $id = $piece['piece_id'];
+        $state = $states[$id];
+        $last = $piece['attempts'] ? end($piece['attempts']) : null;
+        $current = in_array($state, ['running', 'succeeded', 'failed'], true) ? $last : null;
+        $ended = $current && $current['ended'] !== null;
+        $done = array_values(array_filter($piece['attempts'], fn($attempt) => $attempt['status'] === 'done'));
+        $shown = $done ? end($done) : $last;
+        $result = ['text' => '', 'cut' => false];
+        $path = $shown ? bcl_files_safe_path($shown['result_path'], $base) : null;
+        if ($path !== null) $result = bcl_page_read_text($path, BCL_GRAPH_RESULT_BYTES);
+
+        $nodes[] = [
+            'id' => $id,
+            'state' => $state,
+            'label' => BCL_GRAPH_LABELS[$state],
+            'waits' => $state === 'blocked'
+                ? array_values(array_filter($piece['after'], fn($name) => isset($states[$name]) && $states[$name] !== 'succeeded'))
+                : [],
+            'pc' => $current['node_id'] ?? '',
+            'attempts' => count($piece['attempts']),
+            'started' => $current ? bcl_page_time($current['started']) : '',
+            'ended' => $ended ? bcl_page_time($current['ended']) : '',
+            'seconds' => $ended ? $current['ended'] - $current['started'] : null,
+            'after' => $piece['after'],
+            'result' => bcl_page_md_src($result['text']),
+            'result_more' => $result['cut'],
+            'attempt_url' => isset($shown['attempt_id']) ? 'attempt.php?id=' . (int)$shown['attempt_id'] : '',
+        ];
+    }
+
+    return ['layout' => bcl_graph_layout($pieces), 'pieces' => $nodes];
 }

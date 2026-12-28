@@ -48,8 +48,27 @@ function visibleRows() {
     && (!q || schoolLabel(r).toLowerCase().includes(q) || r.note.toLowerCase().includes(q)));
 }
 
-function sortBy(key, dir) {
-  APP.sort = { key, dir: dir || (APP.sort.key === key ? -APP.sort.dir : 1) };
+function clickSortHead(key) {
+  const found = APP.sort.find((s) => s.key === key);
+  if (found && found.dir < 0) return removeSort(key);
+  return setSort(key, found ? -1 : 1);
+}
+
+function setSort(key, dir) {
+  const found = APP.sort.find((s) => s.key === key);
+  if (found) found.dir = dir;
+  else APP.sort.push({ key, dir });
+  return reloadRows();
+}
+
+function removeSort(key) {
+  APP.sort = APP.sort.filter((s) => s.key !== key);
+  if (!APP.sort.length) APP.sort = defaultSort();
+  return reloadRows();
+}
+
+function resetSort() {
+  APP.sort = defaultSort();
   return reloadRows();
 }
 
@@ -69,7 +88,7 @@ async function reloadRows() {
 }
 
 function sortParam() {
-  return (APP.sort.dir < 0 ? "-" : "") + APP.sort.key;
+  return APP.sort.map((s) => (s.dir < 0 ? "-" : "") + s.key).join(",");
 }
 
 function sheetPath(id) {
@@ -79,24 +98,38 @@ function sheetPath(id) {
 /* 정렬·거르기·검색어를 주소에 남겨 새로고침해도 그대로 보이게 한다 */
 const URL_FILTERS = ["ver", "vpn", "status"];
 
+/* 탭이나 대학별 화면을 옮길 때만 방문 기록을 쌓는다. 처음 여는 동안에 쌓으면 첫 화면이 기록에 두 번 남는다 */
+let urlBooting = true;
+
 function writeUrl() {
   const p = new URLSearchParams();
-  if (APP.sheetId) p.set("sheet", APP.sheetId);
-  if (sortParam() !== "ver") p.set("sort", sortParam());
-  for (const col of URL_FILTERS) {
-    for (const v of APP.filters[col] || []) p.append(col, v);
+  if (APP.school.on) {
+    p.set("view", "schools");
+  } else {
+    if (APP.sheetId) p.set("sheet", APP.sheetId);
+    if (sortParam() !== "ver") p.set("sort", sortParam());
+    for (const col of URL_FILTERS) {
+      for (const v of APP.filters[col] || []) p.append(col, v);
+    }
+    const q = document.getElementById("q").value.trim();
+    if (q) p.set("q", q);
   }
-  const q = document.getElementById("q").value.trim();
-  if (q) p.set("q", q);
   const qs = p.toString();
-  history.replaceState(null, "", qs ? "?" + qs : location.pathname);
+  const url = qs ? "?" + qs : location.pathname;
+  const page = APP.school.on ? "schools" : `sheet:${APP.sheetId}`;
+  const cur = history.state && history.state.page;
+  if (!urlBooting && cur && cur !== page) history.pushState({ page }, "", url);
+  else history.replaceState({ page }, "", url);
 }
 
 function readUrl() {
   const p = new URLSearchParams(location.search);
-  const sort = p.get("sort") || "";
-  const key = sort.replace(/^-/, "");
-  if (APP.boot.sorts.includes(key)) APP.sort = { key, dir: sort.startsWith("-") ? -1 : 1 };
+  const sort = [];
+  for (const item of (p.get("sort") || "").split(",")) {
+    const key = item.replace(/^-/, "");
+    if (APP.boot.sorts.includes(key) && !sort.some((s) => s.key === key)) sort.push({ key, dir: item.startsWith("-") ? -1 : 1 });
+  }
+  if (sort.length) APP.sort = sort;
   for (const col of URL_FILTERS) {
     const values = p.getAll(col);
     APP.filters[col] = values.length ? new Set(values) : null;
@@ -109,9 +142,9 @@ function readUrl() {
 function renderHeads() {
   document.querySelectorAll(".grid th[data-col]").forEach((th) => {
     const col = th.dataset.col;
-    const on = col === APP.sort.key;
-    th.classList.toggle("sorted", on);
-    th.querySelector(".arrow").textContent = on ? (APP.sort.dir > 0 ? "▲" : "▼") : "";
+    const i = APP.sort.findIndex((s) => s.key === col);
+    th.classList.toggle("sorted", i >= 0);
+    th.querySelector(".arrow").textContent = i < 0 ? "" : (APP.sort[i].dir > 0 ? "▲" : "▼") + (APP.sort.length > 1 ? i + 1 : "");
     th.querySelector(".colbtn").classList.toggle("filtered", !!APP.filters[col]);
   });
 }
@@ -202,8 +235,8 @@ function renderGrid() {
     body.innerHTML = `<tr><td class="none" colspan="7">${APP.rows.length ? "조건에 맞는 대학이 없어요" : "등록된 대학이 없어요"}</td></tr>`;
     return;
   }
-  // 버전 정렬일 때만 버전으로 묶는다. 다른 열은 묶으면 버전 안에서만 정렬된다.
-  if (APP.sort.key !== "ver") {
+  // 첫 정렬 기준이 버전일 때만 버전으로 묶는다. 다른 열이 첫 기준이면 묶는 순간 그 정렬이 버전 안에서만 통한다.
+  if (APP.sort[0].key !== "ver") {
     body.innerHTML = rowsHTML(rows, 0);
     return;
   }
@@ -224,7 +257,8 @@ function schoolLabel(r) {
 function rowsHTML(rows, offset) {
   return rows.map((r, i) => `<tr class="${rowClass(r)}" data-school="${r.school_id}">
     <td class="c-no">${offset + i + 1}</td>
-    <td class="c-name">${esc(schoolLabel(r))}</td>
+    <td class="c-name"><button type="button" class="school-link" onclick="openSchoolView(${r.school_id})"
+      title="이 대학의 할일 전부 보기">${esc(schoolLabel(r))}</button></td>
     <td class="c-ver">${esc(r.ver)}</td>
     <td class="c-vpn">${r.vpn ? `<span class="vpn" title="${esc(r.vpn)}">${esc(r.vpn)}</span>` : ""}</td>
     <td class="c-status">
@@ -290,6 +324,7 @@ function openColMenu(e, col) {
 function closeColMenu() {
   APP.menuCol = null;
   APP.menuVer = null;
+  APP.menuCell = null;
   document.getElementById("colMenu").classList.remove("open");
 }
 
@@ -297,8 +332,14 @@ function renderColMenu() {
   const col = APP.menuCol;
   if (!col) return;
   const n = visibleRows().length;
-  let html = `<button type="button" class="cm-item" onclick="sortBy('${col}', 1); closeColMenu()">▲ 오름차순 정렬</button>
-    <button type="button" class="cm-item" onclick="sortBy('${col}', -1); closeColMenu()">▼ 내림차순 정렬</button>`;
+  let html = `<button type="button" class="cm-item" onclick="setSort('${col}', 1); closeColMenu()">▲ 오름차순 정렬</button>
+    <button type="button" class="cm-item" onclick="setSort('${col}', -1); closeColMenu()">▼ 내림차순 정렬</button>`;
+  if (APP.sort.length > 1 && APP.sort.some((s) => s.key === col)) {
+    html += `<button type="button" class="cm-item" onclick="removeSort('${col}'); closeColMenu()">✕ 정렬 기준에서 빼기</button>`;
+  }
+  if (sortParam() !== "ver") {
+    html += `<button type="button" class="cm-item" onclick="resetSort(); closeColMenu()">↺ 정렬 초기화</button>`;
+  }
 
   if (FILTER_COLS.includes(col)) {
     const f = APP.filters[col];
@@ -370,7 +411,7 @@ async function bulkApply(patch, what, rows, scope) {
 
 // 메뉴를 다시 그리면 눌린 요소가 문서에서 빠져 contains 로는 안쪽 클릭을 가릴 수 없다
 document.getElementById("colMenu").addEventListener("click", (e) => e.stopPropagation());
-document.addEventListener("click", () => { if (APP.menuCol || APP.menuVer != null) closeColMenu(); });
+document.addEventListener("click", () => { if (APP.menuCol || APP.menuVer != null || APP.menuCell) closeColMenu(); });
 
 /* ---------- 링크 복사 ---------- */
 

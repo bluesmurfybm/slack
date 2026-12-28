@@ -278,6 +278,128 @@ function moodle_items($reportId) {
     return $rows;
 }
 
+/**
+ * Marketplace 주목 플러그인 테이블. 배치(watch/core/marketstore.py)가 넣고 화면은 읽기만 한다.
+ * DDL 은 marketstore.py 와 같다 — 컬럼을 바꾸면 두 곳을 같이 고칠 것.
+ */
+function moodle_market_db() {
+    static $ready = false;
+    $pdo = moodle_db();
+    if ($ready) return $pdo;
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `moodle_market_plugin` (
+            `component`     VARCHAR(100) NOT NULL COMMENT 'frankenstyle 이름 예: mod_attendance',
+            `name`          VARCHAR(300) NOT NULL DEFAULT '',
+            `url`           VARCHAR(300) NOT NULL DEFAULT '',
+            `category`      VARCHAR(8)   NOT NULL DEFAULT 'new' COMMENT 'new | top',
+            `list_rank`     INT UNSIGNED NOT NULL DEFAULT 0,
+            `plugin_type`   VARCHAR(100) NOT NULL DEFAULT '',
+            `price`         VARCHAR(100) NOT NULL DEFAULT '',
+            `versions`      VARCHAR(60)  NOT NULL DEFAULT '' COMMENT '지원 무들 버전 예: 4.5 ~ 5.3',
+            `maintainer`    VARCHAR(200) NOT NULL DEFAULT '',
+            `short_desc`    TEXT         NULL,
+            `description`   TEXT         NULL,
+            `awards_json`   TEXT         NULL,
+            `registered_at` DATETIME     NULL COMMENT '가장 이른 버전 날짜(UTC). 등록일 추정',
+            `released_at`   DATETIME     NULL COMMENT '최근 릴리스일(UTC)',
+            `installs`      INT UNSIGNED NULL COMMENT '설치 사이트 수',
+            `downloads_90d` INT UNSIGNED NULL COMMENT '최근 90일 다운로드',
+            `detail_at`     DATETIME     NULL COMMENT '상세 페이지를 마지막으로 읽은 시각',
+            `summary_ko`    TEXT         NULL COMMENT '검토: 무엇을 하는 플러그인인가',
+            `watch`         VARCHAR(4)   NULL COMMENT '검토: 고 | 중 | 저',
+            `reason`        TEXT         NULL COMMENT '검토: 코스모스 관점 이유',
+            `tags`          VARCHAR(200) NOT NULL DEFAULT '',
+            `reviewed_at`   DATETIME     NULL,
+            `first_seen_at` DATETIME     NOT NULL,
+            `updated_at`    DATETIME     NOT NULL,
+            `last_run_id`   INT UNSIGNED NOT NULL DEFAULT 0,
+            PRIMARY KEY (`component`),
+            KEY `ix_registered` (`registered_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `moodle_market_stat` (
+            `component`     VARCHAR(100) NOT NULL,
+            `captured_on`   DATE         NOT NULL,
+            `installs`      INT UNSIGNED NULL,
+            `downloads_90d` INT UNSIGNED NULL,
+            PRIMARY KEY (`component`, `captured_on`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `moodle_market_run` (
+            `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `ran_at`      DATETIME     NOT NULL,
+            `window_days` INT UNSIGNED NOT NULL DEFAULT 30,
+            `status`      VARCHAR(12)  NOT NULL COMMENT 'ok | partial | failed',
+            `headline`    VARCHAR(300) NOT NULL DEFAULT '',
+            `overview_md` MEDIUMTEXT   NULL,
+            `stats_json`  TEXT         NULL,
+            `model`       VARCHAR(80)  NOT NULL DEFAULT '',
+            `note`        TEXT         NULL,
+            PRIMARY KEY (`id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+    $ready = true;
+    return $pdo;
+}
+
+/** 마지막으로 저장까지 된 실행(실패 제외)과, 그 뒤에 실패한 실행이 있으면 그 사유. 없으면 null. */
+function moodle_market_run() {
+    $pdo = moodle_market_db();
+    $run = $pdo->query("SELECT * FROM moodle_market_run WHERE status <> 'failed' ORDER BY id DESC LIMIT 1")->fetch();
+    $last = $pdo->query("SELECT * FROM moodle_market_run ORDER BY id DESC LIMIT 1")->fetch();
+    if (!$run && !$last) return null;
+    $run = $run ?: ['id' => 0, 'ran_at' => null, 'status' => 'failed', 'headline' => '', 'overview_md' => null,
+                    'stats_json' => null, 'model' => '', 'note' => null, 'window_days' => 0];
+    $run['stats'] = json_decode($run['stats_json'] ?? '{}', true) ?: [];
+    $run['last_failure'] = ($last && $last['status'] === 'failed') ? $last : null;
+    return $run;
+}
+
+/**
+ * 주목 플러그인 목록.
+ *  - $cat  : new(기간 안에 새로 등록) | top(마지막 실행의 설치 수 상위) | all
+ *  - $days : 등록(추정)일이 최근 며칠 안인 것만. 0 이면 전부. top 에는 걸지 않는다.
+ * 각 행에 grow(기간 첫 기록 대비 설치 증가, 기록이 하나뿐이면 null)를 붙인다.
+ */
+function moodle_market_plugins($cat, $days, $runId) {
+    $pdo = moodle_market_db();
+    $where = [];
+    $args = [];
+    $newCond = "p.category = 'new'";
+    if ($days > 0) {
+        $newCond .= " AND COALESCE(p.registered_at, p.first_seen_at) >= (UTC_TIMESTAMP() - INTERVAL ? DAY)";
+    }
+    $topCond = "p.category = 'top' AND p.last_run_id = ?";
+    if ($cat === 'new' || $cat === 'all') { $where[] = "($newCond)"; if ($days > 0) $args[] = (int)$days; }
+    if ($cat === 'top' || $cat === 'all') { $where[] = "($topCond)"; $args[] = (int)$runId; }
+    $stmt = $pdo->prepare("SELECT p.* FROM moodle_market_plugin p WHERE " . implode(' OR ', $where));
+    $stmt->execute($args);
+    $rows = $stmt->fetchAll();
+
+    $since = $days > 0 ? gmdate('Y-m-d', time() - $days * 86400) : '1970-01-01';
+    $base = $pdo->prepare(
+        "SELECT s.component, s.installs, s.captured_on FROM moodle_market_stat s
+           JOIN (SELECT component, MIN(captured_on) AS d FROM moodle_market_stat
+                  WHERE captured_on >= ? AND installs IS NOT NULL GROUP BY component) f
+             ON f.component = s.component AND f.d = s.captured_on");
+    $base->execute([$since]);
+    $first = [];
+    foreach ($base->fetchAll() as $b) $first[$b['component']] = $b;
+    foreach ($rows as &$r) {
+        $b = $first[$r['component']] ?? null;
+        $r['grow'] = null;
+        $r['grow_since'] = null;
+        if ($b && $r['installs'] !== null && $b['captured_on'] < substr((string)$r['updated_at'], 0, 10)) {
+            $r['grow'] = (int)$r['installs'] - (int)$b['installs'];
+            $r['grow_since'] = $b['captured_on'];
+        }
+        $r['awards'] = json_decode($r['awards_json'] ?? '[]', true) ?: [];
+    }
+    return $rows;
+}
+
 /** DB 의 DATETIME(UTC) → 화면용 KST 문자열 */
 function moodle_kst($utc, $fmt = 'Y-m-d H:i') {
     if (!$utc) return '';

@@ -39,7 +39,7 @@ def load_env() -> dict:
                 continue
             k, v = line.split("=", 1)
             cfg[k.strip()] = v.strip().strip('"').strip("'")
-    for k in ("SLACK_APP_TOKEN", "SLACK_BOT_TOKEN", "CSMSPWDLOG_CHANNELS", "PHP_BIN"):
+    for k in ("SLACK_APP_TOKEN", "SLACK_BOT_TOKEN", "CSMSPWDLOG_CHANNELS", "CSMSPWDLOG_NOTIFY", "PHP_BIN"):
         if os.environ.get(k):
             cfg[k] = os.environ[k]
     return cfg
@@ -62,11 +62,38 @@ def setup_logging() -> None:
     logging.basicConfig(level=logging.INFO, handlers=[fh, sh])
 
 
-def run_handle(php: str, bot_token: str, event: dict, dry_run: bool = False) -> dict:
+def pick_message(event: dict) -> tuple[dict | None, str]:
+    """받은 이벤트에서 처리할 글을 고른다 → (글, 건너뛴 이유). 글은 {channel, ts, user, text}.
+
+    새 글과 '채널에도 보내기' 댓글, 그리고 본문을 고친 글(오타를 고쳐 다시 올린 주소)을 받는다.
+    슬랙은 링크 미리보기를 붙일 때도 '고침' 이벤트를 보내는데, 본문이 그대로면 건너뛴다.
+    """
+    sub = event.get("subtype") or ""
+    msg = event
+    if sub == "message_changed":
+        msg = event.get("message") or {}
+        if (event.get("previous_message") or {}).get("text") == msg.get("text"):
+            return None, "본문이 그대로인 고침(링크 미리보기 등)"
+        if msg.get("subtype") not in (None, "", "thread_broadcast"):
+            return None, f"subtype={msg.get('subtype')}"
+    elif sub not in ("", "thread_broadcast"):
+        return None, f"subtype={sub}"
+    if event.get("bot_id") or msg.get("bot_id"):
+        return None, "봇이 쓴 글"
+    if not msg.get("user"):
+        return None, "쓴 사람 없음"
+    if "." not in (msg.get("text") or ""):
+        return None, "주소 없음"
+    return {"channel": event.get("channel"), "ts": msg.get("ts"), "user": msg.get("user"),
+            "text": msg.get("text") or ""}, ""
+
+
+def run_handle(php: str, bot_token: str, event: dict, dry_run: bool = False, notify: str = "") -> dict:
     payload = json.dumps({"channel": event.get("channel"), "ts": event.get("ts"), "user": event.get("user"),
                           "text": event.get("text") or ""}, ensure_ascii=False).encode("utf-8")
     env = dict(os.environ)
     env["SLACK_BOT_TOKEN"] = bot_token
+    env["CSMSPWDLOG_NOTIFY"] = notify
     argv = [php, str(HANDLE)] + (["--dry-run"] if dry_run else [])
     try:
         c = subprocess.run(argv, input=payload, capture_output=True, timeout=60, cwd=str(REPO_ROOT), env=env,
@@ -99,6 +126,7 @@ def selftest(cfg: dict) -> int:
     check("SLACK_APP_TOKEN (xapp-)", app_tok.startswith("xapp-"))
     check("SLACK_BOT_TOKEN (xoxb-)", bot_tok.startswith("xoxb-"))
     check("CSMSPWDLOG_CHANNELS", bool(channels), ",".join(channels))
+    print("[    ] CSMSPWDLOG_NOTIFY — " + (cfg.get("CSMSPWDLOG_NOTIFY") or "비어 있음(계정 없는 대학 요청을 담당자에게 알리지 않음)"))
     php = resolve_php(cfg.get("PHP_BIN", "php"))
     check("php 실행 파일", bool(php), php or cfg.get("PHP_BIN", "php"))
     try:
@@ -125,6 +153,7 @@ def serve(cfg: dict) -> int:
     app_tok, bot_tok = cfg.get("SLACK_APP_TOKEN", ""), cfg.get("SLACK_BOT_TOKEN", "")
     channels = {c for c in cfg.get("CSMSPWDLOG_CHANNELS", "").replace(" ", "").split(",") if c}
     php = resolve_php(cfg.get("PHP_BIN", "php"))
+    notify = cfg.get("CSMSPWDLOG_NOTIFY", "")
     if not (app_tok and bot_tok and channels and php):
         log.error("설정이 모자란다(SLACK_APP_TOKEN/SLACK_BOT_TOKEN/CSMSPWDLOG_CHANNELS/PHP_BIN). --selftest 로 확인")
         return 2
@@ -140,16 +169,20 @@ def serve(cfg: dict) -> int:
 
     @app.event("message")
     def on_message(event):
-        if event.get("channel") not in channels or event.get("subtype") or event.get("bot_id"):
+        if event.get("channel") not in channels:
             return
-        if not event.get("user") or "." not in (event.get("text") or ""):
+        # 채널에 올라온 글은 건너뛴 것도 이유와 함께 남긴다 — 슬랙 글과 이력이 안 맞을 때 여기서 찾는다(본문은 찍지 않는다)
+        msg, why = pick_message(event)
+        if msg is None:
+            log.info("channel=%s ts=%s 건너뜀: %s", event.get("channel"), event.get("ts"), why)
             return
-        r = run_handle(php, bot_tok, event)
-        if r.get("ok"):
-            for x in r.get("results") or []:
-                log.info("channel=%s ts=%s host=%s → %s", event.get("channel"), event.get("ts"), x.get("host"), x.get("result"))
-        else:
-            log.error("channel=%s ts=%s 처리 실패: %s", event.get("channel"), event.get("ts"), r.get("error"))
+        r = run_handle(php, bot_tok, msg, notify=notify)
+        if not r.get("ok"):
+            log.error("channel=%s ts=%s 처리 실패: %s", msg["channel"], msg["ts"], r.get("error"))
+        elif not r.get("results"):
+            log.info("channel=%s ts=%s 건너뜀: 주소만 올린 글이 아님", msg["channel"], msg["ts"])
+        for x in (r.get("results") or []) if r.get("ok") else []:
+            log.info("channel=%s ts=%s host=%s → %s", msg["channel"], msg["ts"], x.get("host"), x.get("result"))
 
     backoff = 5
     while not stop.is_set():

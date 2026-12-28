@@ -141,6 +141,8 @@ function bl_save_trip(PDO $pdo, array $me, array $body) {
         bl_link_files($pdo, $row);
         $pdo->commit();
         bl_notify_trip($me, $prev, $row);
+        // 새 청구서 → 승인 관리자에게 슬랙 DM. 응답을 돌려준 뒤 보내고, 실패해도 청구는 그대로 남는다(2026-12-08)
+        if (!$prev) bl_slack_new_trip($pdo, $row, $me);
         return $row['id'];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();

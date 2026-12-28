@@ -103,13 +103,13 @@ final class page_test extends TestCase
         $this->assertSame(['opus', 'xhigh'], [$job['model'], $job['effort']]);
     }
 
-    /** bcl_page_submit: model·effort 입력이 없으면 sonnet/medium */
+    /** bcl_page_submit: model·effort 입력이 없으면 auto */
     public function test_submit_model_effort_입력_없음()
     {
         $result = bcl_page_submit($this->pdo, 'a@bluesoft.co.kr', ['title' => '제목', 'instructions' => '지시']);
 
         $job = bcl_job_get($this->pdo, $result['job_key']);
-        $this->assertSame(['sonnet', 'medium'], [$job['model'], $job['effort']]);
+        $this->assertSame(['auto', 'auto'], [$job['model'], $job['effort']]);
     }
 
     /** bcl_page_submit: model 이 목록에 없으면 오류, 작업 만들지 않음 */
@@ -136,6 +136,23 @@ final class page_test extends TestCase
     public function test_lowered_목표와_같음()
     {
         $this->assertFalse(bcl_page_lowered(['model' => 'opus', 'effort' => 'high'], ['model_used' => 'opus', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_lowered: 목표가 auto 면 false */
+    public function test_lowered_auto()
+    {
+        $this->assertFalse(bcl_page_lowered(['model' => 'auto', 'effort' => 'auto'], ['model_used' => 'opus', 'effort_used' => 'high']));
+    }
+
+    /** bcl_page_piece_target: auto 인 축만 태스크의 값 */
+    public function test_page_piece_target()
+    {
+        $piece = ['model' => 'opus', 'effort' => 'high'];
+
+        $this->assertSame(['model' => 'opus', 'effort' => 'high'], bcl_page_piece_target(['model' => 'auto', 'effort' => 'auto'], $piece));
+        $this->assertSame(['model' => 'sonnet', 'effort' => 'high'], bcl_page_piece_target(['model' => 'sonnet', 'effort' => 'auto'], $piece));
+        $this->assertSame(['model' => 'opus', 'effort' => 'low'], bcl_page_piece_target(['model' => 'auto', 'effort' => 'low'], $piece));
+        $this->assertSame(['model' => 'auto', 'effort' => 'auto'], bcl_page_piece_target(['model' => 'auto', 'effort' => 'auto'], ['model' => null, 'effort' => null]));
     }
 
     /** bcl_page_lowered: model_used 가 목표보다 낮으면 true */
@@ -210,8 +227,10 @@ final class page_test extends TestCase
     public static function attempt_tab_values()
     {
         return [
+            'live' => ['live', 'live'],
             'result' => ['result', 'result'],
             'chat' => ['chat', 'chat'],
+            'remote' => ['remote', 'remote'],
             'patch' => ['patch', 'patch'],
             '모르는 값' => ['log', 'result'],
             '대문자' => ['Chat', 'result'],
@@ -220,7 +239,147 @@ final class page_test extends TestCase
         ];
     }
 
-    /** bcl_page_attempt_tab: result·chat·patch 는 그대로, 나머지는 result */
+    /** bcl_page_attempt_tab: running 이고 tab 이 없으면 live */
+    public function test_page_attempt_tab_running()
+    {
+        $this->assertSame('live', bcl_page_attempt_tab(null, true));
+    }
+
+    /** bcl_page_attempt_tab: running 이어도 고른 tab 은 그대로 */
+    public function test_page_attempt_tab_running_고른_탭()
+    {
+        $this->assertSame('patch', bcl_page_attempt_tab('patch', true));
+    }
+
+    /** bcl_page_live: from 뒤쪽 text 와 next, running */
+    public function test_page_live_이어_받기()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['r'], '지시');
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) SELECT id, 'p1', 'r', 'd' FROM bcl_jobs WHERE job_key = '{$key}'");
+        $this->pdo->exec("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, token_user, status, started)
+            SELECT id, 1, 'pc-1', 'acc', 'a@bluesoft.co.kr', 'running', 1700000000 FROM bcl_pieces WHERE piece_key = 'p1'");
+        $this->pdo->exec("UPDATE bcl_jobs SET job_key = 'job-1' WHERE job_key = '{$key}'");
+        $attempt_id = (int)$this->pdo->query("SELECT id FROM bcl_attempts")->fetchColumn();
+        file_put_contents($this->filesDir . '/job-1/p1-1.live.txt', "첫 줄\n둘째 줄\n");
+
+        $live = bcl_page_live($this->pdo, $attempt_id, strlen("첫 줄\n"), $this->filesDir);
+
+        $this->assertSame(['text' => "둘째 줄\n", 'next' => strlen("첫 줄\n둘째 줄\n"), 'running' => true], $live);
+    }
+
+    /** bcl_page_live: 파일이 없으면 빈 text, next 0 */
+    public function test_page_live_파일_없음()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['r'], '지시');
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) SELECT id, 'p1', 'r', 'd' FROM bcl_jobs WHERE job_key = '{$key}'");
+        $this->pdo->exec("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, token_user, status, started, ended)
+            SELECT id, 1, 'pc-1', 'acc', 'a@bluesoft.co.kr', 'done', 1700000000, 1700000100 FROM bcl_pieces WHERE piece_key = 'p1'");
+        $attempt_id = (int)$this->pdo->query("SELECT id FROM bcl_attempts")->fetchColumn();
+
+        $live = bcl_page_live($this->pdo, $attempt_id, 0, $this->filesDir);
+
+        $this->assertSame(['text' => '', 'next' => 0, 'running' => false], $live);
+    }
+
+    /** bcl_page_live: from 이 파일보다 크면 끝에서부터 */
+    public function test_page_live_from_넘침()
+    {
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', ['r'], '지시');
+        $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc) SELECT id, 'p1', 'r', 'd' FROM bcl_jobs WHERE job_key = '{$key}'");
+        $this->pdo->exec("INSERT INTO bcl_attempts (piece_id, attempt_no, node_id, account, token_user, status, started)
+            SELECT id, 1, 'pc-1', 'acc', 'a@bluesoft.co.kr', 'running', 1700000000 FROM bcl_pieces WHERE piece_key = 'p1'");
+        $this->pdo->exec("UPDATE bcl_jobs SET job_key = 'job-1' WHERE job_key = '{$key}'");
+        $attempt_id = (int)$this->pdo->query("SELECT id FROM bcl_attempts")->fetchColumn();
+        file_put_contents($this->filesDir . '/job-1/p1-1.live.txt', "abc\n");
+
+        $live = bcl_page_live($this->pdo, $attempt_id, 999, $this->filesDir);
+
+        $this->assertSame(['text' => '', 'next' => 4, 'running' => true], $live);
+    }
+
+    /** bcl_page_running_attempts: status 가 running 이고 attempt_id 가 있는 시도만 */
+    public function test_page_running_attempts()
+    {
+        $job = ['pieces' => [
+            ['piece_id' => 'p1', 'attempts' => [
+                ['status' => 'lost', 'attempt_id' => 1, 'node_id' => 'pc-1'],
+                ['status' => 'running', 'attempt_id' => 2, 'node_id' => 'pc-2'],
+            ]],
+            ['piece_id' => 'p2', 'attempts' => [['status' => 'running', 'attempt_id' => null, 'node_id' => 'pc-3']]],
+            ['piece_id' => 'p3', 'attempts' => []],
+        ]];
+
+        $this->assertSame([['piece_id' => 'p1', 'node_id' => 'pc-2', 'attempt_id' => 2]], bcl_page_running_attempts($job));
+    }
+
+    /**
+     * bcl_page_duration: from 부터 to 까지를 초, 분 초, 시간 분으로
+     * @dataProvider durations
+     */
+    public function test_page_duration($from, $to, $expected)
+    {
+        $this->assertSame($expected, bcl_page_duration($from, $to));
+    }
+
+    public static function durations()
+    {
+        return [
+            'from 없음' => [null, 1000, '-'],
+            '초' => [1000, 1059, '59초'],
+            '분 초' => [1000, 1000 + 3599, '59분 59초'],
+            '시간 분' => [1000, 1000 + 3600 + 125, '1시간 2분'],
+            'to 가 앞섬' => [1000, 990, '0초'],
+        ];
+    }
+
+    /** bcl_page_md_src: 줄 처음의 [제목] 을 #### 제목 줄로, 같은 줄 내용은 다음 줄로 */
+    public function test_page_md_src_제목()
+    {
+        $md = bcl_page_md_src("[목표] 확인한다.\n[범위 - 하는 것]\n- 대상: 전부");
+
+        $this->assertSame("#### 목표\n확인한다.\n#### 범위 - 하는 것\n- 대상: 전부", $md);
+    }
+
+    /** bcl_page_md_src: 줄 가운데의 [값] 과 제목 없는 글은 그대로 */
+    public function test_page_md_src_그대로()
+    {
+        $md = bcl_page_md_src("목표: 표를 만든다.\n- 값은 [확인불가] 로 적는다");
+
+        $this->assertSame("목표: 표를 만든다.\n- 값은 [확인불가] 로 적는다", $md);
+    }
+
+    /** bcl_page_md_src: 줄 처음의 [글](주소) 링크는 그대로 */
+    public function test_page_md_src_링크()
+    {
+        $md = bcl_page_md_src("[보고서](https://example.com/r)\n[검증] 끝");
+
+        $this->assertSame("[보고서](https://example.com/r)\n#### 검증\n끝", $md);
+    }
+
+    /** bcl_page_job_sig: 시도 status 가 바뀌면 값이 달라짐 */
+    public function test_page_job_sig_시도_상태()
+    {
+        $running = ['state' => 'open', 'leader' => 'pc-1', 'pieces' => [['piece_id' => 'p1', 'state' => 'running', 'ok' => null, 'attempts' => [['status' => 'running']]]]];
+        $done = ['state' => 'open', 'leader' => 'pc-1', 'pieces' => [['piece_id' => 'p1', 'state' => 'done', 'ok' => true, 'attempts' => [['status' => 'done']]]]];
+
+        $this->assertNotSame(bcl_page_job_sig($running), bcl_page_job_sig($done));
+    }
+
+    /** bcl_page_job_sig: 같은 상태면 같은 값 */
+    public function test_page_job_sig_같은_상태()
+    {
+        $job = ['state' => 'open', 'leader' => 'pc-1', 'pieces' => [['piece_id' => 'p1', 'state' => 'running', 'ok' => null, 'attempts' => [['status' => 'running']]]]];
+
+        $this->assertSame(bcl_page_job_sig($job), bcl_page_job_sig($job + ['title' => '바뀐 제목']));
+    }
+
+    /** bcl_page_live: 없는 attempt_id 는 null */
+    public function test_page_live_없는_시도()
+    {
+        $this->assertNull(bcl_page_live($this->pdo, 12345, 0, $this->filesDir));
+    }
+
+    /** bcl_page_attempt_tab: result·chat·remote·patch 는 그대로, 나머지는 result */
     #[DataProvider('attempt_tab_values')]
     public function test_page_attempt_tab($raw, $tab)
     {
@@ -314,7 +473,7 @@ final class page_test extends TestCase
         $this->assertSame('secret_assign 2, email 1', bcl_page_redactions(['secret_assign' => 2, 'email' => 1]));
     }
 
-    /** bcl_page_status_label: 시도·조각 상태 한글 */
+    /** bcl_page_status_label: 시도·태스크 상태 한글 */
     public function test_status_label()
     {
         $this->assertSame('대기', bcl_page_status_label('pending'));
@@ -404,12 +563,108 @@ final class page_test extends TestCase
         $this->assertSame('-', bcl_page_time(null));
     }
 
-    /** bcl_page_percent: free_cpu·free_mem 퍼센트를 반올림한 정수 % 로 */
-    public function test_percent()
+    /**
+     * 지난 초와 그 표기.
+     * @return array<string, array{0: int|null, 1: string}>
+     */
+    public static function ago_values()
     {
-        $this->assertSame('37 %', bcl_page_percent(37));
-        $this->assertSame('38 %', bcl_page_percent(37.5));
-        $this->assertSame('0 %', bcl_page_percent(0.0));
+        return [
+            '미래' => [1700000000 + 30, '방금'],
+            '59초' => [1700000000 - 59, '방금'],
+            '60초' => [1700000000 - 60, '1분 전'],
+            '59분' => [1700000000 - 3599, '59분 전'],
+            '1시간' => [1700000000 - 3600, '1시간 전'],
+            '23시간' => [1700000000 - 86399, '23시간 전'],
+            '1일' => [1700000000 - 86400, '1일 전'],
+            '3일' => [1700000000 - 86400 * 3 - 5, '3일 전'],
+            'null' => [null, '-'],
+        ];
+    }
+
+    /**
+     * 사용률과 그 부하 단계.
+     * @return array<string, array{0: int, 1: string}>
+     */
+    public static function load_level_values()
+    {
+        return [
+            '0' => [0, 'lo'],
+            '59' => [59, 'lo'],
+            '60' => [60, 'mid'],
+            '84' => [84, 'mid'],
+            '85' => [85, 'hi'],
+            '100' => [100, 'hi'],
+        ];
+    }
+
+    /** bcl_page_load_level: used 값마다 lo·mid·hi */
+    #[DataProvider('load_level_values')]
+    public function test_page_load_level($used, $expected)
+    {
+        $this->assertSame($expected, bcl_page_load_level($used));
+    }
+
+    /** bcl_page_ago: 지난 시간을 방금·분·시간·일 전으로, null 은 - */
+    #[DataProvider('ago_values')]
+    public function test_page_ago($ts, $expected)
+    {
+        $this->assertSame($expected, bcl_page_ago($ts, 1700000000));
+    }
+
+    /**
+     * 태스크 목록과 상태별 개수.
+     * @return array<string, array{0: array{state: string, ok: bool|null}, 1: array{total: int, succeeded: int, failed: int, running: int}}>
+     */
+    public static function piece_progress_values()
+    {
+        return [
+            'pending' => [['state' => 'pending', 'ok' => null], ['total' => 1, 'succeeded' => 0, 'failed' => 0, 'running' => 0]],
+            'running' => [['state' => 'running', 'ok' => null], ['total' => 1, 'succeeded' => 0, 'failed' => 0, 'running' => 1]],
+            'done ok true' => [['state' => 'done', 'ok' => true], ['total' => 1, 'succeeded' => 1, 'failed' => 0, 'running' => 0]],
+            'done ok false' => [['state' => 'done', 'ok' => false], ['total' => 1, 'succeeded' => 0, 'failed' => 1, 'running' => 0]],
+            'done ok null' => [['state' => 'done', 'ok' => null], ['total' => 1, 'succeeded' => 1, 'failed' => 0, 'running' => 0]],
+        ];
+    }
+
+    /** bcl_page_piece_progress: state·ok 값마다 succeeded·failed·running 수 */
+    #[DataProvider('piece_progress_values')]
+    public function test_page_piece_progress($piece, $expected)
+    {
+        $this->assertSame($expected, bcl_page_piece_progress([$piece]));
+    }
+
+    /** bcl_page_piece_progress: 여러 태스크를 합친 total */
+    public function test_page_piece_progress_여러_태스크()
+    {
+        $pieces = [
+            ['state' => 'done', 'ok' => true],
+            ['state' => 'done', 'ok' => false],
+            ['state' => 'running', 'ok' => null],
+            ['state' => 'pending', 'ok' => null],
+        ];
+
+        $this->assertSame(['total' => 4, 'succeeded' => 1, 'failed' => 1, 'running' => 1], bcl_page_piece_progress($pieces));
+    }
+
+    /** bcl_page_piece_progress: removed 태스크는 total 에서 뺌 */
+    public function test_page_piece_progress_removed()
+    {
+        $pieces = [['state' => 'done', 'ok' => true], ['state' => 'removed', 'ok' => null], ['state' => 'removed', 'ok' => false]];
+
+        $this->assertSame(['total' => 1, 'succeeded' => 1, 'failed' => 0, 'running' => 0], bcl_page_piece_progress($pieces));
+    }
+
+    /** bcl_page_job_graph: removed 태스크는 그래프에 없음 */
+    public function test_page_job_graph_removed()
+    {
+        $piece = ['repo' => '', 'desc' => 'd', 'after' => [], 'state' => 'pending', 'ok' => null, 'attempts' => []];
+
+        $graph = bcl_page_job_graph(['state' => 'open', 'pieces' => [
+            ['piece_id' => 'a'] + $piece, ['piece_id' => 'b', 'state' => 'removed'] + $piece, ['piece_id' => 'c'] + $piece,
+        ]], sys_get_temp_dir());
+
+        $this->assertSame(['a', 'c'], array_column($graph['pieces'], 'id'));
     }
 
     /** bcl_page_download_path: files_dir 안의 result·patch·log 경로를 돌려줌 */
@@ -560,6 +815,24 @@ final class page_test extends TestCase
         ], bcl_page_conversation($json));
     }
 
+    /** bcl_page_split_conversation: to 가 remote: 면 remote, 나머지는 chat */
+    public function test_split_conversation()
+    {
+        $this->assertSame([
+            'chat' => [
+                ['t' => 1, 'from' => 'pc-1', 'to' => 'pc-1', 'text' => '질문'],
+                ['t' => 3, 'from' => 'pc-1', 'to' => 'pc-1', 'text' => '답'],
+            ],
+            'remote' => [
+                ['t' => 2, 'target' => '딥코/dev', 'command' => "cd /data\nls", 'outcome' => '종료 코드 0, 0.5초, 10.0.0.1'],
+            ],
+        ], bcl_page_split_conversation([
+            ['t' => 1, 'from' => 'pc-1', 'to' => 'pc-1', 'text' => '질문'],
+            ['t' => 2, 'from' => 'pc-1', 'to' => 'remote:딥코/dev', 'text' => "$ cd /data\nls\n종료 코드 0, 0.5초, 10.0.0.1"],
+            ['t' => 3, 'from' => 'pc-1', 'to' => 'pc-1', 'text' => '답'],
+        ]));
+    }
+
     /** bcl_page_conversation: 빈 배열은 [] */
     public function test_conversation_빈_배열()
     {
@@ -685,5 +958,277 @@ final class page_test extends TestCase
     public function test_attempt_없음()
     {
         $this->assertNull(bcl_page_attempt($this->pdo, 999999, $this->filesDir));
+    }
+
+    /** bcl_page_job_graph: 태스크가 하나면 null */
+    public function test_bcl_page_job_graph_태스크_하나()
+    {
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'pending', 'ok' => null, 'attempts' => []],
+        ]];
+
+        $this->assertNull(bcl_page_job_graph($job, $this->filesDir));
+    }
+
+    /** bcl_page_job_graph: 태스크마다 상태·PC·시도 수·걸린 시간·after */
+    public function test_bcl_page_job_graph_태스크_정보()
+    {
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'done', 'ok' => true, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-X', 'status' => 'lost', 'started' => 1700000000, 'ended' => 1700000005, 'result_path' => null, 'attempt_id' => 1],
+                ['attempt_no' => 2, 'node_id' => 'PC-A', 'status' => 'done', 'started' => 1700000100, 'ended' => 1700000160, 'result_path' => null, 'attempt_id' => 2],
+            ]],
+            ['piece_id' => 'b', 'after' => ['a'], 'state' => 'running', 'ok' => null, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-B', 'status' => 'running', 'started' => 1700000200, 'ended' => null, 'result_path' => null, 'attempt_id' => 3],
+            ]],
+        ]];
+
+        $graph = bcl_page_job_graph($job, $this->filesDir);
+
+        $this->assertSame('succeeded', $graph['pieces'][0]['state']);
+        $this->assertSame('성공', $graph['pieces'][0]['label']);
+        $this->assertSame('PC-A', $graph['pieces'][0]['pc']);
+        $this->assertSame(2, $graph['pieces'][0]['attempts']);
+        $this->assertSame(60, $graph['pieces'][0]['seconds']);
+        $this->assertSame('running', $graph['pieces'][1]['state']);
+        $this->assertSame(['a'], $graph['pieces'][1]['after']);
+        $this->assertNull($graph['pieces'][1]['seconds']);
+        $this->assertCount(2, $graph['layout']['nodes']);
+    }
+
+    /** bcl_page_job_graph: 앞 태스크가 끝나지 않았으면 waits 와 label */
+    public function test_bcl_page_job_graph_blocked_waits()
+    {
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'running', 'ok' => null, 'attempts' => []],
+            ['piece_id' => 'b', 'after' => ['a'], 'state' => 'pending', 'ok' => null, 'attempts' => []],
+        ]];
+
+        $graph = bcl_page_job_graph($job, $this->filesDir);
+
+        $this->assertSame(['a'], $graph['pieces'][1]['waits']);
+        $this->assertSame('앞 태스크 대기', $graph['pieces'][1]['label']);
+        $this->assertSame([], $graph['pieces'][0]['waits']);
+    }
+
+    /** bcl_page_job_graph: 결과 파일 5,000바이트는 4,000바이트 이하로 자르고 result_more */
+    public function test_bcl_page_job_graph_result_앞부분()
+    {
+        $path = $this->filesDir . '/job-1/a-1.result.txt';
+        file_put_contents($path, str_repeat('가', 1667));
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'done', 'ok' => true, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-A', 'status' => 'done', 'started' => 1700000000, 'ended' => 1700000010, 'result_path' => $path, 'attempt_id' => 7],
+            ]],
+            ['piece_id' => 'b', 'after' => ['a'], 'state' => 'pending', 'ok' => null, 'attempts' => []],
+        ]];
+
+        $graph = bcl_page_job_graph($job, $this->filesDir);
+
+        $this->assertLessThanOrEqual(4000, strlen($graph['pieces'][0]['result']));
+        $this->assertTrue($graph['pieces'][0]['result_more']);
+        $this->assertSame('attempt.php?id=7', $graph['pieces'][0]['attempt_url']);
+        $this->assertSame('', $graph['pieces'][1]['result']);
+        $this->assertFalse($graph['pieces'][1]['result_more']);
+    }
+
+    /** bcl_page_graph_json: 결과 파일에 깨진 UTF-8 바이트가 있어도 JSON 이 만들어짐 */
+    public function test_bcl_page_graph_json_깨진_글자()
+    {
+        $path = $this->filesDir . '/job-1/a-1.result.txt';
+        file_put_contents($path, "결과\xFF끝");
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'done', 'ok' => true, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => "PC-\xC3", 'status' => 'done', 'started' => 1700000000, 'ended' => 1700000010, 'result_path' => $path, 'attempt_id' => 7],
+            ]],
+            ['piece_id' => 'b', 'after' => ['a'], 'state' => 'pending', 'ok' => null, 'attempts' => []],
+        ]];
+
+        $json = bcl_page_graph_json(bcl_page_job_graph($job, $this->filesDir));
+
+        $this->assertIsString($json);
+        $this->assertSame('a', json_decode($json, true)['pieces'][0]['id']);
+    }
+
+    /** bcl_page_job_graph: attempt_url 은 결과를 가져온 마지막 done 시도 */
+    public function test_bcl_page_job_graph_attempt_url_done_시도()
+    {
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'running', 'ok' => null, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-A', 'status' => 'done', 'started' => 1700000000, 'ended' => 1700000010, 'result_path' => null, 'attempt_id' => 7],
+                ['attempt_no' => 2, 'node_id' => 'PC-B', 'status' => 'running', 'started' => 1700000100, 'ended' => null, 'result_path' => null, 'attempt_id' => 8],
+            ]],
+            ['piece_id' => 'b', 'after' => ['a'], 'state' => 'pending', 'ok' => null, 'attempts' => []],
+        ]];
+
+        $graph = bcl_page_job_graph($job, $this->filesDir);
+
+        $this->assertSame('attempt.php?id=7', $graph['pieces'][0]['attempt_url']);
+    }
+
+    /** bcl_page_job_graph: 지난 시도만 있는 pending 태스크는 pc·started·ended 가 비고, running 태스크는 값 유지 */
+    public function test_bcl_page_job_graph_지난_시도_숨김()
+    {
+        $job = ['job_id' => 'job-1', 'state' => 'open', 'pieces' => [
+            ['piece_id' => 'a', 'after' => [], 'state' => 'pending', 'ok' => null, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-A', 'status' => 'lost', 'started' => 1700000000, 'ended' => 1700000005, 'result_path' => null, 'attempt_id' => 1],
+            ]],
+            ['piece_id' => 'b', 'after' => [], 'state' => 'running', 'ok' => null, 'attempts' => [
+                ['attempt_no' => 1, 'node_id' => 'PC-B', 'status' => 'running', 'started' => 1700000200, 'ended' => null, 'result_path' => null, 'attempt_id' => 2],
+            ]],
+        ]];
+
+        $graph = bcl_page_job_graph($job, $this->filesDir);
+
+        $this->assertSame('waiting', $graph['pieces'][0]['state']);
+        $this->assertSame('', $graph['pieces'][0]['pc']);
+        $this->assertSame('', $graph['pieces'][0]['started']);
+        $this->assertSame('', $graph['pieces'][0]['ended']);
+        $this->assertSame('PC-B', $graph['pieces'][1]['pc']);
+        $this->assertSame(bcl_page_time(1700000200), $graph['pieces'][1]['started']);
+    }
+
+    /** bcl_page_piece_ok_label: done 일 때만 성공·실패 */
+    #[DataProvider('okLabelCases')]
+    public function test_bcl_page_piece_ok_label_값마다($piece, $expected)
+    {
+        $this->assertSame($expected, bcl_page_piece_ok_label($piece));
+    }
+
+    /** bcl_page_attempt_key: "<job_id>/<piece_id>/<attempt_no>" 풀기 */
+    public function test_bcl_page_attempt_key_풀기()
+    {
+        $this->assertSame(['job_id' => 'job-7', 'piece_id' => 'recon'], bcl_page_attempt_key('job-7/recon/1'));
+    }
+
+    /** bcl_page_attempt_key: 점이 든 piece_id */
+    public function test_bcl_page_attempt_key_점_있는_이름()
+    {
+        $this->assertSame('a.b-c', bcl_page_attempt_key('job-7/a.b-c/12')['piece_id']);
+    }
+
+    /** bcl_page_attempt_key: 모양이 아니면 null */
+    #[DataProvider('attemptKeyBadCases')]
+    public function test_bcl_page_attempt_key_모양_아님($key)
+    {
+        $this->assertNull(bcl_page_attempt_key($key));
+    }
+
+    public static function attemptKeyBadCases()
+    {
+        return ['슬래시 없음' => ['x'], '번호 없음' => ['job-7/recon'], '번호가 숫자 아님' => ['job-7/recon/x']];
+    }
+
+    /** bcl_page_cluster: tiles 의 live_nodes, running_pieces, pending_pieces, open_jobs */
+    public function test_bcl_page_cluster_타일()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 50, 50, 0, '[]', 1000),
+            ('PC-B', 'acct1', 'a@bluesoft.co.kr', '', 50, 50, 0, '[]', 990),
+            ('PC-C', 'acct1', 'a@bluesoft.co.kr', '', 50, 50, 0, '[]', 900)");
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        foreach (['a' => 'running', 'b' => 'pending', 'c' => 'pending'] as $piece => $state) {
+            $this->pdo->exec("INSERT INTO bcl_pieces (job_id, piece_key, repo, piece_desc, state)
+                SELECT id, '{$piece}', 'r', 'd', '{$state}' FROM bcl_jobs WHERE job_key = '{$key}'");
+        }
+
+        $cluster = bcl_page_cluster($this->pdo, 1000);
+
+        $this->assertSame(['live_nodes' => 2, 'running_pieces' => 1, 'pending_pieces' => 2, 'open_jobs' => 1], $cluster['tiles']);
+    }
+
+    /** bcl_page_cluster: cards 의 leading, pieces, used_cpu, used_mem, idle, live, account, last_seen */
+    public function test_bcl_page_cluster_카드()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 1, '[\"job-1/recon/1\"]', 1000)");
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-A', epoch = 1, lease_until = 1030 WHERE job_key = '{$key}'");
+
+        $cards = bcl_page_cluster($this->pdo, 1000)['cards'];
+
+        $this->assertCount(1, $cards);
+        $card = $cards[0];
+        $this->assertSame('PC-A', $card['node_id']);
+        $this->assertSame('acct1', $card['account']);
+        $this->assertSame('', $card['addr']);
+        $this->assertTrue($card['live']);
+        $this->assertSame([$key], $card['leading']);
+        $this->assertSame([['job_id' => 'job-1', 'piece_id' => 'recon']], $card['pieces']);
+        $this->assertSame(60, $card['used_cpu']);
+        $this->assertSame(40, $card['used_mem']);
+        $this->assertSame(bcl_page_time(1000), $card['last_seen']);
+        $this->assertFalse($card['idle']);
+    }
+
+    /** bcl_page_cluster: attempts 가 비고 리더도 아닌 살아 있는 PC 는 idle */
+    public function test_bcl_page_cluster_쉬는_PC()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 0, '[]', 1000)");
+
+        $card = bcl_page_cluster($this->pdo, 1000)['cards'][0];
+
+        $this->assertTrue($card['idle']);
+    }
+
+    /** bcl_page_cluster: 리더이면 attempts 가 비어도 idle 아님 */
+    public function test_bcl_page_cluster_리더면_쉬지_않음()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 0, '[]', 1000)");
+        $key = bcl_job_create($this->pdo, '제목', 'a@bluesoft.co.kr', [], '지시');
+        $this->pdo->exec("UPDATE bcl_jobs SET leader = 'PC-A', epoch = 1, lease_until = 1030 WHERE job_key = '{$key}'");
+
+        $card = bcl_page_cluster($this->pdo, 1000)['cards'][0];
+
+        $this->assertFalse($card['idle']);
+    }
+
+    /** bcl_page_cluster: 꺼진 PC 는 마지막 하트비트의 attempts 가 있어도 pieces 가 비고, 켜진 PC 는 유지 */
+    public function test_bcl_page_cluster_꺼진_PC_pieces()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen) VALUES
+            ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 1, '[\"job-1/recon/1\"]', 900),
+            ('PC-B', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 1, '[\"job-1/recon/2\"]', 1000)");
+
+        $cards = array_column(bcl_page_cluster($this->pdo, 1000)['cards'], null, 'node_id');
+
+        $this->assertFalse($cards['PC-A']['live']);
+        $this->assertSame([], $cards['PC-A']['pieces']);
+        $this->assertSame([['job_id' => 'job-1', 'piece_id' => 'recon']], $cards['PC-B']['pieces']);
+    }
+
+    /** bcl_page_cluster: TTL 밖의 PC 는 live false, idle false */
+    public function test_bcl_page_cluster_꺼진_PC()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 0, '[]', 900)");
+
+        $card = bcl_page_cluster($this->pdo, 1000)['cards'][0];
+
+        $this->assertFalse($card['live']);
+        $this->assertFalse($card['idle']);
+    }
+
+    /** bcl_page_cluster: 모양이 아닌 attempts 원소는 pieces 에서 뺀다 */
+    public function test_bcl_page_cluster_모양_아닌_attempt()
+    {
+        $this->pdo->exec("INSERT INTO bcl_nodes (node_id, account, token_user, addr, free_cpu, free_mem, running, attempts, last_seen)
+            VALUES ('PC-A', 'acct1', 'a@bluesoft.co.kr', '', 40, 60, 1, '[\"x\", \"job-1/recon/1\"]', 1000)");
+
+        $card = bcl_page_cluster($this->pdo, 1000)['cards'][0];
+
+        $this->assertSame([['job_id' => 'job-1', 'piece_id' => 'recon']], $card['pieces']);
+    }
+
+    public static function okLabelCases()
+    {
+        return [
+            'done true' => [['state' => 'done', 'ok' => true], '성공'],
+            'done false' => [['state' => 'done', 'ok' => false], '실패'],
+            'done null' => [['state' => 'done', 'ok' => null], ''],
+            'pending' => [['state' => 'pending', 'ok' => null], ''],
+        ];
     }
 }

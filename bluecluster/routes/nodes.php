@@ -5,7 +5,7 @@
 
 /**
  * @param array $ctx
- * @param array $req ['method' => 메서드, 'seg' => 경로 조각, 'body' => 본문, 'raw' => 본문 원문]
+ * @param array $req ['method' => 메서드, 'seg' => 경로 태스크, 'body' => 본문, 'raw' => 본문 원문]
  * @return array 응답 본문
  * @throws BclApiError
  */
