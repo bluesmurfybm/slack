@@ -284,3 +284,38 @@ mark.hl.violet::before{content:"🔖";position:absolute;left:0;top:-1px;font-siz
 .bm .m a:hover{text-decoration:underline}
 .bm .x{background:none;border:0;color:var(--muted);font-size:16px;cursor:pointer;padding:0 4px;line-height:1;align-self:start}
 .bm .x:hover{color:var(--hi)}
+
+/* 주목 플러그인(market.php) */
+.mk-over{margin-bottom:18px}
+.mk-over .summary h4:first-child{margin-top:6px}
+.mk-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 12px;font-size:13px;color:var(--muted)}
+.mk-bar select{font-family:var(--sans);font-size:13px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);margin-left:4px}
+.mk-bar .mk-count{margin-left:auto}
+.mk-seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:#fff}
+.mk-seg a{padding:6px 14px;font-size:13px;font-weight:600;color:var(--muted);text-decoration:none}
+.mk-seg a:hover{background:var(--line-soft)}
+.mk-seg a.on{background:var(--blue);color:#fff}
+.mk-list .chips{margin-bottom:12px}
+.mk-table-wrap{overflow-x:auto}
+.mk-table{width:100%;border-collapse:collapse;font-size:13.5px}
+.mk-table th{text-align:left;font-size:12px;font-weight:600;color:var(--muted);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.mk-table td{padding:12px 10px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+.mk-table tbody tr:hover{background:#FAFCFF}
+.mk-table .r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mk-table .nw{white-space:nowrap}
+.mk-table td.r{font-family:var(--disp);font-weight:600;color:var(--navy)}
+.mk-name{min-width:220px;max-width:340px}
+.mk-name > a{font-weight:600;color:var(--ink);text-decoration:none}
+.mk-name > a:hover{color:var(--blue);text-decoration:underline}
+.mk-name code{font-size:11.5px;color:var(--muted);background:none}
+.mk-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+.mk-tag{font-size:11px;padding:1px 7px;border-radius:999px;background:#EEF3FF;color:var(--blue-deep)}
+.mk-tag.top{background:#FFF4E0;color:#8A5A00}
+.mk-tag.award{background:#F1F3F8;color:var(--muted)}
+.mk-review{min-width:280px;line-height:1.5}
+.mk-review .why{margin-top:4px;font-size:12.5px;color:var(--muted)}
+.mk-grow{font-family:var(--sans);font-size:11.5px;font-weight:600}
+.mk-grow.up{color:var(--lo)}
+.mk-grow.down{color:var(--hi)}
+.mk-no45{color:var(--muted)}
+.mk-foot{margin:14px 2px 0}

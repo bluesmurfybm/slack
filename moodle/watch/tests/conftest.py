@@ -19,6 +19,7 @@ def make_settings(tmp_path, **over) -> Settings:
         "anthropic_api_key": None,
         "moodle_org_token": None,
         "github_token": None,
+        "market_weekly": False,
         **over,
     })
 

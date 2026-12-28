@@ -132,6 +132,7 @@ $stale = $busy && (($refresh['state'] === 'pending' && $waitMin >= 3) || ($refre
       <p><span class="pag-tag">PAG</span> moodle.org Tech Transformation 코스를 중심으로 Tracker · GitHub · moodledev.io · moodle.com 을 매주 모아 코스모스 관점으로 요약합니다.</p>
     </div>
     <div class="hero-links">
+      <a class="btn ghost" href="market.php" title="Moodle Marketplace 에서 새로 등록됐거나 많이 쓰이는 플러그인 가운데 눈여겨볼 것">🧩 주목 플러그인</a>
       <a class="btn ghost" href="bookmarks.php" title="북마크한 단락을 한곳에서 보고 검색합니다">🔖 북마크<?php $bc = moodle_bookmark_count(); if ($bc): ?> <span class="n"><?= $bc ?></span><?php endif; ?></a>
       <a class="back" href="../index.php">← 대시보드</a>
     </div>

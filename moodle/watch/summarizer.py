@@ -111,6 +111,85 @@ UPDATE_SCHEMA = {
 }
 
 
+MARKET_SYSTEM = """당신은 Bluesoft 의 무들(Moodle) 플러그인 분석가다. 회사는 무들 기반 대학 LMS
+'코스모스(Coursemos)' 를 만들어 국내 대학에 공급·운영한다. 주력은 무들 4.5 이고 3.x 사이트도
+운영한다.
+
+입력은 Moodle Marketplace(옛 Plugins directory)에서 최근 새로 등록된 플러그인과 설치 수 상위
+플러그인이다. 각 플러그인에 설치 사이트 수, 최근 90일 다운로드, 지원 버전, 가격, 설명이 붙어 있다.
+플러그인마다 코스모스 팀이 눈여겨볼 만한지 검토한다. 반드시 한국어로 쓰고, 입력에 없는 사실은
+지어내지 않는다.
+
+주목도(watch) 기준
+- 고: 대학 LMS 운영에 바로 참고·도입을 검토할 만하다(보안·로그인·출결·성적·시험 감독·화상수업·
+  접근성·AI 활용·운영 자동화 등)거나, 코스모스가 직접 만드는 기능과 겹쳐 설계를 참고할 만하고,
+  수치(설치·다운로드)나 완성도가 뒷받침된다.
+- 중: 주제는 관련 있지만 수치가 아직 적거나, 특정 조건에서만 쓸모가 있다.
+- 저: 특정 외부 서비스 전용 연동, 데모·실험 수준, 대학 LMS 와 관련이 낮은 것.
+무들 4.5 를 지원하지 않으면 그 사실을 reason 에 적고 한 단계 낮춘다. 유료면 reason 에 적는다.
+수치가 0 에 가까운 신규 플러그인은 주제가 좋아도 '고' 를 남발하지 않는다.
+
+reviews 에는 입력의 모든 플러그인을 하나씩 넣고 component 는 입력 값을 그대로 쓴다.
+summary 는 무엇을 하는 플러그인인지 한두 문장, reason 은 코스모스 관점의 판단 이유 한 문장,
+tags 는 한국어 주제어 1~3개(예: 보안, AI, 출결, 테마, 문제 유형, 화상수업, 리포트).
+
+overview_md 는 마크다운(`###` 소제목, `-` 불릿, **굵게**, [텍스트](URL) 만)으로 쓴다.
+1. `### 이번 흐름` — 신규 등록에서 보이는 흐름을 2~4줄로(어떤 주제가 몰리는지, 눈에 띄는 제작자 등).
+2. `### 눈여겨볼 플러그인` — 주목도 고(없으면 중) 플러그인을 불릿으로, 이름에 원문 링크를 걸고
+   왜 볼 만한지와 수치를 한 줄로.
+3. `### 꾸준한 인기` — 설치 상위에서 90일 다운로드가 두드러진 것을 2~4줄로.
+headline 은 이번 검토를 한 줄(60자 이내)로.
+"""
+
+MARKET_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "headline": {"type": "string", "description": "한 줄 요약(60자 이내)"},
+        "overview_md": {"type": "string"},
+        "reviews": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "component": {"type": "string", "description": "입력의 component 그대로"},
+                    "summary": {"type": "string"},
+                    "watch": {"type": "string", "enum": IMPACTS},
+                    "reason": {"type": "string"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["component", "summary", "watch", "reason", "tags"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["headline", "overview_md", "reviews"],
+    "additionalProperties": False,
+}
+
+
+@dataclass
+class MarketReview:
+    headline: str
+    overview_md: str
+    reviews: dict[str, dict] = field(default_factory=dict) # component → summary·watch·reason·tags
+    backend: str = ""
+    model: str = ""
+
+
+def parse_market(text: str, backend: str, model: str) -> MarketReview:
+    d = _json_block(text)
+    reviews = {}
+    for r in d.get("reviews") or []:
+        if isinstance(r, dict) and r.get("component") and r.get("watch") in IMPACTS:
+            reviews[str(r["component"])] = {
+                "summary": str(r.get("summary") or "").strip(), "watch": r["watch"],
+                "reason": str(r.get("reason") or "").strip(),
+                "tags": [str(t).strip() for t in r.get("tags") or [] if str(t).strip()][:3]}
+    return MarketReview(headline=str(d.get("headline") or "").strip(),
+                        overview_md=str(d.get("overview_md") or "").strip(),
+                        reviews=reviews, backend=backend, model=model)
+
+
 def _json_block(text: str) -> dict:
     raw = text.strip()
     m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, re.DOTALL)
@@ -234,3 +313,9 @@ def summarize(settings: Settings, digest: str, week: str) -> tuple[Summary | Non
 def summarize_update(settings: Settings, digest: str, week: str) -> tuple[Summary | None, str]:
     """갱신 실행: [NEW] 항목만의 추가 요약. 기존 본문은 건드리지 않는다."""
     return _run(settings, UPDATE_SYSTEM, UPDATE_SCHEMA, _user_prompt(digest, week), parse_update)
+
+
+def review_market(settings: Settings, digest: str) -> tuple[MarketReview | None, str]:
+    """Marketplace 플러그인 검토. 플러그인별 주목도와 전체 개요."""
+    prompt = f"아래가 이번에 수집한 플러그인이다. 지침대로 JSON 으로 답한다.\n\n{digest}"
+    return _run(settings, MARKET_SYSTEM, MARKET_SCHEMA, prompt, parse_market)
