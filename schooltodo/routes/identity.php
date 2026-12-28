@@ -14,3 +14,13 @@ function schooltodo_route_whoami($ctx) {
         'portal_url' => $ctx['config']['portal_url'],
     ]);
 }
+
+/**
+ * @param array $ctx
+ * @param array $req
+ * @return array
+ */
+function schooltodo_route_members($ctx, $req) {
+    if ($req['method'] !== 'GET' || isset($req['seg'][1])) throw new SchooltodoError('없는 API 입니다', 404);
+    return schooltodo_json(schooltodo_members($ctx['pdo']));
+}

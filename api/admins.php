@@ -9,7 +9,7 @@
 require_once __DIR__ . '/../core/board.php';
 header('Content-Type: application/json; charset=utf-8');
 
-$u      = require_portal_login();
+$u      = require_session_login();
 $method = $_SERVER['REQUEST_METHOD'];
 
 try {
@@ -19,7 +19,7 @@ try {
         echo json_encode([
             'rows'    => board_admin_list(),
             // 추가할 때 고르라고 포털 계정 전원을 같이 준다.
-            'members' => portal_db()->query("SELECT name, email FROM portal_users ORDER BY name")->fetchAll(),
+            'members' => portal_db()->query("SELECT name, email FROM portal_users WHERE " . portal_bot_hide_sql('email') . " ORDER BY name")->fetchAll(),
         ], JSON_UNESCAPED_UNICODE);
         exit;
     }

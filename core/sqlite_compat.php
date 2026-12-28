@@ -11,7 +11,7 @@
  *   1) 루트 config.php 의 db.driver 가 'sqlite' 다. 운영 config.php 에는 이 키가 없다.
  *   2) PHP 내장 서버(php -S)나 명령줄로 돌고 있다 — php-fpm(운영)에서는 절대 켜지지 않는다.
  *
- *  DB 이름마다 파일 하나: var/localdb/<이름>.sqlite (slack_db, slackai_db …).
+ *  DB 이름마다 파일 하나: var/localdb/<이름>.sqlite (slack_db …).
  *
  *  번역은 "이 저장소가 실제로 쓰는 문법"만큼만 한다. 처음 보는 MySQL 문법이 나오면 SQLite 가
  *  오류를 내고, 그 문장은 error_log 에 [sqlite_compat] 로 남는다 — 그걸 보고 여기 규칙을 늘린다.

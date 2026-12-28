@@ -10,8 +10,8 @@
  *
  *   포털 index.php                         ''
  *   learn, moodle, studio, bluecart, access,
- *   slack/lists.php, slackai/lists.php     '../'
- *   slack/xxx/, slackai/xxx/ 하위 폴더      '../../'
+ *   slack/lists.php                        '../'
+ *   slack/xxx/ 하위 폴더                   '../../'
  *   dti                                    $page['base'] . '../'
  *
  * sw.js 는 포털 루트에 있어야 한다. service worker 는 **자기 파일이 있는 폴더

@@ -41,6 +41,7 @@ $__bwCurrent = 'csmspwdlog';
     <span class="spacer"></span>
     <select id="flimit" title="한 번에 볼 건수"><option value="50">50건</option><option value="100" selected>100건</option><option value="200">200건</option><option value="500">500건</option></select>
     <button id="reload" type="button">새로고침</button>
+    <button id="excel" type="button" title="지금 걸린 검색 조건의 전체 목록을 내려받습니다">엑셀 다운로드</button>
   </div>
 
   <div class="box"><div id="list"><div class="empty">불러오는 중…</div></div></div>
@@ -53,12 +54,16 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&
 const ENV_LABEL = { ops: "운영", dev: "테스트" };
 let offset = 0, RES = null;
 
-function params(){
+function filters(){
   const p = new URLSearchParams();
   if($("fresult").value) p.set("result", $("fresult").value);
   if($("ffrom").value) p.set("from", $("ffrom").value);
   if($("fto").value) p.set("to", $("fto").value);
   const q = $("fq").value.trim(); if(q) p.set("q", q);
+  return p;
+}
+function params(){
+  const p = filters();
   p.set("limit", $("flimit").value); p.set("offset", offset);
   return p.toString();
 }
@@ -89,10 +94,11 @@ function renderTable(){
   $("count").textContent = `${Number(RES.total).toLocaleString()}건`;
   if(!rows.length){ $("list").innerHTML = '<div class="empty">조건에 맞는 요청이 없습니다.</div>'; return; }
   $("list").innerHTML = `<table><thead><tr>
-      <th class="c-at">요청 시각</th><th class="c-who">요청자</th><th class="c-school">대학</th><th class="c-ver">버전</th>
+      <th class="c-no">순번</th><th class="c-at">요청 시각</th><th class="c-who">요청자</th><th class="c-school">대학</th><th class="c-ver">버전</th>
       <th class="c-env">구분</th><th class="c-url">입력한 주소</th><th class="c-res">결과</th>
     </tr></thead><tbody>` +
-    rows.map(r => `<tr>
+    rows.map((r, i) => `<tr>
+      <td class="c-no">${(RES.total - RES.offset - i).toLocaleString()}</td>
       <td class="c-at">${esc(String(r.created_at).slice(0, 16))}</td>
       <td class="c-who">${who(r)}</td>
       <td class="c-school">${r.school_name ? esc(r.school_name) : '<span class="muted">—</span>'}</td>
@@ -112,6 +118,7 @@ function renderPager(){
 ["fresult", "ffrom", "fto", "flimit"].forEach(id => $(id).addEventListener("change", () => { offset = 0; load(); }));
 let qt = null; $("fq").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { offset = 0; load(); }, 300); });
 $("reload").addEventListener("click", () => load());
+$("excel").addEventListener("click", () => { location.href = "export.php?" + filters().toString(); });
 load();
 </script>
 </body>

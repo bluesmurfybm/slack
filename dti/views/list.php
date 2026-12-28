@@ -137,16 +137,17 @@ if (!isset($page)) {
 
   <div class="overlay" id="viewOverlay" onclick="if(event.target===this)closeViewer()">
     <div class="viewer">
-      <div class="viewer-hot"></div>
       <div class="viewer-head">
         <span id="viewName"></span>
         <span class="viewer-act">
+          <button class="btn-mini viewer-fold" onclick="showViewerHead(false)">바 숨기기 ▴</button>
           <button class="btn-mini" id="viewFull" onclick="toggleViewerFull()">전체화면</button>
           <a id="viewNewTab" class="btn-mini" href="#" target="_blank" rel="noopener">새 탭</a>
           <a id="viewDownload" class="btn-mini" href="#" download>내려받기</a>
           <button class="btn-mini ghost" onclick="closeViewer()">닫기</button>
         </span>
       </div>
+      <button type="button" class="viewer-unfold" onclick="showViewerHead(true)" title="상단 바 열기" aria-label="상단 바 열기">▾</button>
       <div class="viewer-body" id="viewBody"></div>
     </div>
   </div>

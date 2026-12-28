@@ -24,6 +24,7 @@ require_once __DIR__ . '/lib/settings.php';
 require_once __DIR__ . '/lib/trips.php';
 require_once __DIR__ . '/lib/storage.php';
 require_once __DIR__ . '/lib/notify.php';
+require_once __DIR__ . '/lib/slack.php';    // 새 청구 → 승인 관리자 슬랙 DM
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($method === 'HEAD') $method = 'GET';

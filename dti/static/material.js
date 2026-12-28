@@ -161,6 +161,7 @@ function openViewer(id, slot = "material", mid = null) {
   const name = matName(m);
   const src = dtiApiURL(`/magazineapi/topics/${id}/${slot}/${m.id}/download`);
   const body = document.getElementById("viewBody");
+  pdfvClose();
   document.getElementById("viewName").textContent = name;
   document.getElementById("viewDownload").href = src;
   document.getElementById("viewNewTab").href = src;
@@ -168,44 +169,98 @@ function openViewer(id, slot = "material", mid = null) {
   if (IMAGE_RE.test(name)) {
     body.innerHTML = `<img src="${src}" alt="${esc(name)}">`;
   } else if (PDF_RE.test(name)) {
-    body.innerHTML = `<iframe src="${src}" title="${esc(name)}"></iframe>`;
+    pdfvOpen(body, src);
   } else {
     body.innerHTML = `<div class="viewer-none">
         <div class="big">여기서는 미리 볼 수 없는 형식이에요</div>
         <div class="muted">${esc(name)}</div>
       </div>`;
   }
-  syncViewerFullBtn();
   document.getElementById("viewOverlay").classList.add("open");
+  syncViewerFull();
 }
 
-// 헤더째로 전체화면에 넣는다 — body 만 넣으면 전체화면에서 닫기·내려받기가 사라진다
+const viewerEl = () => document.querySelector("#viewOverlay .viewer");
+const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+const fsEnabled = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+
+// webkit 접두사 API 는 promise 를 돌려주지 않아 잠시 뒤 전체화면 요소로 성공 여부를 본다
+function fsRequest(el) {
+  return new Promise((resolve, reject) => {
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    const res = req.call(el);
+    if (res && res.then) {
+      res.then(resolve, reject);
+      return;
+    }
+    setTimeout(() => (fsElement() === el ? resolve() : reject(new Error("fullscreen"))), 300);
+  });
+}
+
+function fsExit() {
+  const exit = document.exitFullscreen || document.webkitExitFullscreen;
+  const res = exit.call(document);
+  return res && res.then ? res.catch(() => {}) : Promise.resolve();
+}
+
+// 헤더째로 전체화면에 넣는다 — body 만 넣으면 전체화면에서 닫기·내려받기가 사라진다.
+// 요소 전체화면이 없거나 거절되면(iPhone 등) .is-pseudo 로 화면을 덮어 흉내 낸다
 function toggleViewerFull() {
-  if (document.fullscreenElement) {
-    document.exitFullscreen();
-    return;
+  const v = viewerEl();
+  if (v.classList.contains("is-pseudo")) {
+    v.classList.remove("is-pseudo");
+    syncViewerFull();
+  } else if (fsElement()) {
+    fsExit();
+  } else if (fsEnabled()) {
+    fsRequest(v).catch(() => {
+      v.classList.add("is-pseudo");
+      syncViewerFull();
+    });
+  } else {
+    v.classList.add("is-pseudo");
+    syncViewerFull();
   }
-  const v = document.querySelector("#viewOverlay .viewer");
-  if (!v.requestFullscreen) {
-    showToast("이 브라우저는 전체화면을 지원하지 않아요");
-    return;
-  }
-  v.requestFullscreen().catch(() => showToast("전체화면으로 바꾸지 못했어요"));
 }
 
-// ESC·F11 로 브라우저가 직접 빠져나갈 때도 라벨이 틀어지지 않게 상태에서 다시 읽는다
-function syncViewerFullBtn() {
-  document.getElementById("viewFull").textContent =
-    document.fullscreenElement ? "전체화면 해제" : "전체화면";
+// ESC·F11 로 브라우저가 직접 빠져나갈 때도 클래스와 라벨이 틀어지지 않게 실제 전체화면 상태에서 다시 읽는다
+function syncViewerFull() {
+  const v = viewerEl();
+  if (fsElement() === v) v.classList.remove("is-pseudo");
+  const full = fsElement() === v || v.classList.contains("is-pseudo");
+  v.classList.toggle("is-full", full);
+  if (!full) v.classList.remove("show-head");
+  document.getElementById("viewFull").textContent = full ? "전체화면 해제" : "전체화면";
+  pdfvQueueDraw();
 }
-document.addEventListener("fullscreenchange", syncViewerFullBtn);
+document.addEventListener("fullscreenchange", syncViewerFull);
+document.addEventListener("webkitfullscreenchange", syncViewerFull);
+
+// 전체화면의 상단 바는 버튼으로만 여닫는다 — 마우스 움직임이나 탭에 반응하면 발표 중에 자료를 가린다
+function showViewerHead(show) {
+  viewerEl().classList.toggle("show-head", show);
+}
+
+function onViewerBodyClick(e) {
+  if (!e.target.closest(".pdfv-bar")) pdfvTap(e);
+}
+
+function onViewerEsc(e) {
+  const v = viewerEl();
+  if (e.key === "Escape" && v.classList.contains("is-pseudo")) toggleViewerFull();
+}
 
 function closeViewer() {
-  if (document.fullscreenElement) document.exitFullscreen();
+  const v = viewerEl();
+  if (fsElement()) fsExit();
+  v.classList.remove("is-pseudo", "is-full", "show-head");
   document.getElementById("viewOverlay").classList.remove("open");
-  document.getElementById("viewBody").innerHTML = ""; // iframe 정지
+  pdfvClose();
+  document.getElementById("viewBody").innerHTML = "";
 }
 
+document.getElementById("viewBody").addEventListener("click", onViewerBodyClick);
+document.addEventListener("keydown", onViewerEsc);
 
 let PICKED_FILES = [];
 

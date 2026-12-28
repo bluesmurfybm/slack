@@ -1,9 +1,9 @@
 <?php
 /**
- * Coursemos EnvHub 외부 조회 API — 모든 대학의 이름·버전·저장소·테스트 서버 정보를 토큰으로 내려준다.
+ * Coursemos EnvHub 외부 대학 API.
  *
  *   GET access/api_schools.php
- *   Authorization: Bearer <envhub_api_token>
+ *   Authorization: Bearer <개인 API 토큰>   (포털 로그인 세션도 받는다)
  *
  *   쿼리(모두 선택)
  *     all=1         미사용(schools.active=0) 학교도 포함
@@ -12,23 +12,32 @@
  *     school_id=12  그 학교만
  *
  *   응답 {ok:true, count:N, rows:[{
- *          name, ver, repo, sso, vpn,
- *          test_server: {ip, port, username, password, project_root, os}
+ *          name, ver, repo, sso, vpn, os, ops_os,
+ *          test_server: {ip, port, username, password, project_root},
+ *          ops_server: {username, password, servers: [{server, username, password}]},
+ *          ops_db_server: {ip, port, username, password},
+ *          cache_server: {ip, port, username, password},
+ *          session_server: {ip, port, username, password}
  *        }]}
- *   sso 는 school_access.ops_sso(운영 서버의 SSO 제품명) 그대로다 — 자유 입력이라 여러 제품이면 쉼표로 구분,
- *   미입력이면 ''. (SSO 는 운영에만 붙어서 테스트 서버 칸에는 없다)
- *   vpn 은 school_access.vpn(접속에 필요한 VPN 프로그램명) 그대로다 — 쉼표로 여러 개, 불필요/미입력이면 ''.
+ *   sso=운영 SSO 제품명(ops_sso), vpn=VPN/접근제어 프로그램명, os=테스트 서버 OS, ops_os=운영 서버 OS.
+ *   값이 없으면 ''. 접속정보가 두 벌인 학교는 행도 둘이라 칸마다 그 행의 값이다.
  *   test_server 는 school_access.test_srv 를 칸별로 나눈 것(access_parse_test_srv()). 비어 있으면
  *   각 칸이 ''(port 는 null). 포트를 안 적은 곳도 null 이다 — 기본값(22)은 쓰는 쪽이 정한다.
- *   os 는 school_access.os(테스트 서버 OS 버전, 예: 'Rocky 8') 그대로다.
  *
- * 포털 세션 대신 토큰으로 인증한다 — 서버(coursemos-analytics 등)·스크립트가 쿠키 없이 부르기 위함.
- * 토큰은 config.php 의 'envhub_api_token' (없으면 환경변수 ENVHUB_API_TOKEN). 둘 다 비면 API 는 꺼진다.
+ *   ops_server 는 테스트 서버에서 운영 서버로 들어가는 SSH 계정이다. username·password 는 모든 운영 서버
+ *   공통 계정이고, servers 는 비밀번호가 다른 서버만 따로 적은 것이다(server = ssh 별칭이나 아이피[:포트]).
+ *   쓰는 쪽은 servers 에 맞는 서버가 있으면 그것을, 없으면 공통 계정을 쓴다(access_parse_ops_srv()).
+ *   ops_db_server·cache_server·session_server 는 운영 DB 서버·캐시(redis) 서버·세션(redis) 서버의 SSH 접속 정보다.
  *
- * ※ 테스트 서버 비밀번호를 복호화해 평문으로 싣는다. 그래서 HTTPS 요청만 받는다
- *   (localhost 는 개발용으로 예외). 토큰이 새면 모든 대학 테스트 서버 계정이 같이 새므로 공유에 주의.
+ *   POST access/api_schools.php  {school_id: 12 또는 [12, 13], active: 0|1}
+ *   응답 {ok:true, rows:[{school_id, name, ver, before, active}]}  before=바꾸기 전 active
+ *
+ * ※ 테스트 서버·운영 DB 서버·캐시 서버의 비밀번호를 평문으로 싣는다. 그래서 HTTPS 요청만 받는다
+ *   (localhost 는 개발용으로 예외).
  */
+require_once __DIR__ . '/guard.php';
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/notice_lib.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -39,42 +48,35 @@ function api_schools_fail($code, $msg) {
     exit;
 }
 
-function api_schools_token() {
-    $cfg = require __DIR__ . '/../config.php';
-    $t = (string)($cfg['envhub_api_token'] ?? '');
-    if ($t === '') $t = (string)getenv('ENVHUB_API_TOKEN');
-    return trim($t);
-}
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if (!in_array($method, ['GET', 'POST'], true)) api_schools_fail(405, 'GET·POST 만 지원합니다');
+if (!portal_request_is_https()) api_schools_fail(403, 'HTTPS 로만 호출할 수 있습니다');
 
-/** Authorization 헤더는 서버 설정에 따라 들어오는 자리가 다르다(Apache CGI/FPM 은 REDIRECT_ 로 옮김) */
-function api_schools_bearer() {
-    $h = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-    if ($h === '' && function_exists('getallheaders')) {
-        foreach (getallheaders() as $k => $v) {
-            if (strcasecmp($k, 'Authorization') === 0) { $h = $v; break; }
+$me = current_portal_user();
+if (!$me) {
+    header('WWW-Authenticate: Bearer');
+    api_schools_fail(401, '로그인하거나 개인 API 토큰을 보내 주세요');
+}
+access_session_release();
+
+if ($method === 'POST') {
+    $in = json_decode(file_get_contents('php://input'), true);
+    if (!is_array($in) || !array_key_exists('active', $in)) api_schools_fail(400, 'active 를 주세요');
+    try {
+        $rows = access_schools_set_active(access_db(), (array)($in['school_id'] ?? []), $in['active'], date('Y-m-d H:i:s'));
+    } catch (InvalidArgumentException $e) {
+        api_schools_fail(400, $e->getMessage());
+    } catch (Throwable $e) {
+        error_log('[envhub api_schools] ' . $e->getMessage());
+        api_schools_fail(500, '저장 중 오류가 났습니다');
+    }
+    foreach ($rows as $r) {
+        foreach (access_notice_changed(['active' => $r['before']], ['active' => $r['active']]) as $label) {
+            access_notice_add($me, $r['school_id'], $label . ' 수정');
         }
     }
-    return preg_match('~^\s*Bearer\s+(\S+)\s*$~i', $h, $m) ? $m[1] : '';
-}
-
-function api_schools_is_https() {
-    if (!empty($_SERVER['HTTPS']) && strtolower($_SERVER['HTTPS']) !== 'off') return true;
-    if (strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') return true;   // 리버스 프록시 뒤
-    $host = strtolower(preg_replace('~:\d+$~', '', $_SERVER['HTTP_HOST'] ?? ''));
-    return in_array($host, ['localhost', '127.0.0.1', '::1'], true)
-        || substr($host, -10) === '.localhost';
-}
-
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') api_schools_fail(405, 'GET 만 지원합니다');
-
-$token = api_schools_token();
-if ($token === '') api_schools_fail(503, 'API 토큰이 설정되지 않았습니다 (config.php envhub_api_token)');
-if (!api_schools_is_https()) api_schools_fail(403, 'HTTPS 로만 호출할 수 있습니다');
-
-$given = api_schools_bearer();
-if ($given === '' || !hash_equals($token, $given)) {
-    header('WWW-Authenticate: Bearer');
-    api_schools_fail(401, '토큰이 없거나 맞지 않습니다');
+    echo json_encode(['ok' => true, 'rows' => $rows], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    exit;
 }
 
 try {
@@ -88,9 +90,9 @@ try {
     $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
 
     // 접속 정보가 아직 없는 학교도 목록에 있어야 한다 — access_api.php 와 같이 schools 기준 LEFT JOIN
-    // 필요한 칸만 고른다: 대학명·버전(schools) + 저장소·테스트 서버 정보·OS·운영 SSO 제품(school_access)
+    // 필요한 칸만 고른다: 대학명·버전(schools) + 저장소·테스트 서버 정보(school_access)
     $st  = $pdo->prepare("
-        SELECT s.name, s.ver, a.repo, a.test_srv, a.os, a.ops_sso, a.vpn
+        SELECT s.name, s.ver, a.repo, a.test_srv, a.ops_srv, a.ops_db_srv, a.cache_srv, a.session_srv, a.ops_sso, a.vpn, a.os, a.ops_os
         FROM schools s
         LEFT JOIN school_access a ON a.school_id = s.id
         {$whereSql}
@@ -100,16 +102,20 @@ try {
 
     $rows = [];
     foreach ($st->fetchAll() as $r) {
-        // test_srv 는 암호화돼 있다(access_secret_cols) — 풀고 나서 칸별로 나눈다
-        $srv = access_parse_test_srv(access_dec((string)($r['test_srv'] ?? '')));
-        $srv['os'] = trim((string)($r['os'] ?? ''));
         $rows[] = [
             'name'        => (string)$r['name'],
             'ver'         => (string)$r['ver'],
             'repo'        => trim((string)($r['repo'] ?? '')),
             'sso'         => trim((string)($r['ops_sso'] ?? '')),
             'vpn'         => trim((string)($r['vpn'] ?? '')),
-            'test_server' => $srv,
+            'os'          => trim((string)($r['os'] ?? '')),
+            'ops_os'      => trim((string)($r['ops_os'] ?? '')),
+            // test_srv 는 암호화돼 있다(access_secret_cols) — 풀고 나서 칸별로 나눈다
+            'test_server' => access_parse_test_srv(access_dec((string)($r['test_srv'] ?? ''))),
+            'ops_server' => access_parse_ops_srv(access_dec((string)($r['ops_srv'] ?? ''))),
+            'ops_db_server' => access_parse_ssh_srv(access_dec((string)($r['ops_db_srv'] ?? ''))),
+            'cache_server' => access_parse_ssh_srv(access_dec((string)($r['cache_srv'] ?? ''))),
+            'session_server' => access_parse_ssh_srv(access_dec((string)($r['session_srv'] ?? ''))),
         ];
     }
 

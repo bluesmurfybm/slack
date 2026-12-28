@@ -1,7 +1,6 @@
 """알림. 두 갈래다.
 
-- 포털: dev/push_cli.php --json-file 을 php CLI 로 불러 core/push.php::push_send() 에 맡긴다(slackai 워커와
-  같은 길 — 한글이 Windows 코드페이지에서 깨지지 않게 파일로 넘긴다). 그 한 번으로
+- 포털: dev/push_cli.php --json-file 을 php CLI 로 불러 core/push.php::push_send() 에 맡긴다(한글이 Windows 코드페이지에서 깨지지 않게 파일로 넘긴다). 그 한 번으로
   알림함(portal_notification)·포털 종 숫자·OnWatch 카드 배지·기기 웹 푸시가 모두 처리된다.
   받는 사람은 그 감시를 받는(구독한) 사람 전원이다.
 - 슬랙: 웹훅으로 채널에 한 번. 감시 전용 웹훅이 있으면 그것, 없으면 ONWATCH_SLACK_WEBHOOK_URL.

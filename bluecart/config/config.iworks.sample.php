@@ -56,9 +56,9 @@ return [
             'col_id'     => 'email',
             'col_name'   => 'name',
             'col_email'  => 'email',
-            // portal_users 에는 퇴사 구분 컬럼이 없다. 조건을 비워 전원을 본다.
+            // portal_users 에는 퇴사 구분 컬럼이 없다. 봇 계정만 빼고 전원을 본다.
             'col_active'   => null,
-            'active_where' => '',
+            'active_where' => "email NOT LIKE '%@bot.invalid'",
             // slack_token_enc 는 개인 토큰이라 사용자 ID 가 아니다.
             // 슬랙 DM 은 이메일로 users.lookupByEmail 조회해서 찾는다.
             'col_slack_id' => null,

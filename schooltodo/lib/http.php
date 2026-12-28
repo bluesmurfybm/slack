@@ -79,27 +79,14 @@ function schooltodo_handle($ctx, $req) {
  */
 function schooltodo_route($ctx, $req) {
     if (($req['seg'][0] ?? '') === 'whoami') return schooltodo_route_whoami($ctx);
-    // 토큰은 버전별 조회(GET /sheets/{id}/versions)와 상태 변경(PUT /sheets/{id}/status)에서만 로그인 대신 받는다.
-    // 시트 만들기·수정·삭제와 화면용 /cells 는 계속 포털 계정으로만
-    $byToken = !empty($ctx['token_ok']) && schooltodo_is_token_route($req);
-    if (!$ctx['identity'] && !$byToken) throw new SchooltodoError('로그인이 필요합니다', 401);
+    if (!$ctx['identity']) throw new SchooltodoError('로그인이 필요합니다', 401);
 
     return match ($req['seg'][0] ?? '') {
         'sheets' => schooltodo_route_sheets($ctx, $req),
+        'members' => schooltodo_route_members($ctx, $req),
+        'schools' => schooltodo_route_schools($ctx, $req),
         default => throw new SchooltodoError('없는 API 입니다', 404),
     };
-}
-
-/**
- * 토큰으로 부를 수 있는 경로인가 — GET /sheets/{id}/versions 와 PUT /sheets/{id}/status 둘뿐.
- * @param array $req
- * @return bool
- */
-function schooltodo_is_token_route($req) {
-    $seg = $req['seg'];
-    if (count($seg) !== 3 || $seg[0] !== 'sheets' || !ctype_digit((string)$seg[1])) return false;
-    return ($req['method'] === 'GET' && $seg[2] === 'versions')
-        || ($req['method'] === 'PUT' && $seg[2] === 'status');
 }
 
 /**
@@ -115,16 +102,4 @@ function schooltodo_want_text($value, $label, $max) {
         throw new SchooltodoError("{$label} 은(는) {$max}자까지 쓸 수 있습니다", 422);
     }
     return $text;
-}
-
-/**
- * @param mixed $value
- * @param string $label
- * @return string
- */
-function schooltodo_want_status($value, $label) {
-    if (!is_string($value) || !in_array($value, SCHOOLTODO_STATUSES, true)) {
-        throw new SchooltodoError("{$label} 은(는) " . implode(', ', SCHOOLTODO_STATUSES) . ' 중 하나여야 합니다', 422);
-    }
-    return $value;
 }

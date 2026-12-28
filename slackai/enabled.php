@@ -1,0 +1,57 @@
+<?php
+/**
+ * 티켓 AI 1차 응대(slackai) 설정 읽기. DB 에 접속하지 않는다 — 화면이 켜짐 여부만 볼 때 쓴다.
+ *
+ * 루트 config.php 의 키 (모두 선택, 없으면 꺼짐):
+ *   'slackai_enabled'     => true            켜야 표를 만들고 화면에 패널이 붙는다
+ *   'slackai_boards'      => ['F…', …]       새 티켓을 자동 분석할 리스트 ID. 비어 있으면 자동 분석 없음
+ *   'slackai_new_days'    => 7               이 일수 안에 만들어진 티켓만 자동 분석
+ *   'slackai_daily_usd'   => 10              하루 비용 상한(USD). 넘으면 워커에 일감을 주지 않는다
+ *   'slackai_api_key'     => 'sk-ant-…'       회사 Claude API 키. 있으면 서버가 접수 분석을 직접 돌린다(워커 PC 불필요, 쓴 만큼 비용).
+ *                                            없으면 분석이 돌지 않는다(요청은 대기로 남는다). 서버 cron: php slackai/run.php
+ *   'slackai_slack_token' => 'xox…'          과거 문의의 댓글(처리 내용)을 읽을 토큰. 없으면 댓글 없이 분석
+ *   'slackai_post_channel' => 'C…'           분석이 끝나면 요약을 올릴 채널(시험 채널). 티켓 댓글에는 쓰지 않는다
+ *   'slackai_post_token'   => 'xoxb-…'       그 채널에 글을 올릴 봇 토큰(chat:write). 둘 중 하나라도 없으면 올리지 않는다
+ *   'slackai_action_mode'  => 'off'          서버 조치(조치 지침 · 지침 문서대로 실행): off(기본) | preview(미리 보기·조회만) | apply(실행까지).
+ *                                            apply 면 자동화로 둔 지침은 사람 없이 운영 서버에서 실행하고 답변까지 단다. slackai/lib/actions.php · lib/docrun.php 참고
+ *   'slackai_repeats_weekly' => false        처리 지침에 없는데 자주 들어오는 유형을 주 1회 slackai_post_channel 에 알린다
+ *   'slackai_reactions'    => false          봇 답변에 달린 👍/👎 반응을 세어 지표에 넣는다(봇 토큰에 reactions:read 필요)
+ *   'slackai_fix_enabled'  => false          수정안: ai-coach 처리 기록의 패치를 이 대학 소스에 맞춰 옮겨(패치 옮기기, lib/port.php) 화면에 올리고 승인·커밋·적용으로 잇는다. 수정 지침을 이어 둔 주제의 티켓에만 생긴다
+ *   'slackai_commit_enabled' => false        [승인하고 코드 반영]: 개발자가 승인하면 워커가 커밋·push 한다(git 만). 꺼져 있으면 개발자가 직접 커밋
+ *   'slackai_user_key'     => 'off'          사람이 버튼으로 요청한 분석(다시 분석·완료 답변)에 쓸 계정. 기본 off(항상 워커 계정) —
+ *                                             개인 API 키는 쓴 만큼 비용이 나가므로 기본으로 쓰지 않는다.
+ *                                             prefer: 요청한 사람의 개인 Anthropic 키(portal_users.anthropic_key_enc, EnvLog 에서 등록)가 있으면 그것으로,
+ *                                             없으면 워커 계정으로. require: 개인 키가 없으면 요청을 받지 않는다. off: 항상 워커 계정
+ *   'slackai_deploy_enabled' => false        처리 지침 실행에서 커밋한 파일을 safepush 로 운영 서버에 올린다(꺼져 있으면 커밋까지만)
+ * 토큰과 API 키는 저장소에 올리지 않는다(config.local.php 에 두고 config.php 가 넘겨받는다).
+ */
+
+/** @return array{enabled:bool,boards:string[],new_days:int,daily_usd:float,slack_token:string,post_channel:string,post_token:string} */
+function slackai_cfg(?array $cfg = null) {
+    if ($cfg === null) $cfg = require __DIR__ . '/../config.php';
+    $boards = $cfg['slackai_boards'] ?? [];
+    if (!is_array($boards)) $boards = [];
+    return [
+        'enabled'     => !empty($cfg['slackai_enabled']),
+        'boards'      => array_values(array_filter(array_map('strval', $boards), fn($b) => $b !== '')),
+        'new_days'    => max(1, (int)($cfg['slackai_new_days'] ?? 7)),
+        'daily_usd'   => max(0.0, (float)($cfg['slackai_daily_usd'] ?? 10)),
+        'api_key'     => trim((string)($cfg['slackai_api_key'] ?? '')),
+        'slack_token' => (string)($cfg['slackai_slack_token'] ?? ''),
+        'post_channel' => trim((string)($cfg['slackai_post_channel'] ?? '')),
+        // 시험 채널 글에 붙일 처리 결과 화면 주소의 앞부분(예: https://포털/slackai/). 비워 두면 화면이 열릴 때 알아 둔 주소를 쓴다
+        'portal_url'   => trim((string)($cfg['slackai_portal_url'] ?? '')),
+        'post_token'   => trim((string)($cfg['slackai_post_token'] ?? '')),
+        'action_mode'  => in_array($cfg['slackai_action_mode'] ?? '', ['preview', 'apply'], true) ? $cfg['slackai_action_mode'] : 'off',
+        'fix_enabled'  => !empty($cfg['slackai_fix_enabled']),
+        'user_key'     => in_array($cfg['slackai_user_key'] ?? 'off', ['off', 'prefer', 'require'], true) ? ($cfg['slackai_user_key'] ?? 'off') : 'off',
+        'commit_enabled' => !empty($cfg['slackai_commit_enabled']),
+        'deploy_enabled' => !empty($cfg['slackai_deploy_enabled']),
+        'repeats_weekly' => !empty($cfg['slackai_repeats_weekly']),
+        'reactions'    => !empty($cfg['slackai_reactions']),
+    ];
+}
+
+function slackai_enabled() {
+    return slackai_cfg()['enabled'];
+}

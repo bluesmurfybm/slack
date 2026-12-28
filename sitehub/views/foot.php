@@ -10,14 +10,14 @@ if (!isset($me)) {
 $scripts = $scripts ?? ['core'];
 $cfg = sitehub_config();
 ?>
-  <div class="scrim" id="scrim" onclick="closeDrawer()"></div>
+  <div class="scrim" id="scrim" onclick="if(isBackdropClick(event))closeDrawer()"></div>
   <aside class="drawer" id="drawer" aria-hidden="true"></aside>
 
-  <div class="overlay" id="overlay" onclick="if(event.target===this)closeSheet()">
+  <div class="overlay" id="overlay" onclick="if(isBackdropClick(event))closeSheet()">
     <div class="sheet" id="sheet"></div>
   </div>
 
-  <div class="overlay" id="askOverlay" onclick="if(event.target===this)closeAsk(false)">
+  <div class="overlay" id="askOverlay" onclick="if(isBackdropClick(event))closeAsk(false)">
     <div class="cdialog">
       <h3 id="askTitle"></h3>
       <p id="askText"></p>
@@ -48,6 +48,7 @@ $cfg = sitehub_config();
       titleIsSite: <?= json_encode(is_array($lc) && ($lc['title'] ?? '') !== '' && ($lc['title'] ?? '') === ($lc['site'] ?? null)) ?>,   // 리스트 제목 열 = 업체명이면 이력 머리로 작업내용을 쓴다
     };
   </script>
+  <script src="<?= sitehub_asset('static/backdrop.js') ?>"></script>
   <?php foreach ($scripts as $script): ?>
   <script src="<?= sitehub_asset("static/{$script}.js") ?>"></script>
   <?php endforeach; ?>

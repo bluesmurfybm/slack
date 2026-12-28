@@ -8,9 +8,10 @@ $bootJson = json_encode([
     'me' => ['email' => $me['email'], 'name' => $me['name']],
     'statuses' => SCHOOLTODO_STATUSES,
     'status_todo' => SCHOOLTODO_STATUS_TODO,
-    'status_done' => SCHOOLTODO_STATUS_OPS,
+    'stages_fixed' => SCHOOLTODO_STAGES_DEFAULT,
     'status_excluded' => SCHOOLTODO_STATUS_EXCLUDED,
     'history_max' => SCHOOLTODO_HISTORY_MAX,
+    'sorts' => SCHOOLTODO_SORTS,
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP);
 ?>
 <!DOCTYPE html>
@@ -27,7 +28,7 @@ $bootJson = json_encode([
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet"
     href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
-  <link rel="stylesheet" href="../styles/topbar.css">
+  <link rel="stylesheet" href="../styles/topbar.css?v=<?= (int)@filemtime(__DIR__ . '/../styles/topbar.css') ?>">
   <link rel="stylesheet" href="<?= schooltodo_asset('styles/style.css') ?>">
 </head>
 
@@ -37,20 +38,7 @@ $bootJson = json_encode([
       <a class="logo" href="<?= schooltodo_h($page['portal']) ?>/" style="text-decoration:none"><b>blue</b><span
           class="dash">-</span>iWorks</a>
       <div class="top-right">
-        <div class="user-menu" id="hdrUserMenu">
-          <div class="user-chip" onclick="toggleUserMenu(event)" title="메뉴">
-            <span class="avatar" style="background:<?= schooltodo_h($me['color'] ?: '#606D79') ?>"><?= schooltodo_h(mb_substr($me['name'], 0, 1)) ?></span>
-            <span class="nm"><?= schooltodo_h($me['name']) ?></span>
-            <span class="user-caret">▾</span>
-          </div>
-          <div class="dd-menu" id="hdrUserDd">
-            <a href="<?= schooltodo_h($page['portal']) ?>/?view=profile">👤 마이페이지</a>
-            <div class="dd-sep"></div>
-            <?= work_systems_menu('../', 'schooltodo') ?>
-            <div class="dd-sep"></div>
-            <a href="<?= schooltodo_h($page['portal']) ?>/api/logout.php">🚪 로그아웃</a>
-          </div>
-        </div>
+        <?= portal_user_menu('../', 'schooltodo') ?>
       </div>
     </div>
   </div>
@@ -126,7 +114,8 @@ $bootJson = json_encode([
             <tr>
               <th class="c-no"></th>
               <?php foreach (['name' => '대학', 'ver' => '버전', 'vpn' => 'VPN', 'status' => '상태', 'note' => '메모', 'updated_at' => '갱신'] as $col => $label): ?>
-              <th class="c-<?= $col === 'updated_at' ? 'by' : $col ?>" data-col="<?= $col ?>" onclick="sortBy('<?= $col ?>')">
+              <th class="c-<?= $col === 'updated_at' ? 'by' : $col ?>" data-col="<?= $col ?>" onclick="clickSortHead('<?= $col ?>')"
+                title="누를 때마다 오름차순 → 내림차순 → 정렬에서 빠짐. 여러 열을 누르면 누른 순서대로 정렬 기준이 됨">
                 <span class="th-in"><span><?= $label ?> <span class="arrow"></span></span>
                   <button type="button" class="colbtn" onclick="openColMenu(event, '<?= $col ?>')" aria-label="<?= $label ?> 열 메뉴">▾</button></span>
               </th>
@@ -134,6 +123,29 @@ $bootJson = json_encode([
             </tr>
           </thead>
           <tbody id="gridBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="schoolArea" style="display:none">
+      <div class="toolbar">
+        <div class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M21 21l-4.3-4.3" />
+          </svg>
+          <input id="svQ" type="text" placeholder="대학 이름·코드·버전 검색" oninput="renderSchoolMatrix()" autocomplete="off">
+        </div>
+        <div class="chips" id="svFilter"></div>
+        <div class="toolbar-right">
+          <label class="hide-ex" title="보관한 할일도 열과 개수에 넣습니다">
+            <input type="checkbox" id="svArchived" onchange="setSchoolArchived(this.checked)"> 보관한 할일 포함</label>
+        </div>
+      </div>
+      <div class="grid-wrap mx-wrap">
+        <table class="grid mx">
+          <thead id="mxHead"></thead>
+          <tbody id="mxBody"></tbody>
         </table>
       </div>
     </div>
@@ -154,10 +166,39 @@ $bootJson = json_encode([
           <label for="f-desc">설명</label>
           <textarea id="f-desc" maxlength="2000" placeholder="무엇을 해야 끝인지, 참고 링크 등"></textarea>
         </div>
+        <div class="field">
+          <label>단계 <span class="hint">미조치 → … → 해당없음</span></label>
+          <div class="stage-list" id="f-stages"></div>
+          <button type="button" class="btn-mini" onclick="addStage()">+ 단계 추가</button>
+        </div>
       </div>
       <div class="sheet-foot">
         <button class="btn-ghost" onclick="closeSheetForm()">취소</button>
         <button class="btn-submit" onclick="submitSheetForm()">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="accessOverlay" onclick="if(event.target===this)closeAccessForm()">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2 id="accessTitle">공개 범위</h2>
+        <button class="x" onclick="closeAccessForm()" aria-label="닫기">×</button>
+      </div>
+      <div class="sheet-body">
+        <div class="field ac-vis">
+          <label><input type="radio" name="accessVis" value="all" onchange="setAccessVisibility(this.value)"> 전체 공개</label>
+          <label><input type="radio" name="accessVis" value="members" onchange="setAccessVisibility(this.value)"> 지정한 사람만</label>
+        </div>
+        <div class="field" id="accessPick">
+          <input id="accessQ" type="text" placeholder="이름 검색" oninput="renderAccessList()" autocomplete="off">
+          <div class="vb-list" id="accessList"></div>
+        </div>
+        <div class="ac-note">명단에 없는 사람에게는 이 탭이 보이지 않습니다. 포털 관리자는 볼 수 있습니다.</div>
+      </div>
+      <div class="sheet-foot">
+        <button class="btn-ghost" onclick="closeAccessForm()">취소</button>
+        <button class="btn-submit" onclick="submitAccessForm()">저장</button>
       </div>
     </div>
   </div>
@@ -223,7 +264,7 @@ $bootJson = json_encode([
   </div>
 
   <script>const SCHOOLTODO_BOOT = <?= $bootJson ?>;</script>
-  <?php foreach (['core', 'sheets', 'grid', 'celebrate', 'main', 'sync'] as $script): ?>
+  <?php foreach (['core', 'sheets', 'grid', 'schools', 'celebrate', 'main', 'sync'] as $script): ?>
   <script src="<?= schooltodo_asset("static/{$script}.js") ?>"></script>
   <?php endforeach; ?>
 </body>

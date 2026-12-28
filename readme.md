@@ -26,6 +26,7 @@ Bluesoft 사내 포털. 로그인 하나로 **BlueBooks(book, 도서구매신청
 ├── api/                         login.php, logout.php, me.php
 │                                notices.php, notice_file.php, events.php, event_words.php, admins.php, push.php, notifications.php
 │                                my_systems.php, tile_groups.php
+├── apidocs/                     API 문서(Swagger UI) — 명세(openapi.php)는 spec.php 가 로그인 확인 뒤 내준다
 ├── styles/                      default.css, board.css, wxfx.css, favicon.ico, logo-blue.png
 │                                icons/(카드 아이콘) · favicons/(시스템별 탭 파비콘, gen_favicons.py)
 ├── dev/                         gen_tiles.py(날씨 타일 생성기) · cheer_test.php · kind_test.php(일정 분류 시험)
@@ -69,7 +70,11 @@ Bluesoft 사내 포털. 로그인 하나로 **BlueBooks(book, 도서구매신청
 │   ├── guard.php, static/, styles/
 │   └── daemon/                  ★ 상주 SSH 로그 엔진(Python, 127.0.0.1:8766) — envlogd.py · ssh_jump.py · envlog_remote.sh
 │
-├── sitehub/                     BlueLab SiteHub — PHP, 포털 세션·DB 공유. 유지보수 사이트 정보(사이트 기준). sitehub/README.md
+├── sitequote/                   SiteQuote — PHP, sitehub DB 공유. 홈페이지 문의 견적 · 유지보수 갱신 견적 · 계약. sitequote/README.md
+│
+├── siteblog/                    SiteBlog — PHP, sitehub DB 공유. 사진 · 주제로 블로그 AI 초안을 쓰고 블루소프트 홈페이지에 등록. siteblog/README.md
+│
+├── sitehub/                     SiteHub — PHP, 포털 세션·DB 공유. 유지보수 사이트 정보(사이트 기준). sitehub/README.md
 │   ├── index.php                화면 한 장 — 요약 · 툴바 · 목록(리스트/카드) · 상세 드로어 · 시트
 │   ├── api.php                  JSON API (access_api.php 와 같은 모양)
 │   ├── import_xlsx.php          호스팅 정보_v.xlsx → 사이트·접속정보·담당자·계약 시딩 (CLI / 화면 업로드)
@@ -88,13 +93,6 @@ Bluesoft 사내 포털. 로그인 하나로 **BlueBooks(book, 도서구매신청
 │   ├── tools/                   migrate_from_learning.php (SQLite → MySQL 이관)
 │   ├── static/, styles/         도메인별 js · css
 │   └── var/uploads/             이수증 원본 (gitignore, .htaccess 로 직접 접근 차단)
-│
-├── slackai/                     WorkHub AI(테스트베드) — slack/ 복제 + AI 레이어. DB 는 slackai_db 로 분리. slackai/README.md
-│   ├── ai/                      ai_lib.php(큐·이벤트·설정 헬퍼) · ai_state.php/ai_action.php(패널 API) · panel.php/js · jobs/lessons/settings 관리
-│   ├── tags/, repos/            태그 CRUD · 고객사→작업사본 매핑
-│   ├── tools/                   clone_db.php · comments_cli.php · post_cli.php (워커 전용 PHP CLI)
-│   ├── similar/                 similar_lib.php(TF-IDF, 웹 API 와 CLI 공유) · similar_cli.php
-│   └── worker/                  Python 워커: ai_jobs 폴링, Slack Socket Mode 수신, claude/codex/svn/git 실행. .env 는 gitignore
 │
 ├── dti/                         BlueMagazine(DTI 발표) — PHP, 포털 세션·DB 공유
 │   ├── index.php                구성원 화면(아티클 목록)
@@ -137,7 +135,7 @@ Bluesoft 사내 포털. 로그인 하나로 **BlueBooks(book, 도서구매신청
 
 **모듈 전부가 포털과 같은 PHP 앱**이다 — slack/·book/ 등은 물리적으로 하위 폴더일 뿐, 세션도
 같은 걸 공유한다. (book 은 2026-10 까지 FastAPI 별도 프로세스(포트 8000)였고, 지금은 PHP 로 들어왔다.
-파이썬 배치(moodle/watch, onwatch/worker, envlog/daemon, slackai/worker)는 화면이 아니라 뒤에서 도는 일꾼이다.)
+파이썬 배치(moodle/watch, onwatch/worker, envlog/daemon)는 화면이 아니라 뒤에서 도는 일꾼이다.)
 
 ---
 
@@ -170,7 +168,7 @@ php.ini 에 `date.timezone` 이 없으면 PHP 는 UTC 로 돌고 MySQL 은 서�
 | `db.php` | access, book, dti, learn, moodle, sitehub (`add_column_if_missing()` 재사용) |
 | `worksystems.php` / `.json` | index, dti, learn, moodle, slack/header, bluecart, book, sitehub |
 | `board.php` | api/notices·notice_file·events·admins |
-| `push.php` / `push_kinds.json` | index, api/me·push·notifications, dti, onwatch, dev/push_*, slackai·onwatch 워커(dev/push_cli.php 경유) |
+| `push.php` / `push_kinds.json` | index, api/me·push·notifications, dti, onwatch, dev/push_*, onwatch 워커(dev/push_cli.php 경유) |
 | `pwa.php` | 모든 모듈의 `<head>` |
 
 모듈에서는 한 단계 위의 `core/` 를 부른다.
@@ -220,7 +218,7 @@ push_send([
   돌려주고 `portal_push_log` 에 남긴다. 본 작업(발표자 등록 등)이 알림 때문에 실패하지 않게 하려는 약속이다.
 - 시험에서는 dti 처럼 `$ctx['push']` 로 기록용 함수를 끼워 넣는다(`dti/tests/Support/TestCase.php`).
   dti 의 실제 예는 `dti/lib/notify.php` 의 `dti_push_new_presenter()`.
-- Python(slackai 워커)은 `tools/php_cli.push()` 또는 `notify.push(ctx, ...)` 를 쓴다. 안에서
+- Python(onwatch 워커)은 `onwatch/worker/notify.py` 를 쓴다. 안에서
   `php dev/push_cli.php --json-file …` 를 부른다(한글 인자가 Windows 코드페이지에서 깨지지 않게 파일로 넘긴다).
 
 ### 받는 쪽
@@ -352,6 +350,12 @@ push_send([
   그리는 book·dti·learn 이 시각적으로 동일한 blue-iWorks 상단바(로고+사용자명+로그아웃)를 그린다.
   slack 하위 폴더 페이지는 include 전에 `$__bwBase = '../';`를 반드시 설정해야 링크가 안
   깨진다(폴더 깊이 보정용).
+- **상단바 사용자 메뉴(이름 칩 + 드롭다운)**: 포털 메인과 전 모듈이 `core/usermenu.php::portal_user_menu($base, $current)`
+  하나로 그린다(`worksystems.php` 가 같이 불러 준다). 항목은 메인 기준 — 마이페이지 · [서버 일괄 배포 허용] ·
+  공지사항 · [포털 관리] · 업무 시스템 · [앱으로 설치] · 로그아웃. 항목을 더하거나 빼려면 이 파일만 고친다.
+  여닫는 스크립트도 여기서 한 번 붙으므로 모듈에 `toggleUserMenu` 같은 것을 두지 않는다. 모듈에서는
+  포털의 `?view=profile|deploy|notices|manage` 로 넘어가고(`index.php::enterApp`), 메인에서는 `data-um` 을 보고
+  화면만 갈아 끼운다. 모듈 전용 항목은 `$opt['extra']`(studio 의 '내 프로파일').
 - **상단바 드롭다운의 "업무 시스템" 목록**: 원본은 `worksystems.json` 하나다(key·이모지·라벨 +
   포털 루트 기준 경로). 시스템이 늘거나 이름이 바뀌면 여기만 고치면 전 모듈 상단바와 포털
   대시보드 타일이 같이 바뀐다.
@@ -370,6 +374,45 @@ push_send([
   3. 그 시스템의 모든 페이지 `<head>` 에 `<link rel="icon" type="image/svg+xml" href="<포털 루트>styles/favicons/<key>.svg">`
      를 건다. book·learn 은 `../styles/favicons/<key>.svg`, dti 는 `dti_asset($page, '../styles/favicons/dti.svg')`.
   포털 루트(blue-iWorks)만 `styles/favicon.ico`(세 줄)를 그대로 쓴다.
+
+## 개인 API 토큰
+
+blue-aidd 스킬처럼 사람 대신 iWorks API 를 부르는 도구용이다. 도구에 이메일·비밀번호를 저장하지 않고,
+사람마다 받은 토큰으로 부른다. 토큰을 붙인 요청은 **그 토큰 주인이 로그인한 것과 똑같이** 처리된다.
+
+- **발급**: 마이페이지 → API 토큰. 사람당 하나이고 만료는 없다. 같은 화면에서 다시 보기·복사,
+  갱신(새 값으로 바꾸면 이전 값은 곧바로 무효), 폐기를 한다. 발급·마지막 갱신·마지막 사용 시각과 IP 가 보인다.
+- **보내는 법**: `Authorization: Bearer iwk_…`. 모든 모듈의 API 가 받는다(`core/auth.php::current_portal_user()`).
+  ```bash
+  curl -H "Authorization: Bearer $IWORKS_API_TOKEN" https://iworks.bizblue.co.kr/api/me.php
+  ```
+  `GET api/me.php` 로 "이 토큰이 누구 것인지" 확인할 수 있다.
+- **HTTPS 로만** 받는다. http 로 보내면 토큰이 맞아도 401 이다(`localhost`·`127.0.0.1`·`*.localhost` 는 개발용으로 예외,
+  리버스 프록시 뒤면 `X-Forwarded-Proto: https` 를 본다).
+- **Bearer 가 있으면 토큰으로만 판단한다.** 세션 쿠키가 같이 와도 보지 않고, 세션 파일·쿠키를 만들지 않는다.
+  `iwk_` 형식이 아닌 값(예전 공용 토큰 등)은 DB 를 찾지 않고 401 이다.
+- **토큰으로 못 하는 일**: 비밀번호 등 계정 변경(`PUT api/me.php`), 토큰 발급·갱신·폐기(`api/token.php`),
+  포털 관리자 명단(`api/admins.php`)은 403 이다(`require_session_login()`). 토큰이 새도 그것으로 계정이나 관리자 권한을
+  빼앗을 수 없게 하려는 것이다.
+- **비밀번호를 바꾸면 토큰이 폐기된다.** 비밀번호가 샌 사이 만들어 둔 토큰으로 계속 들어오지 못하게 하려는 것이다.
+  도구는 마이페이지에서 새로 발급받아 다시 넣는다.
+- **저장**: `portal_api_token` 테이블. 요청 검사는 sha256 해시로 찾고, 다시 보여 주려고 원문은 `enc_token()` 으로
+  암호화해 둔다. 마지막 사용 기록은 1분보다 자주 고치지 않는다.
+- 봇·서버처럼 사람이 아닌 호출자는 봇 계정을 만들어 그 계정의 토큰을 쓴다.
+
+**봇 계정과 묶음(scope)**: ClusterAgent 작업용 봇 계정(`ClusterAgent 봇`, `bluecluster-bot@bot.invalid`, 로그인 불가)은 하나만 두고,
+작업마다 발급하는 임시 토큰(`portal_api_temp_token`, 개인 토큰과 같은 `iwk_` 형식)으로 부른다(`core/bot.php`). 임시 토큰은
+진입점 파일 맨 위의 `const PORTAL_API_SCOPES = ['GET' => '<묶음>'];` 선언에 그 메서드가 있고 그 묶음이 봇에 켜져 있을 때만 통한다.
+선언이 없는 진입점, 선언에 없는 메서드, 꺼진 묶음은 403 `이 토큰으로 쓸 수 없는 API 입니다`, 만료된 토큰은 403 `만료된 토큰입니다` 이다.
+묶음은 `me`(`GET api/me.php`), `tasksheet.read`(`GET schooltodo/api.php`), `envhub.read`(`GET access/access_api.php`)이고 봇을 만들 때
+앞의 둘만 켠다. 임시 토큰으로 온 요청은 허용·거절 모두 `portal_api_temp_token_log` 에 남고, 토큰을 지워도 기록은 남는다.
+기록되지 않는 경우: HTTPS 가 아닌 요청(토큰을 찾지 않고 401), 브라우저 로그인 전용 진입점(`require_session_login()`, 토큰을 찾기 전에 403),
+이미 지운 토큰(모르는 토큰과 같아 401). 판정은 `portal_token_decide()`(`core/bot.php`)가 하고, 시각은 프로세스 시간대와 상관없이 서울 시각으로 쓴다.
+개인 토큰은 선언을 보지 않는다(지금과 같다).
+
+**API 문서**: 토큰으로 부를 수 있는 API(내 계정·EnvHub·TaskSheet)는 `apidocs/`(마이페이지 API 토큰 칸의 "API 문서" 링크)에
+Swagger UI 로 정리해 두었다. 로그인해야 열리고, 조회(GET)는 같은 화면에서 바로 호출해 볼 수 있다(쓰기는 운영 데이터라 막아 두었다). 명세는 `apidocs/openapi.php` 안의 JSON 을(.json 파일로 두면 nginx 가 로그인 없이 내준다)
+손으로 고친다 — API 를 바꾸면 여기도 같이 고친다. `core/tests/apidocs_test.php` 가 명세의 파일 경로와 인증 표시를 검사한다.
 
 ---
 
@@ -1014,10 +1057,13 @@ DELETE api/event_words.php?kind=…       한 종류를 기본값으로         
 | onwatch (OnWatch · 수시 감시) | [onwatch/README.md](onwatch/README.md) |
 | envlog (Coursemos EnvLog · 운영 웹서버 로그 뷰어) | [envlog/README.md](envlog/README.md) |
 | access (Coursemos EnvHub · 학교 접속 정보) | [access/README.md](access/README.md) |
-| sitehub (BlueLab SiteHub) | [sitehub/README.md](sitehub/README.md) |
+| sitehub (SiteHub) | [sitehub/README.md](sitehub/README.md) |
+| sitequote (SiteQuote) | [sitequote/README.md](sitequote/README.md) |
+| siteblog (SiteBlog · 홈페이지 블로그 AI 초안 · 등록) | [siteblog/README.md](siteblog/README.md) |
 | schooltodo (Coursemos TaskSheet · 대학 일괄 할일) | [schooltodo/README.md](schooltodo/README.md) |
+| bluecluster (ClusterAgent · 작성 중) | [bluecluster/README.md](bluecluster/README.md) |
 | csmspwdlog (Coursemos PwdLog · 슬랙 관리자 계정 요청 이력) | [csmspwdlog/README.md](csmspwdlog/README.md) |
-| slackai (WorkHub AI · 테스트베드) | [slackai/README.md](slackai/README.md) |
+| csmspwcycle (Coursemos PwdCycle · 관리자 비밀번호 정기 변경) | [csmspwcycle/README.md](csmspwcycle/README.md) |
 | bluecart (BlueCart · 물품 요청) | [bluecart/README.md](bluecart/README.md) |
 | blueledger (BlueExpense · 출장여비) | [blueledger/README.md](blueledger/README.md) |
 | studio (BlueStudio · 개발 과업 편성) | [studio/README.md](studio/README.md) |
@@ -1028,8 +1074,8 @@ DELETE api/event_words.php?kind=…       한 종류를 기본값으로         
 
 | 파일 | 용도 | 비고 |
 |---|---|---|
-| `slackai/worker/.env` | slackai 워커 설정(PHP 경로, Slack 앱 토큰 xapp/xoxb, 개인 xoxp 토큰, API 키, 예산) | `slackai/worker/.env.example` 복사. `config.php` 에 `'slackai'` 절도 추가 |
 | `csmspwdlog/bot/.env` | csmspwdlog 봇 설정(Slack 앱 토큰 xapp/xoxb, 채널 ID, PHP 경로) | `csmspwdlog/bot/.env.example` 복사 |
+| `csmspwcycle/worker/.env` | 비밀번호 정기 변경 작업기 설정(포털 주소, 개인 API 토큰) — 사무실 중계 PC 에만 둔다 | `csmspwcycle/worker/.env.example` 복사. 있으면 envlog 엔진이 작업기를 같이 돌린다 |
 | `config.local.php` (루트) | 포털 SSO 토큰 암호화 키 | **자동 생성됨**(최초 실행 시) |
 | `sso_secret.key` (루트) | book과 공유하는 SSO 서명 키 | **자동 생성됨**(최초 실행 시) |
 | `vapid.key` (루트) | 웹 푸시 서명 키쌍 | **자동 생성됨**(첫 알림 사용 시). 서버를 옮기면 같이 옮겨야 구독이 유지된다 |
@@ -1081,7 +1127,7 @@ return [
     'comment_channel' => 'C083TU7F0BZ',
     'list_url'        => 'https://coursemos.slack.com/lists/T04LNBX6L/F083TU7F0BZ',
 
-    // sitehub(BlueLab SiteHub) — Slack 리스트 'BlueLab-유지보수처리목록'. 워크스페이스는 thebluesoft.slack.com 이라
+    // sitehub(SiteHub) — Slack 리스트 'BlueLab-유지보수처리목록'. 워크스페이스는 thebluesoft.slack.com 이라
     // 포털의 개인 토큰(coursemos)으로는 못 읽는다 → 토큰은 config.local.php 의 'sitehub_slack_token'.
     // 비어 있으면 이력 동기화만 꺼지고 나머지 화면은 그대로 쓴다.
     'sitehub_list_id'     => '',   // 예: F0XXXXXXXXX
@@ -1159,7 +1205,6 @@ MySQL 하나(`slackapi`)를 portal/slack/gmail이 공유한다. 전부 최초 �
 - `school_access` — 대학별 접속·배포 정보(access 모듈). `schools` 가 마스터이고 여기는 상세라
   `school_id` 로 붙는다. 한 대학이 버전군별로 여러 행을 가질 수 있어(강원대 3.5 + 4.5)
   키는 `(school_id, grp)` 다.
-- **`slackai_db`(별도 데이터베이스)** — slackai 모듈 전용. slack 8개 테이블의 복제본 + `ai_*` 테이블. `slackai/README.md` 참고.
 
 컬럼 추가 마이그레이션은 전부 `add_column_if_missing()`(`core/db.php`)을 거쳐 동시 요청에도
 안전하게(이미 있으면 조용히 무시) 처리하도록 통일돼 있다. **새로 컬럼 추가 마이그레이션을 짤 때
@@ -1198,6 +1243,7 @@ location ^~ /moodle/watch/  { deny all; }
 location ^~ /learn/var/     { deny all; }
 location ^~ /envlog/daemon/ { deny all; }
 location ^~ /csmspwdlog/bot/ { deny all; }
+location ^~ /csmspwcycle/worker/ { deny all; }
 location ^~ /book/tools/    { deny all; }
 location ~ \.db$            { deny all; }
 ```
@@ -1248,7 +1294,7 @@ EnvLog 의 SSH 로그 엔진은 systemd 유닛이 없다 — `envlog/api.php` �
 ## 로컬에서 포털 전체 띄우기 (MySQL 없이)
 
 MySQL 이 없는 PC 에서 포털과 모든 PHP 모듈을 SQLite 로 띄운다. **운영 코드는 그대로다** —
-DB 를 여는 일곱 곳(`core/db.php`, access·learn·slack·slackai·dti·bluecart 의 db.php)이 `new PDO` 대신
+DB 를 여는 여섯 곳(`core/db.php`, access·learn·slack·dti·bluecart 의 db.php)이 `new PDO` 대신
 `db_connect()`(`core/sqlite_compat.php`)를 부르고, 이 함수는 운영에서 `new PDO` 와 똑같다.
 
 - 켜지는 조건: 루트 `config.php` 의 `db.driver` 가 `'sqlite'` **이고** PHP 내장 서버(`php -S`)·명령줄일 때.

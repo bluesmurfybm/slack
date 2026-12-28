@@ -1,15 +1,8 @@
 const natural = (a, b) => String(a).localeCompare(String(b), "ko", { numeric: true });
 
-const SORTERS = {
-  name: (a, b) => natural(a.name, b.name),
-  ver: (a, b) => natural(a.ver, b.ver),
-  vpn: (a, b) => natural(a.vpn, b.vpn),
-  status: (a, b) => APP.boot.statuses.indexOf(a.status) - APP.boot.statuses.indexOf(b.status),
-  note: (a, b) => natural(a.note, b.note),
-  updated_at: (a, b) => natural(a.updated_at, b.updated_at),
-};
-
 const FILTER_COLS = ["ver", "vpn", "status"];
+
+const stages = () => currentSheet().stages;
 
 /* ---------- 거르기 · 정렬 ---------- */
 
@@ -19,11 +12,14 @@ function renderStatusFilter() {
   const chip = (value, label, n, on) => `<button type="button" class="chip pick${on ? " on" : ""}"
     onclick="filterByStatus('${esc(value)}')">${esc(label)} <span class="n">${n}</span></button>`;
   document.getElementById("statusFilter").innerHTML = chip("", "전체", APP.rows.length, !f)
-    + APP.boot.statuses.map((st) => chip(st, st, s.counts[st], !!f && f.size === 1 && f.has(st))).join("");
+    + stages().map((st) => chip(st, st, s.counts[st], !!f && f.size === 1 && f.has(st))).join("");
 }
 
+/* 이미 고른 상태를 다시 누르면 거르기를 푼다. */
 function filterByStatus(status) {
-  APP.filters.status = status ? new Set([status]) : null;
+  const f = APP.filters.status;
+  const again = f && f.size === 1 && f.has(status);
+  APP.filters.status = status && !again ? new Set([status]) : null;
   renderStatusFilter();
   renderGrid();
 }
@@ -52,14 +48,93 @@ function visibleRows() {
     && (!q || schoolLabel(r).toLowerCase().includes(q) || r.note.toLowerCase().includes(q)));
 }
 
-function sortBy(key, dir) {
-  APP.sort = { key, dir: dir || (APP.sort.key === key ? -APP.sort.dir : 1) };
-  renderGrid();
+function clickSortHead(key) {
+  const found = APP.sort.find((s) => s.key === key);
+  if (found && found.dir < 0) return removeSort(key);
+  return setSort(key, found ? -1 : 1);
 }
 
-function sortedRows(rows) {
-  const { key, dir } = APP.sort;
-  return rows.slice().sort((a, b) => dir * SORTERS[key](a, b) || natural(a.name, b.name) || natural(a.ver, b.ver));
+function setSort(key, dir) {
+  const found = APP.sort.find((s) => s.key === key);
+  if (found) found.dir = dir;
+  else APP.sort.push({ key, dir });
+  return reloadRows();
+}
+
+function removeSort(key) {
+  APP.sort = APP.sort.filter((s) => s.key !== key);
+  if (!APP.sort.length) APP.sort = defaultSort();
+  return reloadRows();
+}
+
+function resetSort() {
+  APP.sort = defaultSort();
+  return reloadRows();
+}
+
+async function reloadRows() {
+  const id = APP.sheetId;
+  try {
+    const detail = await api(sheetPath(id));
+    if (APP.sheetId !== id) return;
+    APP.rows = detail.rows;
+    syncCurrentSheet(detail);
+  } catch (e) {
+    if (e.status === 404) dropMissingSheet(id);
+    else if (e.message !== "unauthenticated") showToast(e.message);
+    return;
+  }
+  renderSheet();
+}
+
+function sortParam() {
+  return APP.sort.map((s) => (s.dir < 0 ? "-" : "") + s.key).join(",");
+}
+
+function sheetPath(id) {
+  return `/sheets/${id}?sort=${encodeURIComponent(sortParam())}`;
+}
+
+/* 정렬·거르기·검색어를 주소에 남겨 새로고침해도 그대로 보이게 한다 */
+const URL_FILTERS = ["ver", "vpn", "status"];
+
+/* 탭이나 대학별 화면을 옮길 때만 방문 기록을 쌓는다. 처음 여는 동안에 쌓으면 첫 화면이 기록에 두 번 남는다 */
+let urlBooting = true;
+
+function writeUrl() {
+  const p = new URLSearchParams();
+  if (APP.school.on) {
+    p.set("view", "schools");
+  } else {
+    if (APP.sheetId) p.set("sheet", APP.sheetId);
+    if (sortParam() !== "ver") p.set("sort", sortParam());
+    for (const col of URL_FILTERS) {
+      for (const v of APP.filters[col] || []) p.append(col, v);
+    }
+    const q = document.getElementById("q").value.trim();
+    if (q) p.set("q", q);
+  }
+  const qs = p.toString();
+  const url = qs ? "?" + qs : location.pathname;
+  const page = APP.school.on ? "schools" : `sheet:${APP.sheetId}`;
+  const cur = history.state && history.state.page;
+  if (!urlBooting && cur && cur !== page) history.pushState({ page }, "", url);
+  else history.replaceState({ page }, "", url);
+}
+
+function readUrl() {
+  const p = new URLSearchParams(location.search);
+  const sort = [];
+  for (const item of (p.get("sort") || "").split(",")) {
+    const key = item.replace(/^-/, "");
+    if (APP.boot.sorts.includes(key) && !sort.some((s) => s.key === key)) sort.push({ key, dir: item.startsWith("-") ? -1 : 1 });
+  }
+  if (sort.length) APP.sort = sort;
+  for (const col of URL_FILTERS) {
+    const values = p.getAll(col);
+    APP.filters[col] = values.length ? new Set(values) : null;
+  }
+  document.getElementById("q").value = p.get("q") || "";
 }
 
 /* ---------- 표 ---------- */
@@ -67,18 +142,18 @@ function sortedRows(rows) {
 function renderHeads() {
   document.querySelectorAll(".grid th[data-col]").forEach((th) => {
     const col = th.dataset.col;
-    const on = col === APP.sort.key;
-    th.classList.toggle("sorted", on);
-    th.querySelector(".arrow").textContent = on ? (APP.sort.dir > 0 ? "▲" : "▼") : "";
+    const i = APP.sort.findIndex((s) => s.key === col);
+    th.classList.toggle("sorted", i >= 0);
+    th.querySelector(".arrow").textContent = i < 0 ? "" : (APP.sort[i].dir > 0 ? "▲" : "▼") + (APP.sort.length > 1 ? i + 1 : "");
     th.querySelector(".colbtn").classList.toggle("filtered", !!APP.filters[col]);
   });
 }
 
 function groupHead(ver, rows) {
   const excluded = rows.filter((r) => r.status === APP.boot.status_excluded).length;
-  const done = rows.filter((r) => r.status === APP.boot.status_done).length;
+  const done = rows.filter((r) => r.done).length;
   return `<tr class="group"><td colspan="7"><span class="grp-in">${esc(ver || "버전 없음")}
-    <span class="n">${esc(APP.boot.status_done)} ${done} / 대상 ${rows.length - excluded}</span>
+    <span class="n">완료 ${done} / 대상 ${rows.length - excluded}</span>
     <button type="button" class="grp-btn" onclick="openGroupMenu(event, ${JSON.stringify(ver)})"
       title="이 버전 대학 일괄 변경" aria-label="${esc(ver || "버전 없음")} 일괄 변경">▾</button></span></td></tr>`;
 }
@@ -92,7 +167,7 @@ function openGroupMenu(e, ver) {
   const rows = APP.rows.filter((r) => r.ver === ver);
   const menu = document.getElementById("colMenu");
   menu.innerHTML = `<div class="cm-title">${esc(ver || "버전 없음")} 대학 ${rows.length}곳 전부 일괄 변경</div><div class="cm-bulk">`
-    + APP.boot.statuses.map((st, i) => `<button type="button" class="cm-st ${STATUS_CLASS[st]}" onclick="bulkStatusVer(${i})">${esc(st)}</button>`).join("")
+    + stages().map((st, i) => `<button type="button" class="cm-st ${statusClass(st)}" onclick="bulkStatusVer(${i})">${esc(st)}</button>`).join("")
     + `</div>`;
   const at = e.currentTarget.getBoundingClientRect();
   menu.classList.add("open");
@@ -101,7 +176,7 @@ function openGroupMenu(e, ver) {
 }
 
 function bulkStatusVer(index) {
-  const status = APP.boot.statuses[index];
+  const status = stages()[index];
   const ver = APP.menuVer;
   return bulkApply({ status }, `상태를 "${status}"(으)로 바꿉니다.`, APP.rows.filter((r) => r.ver === ver), `${ver || "버전 없음"} 대학 전부 — `);
 }
@@ -113,7 +188,7 @@ function openVerBulk() {
   const vers = [...new Set(APP.rows.map((r) => r.ver))].sort(natural);
   const countOf = (ver) => {
     const rows = APP.rows.filter((r) => r.ver === ver);
-    const by = APP.boot.statuses.map((st) => `${st} ${rows.filter((r) => r.status === st).length}`).join(" · ");
+    const by = stages().map((st) => `${st} ${rows.filter((r) => r.status === st).length}`).join(" · ");
     return { n: rows.length, by };
   };
   document.getElementById("vbList").innerHTML = vers.map((ver, i) => {
@@ -123,7 +198,7 @@ function openVerBulk() {
       <span class="vb-by">${esc(c.by)}</span></label>`;
   }).join("");
   const sel = document.getElementById("vbStatus");
-  sel.innerHTML = APP.boot.statuses.map((st) => `<option value="${esc(st)}"${st === APP.boot.status_excluded ? " selected" : ""}>${esc(st)}</option>`).join("");
+  sel.innerHTML = stages().map((st) => `<option value="${esc(st)}"${st === APP.boot.status_excluded ? " selected" : ""}>${esc(st)}</option>`).join("");
   renderVerBulkCount();
   document.getElementById("verBulkOverlay").classList.add("open");
 }
@@ -149,17 +224,23 @@ async function applyVerBulk() {
 }
 
 function renderGrid() {
+  writeUrl();
   renderHeads();
   const hideBox = document.getElementById("hideExcluded");
   hideBox.checked = hideExcluded();
   hideBox.disabled = !!(APP.filters.status && APP.filters.status.has(APP.boot.status_excluded));
-  const rows = sortedRows(visibleRows());
+  const rows = visibleRows();
   const body = document.getElementById("gridBody");
   if (!rows.length) {
     body.innerHTML = `<tr><td class="none" colspan="7">${APP.rows.length ? "조건에 맞는 대학이 없어요" : "등록된 대학이 없어요"}</td></tr>`;
     return;
   }
-  const vers = [...new Set(rows.map((r) => r.ver))].sort(natural);
+  // 첫 정렬 기준이 버전일 때만 버전으로 묶는다. 다른 열이 첫 기준이면 묶는 순간 그 정렬이 버전 안에서만 통한다.
+  if (APP.sort[0].key !== "ver") {
+    body.innerHTML = rowsHTML(rows, 0);
+    return;
+  }
+  const vers = [...new Set(rows.map((r) => r.ver))];
   let no = 0;
   body.innerHTML = vers.map((ver) => {
     const group = rows.filter((r) => r.ver === ver);
@@ -174,14 +255,15 @@ function schoolLabel(r) {
 }
 
 function rowsHTML(rows, offset) {
-  return rows.map((r, i) => `<tr class="${STATUS_CLASS[r.status]}" data-school="${r.school_id}">
+  return rows.map((r, i) => `<tr class="${rowClass(r)}" data-school="${r.school_id}">
     <td class="c-no">${offset + i + 1}</td>
-    <td class="c-name">${esc(schoolLabel(r))}</td>
+    <td class="c-name"><button type="button" class="school-link" onclick="openSchoolView(${r.school_id})"
+      title="이 대학의 할일 전부 보기">${esc(schoolLabel(r))}</button></td>
     <td class="c-ver">${esc(r.ver)}</td>
     <td class="c-vpn">${r.vpn ? `<span class="vpn" title="${esc(r.vpn)}">${esc(r.vpn)}</span>` : ""}</td>
     <td class="c-status">
       <select onchange="saveCell(${r.school_id}, {status: this.value})">
-        ${APP.boot.statuses.map((st) => `<option${st === r.status ? " selected" : ""}>${esc(st)}</option>`).join("")}
+        ${(r.stages.includes(r.status) ? r.stages : [r.status, ...r.stages]).map((st) => `<option${st === r.status ? " selected" : ""}>${esc(st)}</option>`).join("")}
       </select>
     </td>
     <td class="c-note"><input type="text" value="${esc(r.note)}" maxlength="2000"
@@ -203,6 +285,7 @@ async function saveCells(items) {
   try {
     res = await sendJSON("PUT", `/sheets/${sheetId}/cells`, { items });
   } catch (e) {
+    if (e.status === 404) { dropMissingSheet(sheetId); return false; }
     showToast(e.message);
     renderGrid();
     return false;
@@ -212,18 +295,17 @@ async function saveCells(items) {
     const i = APP.rows.findIndex((r) => r.school_id === row.school_id);
     if (i >= 0) APP.rows[i] = row;
   }
-  const s = currentSheet();
-  const wasComplete = isComplete(s.counts);
-  for (const st of APP.boot.statuses) s.counts[st] = APP.rows.filter((r) => r.status === st).length;
+  const wasComplete = isComplete(currentSheet());
+  syncCurrentSheet(res.sheet);
   renderSheet();
-  if (!wasComplete && isComplete(s.counts)) celebrate(s.title);
+  if (!wasComplete && isComplete(res.sheet)) celebrate(res.sheet.title);
   return true;
 }
 
 /* ---------- 열 머리 메뉴 ---------- */
 
 function columnValues(col) {
-  if (col === "status") return APP.boot.statuses;
+  if (col === "status") return stages();
   return [...new Set(APP.rows.map((r) => r[col]))].sort(natural);
 }
 
@@ -242,6 +324,7 @@ function openColMenu(e, col) {
 function closeColMenu() {
   APP.menuCol = null;
   APP.menuVer = null;
+  APP.menuCell = null;
   document.getElementById("colMenu").classList.remove("open");
 }
 
@@ -249,8 +332,14 @@ function renderColMenu() {
   const col = APP.menuCol;
   if (!col) return;
   const n = visibleRows().length;
-  let html = `<button type="button" class="cm-item" onclick="sortBy('${col}', 1); closeColMenu()">▲ 오름차순 정렬</button>
-    <button type="button" class="cm-item" onclick="sortBy('${col}', -1); closeColMenu()">▼ 내림차순 정렬</button>`;
+  let html = `<button type="button" class="cm-item" onclick="setSort('${col}', 1); closeColMenu()">▲ 오름차순 정렬</button>
+    <button type="button" class="cm-item" onclick="setSort('${col}', -1); closeColMenu()">▼ 내림차순 정렬</button>`;
+  if (APP.sort.length > 1 && APP.sort.some((s) => s.key === col)) {
+    html += `<button type="button" class="cm-item" onclick="removeSort('${col}'); closeColMenu()">✕ 정렬 기준에서 빼기</button>`;
+  }
+  if (sortParam() !== "ver") {
+    html += `<button type="button" class="cm-item" onclick="resetSort(); closeColMenu()">↺ 정렬 초기화</button>`;
+  }
 
   if (FILTER_COLS.includes(col)) {
     const f = APP.filters[col];
@@ -262,7 +351,7 @@ function renderColMenu() {
   }
   if (col === "status") {
     html += `<div class="cm-sep"></div><div class="cm-title">지금 보이는 ${n}곳 일괄 변경</div><div class="cm-bulk">`
-      + APP.boot.statuses.map((st, i) => `<button type="button" class="cm-st ${STATUS_CLASS[st]}" onclick="bulkStatus(${i})">${esc(st)}</button>`).join("")
+      + stages().map((st, i) => `<button type="button" class="cm-st ${statusClass(st)}" onclick="bulkStatus(${i})">${esc(st)}</button>`).join("")
       + `</div>`;
   }
   if (col === "note") {
@@ -279,12 +368,14 @@ function setColFilterAll(checked) {
   afterColFilter();
 }
 
+/* 거르기가 없을 때 누르면 그 값만 남기고, 남은 하나를 다시 누르면 거르기를 푼다. */
 function setColFilterValue(index, checked) {
   const col = APP.menuCol;
   const values = columnValues(col);
-  const picked = new Set(APP.filters[col] || values);
-  if (checked) picked.add(values[index]); else picked.delete(values[index]);
-  APP.filters[col] = picked.size === values.length ? null : picked;
+  const f = APP.filters[col];
+  const picked = f ? new Set(f) : new Set();
+  if (!f || checked) picked.add(values[index]); else picked.delete(values[index]);
+  APP.filters[col] = picked.size === 0 || picked.size === values.length ? null : picked;
   afterColFilter();
 }
 
@@ -295,7 +386,7 @@ function afterColFilter() {
 }
 
 function bulkStatus(index) {
-  const status = APP.boot.statuses[index];
+  const status = stages()[index];
   return bulkApply({ status }, `상태를 "${status}"(으)로 바꿉니다.`);
 }
 
@@ -306,8 +397,12 @@ function bulkNote() {
 
 async function bulkApply(patch, what, rows, scope) {
   rows = rows || visibleRows();
+  // 그 단계를 고를 수 없는 대학(개발·운영 서버가 없는 곳)은 뺀다
+  const all = rows.length;
+  if (patch.status) rows = rows.filter((r) => r.stages.includes(patch.status));
   if (!rows.length) { showToast("바꿀 대학이 없어요"); return; }
-  if (!confirm(`${scope || "지금 보이는 "}${rows.length}곳의 ${what}\n계속할까요?`)) return;
+  const skipped = all > rows.length ? `\n(${all - rows.length}곳은 이 단계가 없어 뺍니다)` : "";
+  if (!confirm(`${scope || "지금 보이는 "}${rows.length}곳의 ${what}${skipped}\n계속할까요?`)) return;
   closeColMenu();
   if (await saveCells(rows.map((r) => ({ school_id: r.school_id, ...patch })))) {
     showToast(`${rows.length}곳을 바꿨습니다`);
@@ -316,7 +411,7 @@ async function bulkApply(patch, what, rows, scope) {
 
 // 메뉴를 다시 그리면 눌린 요소가 문서에서 빠져 contains 로는 안쪽 클릭을 가릴 수 없다
 document.getElementById("colMenu").addEventListener("click", (e) => e.stopPropagation());
-document.addEventListener("click", () => { if (APP.menuCol || APP.menuVer != null) closeColMenu(); });
+document.addEventListener("click", () => { if (APP.menuCol || APP.menuVer != null || APP.menuCell) closeColMenu(); });
 
 /* ---------- 링크 복사 ---------- */
 

@@ -31,7 +31,7 @@ try {
 
     echo json_encode([
         'rows'    => deploy_user_list(),
-        'members' => portal_db()->query("SELECT name, email FROM portal_users ORDER BY name")->fetchAll(),
+        'members' => portal_db()->query("SELECT name, email FROM portal_users WHERE " . portal_bot_hide_sql('email') . " ORDER BY name")->fetchAll(),
         'hours'   => DEPLOY_ALLOW_HOURS,
     ], JSON_UNESCAPED_UNICODE);
 

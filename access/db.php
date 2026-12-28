@@ -18,12 +18,21 @@ require_once __DIR__ . '/../core/sqlite_compat.php';   // db_connect() — 로�
  */
 
 require_once __DIR__ . '/../core/db.php';   // add_column_if_missing() 재사용
+require_once __DIR__ . '/view_lib.php';
 
 /** 서버 OS 기본값 — 새로 등록하는 학교와 가져오기에 이 값이 들어간다 */
 const ACCESS_OS_DEFAULT = 'Rocky 8';
 
 /** 테스트 서버 정보 기본값을 채웠다는 표시 — 컬럼 주석에 남긴다(access_db() 참고) */
 const ACCESS_TEST_SRV_MARK = '테스트 서버 정보(암호화) · 기본값 채움';
+
+/**
+ * 연결의 세션 시간대를 KST 로 맞춘다.
+ * @param PDO $pdo
+ */
+function access_db_set_time_zone($pdo) {
+    $pdo->exec("SET time_zone = '+09:00'");
+}
 
 function access_db() {
     static $pdo = null;
@@ -42,6 +51,7 @@ function access_db() {
     $pdo->exec("CREATE DATABASE IF NOT EXISTS `{$d['name']}`
                 CHARACTER SET {$d['charset']} COLLATE {$d['charset']}_unicode_ci");
     $pdo->exec("USE `{$d['name']}`");
+    access_db_set_time_zone($pdo);
 
     // 마스터. slack/db.php 의 DDL 과 동일 — slack 모듈을 한 번도 안 띄운 설치본에서도
     // access 만으로 동작하도록 여기서도 보장한다(이미 있으면 아무 일도 안 일어남).
@@ -80,7 +90,7 @@ function access_db() {
             `os`          VARCHAR(60)  NOT NULL DEFAULT 'Rocky 8' COMMENT '서버 OS 버전',
             `ops_os`      VARCHAR(60)  NOT NULL DEFAULT '' COMMENT '운영 서버 OS 버전',
             `ops_cnt`     VARCHAR(10)  NOT NULL DEFAULT '' COMMENT '운영 서버 대수 (빈 칸 = 모름)',
-            `ops_sso`     VARCHAR(80)  NOT NULL DEFAULT '' COMMENT '운영 SSO 제품명 (빈 칸 = 미입력)',
+            `ops_sso`     VARCHAR(255) NOT NULL DEFAULT '' COMMENT '운영 SSO — 업체명 (실제 구현된 폴더 및 파일)',
             `opened`     VARCHAR(120) NOT NULL DEFAULT '' COMMENT '사업시작/최초운영오픈년월',
             `vpn`         VARCHAR(80)  NOT NULL DEFAULT '' COMMENT 'VPN/접근제어 프로그램명. 비어 있으면 별도 실행 불필요',
             `vpn_note`    TEXT         NULL COMMENT 'VPN 접속 방법 / 판정 근거가 된 문장',
@@ -90,10 +100,16 @@ function access_db() {
             `ops_note`    TEXT         NULL COMMENT '운영 URL 칸 원문 — 위와 동일',
             `login_ops_id` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '운영 계정 ID (대부분 csmsathena/admin)',
             `login_ops`   TEXT         NULL COMMENT '운영 사이트 비밀번호',
+            `ops_srv` TEXT NULL COMMENT '운영 서버 SSH 접속 정보(암호화)',
             `login_dev_id` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '테스트 계정 ID',
             `login_dev`   TEXT         NULL COMMENT '테스트(개발) 사이트 비밀번호',
             `dev_db`      TEXT         NULL COMMENT '개발(테스트) DB 정보',
+            `dev_db_ver` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '개발 DB 종류·버전',
             `ops_db`      TEXT         NULL COMMENT '운영 DB 정보',
+            `ops_db_ver` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '운영 DB 종류·버전',
+            `ops_db_srv` TEXT NULL COMMENT '운영 DB 서버 SSH 접속 정보(암호화)',
+            `cache_srv` TEXT NULL COMMENT '캐시(redis) 서버 SSH 접속 정보(암호화)',
+            `session_srv` TEXT NULL COMMENT '세션(redis) 서버 SSH 접속 정보(암호화)',
             `haksa_db`    TEXT         NULL COMMENT '학사 DB 정보',
             `deploy`      TEXT         NULL COMMENT '배포 방법 (배포 계정 포함)',
             `note`        TEXT         NULL COMMENT '비고 (etc·기타·plink 통합)',
@@ -104,6 +120,8 @@ function access_db() {
             KEY `ix_school` (`school_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     ");
+    access_view_ensure($pdo);
+
     // 예전 설치본에 있던 유일 제약 제거. 둘 다 한 학교에 접속정보가 두 벌인 경우를 못 담는다.
     // (인덱스는 add_column_if_missing() 을 쓸 수 없다 — 중복 오류코드가 42S21 이 아니라
     //  그대로 예외가 터진다. 정보스키마로 있는지 보고 판단한다.)
@@ -211,7 +229,32 @@ function access_db() {
     // 운영 SSO 제품명. SSO 는 운영에만 붙으므로 운영 쪽 칸 하나만 둔다. VPN 처럼 자유 입력이고
     // 화면의 SSO 필터가 이 값으로 거른다.
     if (!access_has_column($pdo, 'ops_sso')) {
-        add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `ops_sso` VARCHAR(80) NOT NULL DEFAULT '' COMMENT '운영 SSO 제품명 (빈 칸 = 미입력)' AFTER `ops_cnt`");
+        add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `ops_sso` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '운영 SSO — 업체명 (실제 구현된 폴더 및 파일)' AFTER `ops_cnt`");
+    }
+    // 개발·운영 DB 종류·버전 (예: MariaDB 10.5)
+    foreach (['dev_db_ver' => ['dev_db', '개발 DB 종류·버전'], 'ops_db_ver' => ['ops_db', '운영 DB 종류·버전']] as $col => [$after, $comment]) {
+        if (!access_has_column($pdo, $col)) {
+            add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `{$col}` VARCHAR(60) NOT NULL DEFAULT '' COMMENT '{$comment}' AFTER `{$after}`");
+        }
+    }
+    if (!access_has_column($pdo, 'ops_srv')) {
+        add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `ops_srv` TEXT NULL COMMENT '운영 서버 SSH 접속 정보(암호화)' AFTER `login_ops`");
+    }
+    foreach (['ops_db_srv' => ['ops_db_ver', '운영 DB 서버 SSH 접속 정보(암호화)'], 'cache_srv' => ['ops_db_srv', '캐시(redis) 서버 SSH 접속 정보(암호화)'], 'session_srv' => ['cache_srv', '세션(redis) 서버 SSH 접속 정보(암호화)']] as $col => [$after, $comment]) {
+        if (!access_has_column($pdo, $col)) {
+            add_column_if_missing($pdo, "ALTER TABLE `school_access` ADD COLUMN `{$col}` TEXT NULL COMMENT '{$comment}' AFTER `{$after}`");
+        }
+    }
+    // 처음엔 제품명만 적는 80자 칸이었다. 괄호 안에 폴더·파일까지 적게 되면서 255자로 늘린다.
+    // (로컬 시험용 SQLite 는 길이 정보가 없어 조회가 실패한다 — 길이 제한도 없으니 그냥 넘어간다.)
+    try {
+        $len = (int)$pdo->query("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS
+                                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'school_access'
+                                   AND COLUMN_NAME = 'ops_sso' LIMIT 1")->fetchColumn();
+        if ($len > 0 && $len < 255) {
+            $pdo->exec("ALTER TABLE `school_access` MODIFY `ops_sso` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '운영 SSO — 업체명 (실제 구현된 폴더 및 파일)'");
+        }
+    } catch (Throwable $e) {
     }
 
     // 접속 정보는 DB에 평문으로 두지 않는다.
@@ -461,6 +504,148 @@ function access_parse_test_srv($v) {
 }
 
 /**
+ * 서버 SSH 접속 정보를 표준 형식으로 정리한다.
+ * @param string $v 입력값
+ * @param string $label 칸 이름
+ * @return string
+ * @throws Exception 형식이 틀린 입력값
+ */
+function access_norm_ssh_srv($v, $label) {
+    $v = trim(str_replace("\r", '', (string)$v));
+    if ($v === '') return '';
+    $all = array_values(array_filter(array_map('trim', explode("\n", $v)), 'strlen'));
+    $isNote = fn($l) => strncmp($l, '--', 2) === 0;
+    $lines = array_values(array_filter($all, fn($l) => !$isNote($l)));
+    if (!$lines) return implode("\n", $all);
+    if (count($lines) !== 2) {
+        throw new Exception($label . ' 정보는 두 줄로 적어 주세요 — 1줄: 아이피:포트(포트 생략 가능), 2줄: 아이디 / 비밀번호 (메모는 -- 로 시작)');
+    }
+    if (!preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})(?:\s*:\s*(\d{1,5}))?$/', $lines[0], $m)) {
+        throw new Exception($label . ' 첫 줄의 아이피 형식이 맞지 않습니다: ' . $lines[0] . ' (예: 10.0.0.12:22)');
+    }
+    foreach (explode('.', $m[1]) as $o) {
+        if ((int)$o > 255) throw new Exception($label . ' 아이피 범위를 벗어났습니다: ' . $m[1]);
+    }
+    $port = $m[2] ?? '';
+    if ($port !== '' && ((int)$port < 1 || (int)$port > 65535)) {
+        throw new Exception($label . ' 포트 범위를 벗어났습니다(1~65535): ' . $port);
+    }
+    if (!preg_match('#^([^/\s]+)\s*/\s*(.+)$#', $lines[1], $a)) {
+        throw new Exception($label . ' 둘째 줄은 "아이디 / 비밀번호" 형식이어야 합니다.');
+    }
+    $norm = [$m[1] . ($port !== '' ? ':' . (int)$port : ''), $a[1] . ' / ' . $a[2]];
+    $out = [];
+    foreach ($all as $l) $out[] = $isNote($l) ? $l : array_shift($norm);
+    return implode("\n", $out);
+}
+
+/**
+ * 저장된 계정 글에서 아이디와 비밀번호를 꺼낸다.
+ * @param string $v 저장된 값
+ * @return array{username: string, password: string}
+ */
+function access_parse_account($v) {
+    foreach (explode("\n", str_replace("\r", '', (string)$v)) as $l) {
+        if (strncmp(trim($l), '--', 2) !== 0 && preg_match('#^\s*([^/\s]+)\s*/\s*(.+?)\s*$#', $l, $a)) {
+            return ['username' => $a[1], 'password' => $a[2]];
+        }
+    }
+    return ['username' => '', 'password' => ''];
+}
+
+/* ─────────── 운영 서버 SSH 접속 정보(ops_srv) ───────────
+ * 테스트 서버에서 운영 서버로 들어갈 때 쓰는 계정이다. 운영 서버는 여러 대이고 비밀번호가 서버마다
+ * 다른 곳이 있어서 한 칸에 줄 단위로 적는다.
+ *   아이디 / 비밀번호            모든 운영 서버 공통(첫 줄만 공통 계정으로 본다)
+ *   서버 = 아이디 / 비밀번호     그 서버만. 서버는 ssh 별칭(ksulxp-web1)이나 아이피[:포트]
+ *   -- 로 시작하는 줄            주석
+ * 그 밖의 줄은 예전에 자유롭게 적어 둔 글이라 손대지 않고 그대로 둔다.
+ */
+const ACCESS_OPS_SRV_ONE = '#^([A-Za-z0-9][A-Za-z0-9._:\-]*)\s*=\s*([^/\s=]+)\s*/\s*(.+)$#';
+const ACCESS_OPS_SRV_ALL = '#^([^/\s=]+)\s*/\s*(.+)$#';
+
+/**
+ * ops_srv 를 줄 단위로 나눈다. 빈 줄은 버린다.
+ * @param string $v 저장된 값
+ * @return array<int, array{kind: string, text: string, server?: string, username?: string, password?: string}>
+ *         kind: all(공통 계정) · one(서버별 계정) · note(주석) · text(그 밖의 글)
+ */
+function access_ops_srv_lines($v) {
+    $out = [];
+    $hasAll = false;
+    foreach (explode("\n", str_replace("\r", '', (string)$v)) as $l) {
+        $t = trim($l);
+        if ($t === '') continue;
+        if (strncmp($t, '--', 2) === 0) {
+            $out[] = ['kind' => 'note', 'text' => $t];
+        } elseif (preg_match(ACCESS_OPS_SRV_ONE, $t, $m)) {
+            $out[] = ['kind' => 'one', 'text' => $t, 'server' => $m[1], 'username' => $m[2], 'password' => $m[3]];
+        } elseif (!$hasAll && preg_match(ACCESS_OPS_SRV_ALL, $t, $m)) {
+            $hasAll = true;
+            $out[] = ['kind' => 'all', 'text' => $t, 'username' => $m[1], 'password' => $m[2]];
+        } else {
+            $out[] = ['kind' => 'text', 'text' => $t];
+        }
+    }
+    return $out;
+}
+
+/** access_ops_srv_lines() 의 결과를 저장할 글로 되돌린다(계정 줄은 띄어쓰기를 맞춘다) */
+function access_ops_srv_join(array $lines) {
+    $out = [];
+    foreach ($lines as $l) {
+        if ($l['kind'] === 'one') $out[] = $l['server'] . ' = ' . $l['username'] . ' / ' . $l['password'];
+        elseif ($l['kind'] === 'all') $out[] = $l['username'] . ' / ' . $l['password'];
+        else $out[] = $l['text'];
+    }
+    return implode("\n", $out);
+}
+
+/**
+ * ops_srv 저장 전 정리 — 계정 줄의 띄어쓰기를 맞추고, 같은 서버를 두 번 적었으면 거절한다.
+ * @throws Exception 같은 서버가 두 줄
+ */
+function access_norm_ops_srv($v) {
+    $lines = access_ops_srv_lines($v);
+    $seen = [];
+    foreach ($lines as $l) {
+        if ($l['kind'] !== 'one') continue;
+        $k = strtolower($l['server']);
+        if (isset($seen[$k])) throw new Exception('운영 서버 SSH 접속 정보에 같은 서버가 두 번 적혀 있습니다: ' . $l['server']);
+        $seen[$k] = true;
+    }
+    return access_ops_srv_join($lines);
+}
+
+/**
+ * ops_srv 를 공통 계정과 서버별 계정으로 나눈다 — 외부 API 용.
+ * @return array{username: string, password: string, servers: array<int, array{server: string, username: string, password: string}>}
+ */
+function access_parse_ops_srv($v) {
+    $out = ['username' => '', 'password' => '', 'servers' => []];
+    foreach (access_ops_srv_lines($v) as $l) {
+        if ($l['kind'] === 'all') {
+            $out['username'] = $l['username'];
+            $out['password'] = $l['password'];
+        } elseif ($l['kind'] === 'one') {
+            $out['servers'][] = ['server' => $l['server'], 'username' => $l['username'], 'password' => $l['password']];
+        }
+    }
+    return $out;
+}
+
+/**
+ * 저장된 서버 SSH 접속 정보를 항목별로 나눈다.
+ * @param string $v 저장된 값
+ * @return array{ip: string, port: int|null, username: string, password: string}
+ */
+function access_parse_ssh_srv($v) {
+    $p = access_parse_test_srv($v);
+    unset($p['project_root']);
+    return $p;
+}
+
+/**
  * 배포 방법·비고 본문에서 테스트 서버 접속 정보를 찾아 기본값을 만든다.
  * 엑셀에 자유 서술로 적힌 것이라 확실한 모양만 집는다 — 엉뚱한 서버를 넣느니 비워 두는 게 낫다.
  *
@@ -624,7 +809,7 @@ function access_rich_text($v) {
 function access_secret_cols() {
     // 비밀번호뿐 아니라 서버·DB 접속 정보가 통째로 들어가는 칸까지 모두 암호화한다.
     // 화면에 뿌릴 때 API 가 풀어서 내려보내므로 쓰는 쪽은 달라지는 게 없다.
-    return ['login_ops', 'login_dev', 'dev_db', 'ops_db', 'haksa_db', 'note', 'deploy', 'test_srv'];
+    return ['login_ops', 'login_dev', 'dev_db', 'ops_db', 'haksa_db', 'note', 'deploy', 'test_srv', 'ops_srv', 'ops_db_srv', 'cache_srv', 'session_srv'];
 }
 
 function access_key() {
@@ -822,19 +1007,23 @@ function access_norm_count($v) {
  * 대소문자·공백만 다른 것을 같은 제품으로 본다. 표기가 여럿이면 가장 많이 쓰인 쪽을 따른다.
  * 쉼표로 여럿 적으면 하나하나 맞추고, 같은 제품이 두 번 나오면 하나만 남긴다.
  * $exceptId(지금 고치는 행)는 기준에서 뺀다 — 그 제품을 쓰는 곳이 여기뿐이면 표기를 고칠 수 있게.
+ *
+ * 값의 형태는 '업체명 (실제 구현된 폴더 및 파일)' 이다 — 케이사인 (ksign).
+ * 제품을 가르는 건 괄호 앞 업체명뿐이라 그쪽만 맞추고, 괄호 안은 대학마다 다른 값이므로 적은 대로 둔다.
+ * 괄호 안에 쉼표로 파일을 여럿 적을 수 있어서, 제품을 나누는 쉼표는 괄호 밖의 것만 본다.
  */
 function access_norm_sso(PDO $pdo, $v, $exceptId = 0) {
     $norm  = fn($s) => mb_strtolower(preg_replace('/\s+/u', '', $s), 'UTF-8');
     $parts = array_values(array_filter(array_map(
-        fn($s) => trim(preg_replace('/\s+/u', ' ', $s)), explode(',', (string)$v)), 'strlen'));
+        fn($s) => trim(preg_replace('/\s+/u', ' ', $s)), access_sso_parts($v)), 'strlen'));
     if (!$parts) return '';
 
     $cnt = [];   // 정규화 키 => [표기 => 쓰인 횟수]
     $st = $pdo->prepare("SELECT ops_sso FROM school_access WHERE ops_sso <> '' AND id <> ?");
     $st->execute([(int)$exceptId]);
     foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $row) {
-        foreach (explode(',', $row) as $p) {
-            $p = trim($p);
+        foreach (access_sso_parts($row) as $p) {
+            $p = trim(access_sso_split($p)[0]);
             if ($p === '') continue;
             $k = $norm($p);
             $cnt[$k][$p] = ($cnt[$k][$p] ?? 0) + 1;
@@ -843,21 +1032,37 @@ function access_norm_sso(PDO $pdo, $v, $exceptId = 0) {
 
     $out = [];
     foreach ($parts as $p) {
-        $k = $norm($p);
+        [$base, $custom] = access_sso_split($p);
+        $k = $norm($base);
         if (isset($cnt[$k])) {
             arsort($cnt[$k]);
-            $p = (string)array_key_first($cnt[$k]);
+            $base = (string)array_key_first($cnt[$k]);
         }
-        $out[$k] = $out[$k] ?? $p;
+        $p = $base . ($custom !== '' ? ' (' . $custom . ')' : '');
+        $out[$norm($p)] = $out[$norm($p)] ?? $p;
     }
     return implode(', ', $out);
+}
+
+/** 쉼표로 여러 제품을 나눈다 — 괄호 안의 쉼표(파일 나열)는 나누지 않는다 */
+function access_sso_parts($v) {
+    return preg_split('/,(?![^(（]*[)）])/u', (string)$v) ?: [];
+}
+
+/** 'KSign (sso)' → ['KSign', 'sso']. 괄호가 없으면 ['KSign', '']. 괄호 앞이 업체명이다. */
+function access_sso_split($p) {
+    $p = trim((string)$p);
+    if (preg_match('/^([^(（]*)[(（]\s*(.*?)\s*[)）]?$/u', $p, $m) && trim($m[1]) !== '') {
+        return [trim($m[1]), $m[2]];
+    }
+    return [$p, ''];
 }
 
 /** school_access 에서 사용자가 편집할 수 있는 컬럼 (school_id/sort_no 는 제외) */
 function access_cols() {
     return ['os','ops_os','ops_cnt','opened','vpn','vpn_note','repo','test_srv','deploy','note',
-            'login_dev_id','login_dev','dev_note','dev_db',
-            'login_ops_id','login_ops','ops_sso','ops_note','ops_db','haksa_db'];
+            'login_dev_id','login_dev','dev_note','dev_db','dev_db_ver',
+            'login_ops_id','login_ops','ops_srv','ops_sso','ops_note','ops_db','ops_db_ver','ops_db_srv','cache_srv','session_srv','haksa_db'];
 }
 
 /**
@@ -867,6 +1072,7 @@ function access_cols() {
  *   type  input=한 줄, pw=가림(눈 아이콘), rich=Editor.js(굵기·색·취소선·목록)
  *   copy  1이면 값 옆에 복사 버튼
  *   num   1이면 숫자 칸(휴대폰에서 숫자 자판). 값 검사는 access_api.php 가 한다.
+ *   hint  입력칸 아래에 늘 보이는 안내 문구(줄바꿈 가능). placeholder 와 달리 값을 채워도 남는다.
  *   suggest 1이면 이미 입력된 값들을 자동 완성 후보(datalist)로 띄운다. 후보는 화면이 만든다.
  *   rows  area 의 줄 수(기본 3). placeholder 가 그보다 길면 늘려야 안내가 잘리지 않는다.
  *   check 켬/끔 체크 (학교명 옆 '사용' = schools.active)
@@ -891,9 +1097,6 @@ function access_field_groups() {
              'short' => '대수', 'text' => '대'],
             ['key' => 'opened',   'label' => '최초 오픈',      'type' => 'input'],
             ['key' => 'repo',     'label' => 'svn / git 주소', 'type' => 'area',  'copy' => 1],
-            ['key' => 'test_srv', 'label' => '테스트 서버 정보', 'type' => 'area',  'copy' => 1,
-             'rows' => 4,   // 안내 넷째 줄(주석)까지 보이게
-             'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n프로젝트 폴더 위치 (한 서버에 여러 사이트일 때)\n-- 로 시작하는 줄은 주석 (예: -- 2025.3 서버 교체)"],
             ['key' => 'vpn',      'label' => 'VPN 프로그램',   'type' => 'input'],
             ['key' => 'vpn_note', 'label' => 'VPN 접속 방법',  'type' => 'rich'],
             ['key' => 'deploy',   'label' => '배포 방법',      'type' => 'rich',  'copy' => 1],
@@ -903,19 +1106,43 @@ function access_field_groups() {
             ['key' => 'dev',          'label' => '개발 URL',  'type' => 'url',   'copy' => 1],
             ['key' => 'login_dev_id', 'label' => '아이디',    'type' => 'input'],
             ['key' => 'login_dev',    'label' => '비밀번호',  'type' => 'pw',    'copy' => 1],
-            ['key' => 'dev_note',     'label' => '메모',      'type' => 'rich'],
+            ['key' => 'test_srv', 'label' => 'SSH 접속 정보', 'type' => 'area',  'copy' => 1,
+             'rows' => 4,   // 안내 넷째 줄(주석)까지 보이게
+             'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n프로젝트 폴더 위치 (한 서버에 여러 사이트일 때)\n-- 로 시작하는 줄은 주석 (예: -- 2025.3 서버 교체)"],
+            ['key' => 'dev_db_ver', 'label' => '개발 DB 종류·버전', 'type' => 'input', 'suggest' => 1, 'in' => 'dev_db',
+             'short' => '종류·버전', 'placeholder' => '예: MariaDB 10.5'],
             ['key' => 'dev_db',       'label' => '개발 DB',   'type' => 'rich',  'copy' => 1],
+            ['key' => 'dev_note',     'label' => '메모',      'type' => 'rich'],
         ]],
         ['title' => '운영 서버', 'fields' => [
             ['key' => 'ops',          'label' => '운영 URL',  'type' => 'url',   'copy' => 1],
             ['key' => 'login_ops_id', 'label' => '아이디',    'type' => 'input'],
             ['key' => 'login_ops',    'label' => '비밀번호',  'type' => 'pw',    'copy' => 1],
+            // 테스트 서버 → 운영 서버 접속 계정
+            ['key' => 'ops_srv', 'label' => 'SSH 접속 정보', 'type' => 'area', 'copy' => 1, 'rows' => 4,
+             'placeholder' => "아이디 / 비밀번호\n서버명 = 아이디 / 비밀번호\n-- 로 시작하는 줄은 주석",
+             'hint' => "테스트 서버에서 운영 서버로 접속할 때 쓰는 계정입니다.\n"
+                     . "· 모든 운영 서버의 비밀번호가 같으면 서버명 없이 한 줄 — 아이디 / 비밀번호\n"
+                     . "· 서버마다 비밀번호가 다르면 서버마다 한 줄 — 서버명 = 아이디 / 비밀번호 (예: ksulxp-web1 = ubion / 비밀번호)\n"
+                     . "· 서버명은 테스트 서버에서 ssh 로 접속할 때 쓰는 이름(~/.ssh/config 의 Host)이나 아이피[:포트]\n"
+                     . "· 두 가지를 같이 적으면 서버명을 적은 서버는 그 줄을, 나머지 서버는 서버명 없는 줄을 씁니다."],
             // SSO 는 운영에만 붙는다 — 테스트 서버 묶음에는 이 칸이 없다
             // suggest: 다른 학교에 적힌 값을 자동 완성 후보로 띄운다(표기가 갈리지 않게)
-            ['key' => 'ops_sso',      'label' => 'SSO 제품',  'type' => 'input', 'suggest' => 1],
-            ['key' => 'ops_note',     'label' => '메모',      'type' => 'rich'],
+            ['key' => 'ops_sso',      'label' => 'SSO 제품',  'type' => 'input', 'suggest' => 1,
+             'hint' => "업체명 (실제 구현된 폴더 및 파일) 형태로 적습니다\n예: 케이사인 (ksign)"],
+            ['key' => 'ops_db_ver', 'label' => '운영 DB 종류·버전', 'type' => 'input', 'suggest' => 1, 'in' => 'ops_db',
+             'short' => '종류·버전', 'placeholder' => '예: MariaDB 10.5'],
             ['key' => 'ops_db',       'label' => '운영 DB',   'type' => 'rich',  'copy' => 1],
+            ['key' => 'ops_db_srv', 'label' => '운영 DB 서버', 'type' => 'area', 'copy' => 1, 'rows' => 3,
+             'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n-- 로 시작하는 줄은 주석"],
+            ['key' => 'cache_srv', 'label' => '캐시 서버', 'type' => 'area', 'copy' => 1, 'rows' => 3,
+             'hint' => '캐시(redis) 서버',
+             'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n-- 로 시작하는 줄은 주석"],
+            ['key' => 'session_srv', 'label' => '세션 서버', 'type' => 'area', 'copy' => 1, 'rows' => 3,
+             'hint' => '세션(redis) 서버. 캐시 서버와 같으면 비워 둔다',
+             'placeholder' => "아이피:포트 (포트는 생략 가능)\n아이디 / 비밀번호\n-- 로 시작하는 줄은 주석"],
             ['key' => 'haksa_db',     'label' => '학사 DB',   'type' => 'rich',  'copy' => 1],
+            ['key' => 'ops_note',     'label' => '메모',      'type' => 'rich'],
         ]],
     ];
 }
@@ -944,4 +1171,37 @@ function access_password_cols() { return access_keys_of_type('pw'); }
 function access_norm_name($s) {
     $s = preg_replace('/\s+/u', '', (string)$s);
     return mb_strtolower($s, 'UTF-8');
+}
+
+/**
+ * 여러 학교의 사용 여부를 바꾼다.
+ * @param PDO $pdo
+ * @param int[] $ids schools.id
+ * @param int|bool|string $active 사용 여부(1=사용, 0=미사용)
+ * @param string $now updated_at 에 넣을 시각(Y-m-d H:i:s)
+ * @return array{school_id: int, name: string, ver: string, before: int, active: int}[]
+ */
+function access_schools_set_active($pdo, $ids, $active, $now) {
+    $ids = array_values(array_unique(array_map('intval', $ids)));
+    if (!$ids || min($ids) <= 0) throw new InvalidArgumentException('school_id 를 주세요');
+    if (!in_array($active, [0, 1, '0', '1', true, false], true)) throw new InvalidArgumentException('active 는 0 또는 1 이어야 합니다');
+    $active = (int)$active;
+
+    $in = implode(',', array_fill(0, count($ids), '?'));
+    $st = $pdo->prepare("SELECT id, name, ver, active FROM schools WHERE id IN ({$in})");
+    $st->execute($ids);
+    $found = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $found[(int)$r['id']] = $r;
+    $missing = array_diff($ids, array_keys($found));
+    if ($missing) throw new InvalidArgumentException('없는 school_id: ' . implode(', ', $missing));
+
+    $pdo->prepare("UPDATE schools SET active = ?, updated_at = ? WHERE id IN ({$in})")
+        ->execute(array_merge([$active, $now], $ids));
+
+    $out = [];
+    foreach ($ids as $id) {
+        $out[] = ['school_id' => $id, 'name' => (string)$found[$id]['name'], 'ver' => (string)$found[$id]['ver'],
+            'before' => (int)$found[$id]['active'], 'active' => $active];
+    }
+    return $out;
 }

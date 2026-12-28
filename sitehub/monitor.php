@@ -32,6 +32,7 @@ include __DIR__ . '/views/head.php';
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
         <input id="monQ" type="text" autocomplete="off" placeholder="사이트명 · 주소 · 원인으로 찾기">
+        <button type="button" class="sh-qclear" data-clear title="검색어 지우기" aria-label="검색어 지우기">×</button>
       </div>
       <div class="viewtoggle sh-viewseg" id="monTabs" role="tablist">
         <button type="button" data-tab="board" onclick="monTab('board')">감시 현황</button>
@@ -44,4 +45,4 @@ include __DIR__ . '/views/head.php';
 
     <div id="monBody"><ul class="list"><li class="empty">불러오는 중…</li></ul></div>
   </main>
-<?php $scripts = ['core', 'form', 'monitor']; include __DIR__ . '/views/foot.php'; ?>
+<?php $scripts = ['core', 'search', 'form', 'monitor']; include __DIR__ . '/views/foot.php'; ?>
