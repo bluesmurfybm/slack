@@ -237,7 +237,7 @@
 
 ## 외부 조회 API (`access/api_schools.php`)
 
-스크립트에서 모든 대학의 이름·버전·저장소 주소·테스트 서버 정보를 JSON 으로 받는 읽기 전용 API.
+스크립트에서 모든 대학의 이름·버전·개발/운영 URL·저장소 주소·테스트 서버 정보를 JSON 으로 받는 읽기 전용 API.
 
 ```
 curl -H "Authorization: Bearer <개인 API 토큰>" https://<포털>/access/api_schools.php
@@ -246,7 +246,8 @@ curl -H "Authorization: Bearer <개인 API 토큰>" https://<포털>/access/api_
 - **인증**: 포털 공통 개인 API 토큰(마이페이지 → API 토큰, 루트 `readme.md` 의 "개인 API 토큰")이나 로그인 세션.
   둘 다 없으면 401. 예전 공용 토큰(`config.php` 의 공용 키)은 없앴다 — 누가 비밀번호를 받아 갔는지 남지 않았다.
   서버·봇처럼 사람이 아닌 호출자는 봇 계정을 만들어 그 계정의 토큰을 쓴다.
-- **응답**: `{ok, count, rows:[{name, ver, repo, sso, vpn, os, ops_os, test_server:{ip, port, username, password, project_root}, ops_server:{username, password, servers:[{server, username, password}]}, ops_db_server:{ip, port, username, password}, cache_server:{…}, session_server:{…}}]}`.
+- **응답**: `{ok, count, rows:[{name, ver, dev, ops, repo, sso, vpn, os, ops_os, test_server:{ip, port, username, password, project_root}, ops_server:{username, password, servers:[{server, username, password}]}, ops_db_server:{ip, port, username, password}, cache_server:{…}, session_server:{…}}]}`.
+  `dev`·`ops` 는 `schools` 의 개발·운영 URL 이고 비었으면 `''`.
   `sso` 는 `ops_sso`(운영 서버의 SSO 제품명, 자유 입력·여러 제품이면 쉼표 구분), `vpn` 은 `school_access.vpn`
   (VPN 프로그램명, 쉼표로 여러 개), `os`·`ops_os` 는 테스트·운영 서버의 OS 버전 그대로다. 미입력이면 `''`.
   `test_server` 는 `test_srv` 칸(아이피[:포트] ⏎ 아이디 / 비밀번호 ⏎ 폴더)을 `access_parse_test_srv()` 로

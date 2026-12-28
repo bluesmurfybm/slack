@@ -621,6 +621,8 @@ return <<<'JSON'
         "properties": {
           "name": {"type": "string"},
           "ver": {"type": "string"},
+          "dev": {"type": "string", "description": "개발 URL. 없으면 빈 문자열"},
+          "ops": {"type": "string", "description": "운영 URL. 없으면 빈 문자열"},
           "repo": {"type": "string"},
           "test_server": {
             "type": "object",

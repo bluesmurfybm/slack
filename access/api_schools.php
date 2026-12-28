@@ -12,13 +12,14 @@
  *     school_id=12  그 학교만
  *
  *   응답 {ok:true, count:N, rows:[{
- *          name, ver, repo, sso, vpn, os, ops_os,
+ *          name, ver, dev, ops, repo, sso, vpn, os, ops_os,
  *          test_server: {ip, port, username, password, project_root},
  *          ops_server: {username, password, servers: [{server, username, password}]},
  *          ops_db_server: {ip, port, username, password},
  *          cache_server: {ip, port, username, password},
  *          session_server: {ip, port, username, password}
  *        }]}
+ *   dev=개발 URL, ops=운영 URL(schools.dev·ops 에 적은 그대로).
  *   sso=운영 SSO 제품명(ops_sso), vpn=VPN/접근제어 프로그램명, os=테스트 서버 OS, ops_os=운영 서버 OS.
  *   값이 없으면 ''. 접속정보가 두 벌인 학교는 행도 둘이라 칸마다 그 행의 값이다.
  *   test_server 는 school_access.test_srv 를 칸별로 나눈 것(access_parse_test_srv()). 비어 있으면
@@ -90,9 +91,9 @@ try {
     $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
 
     // 접속 정보가 아직 없는 학교도 목록에 있어야 한다 — access_api.php 와 같이 schools 기준 LEFT JOIN
-    // 필요한 칸만 고른다: 대학명·버전(schools) + 저장소·테스트 서버 정보(school_access)
+    // 필요한 칸만 고른다: 대학명·버전·개발/운영 URL(schools) + 저장소·테스트 서버 정보(school_access)
     $st  = $pdo->prepare("
-        SELECT s.name, s.ver, a.repo, a.test_srv, a.ops_srv, a.ops_db_srv, a.cache_srv, a.session_srv, a.ops_sso, a.vpn, a.os, a.ops_os
+        SELECT s.name, s.ver, s.dev, s.ops, a.repo, a.test_srv, a.ops_srv, a.ops_db_srv, a.cache_srv, a.session_srv, a.ops_sso, a.vpn, a.os, a.ops_os
         FROM schools s
         LEFT JOIN school_access a ON a.school_id = s.id
         {$whereSql}
@@ -105,6 +106,8 @@ try {
         $rows[] = [
             'name'        => (string)$r['name'],
             'ver'         => (string)$r['ver'],
+            'dev'         => trim((string)($r['dev'] ?? '')),
+            'ops'         => trim((string)($r['ops'] ?? '')),
             'repo'        => trim((string)($r['repo'] ?? '')),
             'sso'         => trim((string)($r['ops_sso'] ?? '')),
             'vpn'         => trim((string)($r['vpn'] ?? '')),
