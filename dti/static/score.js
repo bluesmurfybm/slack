@@ -2,7 +2,7 @@ const SCORE_KINDS = [
   { kind: "done", label: "발표" }, { kind: "required", label: "필수" },
   { kind: "material", label: "자료" }, { kind: "reaction", label: "반응" },
 ];
-const SCORE_RULE = "발표 완료 10 · 필수 주제 +5 · 발표용 자료 +3 (끝난 발표당 1건) · 반응 1 (하루 최대 3)";
+const SCORE_RULE = "발표 완료 10 · 필수 주제 +5 · 발표용 자료 +3 (끝난 발표당 1건) · 반응 1 (하루 최대 3) · 발표 예정은 점수 미반영";
 // 주소에 없으면 올해, year=all 이면 전체
 let SCORE_YEAR = queryOf("year") === "all" ? "" : (queryOf("year") || String(new Date().getFullYear()));
 

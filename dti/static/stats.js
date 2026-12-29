@@ -105,11 +105,11 @@ function memberActivity(rows, scores) {
     const p = add(t.presenter_email, t.presenter);
     if (t.done_date) {
       p.done++;
+      if ((t.materials || []).length) p.material++;
       p.received += EMOTIONS.reduce((s, e) => s + emotionCount(t, e.kind), 0);
     } else {
       p.planned++;
     }
-    if ((t.materials || []).length) p.material++;
   });
   scores.filter(r => r.total > 0).forEach(r => add(r.email, r.name));
   return [...people.values()].sort((a, b) =>
@@ -120,8 +120,9 @@ function memberActivityHtml(people) {
   if (!people.length) return "";
   return `<div class="box2" style="margin-top:14px">
     <h3>구성원별 활동 <span class="muted" style="font-weight:600">· 이름을 누르면 발표 이력과 점수 근거를 봅니다</span></h3>
+    <p class="muted" style="margin-bottom:10px">점수는 발표 완료만 셉니다. 발표 예정과 그 자료는 완료 처리한 뒤에 반영됩니다.</p>
     <div class="rtable-scroll"><table class="rtable">
-      <thead><tr><th>구성원</th><th>발표 완료</th><th>발표 예정</th><th>자료 올린 발표</th><th>받은 반응</th><th>점수</th></tr></thead>
+      <thead><tr><th>구성원</th><th>발표 완료</th><th>발표 예정 (점수 미반영)</th><th>자료 올린 발표</th><th>받은 반응</th><th>점수</th></tr></thead>
       <tbody>${people.map(p => `<tr class="click" ${memberAttrs(p.email, p.name, "")}>
         <th>${esc(p.name)}</th><td>${p.done}</td><td>${p.planned}</td><td>${p.material}</td><td>${p.received}</td><td>${p.score ?? "—"}</td>
       </tr>`).join("")}</tbody>

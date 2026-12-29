@@ -115,7 +115,7 @@ function memberBodyHtml() {
   const tiles = `<div class="member-tiles">
     <div><span>점수</span><b>${d.total}점</b></div>
     <div><span>발표 완료</span><b>${done.length}건</b><i>필수 ${count("required")}건</i></div>
-    <div><span>발표 예정</span><b>${planned.length}건</b></div>
+    <div><span>발표 예정</span><b>${planned.length}건</b><i>점수 미반영</i></div>
     <div><span>발표용 자료</span><b>${count("material")}건</b><i>끝난 발표당 1건으로 셈</i></div>
     <div><span>받은 반응</span><b>${received}</b></div>
     <div><span>남긴 반응</span><b>${reactionsLeft}</b><i>${count("reaction")}일</i></div>
@@ -147,7 +147,7 @@ function memberBodyHtml() {
     <div><h3 class="member-h">발표 이력</h3>${history}</div>
     <div><h3 class="member-h">점수 근거</h3>
       <p class="muted member-rule">${esc(typeof SCORE_RULE !== "undefined" ? SCORE_RULE
-        : "발표 완료 10 · 필수 주제 +5 · 발표용 자료 +3 (끝난 발표당 1건) · 반응 1 (하루 최대 3)")}</p>${evidence}</div>
+        : "발표 완료 10 · 필수 주제 +5 · 발표용 자료 +3 (끝난 발표당 1건) · 반응 1 (하루 최대 3) · 발표 예정은 점수 미반영")}</p>${evidence}</div>
   </div>`;
 }
 
