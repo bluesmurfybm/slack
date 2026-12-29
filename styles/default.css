@@ -65,24 +65,26 @@ body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15p
   border-radius:16px;color:inherit;position:relative;min-width:0;
   transition:transform .1s ease, box-shadow .15s ease, border-color .15s ease}
 .tile[hidden],.tg[hidden]{display:none}
-.tile-link{display:flex;flex-direction:column;gap:14px;height:100%;padding:22px;border-radius:inherit;
+.tile-link{display:flex;flex-direction:column;gap:16px;height:100%;padding:20px;border-radius:inherit;
   cursor:pointer;text-decoration:none;color:inherit}
 .tile-link:focus-visible,.tile-star:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .tile-tx{min-width:0}
-.tile:hover{transform:translateY(-2px);box-shadow:var(--shadow);border-color:var(--blue-soft)}
-.tile .ic{width:52px;height:52px;border-radius:13px;display:inline-flex;align-items:center;justify-content:center}
-.tile .ic svg{width:26px;height:26px;color:#fff}
-.tile h3{margin:0;font-size:17px;font-weight:700;color:var(--navy)}
-.tile p{margin:3px 0 0;font-size:13px;color:var(--muted);line-height:1.5}
-/* 즐겨찾기 별. 평소에는 숨기고 카드에 올렸을 때만 보인다. 켜 둔 별과 터치 기기에서는 늘 보인다. */
+.tile:hover{transform:translateY(-2px);box-shadow:var(--shadow);border-color:#CBD9F3}
+.tile .ic{flex:none;width:44px;height:44px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 3px 8px -3px rgba(16,35,90,.35)}
+.tile .ic svg{width:50%;height:50%;color:#fff}
+.tile h3{margin:0;font-size:16px;font-weight:700;letter-spacing:-.01em;color:var(--navy)}
+.tile p{margin:4px 0 0;font-size:13px;color:var(--muted);line-height:1.55;word-break:keep-all}
+/* 즐겨찾기 별. 카드에 올렸을 때만 보인다 — 켜 둔 것은 즐겨찾기 묶음이 이미 보여 준다.
+   마우스가 없는 기기에서는 누를 길이 없어지므로 늘 옅게 보인다. */
 .tile-star{position:absolute;top:12px;right:12px;width:32px;height:32px;padding:0;border:0;border-radius:8px;
   display:flex;align-items:center;justify-content:center;background:none;color:#7C89AC;cursor:pointer;opacity:0}
 .tile-star svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
-.tile:hover .tile-star,.tile-star:focus-visible,.tile-star[aria-pressed="true"]{opacity:1}
-.tile-star:hover{background:var(--bg)}
+.tile:hover .tile-star,.tile-star:focus-visible{opacity:1}
+.tile-star:hover{background:#E6EDFA}
 .tile-star[aria-pressed="true"]{color:#D98E00}
 .tile-star[aria-pressed="true"] svg{fill:currentColor}
-@media (hover:none){.tile-star{opacity:1}}
+@media (hover:none){.tile-star{opacity:.45}.tile-star[aria-pressed="true"]{opacity:1}}
 /* 카드 배지 — 그 시스템에서 온 안 읽은 알림 수. 앱 아이콘 숫자처럼 아이콘 모서리에 얹는다.
    색·모양은 상단바 종(.nf-badge)과 같게 — 같은 알림함의 숫자다. */
 .tile .ic{position:relative}
@@ -119,115 +121,183 @@ body.tile-dragging .tile.soon{cursor:move}
 
 
 /* ================= 카드 묶음 =================================================
-   묶음이 없으면 #tiles 가 그냥 .grid 라 예전과 똑같이 그려진다. 묶음이 생기면
-   .tilegroups 로 바뀌고 그 안에 묶음마다 제목 + 격자가 선다.
+   #tiles 안에 묶음마다 제목(.tg-head) + 격자(.tg-grid)가 선다. 묶음이 없으면 제목 없는
+   묶음 하나로 그린다.
    끌어 놓기는 **묶음 안에서만** 된다 — 다른 묶음으로 옮기는 것은 전사 배치라
    관리 화면에서 관리자만 한다. */
-.tilegroups{display:flex;flex-direction:column;gap:18px;margin-top:6px}
-.tg-head{display:flex;align-items:center;gap:8px;width:100%;padding:4px 2px;margin:0 0 2px;
-  background:none;border:0;cursor:pointer;font-family:inherit;text-align:left}
-.tg-caret{color:var(--muted);font-size:12px;transition:transform .15s ease}
-.tg.collapsed .tg-caret{transform:rotate(-90deg)}
-.tg-name{font-size:14px;font-weight:700;color:var(--navy)}
-.tg-count{font-size:11.5px;font-weight:700;color:var(--muted);
-  background:rgba(16,35,90,.06);border-radius:999px;padding:1px 8px}
-.tg-head:hover .tg-name{color:var(--blue)}
+.tilegroups{display:flex;flex-direction:column;gap:26px}
+.tilegroups[hidden]{display:none}
+.tg{min-width:0}
+.tg-head{display:flex;align-items:center;gap:7px;padding:0 2px;margin:0 0 10px;min-width:0;
+  background:none;border:0;border-radius:6px;cursor:pointer;font-family:inherit;text-align:left}
+.tg-name{font-size:13.5px;font-weight:700;letter-spacing:.01em;color:var(--navy);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tg-count{font-size:12px;font-weight:500;color:#56638A;font-variant-numeric:tabular-nums}
+.tg-star{display:flex;color:#E0A021}
+.tg-star svg{width:14px;height:14px;fill:currentColor}
+.tg-caret{flex:none;width:6px;height:6px;margin:-3px 0 0 3px;border:solid #56638A;border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg);opacity:.55;transition:transform .15s ease,opacity .15s ease}
+.tg.collapsed .tg-caret{transform:rotate(-45deg);margin-top:0;opacity:1}
+.tg-head:hover .tg-caret{opacity:1}
+.tg-head:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
 .tg.collapsed .tg-grid{display:none}
 .tg-grid{margin-top:0}
-.tg-tail{margin-top:0;opacity:.85}
 .tilegroups.searching .tg.collapsed .tg-grid{display:grid}
-.tilegroups.searching .tg-tail,.tilegroups.searching .soon{display:none}
-.tile-none{margin:6px 0 0;padding:40px 20px;text-align:center;color:var(--muted);
-  background:var(--card);border:1px solid var(--line);border-radius:16px}
+.tilegroups.searching .soon{display:none}
+.tile-none{margin:0;padding:48px 20px;text-align:center;color:var(--muted);
+  background:var(--card);border:1px solid var(--line);border-radius:18px}
 .tile-none[hidden]{display:none}
 
-/* ---- 찾기 칸과 보기 단추 (구역 이름 줄 오른쪽) ---- */
-.sec.sec--tiles{align-items:center;flex-wrap:wrap}
-.tile-tools{order:2;display:flex;flex-wrap:wrap;gap:10px}
-.tile-find{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;color:var(--muted);
-  background:var(--card);border:1px solid var(--line);border-radius:11px}
-.tile-find:focus-within{border-color:var(--blue)}
-.tile-find svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
-.tile-find input{flex:1;min-width:0;width:170px;border:0;outline:0;background:none;
-  font-family:inherit;font-size:13px;color:var(--ink)}
-.tile-views{display:flex;gap:2px;padding:3px;background:var(--card);border:1px solid var(--line);border-radius:11px}
-.tile-views button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 11px;
-  border:0;border-radius:8px;background:none;color:#4D5A80;cursor:pointer;
-  font-family:inherit;font-size:13px;font-weight:500;white-space:nowrap}
-.tile-views button:hover{color:var(--navy);background:var(--bg)}
-.tile-views button[aria-pressed="true"]{background:var(--blue);color:#fff;font-weight:700}
-.tile-views button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-.tile-views svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;
+/* ================= 찾기 · 보기 바 ===========================================
+   하늘 위에 바로 놓이는 줄이라 색을 고정하지 않는다. 흰 유리를 얹어 뒤의 하늘색이
+   비치게 하고, 짙은 밤하늘에서는 아래 --tb-* 만 갈아 끼운다. */
+.sec.sec--tiles{
+  --tb-title:var(--navy); --tb-hint:#52608A;
+  --tb-bg:rgba(255,255,255,.5); --tb-line:rgba(255,255,255,.75); --tb-edge:rgba(40,70,130,.10);
+  --tb-ink:#465479; --tb-hover:rgba(255,255,255,.6); --tb-sep:rgba(40,70,130,.14);
+  --tb-on-bg:#fff; --tb-on:var(--blue); --tb-focus:rgba(28,93,229,.55);
+  align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 18px;position:relative;z-index:5}
+.sec.sec--tiles h2{font-size:16px;font-weight:700;color:var(--tb-title);padding-left:2px}
+.sec.sec--tiles .sec-hint{color:var(--tb-hint)}
+.tile-tools{margin-left:auto;display:flex;align-items:center;height:42px;padding:4px;border-radius:14px;
+  color:var(--tb-ink);background:var(--tb-bg);border:1px solid var(--tb-line);
+  box-shadow:0 0 0 1px var(--tb-edge),0 8px 20px -14px rgba(16,35,90,.35);
+  -webkit-backdrop-filter:blur(14px) saturate(1.3);backdrop-filter:blur(14px) saturate(1.3)}
+.tile-tools svg{flex:none;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round}
+.tile-find{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:10px;cursor:text}
+.tile-find input{width:150px;min-width:0;flex:1;border:0;outline:0;padding:0;background:none;
+  font-family:inherit;font-size:13px;color:inherit}
+.tile-find input::placeholder{color:inherit;opacity:.85}
+.tile-find input::-webkit-search-cancel-button{opacity:.6;cursor:pointer}
+.tile-find:focus-within{background:var(--tb-hover);box-shadow:inset 0 0 0 1.5px var(--tb-focus)}
+.tile-views{display:flex;gap:2px;margin-left:5px;padding-left:6px;border-left:1px solid var(--tb-sep)}
+.tile-reset,.tile-views button{position:relative;display:inline-flex;align-items:center;justify-content:center;
+  width:34px;height:32px;padding:0;border:0;border-radius:10px;background:none;color:inherit;cursor:pointer;
+  transition:background .15s ease,color .15s ease,box-shadow .15s ease}
+.tile-reset[hidden]{display:none}
+.tile-reset:hover,.tile-views button:hover{background:var(--tb-hover)}
+.tile-views button[aria-pressed="true"]{background:var(--tb-on-bg);color:var(--tb-on);
+  box-shadow:0 1px 2px rgba(16,35,90,.14),0 3px 8px -3px rgba(16,35,90,.28)}
+.tile-reset:focus-visible,.tile-views button:focus-visible{outline:2px solid var(--tb-focus);outline-offset:0}
+/* 아이콘만 두었으므로 이름은 바로 아래에 띄운다(title 은 한참 뒤에 떠서 고르는 데 도움이 안 된다) */
+[data-tip]::after{content:attr(data-tip);position:absolute;top:calc(100% + 9px);left:50%;
+  transform:translate(-50%,-3px);padding:4px 9px;border-radius:7px;background:#1B2743;color:#fff;
+  font-size:11.5px;font-weight:500;line-height:1.5;white-space:nowrap;pointer-events:none;
+  opacity:0;transition:opacity .12s ease,transform .12s ease}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{opacity:1;transform:translate(-50%,0)}
+.tile-views button:last-child::after{left:auto;right:0;transform:none}
+@media (hover:none){[data-tip]::after{display:none}}
+/* 밤하늘. 좁은 화면에서는 이 줄이 하늘 아래 밝은 곳으로 내려가므로 넓을 때만 바꾼다. */
+@media (min-width:1001px){
+  body.bg-on[data-wx="night"] .sec--tiles{
+    --tb-title:#fff; --tb-hint:#E3EAFB;
+    --tb-bg:rgba(18,28,58,.42); --tb-line:rgba(255,255,255,.2); --tb-edge:transparent;
+    --tb-ink:#E6ECFB; --tb-hover:rgba(255,255,255,.14); --tb-sep:rgba(255,255,255,.2);
+    --tb-on-bg:rgba(255,255,255,.95); --tb-on:#22304F; --tb-focus:rgba(255,255,255,.7)}
+  body.bg-on[data-wx="night"] .v-card .tg-count{color:var(--navy)}
+  body.bg-on[data-wx="night"] .v-card .tg-caret{border-color:var(--navy);opacity:.8}
+  body.bg-on[data-wx="night"] .v-card .tg-star{color:#FFE3A0}
+}
 
 /* ================= 보기 방식 =================================================
    카드 마크업(index.php tileHTML)은 하나다. #tiles 에 붙는 v-card · v-mini · v-icon ·
-   v-list · v-board 가 모양만 바꾼다. v-card 는 위의 기본 모양 그대로다. */
-.tilegroups:not(.v-card) .soon,.tilegroups:not(.v-card) .tg-tail{display:none}
-.tilegroups:not(.v-card) .tile:not(.dragging):hover{transform:none}
+   v-list · v-board 가 모양만 바꾼다.
+
+     card            흰 카드가 하늘 위에 뜬다
+     mini·icon·list  흰 판 한 장. 왼쪽 열에 묶음 이름, 오른쪽에 내용 — 보기를 바꿔도
+                     이름과 내용의 시작선이 그대로라 눈이 따라갈 필요가 없다
+     board           묶음마다 판 하나, 세로 열로 채운다 */
+.v-card .grid{grid-auto-rows:1fr}
+.tilegroups:not(.v-card) .soon{display:none}
+
+/* 판 위의 칸들: 테두리와 그림자를 걷고 올렸을 때만 옅은 바탕 */
+.tilegroups:not(.v-card) .tile:not(.dragging){background:none;border-color:transparent;box-shadow:none;transform:none}
+.tilegroups:not(.v-card) .tile:not(.dragging):hover{background:#F2F6FD}
+.tilegroups:not(.v-card) .tile,.tilegroups:not(.v-card) .tile-ph{border-radius:12px}
+.tilegroups:not(.v-card) .tile-pre{font-weight:400;color:var(--muted)}
+
+:is(.v-mini,.v-icon,.v-list).tilegroups{gap:0;padding:4px 20px;background:var(--card);
+  border:1px solid var(--line);border-radius:18px;box-shadow:0 10px 30px -22px rgba(16,35,90,.28)}
+:is(.v-mini,.v-icon,.v-list) .tg:has(.tg-head){display:grid;grid-template-columns:138px minmax(0,1fr);gap:14px}
+:is(.v-mini,.v-icon,.v-list) .tg{padding:12px 0}
+:is(.v-mini,.v-icon,.v-list) .tg:not([hidden])~.tg:not([hidden]){border-top:1px solid var(--line-soft)}
+:is(.v-mini,.v-icon,.v-list) .tg-head{height:var(--cell);margin:0;align-self:start}
+:is(.v-mini,.v-icon,.v-list) .tg.collapsed .tg-head{height:32px}
 
 /* 작은 카드 · 목록 · 묶음판 — 아이콘 옆에 이름과 한 줄 설명 */
-:is(.v-mini,.v-list,.v-board) .tile-link{flex-direction:row;align-items:center;gap:12px}
+:is(.v-mini,.v-list,.v-board) .tile-link{flex-direction:row;align-items:center;gap:12px;padding:0 12px 0 10px}
 :is(.v-mini,.v-list,.v-board) .tile-tx{flex:1}
 :is(.v-mini,.v-list,.v-board) :is(h3,p){margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-:is(.v-mini,.v-list,.v-board) h3{font-size:14.5px}
-:is(.v-mini,.v-list,.v-board) p{font-size:12.5px}
-:is(.v-mini,.v-list,.v-board) .tile-star{top:50%;right:6px;margin-top:-16px}
-:is(.v-mini,.v-list,.v-board,.v-icon) .tile-pre{font-weight:400;color:var(--muted)}
-.v-mini .grid{gap:10px}
-.v-mini .tile{border-radius:12px}
-.v-mini .tile-link{padding:11px 30px 11px 14px}
-.v-mini h3{font-size:14px}
-.v-mini .tile-star{right:2px;width:28px}
-.v-mini .ic{width:38px;height:38px;border-radius:10px}
-:is(.v-mini,.v-board) .ic svg{width:19px;height:19px}
+:is(.v-mini,.v-list,.v-board) h3{font-size:14px;line-height:1.45}
+:is(.v-mini,.v-list,.v-board) p{font-size:12.5px;line-height:1.5}
+:is(.v-mini,.v-list,.v-board) .tile-star{top:50%;right:7px;margin-top:-16px}
+:is(.v-mini,.v-list,.v-board) .tile:hover .tile-link{padding-right:44px}
 
-/* 아이콘 — 설명은 마우스를 올리면 title 로 뜬다 */
-.v-icon .grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:6px 8px}
-.v-icon .tile:not(.dragging){background:none;border-color:transparent;box-shadow:none}
-.v-icon .tile:not(.dragging):hover{background:var(--card);border-color:var(--line)}
-.v-icon .tile-link{align-items:center;gap:9px;padding:13px 5px 11px;text-align:center}
-.v-icon .ic{width:56px;height:56px;border-radius:15px}
-.v-icon h3{font-size:13px;line-height:1.4}
+.v-mini{--cell:58px}
+.v-mini .grid{grid-template-columns:repeat(auto-fill,minmax(262px,1fr));gap:4px 10px}
+.v-mini .tile-link{height:56px}
+.v-mini .ic{width:36px;height:36px;border-radius:10px}
+
+/* 아이콘 — 이름 앞의 'Coursemos' 는 화면에서만 뺀다. 묶음 이름과 겹치고, 있는 것과 없는 것의
+   이름 줄이 어긋난다. 전체 이름과 설명은 마우스를 올리면 title 로 뜬다. */
+.v-icon{--cell:48px}
+.v-icon .tg{padding:16px 0 12px}
+.v-icon .grid{grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px}
+.v-icon .tile-link{align-items:center;gap:9px;padding:10px 4px 9px;text-align:center}
+.v-icon .ic{width:48px;height:48px;border-radius:14px}
+.v-icon h3{font-size:12.5px;font-weight:600;line-height:1.4;letter-spacing:-.015em}
 .v-icon p{display:none}
-.v-icon .tile-pre{display:block;font-size:11.5px}
-.v-icon .tile-star{top:2px;right:2px;width:28px;height:28px}
+.v-icon .tile-pre{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.v-icon .tile-star{top:4px;right:4px;width:26px;height:26px}
+.v-icon .tile-star svg{width:15px;height:15px}
 
-/* 목록 · 묶음판 — 한 줄에 하나씩. 알림 수는 아이콘 모서리 대신 줄 오른쪽에 세운다 */
+/* 목록 · 묶음판 — 한 줄에 하나씩. 알림 수는 아이콘 모서리 대신 줄 오른쪽 끝에 맞춘다.
+   별이 나타나면 숫자가 그만큼 비켜선다. */
 :is(.v-list,.v-board) .grid{grid-template-columns:minmax(0,1fr);gap:0}
-:is(.v-list,.v-board) .tile:not(.dragging){border:0;background:none;box-shadow:none}
-:is(.v-list,.v-board) .tile:not(.dragging):hover{background:#F3F7FE}
 :is(.v-list,.v-board) .tile .ic{position:static}
-:is(.v-list,.v-board) .tile-badge{top:50%;right:44px;margin-top:-10px;border:0;line-height:20px}
-:is(.v-list,.v-board) .tile-link:has(.tile-badge:not([hidden])){padding-right:82px}
-.v-list .grid{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.v-list .tile{border-radius:0}
-.v-list .tile:not(.dragging)+.tile:not(.dragging){border-top:1px solid var(--line-soft)}
-.v-list .tile-link{min-height:40px;padding:5px 48px 5px 14px}
-.v-list .ic{width:28px;height:28px;border-radius:8px}
-.v-list .ic svg{width:15px;height:15px}
-.v-list .tile-tx{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:center}
-.v-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start}
-.v-board .tg{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 8px;min-width:0}
-.v-board .tg-head{padding-left:10px}
-.v-board .tile{border-radius:10px}
-.v-board .tile-link{padding:7px 44px 7px 10px}
-.v-board .ic{width:36px;height:36px;border-radius:10px}
+:is(.v-list,.v-board) .tile-badge{top:50%;right:12px;margin-top:-10px;border:0;line-height:20px;
+  background:#FDEBEC;color:#C22F36;transition:right .12s ease}
+:is(.v-list,.v-board) .tile:hover .tile-badge{right:44px}
+:is(.v-list,.v-board) .tile-link:has(.tile-badge:not([hidden])){padding-right:52px}
+:is(.v-list,.v-board) .tile:hover .tile-link:has(.tile-badge:not([hidden])){padding-right:80px}
+.v-list{--cell:42px}
+.v-list .tile-link{height:40px}
+.v-list .ic{width:26px;height:26px;border-radius:8px}
+.v-list .tile-tx{display:grid;grid-template-columns:232px minmax(0,1fr);gap:16px;align-items:center}
+.v-list p{font-size:13px}
 
-/* 밤하늘 배경 위에 바로 놓이는 글자. 좁은 화면에서는 이 줄이 하늘 아래로 내려가므로 넓을 때만 바꾼다 */
-@media (min-width:1001px){
-  body.bg-on[data-wx="night"] .sec--tiles :is(h2,.sec-hint,.sec-reset:not(:hover)){color:#F1F5FF}
-  body.bg-on[data-wx="night"] :is(.v-icon .tile-pre,.tg-count,.tg-caret){color:var(--navy)}
+.v-board.tilegroups{display:block;columns:var(--board-cols,4) 300px;column-gap:16px}
+.v-board .tg{break-inside:avoid;margin-bottom:16px;padding:14px 8px 8px;background:var(--card);
+  border:1px solid var(--line);border-radius:18px;box-shadow:0 10px 30px -22px rgba(16,35,90,.28)}
+.v-board .tg-head{margin:0 0 6px;padding:0 10px}
+.v-board .tg.collapsed{padding-bottom:14px}
+.v-board .tg.collapsed .tg-head{margin:0}
+.v-board .tile-link{height:52px}
+.v-board .ic{width:34px;height:34px;border-radius:10px}
+
+@media (hover:none){
+  :is(.v-mini,.v-list,.v-board) .tile-link{padding-right:44px}
+  :is(.v-list,.v-board) .tile-badge{right:44px}
+  :is(.v-list,.v-board) .tile-link:has(.tile-badge:not([hidden])){padding-right:80px}
 }
-@media (max-width:900px){.v-list .tile-tx{display:block}}
+@media (max-width:900px){
+  :is(.v-mini,.v-icon,.v-list) .tg:has(.tg-head){display:block}
+  :is(.v-mini,.v-icon,.v-list) .tg-head,:is(.v-mini,.v-icon,.v-list) .tg.collapsed .tg-head{height:auto;padding:4px 10px}
+  :is(.v-mini,.v-icon,.v-list) .tg:not(.collapsed) .tg-head{margin-bottom:4px}
+  :is(.v-mini,.v-icon,.v-list).tilegroups{padding:2px 8px}
+  .v-list .tile-tx{display:block}
+  .v-list .tile-link{height:52px}
+  .v-list .ic{width:32px;height:32px;border-radius:9px}
+}
 @media (max-width:760px){
-  .sec--tiles::after{display:none}
-  .tile-tools,.tile-find,.tile-views{width:100%}
-  .tile-find{height:44px}
+  .tile-tools{width:100%;height:auto;flex-wrap:wrap}
+  .tile-find{flex:1;height:44px}
   .tile-find input{font-size:16px}              /* 16px 미만이면 iOS 가 화면을 확대한다 */
-  .tile-views button{flex:1;height:44px;padding:0}
-  .tile-views button span{display:none}
-  .v-icon .grid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}
+  .tile-reset{width:44px;height:44px}
+  .tile-views{width:100%;margin:4px 0 0;padding:4px 0 0;border-left:0;border-top:1px solid var(--tb-sep)}
+  .tile-views button{flex:1;height:44px}
+  .v-icon .grid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}
 }
 
 /* ---- 관리 화면: 묶음과 소속 ---- */

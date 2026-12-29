@@ -89,7 +89,7 @@ $__notice = need_login_notice(isset($_GET['need_login']) ? (string)$_GET['need_l
 <link rel="stylesheet" href="styles/topbar.css?v=<?= (int)@filemtime(__DIR__ . '/styles/topbar.css') ?>">
 <link rel="stylesheet" href="styles/default.css?v=<?= (int)@filemtime(__DIR__ . '/styles/default.css') ?>">
 <link rel="stylesheet" href="styles/chatbot.css">
-<link rel="stylesheet" href="styles/board.css">
+<link rel="stylesheet" href="styles/board.css?v=<?= (int)@filemtime(__DIR__ . '/styles/board.css') ?>">
 <link rel="stylesheet" href="styles/wxfx.css">
 </head>
 <body data-bg="<?= htmlspecialchars($__bgPref, ENT_QUOTES, 'UTF-8') ?>">
@@ -214,26 +214,25 @@ $__notice = need_login_notice(isset($_GET['need_login']) ? (string)$_GET['need_l
     <div class="sec sec--tiles">
       <h2>업무 시스템</h2>
       <span class="sec-hint">카드를 끌어 순서를 바꿀 수 있습니다</span>
-      <!-- ::after 가 가는 선이라 그 뒤로 못 넣는다. order 로 맨 오른쪽에 세운다. -->
-      <button type="button" class="sec-reset" id="tileResetBtn" onclick="resetTileOrder()"
-              title="카드 순서를 제목순으로 되돌립니다" hidden>기본 순서로</button>
       <div class="tile-tools">
         <label class="tile-find">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M20 20l-4-4"/></svg>
-          <input type="search" id="tileFind" autocomplete="off" placeholder="이름이나 하는 일로 찾기"
+          <input type="search" id="tileFind" autocomplete="off" placeholder="이름이나 하는 일"
                  aria-label="업무 시스템 찾기" oninput="filterTiles()">
         </label>
+        <button type="button" class="tile-reset" id="tileResetBtn" onclick="resetTileOrder()"
+                data-tip="기본 순서로" aria-label="카드 순서를 기본 순서로 되돌리기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4.5"/></svg></button>
         <div class="tile-views" role="group" aria-label="보기 방식">
 <?php foreach ([
-    'card'  => ['카드', 'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z'],
-    'mini'  => ['작은 카드', 'M3 5h8v5H3z M13 5h8v5h-8z M3 14h8v5H3z M13 14h8v5h-8z'],
+    'card'  => ['카드', 'M5 4h5v6H5z M14 4h5v6h-5z M5 14h5v6H5z M14 14h5v6h-5z'],
+    'mini'  => ['작은 카드', 'M3.5 6h7v4h-7z M13.5 6h7v4h-7z M3.5 14h7v4h-7z M13.5 14h7v4h-7z'],
     'icon'  => ['아이콘', 'M4 4h2v2h-2z M11 4h2v2h-2z M18 4h2v2h-2z M4 11h2v2h-2z M11 11h2v2h-2z M18 11h2v2h-2z M4 18h2v2h-2z M11 18h2v2h-2z M18 18h2v2h-2z'],
     'list'  => ['목록', 'M4 6h.01 M4 12h.01 M4 18h.01 M9 6h11 M9 12h11 M9 18h11'],
-    'board' => ['묶음판', 'M3 4h5v16H3z M10 4h5v11h-5z M17 4h4v7h-4z'],
+    'board' => ['묶음판', 'M4 5h4v14H4z M10 5h4v9h-4z M16 5h4v6h-4z'],
 ] as $__k => [$__label, $__path]): ?>
           <button type="button" data-view="<?= $__k ?>" onclick="setTileView('<?= $__k ?>')"
-                  title="<?= $__label ?>" aria-label="<?= $__label ?>"
-                  aria-pressed="<?= $__k === $__tileView ? 'true' : 'false' ?>"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="<?= $__path ?>"/></svg><span><?= $__label ?></span></button>
+                  data-tip="<?= $__label ?>" aria-label="<?= $__label ?>"
+                  aria-pressed="<?= $__k === $__tileView ? 'true' : 'false' ?>"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="<?= $__path ?>"/></svg></button>
 <?php endforeach; ?>
         </div>
       </div>
@@ -1129,7 +1128,7 @@ function tileHTML(s){
   return `
     <div class="tile" data-key="${esc(s.key)}">
       <a class="tile-link" href="${esc(s.url)}" target="_blank" rel="noopener" draggable="false"
-         title="${esc(s.desc || "")}">
+         title="${esc(s.label + (s.desc ? "\n" + s.desc : ""))}">
         <span class="ic" style="background:${esc(s.color || "#5A667F")}">${s.icon || ICONS[s.key] || plusIcon}${s.badge ? tileBadgeHTML(TILE_BADGES[s.key], s.key) : ""}</span>
         <div class="tile-tx"><h3>${pre ? `<span class="tile-pre">${pre}</span>` : ""}${esc(s.label.slice(pre.length))}</h3><p>${esc(s.desc || "")}</p></div>
       </a>
@@ -1224,13 +1223,14 @@ function renderTiles(){
     <section class="tg${off ? " collapsed" : ""}" data-gid="${esc(gid)}">
       ${plain ? "" : `<button type="button" class="tg-head" onclick="toggleTileGroup(this)"
               aria-expanded="${off ? "false" : "true"}">
-        <span class="tg-caret">&#9662;</span>
+        ${g.id === "fav" ? `<span class="tg-star">${starIcon}</span>` : ""}
         <span class="tg-name">${esc(g.name)}</span>
         <span class="tg-count">${g.items.length}</span>
+        <span class="tg-caret"></span>
       </button>`}
       <div class="grid tg-grid">${g.items.map(tileHTML).join("")}${plain ? soonHTML : ""}</div>
     </section>`;
-  }).join("") + (plain ? "" : `<div class="grid tg-tail">${soonHTML}</div>`);
+  }).join("");
 
   // 끌어 놓기는 **묶음 안에서만** 된다. 상자마다 따로 걸면 그 상자 밖으로는
   // 자리표시가 넘어가지 않는다(enableTileReorder 가 box 안만 본다).
@@ -1247,6 +1247,7 @@ function toggleTileGroup(btn){
   const gid = sec.dataset.gid;
   const off = sec.classList.toggle("collapsed");
   btn.setAttribute("aria-expanded", off ? "false" : "true");
+  layoutTileBoard();
   if(!/^\d+$/.test(gid)){                        // 즐겨찾기·기타
     off ? TILE_CLOSED_HERE.add(gid) : TILE_CLOSED_HERE.delete(gid);
     return;
@@ -1265,6 +1266,19 @@ function paintTileView(){
   box.className = box.className.replace(/\s*\bv-\w+/g, "") + " v-" + TILE_VIEW;
   document.querySelectorAll(".tile-views button").forEach(b =>
     b.setAttribute("aria-pressed", b.dataset.view === TILE_VIEW ? "true" : "false"));
+}
+/* 묶음판의 열 수. 가장 긴 묶음 높이에 맞춰 앞에서부터 채웠을 때 필요한 만큼만 쓴다 —
+   화면 너비만 보고 정하면 짧은 묶음들이 한 열에 모이면서 오른쪽 열이 통째로 빈다.
+   좁은 화면에서 열을 줄이는 일은 CSS(column-width)가 한다. */
+function layoutTileBoard(){
+  const box = document.getElementById("tiles");
+  const sizes = [...box.querySelectorAll(".tg:not([hidden])")].map(sec =>
+    1.5 + (sec.classList.contains("collapsed") && !box.classList.contains("searching")
+      ? 0 : sec.querySelectorAll(".tile:not([hidden]):not(.soon)").length));
+  const max = Math.max(...sizes, 0);
+  let cols = 1, h = 0;
+  sizes.forEach(n => { if(h && h + n > max){ cols++; h = 0; } h += n; });
+  box.style.setProperty("--board-cols", cols);
 }
 function setTileView(v){
   if(v === TILE_VIEW) return;
@@ -1295,6 +1309,8 @@ function filterTiles(){
     if(!sec.hidden) total += n;
   });
   document.getElementById("tileNone").hidden = !q || total > 0;
+  box.hidden = !!q && !total;
+  layoutTileBoard();
 }
 
 function toggleTileFav(btn){

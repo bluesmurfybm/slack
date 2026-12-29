@@ -266,6 +266,8 @@ PUT api/me.php   {"tile_favs":["slack","access"]}      # 목록을 통째로 보
 - 저장: `portal_users.tile_view`, `portal_users.tile_favs`. 허용 값은 `core/board.php` 의 `TILE_VIEWS`.
 - **카드 마크업은 하나다**(`index.php::tileHTML`). 모양은 `#tiles` 의 `v-*` 클래스가 정한다
   (`styles/default.css` '보기 방식'). 보기를 더하려면 `TILE_VIEWS`, `index.php` 의 단추 목록, CSS 세 곳을 고친다.
+- 찾기·보기 바는 하늘 배경 위에 놓인다. 색은 `.sec--tiles` 의 `--tb-*` 변수로만 정하고, 짙은 밤하늘은
+  `body[data-wx="night"]` 에서 그 변수만 바꾼다. 짙은 하늘이 늘면 거기에 더한다.
 - 즐겨찾기는 맨 앞에 **한 번 더** 보여 준다. 원래 묶음에서 빠지지 않는다.
 - 찾기는 이름과 설명에서 찾는다. 찾는 동안에는 접어 둔 묶음도 펼쳐 보이고 카드 끌기는 멈춘다.
 
