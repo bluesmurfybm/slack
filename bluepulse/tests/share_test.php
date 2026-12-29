@@ -180,6 +180,20 @@ final class share_test extends TestCase
         $this->assertSame(404, $this->call(self::OWNER, 'DELETE', $this->at("shares/$id"))['status']);
     }
 
+    public function test_private_takes_back_every_share_of_the_chosen_people(): void
+    {
+        $this->share([self::KIM, self::LEE], 'self', 'evidence');
+        $this->share([self::KIM, self::LEE], 'all');
+        $this->share([self::KIM], 'users', 'total', [self::PARK]);
+        foreach ([[], null, ['2']] as $bad) $this->assertSame(422, $this->call(self::OWNER, 'PUT', $this->at('shares/private'), ['subjects' => $bad])['status']);
+
+        $left = $this->ok('PUT', $this->at('shares/private'), ['subjects' => [self::KIM]]);
+        $this->assertSame(['이', '이'], array_column($left, 'name'));
+        foreach ([self::KIM, self::PARK] as $uid) $this->assertSame(['이'], array_column($this->seen($uid), 'name'));
+        $this->assertSame(0, (int)$this->pdo->query("SELECT COUNT(*) FROM bpulse_share WHERE subject_id = 2 AND snapshot_enc <> ''")->fetchColumn());
+        $this->assertSame(404, $this->call(self::KIM, 'PUT', $this->at('shares/private'), ['subjects' => [self::LEE]])['status']);
+    }
+
     public function test_reason_and_evidence_are_not_even_stored_unless_shared(): void
     {
         $stored = fn () => dec_token($this->pdo->query('SELECT snapshot_enc FROM bpulse_share WHERE revoked_at IS NULL')->fetchColumn());

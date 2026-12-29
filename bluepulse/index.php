@@ -16,7 +16,8 @@ header('Cache-Control: no-store');
 // 잠겨 있으면 여기서 끝난다. 평가 화면의 틀도 내려보내지 않는다
 $locked = $me['owner'] && !bpulse_unlocked(bpulse_ctx($me));
 $enrolled = $locked && bpulse_passkeys(portal_db(), $me['id']) !== [];
-$bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'areas' => BPULSE_AREAS, 'grades' => BPULSE_GRADES],
+$bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'areas' => BPULSE_AREAS, 'grades' => BPULSE_GRADES,
+    'kinds' => BPULSE_BUILD_KINDS, 'levels' => BPULSE_BUILD_LEVELS],
     JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP);
 ?>
 <!DOCTYPE html>
@@ -95,17 +96,19 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
             <div id="shareSubjects" class="people"></div>
             <button type="button" id="shareAll" class="link">모두 고르기 / 풀기</button></fieldset>
           <fieldset><legend>누구에게</legend>
-            <label><input type="radio" name="audience" value="self" checked> 본인에게만</label>
+            <label><input type="radio" name="audience" value="none" checked> 비공개</label>
+            <label><input type="radio" name="audience" value="self"> 본인에게만</label>
             <label><input type="radio" name="audience" value="users"> 지정한 사람에게</label>
             <label><input type="radio" name="audience" value="all"> 전체 공개</label>
+            <p id="privateNote" class="hint">대표님만 봅니다. 이미 공유한 사람을 골라 저장하면 그 공유를 모두 거둡니다.</p>
             <div id="viewerBox" hidden><p class="hint">볼 사람</p><div id="shareViewers" class="people"></div></div></fieldset>
-          <fieldset><legend>어디까지</legend>
+          <fieldset id="depthBox" hidden><legend>어디까지</legend>
             <label><input type="radio" name="depth" value="total" checked> 종합 점수만</label>
             <label><input type="radio" name="depth" value="indicators"> 지표 점수까지</label>
             <label><input type="radio" name="depth" value="evidence"> 근거까지</label>
             <div id="reasonBox" hidden><p class="hint">근거에는 티켓·과제·발표의 제목이 그대로 보입니다.</p>
               <label><input type="checkbox" name="show_reason"> 대표 인정 사유도 보이기</label></div></fieldset>
-          <button type="submit">공유할 내용 확인</button>
+          <button type="submit" id="shareNext">비공개로 저장</button>
         </form>
         <div id="sharePreview" hidden>
           <h3>받는 사람에게 이렇게 보입니다</h3>
@@ -120,6 +123,32 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
         <h2>평가 대상</h2>
         <div id="members" class="people"></div>
         <button type="button" id="saveMembers">대상자 저장</button>
+      </section>
+      <section class="card">
+        <div class="head"><h2>리더 평가</h2><button type="button" id="refreshReview" class="plain">새로 불러오기</button></div>
+        <p id="reviewState" class="hint top"></p>
+        <p id="reviewProgress"></p>
+        <div class="row">
+          <button type="button" id="reviewOpen" hidden></button>
+          <button type="button" id="copyReview" class="plain" hidden>평가 주소 복사</button>
+          <button type="button" id="clearReview" class="plain" hidden>받은 답변 모두 지우기</button>
+        </div>
+        <div id="reviewResults"></div>
+        <form id="reviewForm">
+          <fieldset><legend>평가위원 (책임급 이상)</legend><div id="reviewJudges" class="people"></div></fieldset>
+          <fieldset><legend>평가받을 사람 (선임 이하)</legend><div id="reviewTargets" class="people"></div></fieldset>
+          <fieldset><legend>척도와 마감일</legend>
+            <label><input type="radio" name="scale" value="5"> 5점</label>
+            <label><input type="radio" name="scale" value="10"> 10점</label>
+            <label>마감일 <input type="date" name="due_on" required></label></fieldset>
+          <fieldset><legend>문항</legend>
+            <p id="reviewLocked" class="warn" hidden>답변이 들어와 문항과 척도는 바꿀 수 없습니다.</p>
+            <div id="reviewItems"></div>
+            <button type="button" id="addArea" class="plain">분류 추가</button></fieldset>
+          <button type="submit">리더 평가 설정 저장</button>
+        </form>
+        <p class="hint">평가 화면은 여기서 고른 평가위원에게만 열리고, 홈에 카드가 생기거나 알림이 가지 않습니다. 평가위원은 자기 답변만 봅니다.
+          결과를 공유하면 분류별 평균만 나가며, 위원 이름과 의견은 나가지 않습니다. 위원이 적으면 누구의 점수인지 짐작할 수 있습니다.</p>
       </section>
       <section class="card">
         <h2>지표 설정</h2>
@@ -171,7 +200,7 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
 
   <script>const BPULSE_BOOT = <?= $bootJson ?>;</script>
   <script src="<?= bpulse_asset('static/common.js') ?>"></script>
-  <?php foreach ($locked ? ['lock'] : ['share', 'main', 'devices'] as $js): ?>
+  <?php foreach ($locked ? ['lock'] : ['share', 'review', 'main', 'devices'] as $js): ?>
   <script src="<?= bpulse_asset("static/$js.js") ?>"></script>
   <?php endforeach; ?>
 </body>

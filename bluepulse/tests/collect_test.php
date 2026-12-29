@@ -232,6 +232,65 @@ final class collect_test extends TestCase
         $this->assertSame(['보고서'], array_column($this->ind(self::KIM, 'I2')['evidence'], 'title'));
     }
 
+    public function test_builds_count_by_how_much_they_are_used(): void
+    {
+        $base = "periods/{$this->period}/results/" . self::KIM;
+        $good = ['kind' => 'skill', 'title' => '티켓 분석', 'url' => 'https://x.kr/a', 'made_on' => '2026-10-01', 'level' => 2];
+        foreach ([['kind' => 'x'], ['kind' => ['skill']], ['level' => 0], ['level' => 4], ['level' => '2'], ['title' => ' '], ['title' => str_repeat('가', 151)],
+            ['made_on' => '2026-09-30'], ['made_on' => '2027-01-01'], ['made_on' => ''], ['url' => 'javascript:alert(1)'], ['url' => ['x']]] as $bad) {
+            $this->assertSame(422, $this->call('POST', "$base/builds", $bad + $good)['status'], json_encode($bad));
+        }
+        $this->assertSame(404, $this->call('POST', "periods/{$this->period}/results/1/builds", $good)['status']);
+        $this->assertSame(200, $this->call('POST', "$base/builds", $good)['status']);
+        $this->assertSame(200, $this->call('POST', "$base/builds", ['kind' => 'artifact', 'title' => '보고서', 'made_on' => '2026-12-31', 'level' => 1, 'url' => ''])['status']);
+
+        $row = $this->ind(self::KIM, 'AX6');
+        $this->assertSame([3.0, 75.0], [$row['amount'], $row['score']]);
+        $this->assertSame('스킬·플러그인 — 티켓 분석 (다른 구성원도 씀)', $row['evidence'][0]['title']);
+        $this->assertSame(0.0, $this->ind(self::LEE, 'AX6')['score']);
+        $id = $row['evidence'][0]['build_id'];
+        $this->assertSame(404, $this->call('DELETE', "periods/{$this->period}/results/" . self::LEE . "/builds/$id")['status']);
+        $this->assertSame(200, $this->call('DELETE', "$base/builds/$id")['status']);
+        $this->assertSame(25.0, $this->ind(self::KIM, 'AX6')['score']);
+    }
+
+    /** AX6·R1 이 없던 때의 기간으로 되돌린다 */
+    private function before_new_indicators(array $weights = []): void
+    {
+        $this->pdo->exec("DELETE FROM bpulse_indicator WHERE code IN ('AX6', 'R1')");
+        foreach ($weights + BPULSE_WEIGHTS_V1 as $code => $w) $this->pdo->exec("UPDATE bpulse_indicator SET weight = $w WHERE code = '$code'");
+    }
+
+    public function test_old_period_with_default_weights_moves_to_the_new_ones(): void
+    {
+        $this->before_new_indicators();
+        $this->pdo->exec("UPDATE bpulse_indicator SET target = 77, enabled = 0 WHERE code = 'AX2'");
+        bpulse_migrate($this->pdo);
+        bpulse_migrate($this->pdo);
+        $got = array_column($this->call('GET', "periods/{$this->period}")['data']['indicators'], null, 'code');
+        foreach (BPULSE_INDICATORS as $code => $d) $this->assertSame($d['weight'], $got[$code]['weight'], $code);
+        $this->assertTrue($got['AX6']['enabled']);
+        $this->assertSame([77.0, false], [$got['AX2']['target'], $got['AX2']['enabled']]);   // 비중 말고는 건드리지 않는다
+    }
+
+    public function test_old_period_with_edited_weights_keeps_its_scores(): void
+    {
+        $this->before_new_indicators(['W1' => 30]);
+        $inds = fn () => array_column($this->call('GET', "periods/{$this->period}")['data']['indicators'], null, 'code');
+        $before = $inds();
+        bpulse_migrate($this->pdo);
+        $after = $inds();
+        $this->assertSame([0, false], [$after['AX6']['weight'], $after['AX6']['enabled']]);
+        $this->assertSame([0, false], [$after['R1']['weight'], $after['R1']['enabled']]);
+        unset($after['AX6'], $after['R1']);
+        $this->assertSame($before, $after);
+
+        // 다른 지표를 고쳐 저장할 수 있고, 켜려면 비중을 정해야 한다
+        $this->assertSame(200, $this->call('PUT', "periods/{$this->period}/indicators", $this->settings(['K1' => ['weight' => 12]]))['status']);
+        $this->assertSame(422, $this->call('PUT', "periods/{$this->period}/indicators", $this->settings(['AX6' => ['enabled' => true]]))['status']);
+        $this->assertSame(200, $this->call('PUT', "periods/{$this->period}/indicators", $this->settings(['AX6' => ['enabled' => true, 'weight' => 9]]))['status']);
+    }
+
     public function test_recognition(): void
     {
         $base = "periods/{$this->period}/results/" . self::KIM;
@@ -267,7 +326,9 @@ final class collect_test extends TestCase
 
         $this->assertSame(100.0, bpulse_score($inds, $all(5), [], 1.0)['score']);
         $this->assertSame(50.0, bpulse_score($inds, $all(0.5), [], 1.0)['score']);
-        $this->assertSame(25.0, bpulse_score($inds, $all(0.5), [], 2.0)['score']);
+        $this->assertSame(25.0, bpulse_score($inds, $all(0.5), ['R1' => 'x'], 2.0)['score']);
+        // 리더 평가는 쌓이는 양이 아니라서 기간이 길어도 그대로다
+        $this->assertSame(50.0, array_column(bpulse_score($inds, $all(0.5), [], 2.0)['indicators'], 'score', 'code')['R1']);
         // 해당 없음은 점수를 깎지 않고, AX 의 몫도 키우지 않는다
         $res = bpulse_score($inds, $all(0.5), ['W1' => 'x', 'K1' => 'x'], 1.0);
         $this->assertSame(50.0, $res['score']);
@@ -330,7 +391,7 @@ final class collect_test extends TestCase
         $before = $this->settings();
         $off = ['enabled' => false];
         $bad = [
-            $this->settings(['AX1' => $off, 'AX2' => $off, 'AX3' => $off, 'AX4' => $off, 'AX5' => $off]),
+            $this->settings(['AX1' => $off, 'AX2' => $off, 'AX3' => $off, 'AX4' => $off, 'AX5' => $off, 'AX6' => $off]),
             [], ['indicators' => 'x'], ['indicators' => ['x']], ['indicators' => array_slice($before['indicators'], 1)],
             ['indicators' => [...$before['indicators'], $before['indicators'][0]]],
         ];
@@ -343,7 +404,7 @@ final class collect_test extends TestCase
         }
         $this->assertSame($before, $this->settings());
         $this->assertSame(404, $this->call('PUT', 'periods/999/indicators', $before)['status']);
-        $only = $this->settings(['AX1' => $off, 'AX2' => $off, 'AX3' => $off, 'AX4' => $off]);
+        $only = $this->settings(['AX1' => $off, 'AX2' => $off, 'AX3' => $off, 'AX4' => $off, 'AX6' => $off]);
         $this->assertSame(200, $this->call('PUT', "periods/{$this->period}/indicators", $only)['status']);
     }
 

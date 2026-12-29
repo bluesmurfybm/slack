@@ -25,7 +25,7 @@ function bpulse_score(array $indicators, array $events, array $na, float $factor
         if (!$indicators[$k]['enabled']) continue;
         $code = $i['code'];
         $on += $i['weight'];
-        $target = $i['target'] * $factor;
+        $target = $i['target'] * (empty(BPULSE_INDICATORS[$code]['fixed']) ? $factor : 1);
         $amount = array_sum(array_column($events[$code] ?? [], 'amount'));
         $score = null;
         if (isset($na[$code])) {

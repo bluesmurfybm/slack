@@ -69,3 +69,24 @@ fieldset>label{display:inline-block;margin-right:18px;min-height:30px}
 .line{border-bottom:1px solid #eeeff0;padding:8px 0}
 .line span:first-child{display:inline-block;min-width:210px;font-weight:600}
 .line span+span{display:inline-block;min-width:80px}
+.people .hint{grid-column:1/-1;margin:0}
+.area-box{border:1px solid #e0e3e5;border-radius:8px;margin-bottom:10px;padding:10px}
+.area-box>input{font-weight:600;max-width:240px;width:100%}
+.area-box .link{margin-right:14px}
+.item{align-items:center;display:flex;gap:10px;margin:8px 0}
+.item input{flex:1;min-width:0}
+.scroll{overflow-x:auto}
+.note{background:#f6f7f9;border-radius:8px;margin:8px 0;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.targets{margin:12px 0}
+.area{border-top:2px solid #e0e3e5;margin-top:18px;padding-top:14px}
+.q{border:0;padding-top:10px}
+.q legend{font-weight:400}
+.scale{display:flex;flex-wrap:wrap;gap:6px}
+.scale label{cursor:pointer;position:relative}
+.scale input{height:100%;inset:0;margin:0;opacity:0;position:absolute;width:100%;cursor:pointer}
+.scale span{border:1px solid #c4c8cc;border-radius:8px;display:block;min-width:42px;padding:8px 10px;text-align:center}
+.scale input:checked+span{background:#1f5fbf;border-color:#1f5fbf;color:#fff}
+.scale input:focus-visible+span{outline:2px solid #1f5fbf;outline-offset:2px}
+.scale input:disabled+span{opacity:.6}
+.wide{display:grid;gap:4px;margin:16px 0}
+textarea{border:1px solid #c4c8cc;border-radius:8px;font:inherit;padding:10px;width:100%}

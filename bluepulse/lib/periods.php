@@ -56,7 +56,8 @@ function bpulse_indicators_want(array $indicators, mixed $in): array {
         $weight = $new['weight'] ?? null;
         $target = $new['target'] ?? null;
         if (!is_bool($new['enabled'] ?? null)) throw new BpulseError("{$i['name']}: 켜짐 여부가 올바르지 않습니다", 422);
-        if (!is_int($weight) || $weight < 1 || $weight > 100) throw new BpulseError("{$i['name']}: 비중은 1~100 사이의 정수로 적어 주세요", 422);
+        // 비중을 고친 옛 기간에는 AX6 이 비중 0 으로 꺼져 들어온다. 켜려면 비중을 정해야 한다
+        if (!is_int($weight) || $weight < ($new['enabled'] ? 1 : 0) || $weight > 100) throw new BpulseError("{$i['name']}: 비중은 1~100 사이의 정수로 적어 주세요", 422);
         $target = is_int($target) || is_float($target) ? round($target, 1) : 0;
         if ($target < 0.1 || $target > 9999) throw new BpulseError("{$i['name']}: 기준량은 0.1~9999 사이로 적어 주세요", 422);
         $i = ['enabled' => $new['enabled'], 'weight' => $weight, 'target' => (float)$target] + $i;

@@ -26,7 +26,7 @@ final class access_test extends TestCase
             ? new \PDO($dsn, 'root', '', $opt + [\PDO::ATTR_EMULATE_PREPARES => false])
             : new \SqliteCompatPdo('sqlite::memory:', null, null, $opt);
         if ($dsn) {
-            foreach (['period', 'indicator', 'member', 'member_skip', 'slack_map', 'recognition', 'share', 'share_viewer', 'passkey', 'lock_log'] as $t) {
+            foreach (['period', 'indicator', 'member', 'member_skip', 'slack_map', 'recognition', 'build', 'review', 'review_person', 'review_item', 'review_sheet', 'share', 'share_viewer', 'passkey', 'lock_log'] as $t) {
                 $this->pdo->exec("DROP TABLE IF EXISTS `bpulse_$t`");
             }
             $this->pdo->exec('DROP TABLE IF EXISTS `portal_users`');
@@ -101,7 +101,8 @@ final class access_test extends TestCase
             ['GET', 'periods'], ['POST', 'periods'], ['GET', 'periods/1'], ['PUT', 'periods/1/members'],
             ['PUT', 'periods/1/indicators'], ['POST', 'periods/1/preview'],
             ['GET', 'candidates'], ['GET', 'slack-map'], ['PUT', 'slack-map'], ['GET', 'periods/1/results'], ['GET', 'periods/1/results/2'],
-            ['PUT', 'periods/1/results/2/skips'], ['POST', 'periods/1/results/2/recognitions'], ['POST', 'shared'], ['GET', 'shared/1'], ['GET', 'nothing'],
+            ['PUT', 'periods/1/results/2/skips'], ['POST', 'periods/1/results/2/recognitions'], ['POST', 'periods/1/results/2/builds'], ['GET', 'periods/1/review'], ['PUT', 'periods/1/review'], ['PUT', 'periods/1/review/open'], ['DELETE', 'periods/1/review/sheets'],
+            ['GET', 'review'], ['PUT', 'review'], ['GET', 'review/1'], ['DELETE', 'periods/1/results/2/builds/1'], ['POST', 'shared'], ['GET', 'shared/1'], ['GET', 'nothing'],
         ];
     }
 
@@ -197,7 +198,7 @@ final class access_test extends TestCase
         $area = [];
         foreach ($inds as $i) $area[$i['area']] = ($area[$i['area']] ?? 0) + $i['weight'];
 
-        $this->assertSame(['W' => 45, 'AX' => 25, 'K' => 10, 'G' => 10, 'I' => 10], $area);
+        $this->assertSame(['W' => 40, 'AX' => 25, 'R' => 15, 'K' => 10, 'G' => 5, 'I' => 5], $area);
         $this->assertSame(['W2', 'AX3', 'G1', 'I1', 'I2'], array_keys(array_filter($inds, static fn ($i) => !$i['enabled'])));
     }
 }

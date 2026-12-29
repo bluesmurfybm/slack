@@ -43,7 +43,7 @@ function bpulse_handle(array $ctx, array $req): array {
 }
 
 /**
- * 남에게 열린 경로는 GET /shared 하나다. 나머지는 여기서 한 번에 막으므로 새 경로를 더해도
+ * 남에게 열린 경로는 GET /shared 와, 고른 평가위원에게만 열리는 /review 둘이다. 나머지는 여기서 한 번에 막으므로 새 경로를 더해도
  * 저절로 대표 전용이 되고 잠금도 걸린다. 권한이 없다고 말하지 않고 없는 경로와 똑같이 답한다.
  */
 function bpulse_route(array $ctx, array $req): array {
@@ -53,6 +53,7 @@ function bpulse_route(array $ctx, array $req): array {
     if ($req['seg'] === ['shared'] && $req['method'] === 'GET') {
         return bpulse_json(array_map('bpulse_share_view', bpulse_shares_for($ctx['pdo'], $me['id'])));
     }
+    if ($req['seg'] === ['review'] && ($res = bpulse_route_judge($ctx, $req))) return $res;
     if ($me['owner'] !== true) throw new BpulseError('없는 API 입니다', 404);
     // 다른 사이트의 폼이 대표의 로그인으로 설정을 바꾸지 못하게 한다. 이 머리글은 폼으로 보낼 수 없다
     if ($req['method'] !== 'GET' && !$req['xhr']) throw new BpulseError('잘못된 요청입니다', 403);

@@ -38,13 +38,17 @@ function readShare() {
 
 function syncShareForm() {
   const f = $("shareForm");
+  const secret = f.audience.value === "none";
+  $("privateNote").hidden = !secret;
+  $("depthBox").hidden = secret;
+  $("shareNext").textContent = secret ? "비공개로 저장" : "공유할 내용 확인";
   $("viewerBox").hidden = f.audience.value !== "users";
   $("reasonBox").hidden = f.depth.value !== "evidence";
   if (f.depth.value !== "evidence") f.show_reason.checked = false;
 }
 
 function renderShareForm() {
-  const pick = (u, on) => `<label><input type="checkbox" value="${u.id}" ${on ? "checked" : ""}> ${esc(u.name)}</label>`;
+  const pick = (u, on) => `<label><input type="checkbox" value="${u.id}" ${on ? "checked" : ""}> ${esc(u.name)} <small data-who="${u.id}"></small></label>`;
   const f = $("shareForm");
   f.reset();
   $("shareSubjects").innerHTML = state.period.members.map((u) => pick(u, false)).join("") || '<p class="hint">평가 대상을 먼저 골라 주세요.</p>';
@@ -56,6 +60,8 @@ function renderShareForm() {
 function renderShareList() {
   const now = Object.fromEntries(state.results.map((r) => [r.id, r.score]));
   $("shareNone").hidden = state.shares.length > 0;
+  const open = new Set(state.shares.map((s) => s.subject_id));
+  $("shareSubjects").querySelectorAll("[data-who]").forEach((el) => { el.textContent = open.has(Number(el.dataset.who)) ? "공유 중" : "비공개"; });
   $("shareList").innerHTML = !state.shares.length ? "" : "<thead><tr><th>누구의 결과</th><th>볼 수 있는 사람</th><th>깊이</th><th>공유한 점수</th><th></th></tr></thead><tbody>"
     + state.shares.map((s) => `<tr><td>${esc(s.name)}</td>
       <td>${AUDIENCE[s.audience]}${s.audience === "users" ? `<small>${esc(s.viewers.join(", "))}</small>` : ""}</td>
@@ -67,6 +73,16 @@ function renderShareList() {
 async function loadShares() {
   state.shares = await api(`periods/${state.period.id}/shares`);
   renderShareList();
+}
+
+async function makePrivate(subjects) {
+  const hit = state.shares.filter((s) => subjects.includes(s.subject_id));
+  if (subjects.length && !hit.length) return say("고른 사람의 결과는 이미 비공개입니다.");
+  if (hit.length && !confirm(`${new Set(hit.map((s) => s.subject_id)).size}명의 공유 ${hit.length}건을 거두고 비공개로 할까요? 바로 보이지 않게 됩니다.`)) return;
+  state.shares = await api(`periods/${state.period.id}/shares/private`, "PUT", { subjects });
+  renderShareForm();
+  renderShareList();
+  say("비공개로 저장했습니다.");
 }
 
 if ($("shareForm")) {
@@ -83,6 +99,7 @@ if ($("shareForm")) {
   $("shareForm").onsubmit = run(async () => {
     clearShareDraft();
     say("");
+    if ($("shareForm").audience.value === "none") return makePrivate(readShare().subjects);
     const seq = shareSeq;
     const got = await api(`periods/${state.period.id}/shares/preview`, "POST", readShare());
     if (seq !== shareSeq) return;   // 받는 사이에 설정을 고쳤다

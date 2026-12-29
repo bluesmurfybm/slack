@@ -157,6 +157,23 @@ function bpulse_share_close(PDO $pdo, int $id): void {
     $pdo->prepare("UPDATE bpulse_share SET revoked_at = ?, snapshot_enc = '' WHERE id = ?")->execute([date('Y-m-d H:i:s'), $id]);
 }
 
+/** 고른 사람들을 비공개로 되돌린다. 이 기간의 공유를 상대와 상관없이 모두 거둔다. */
+function bpulse_share_private(PDO $pdo, int $periodId, mixed $subjects): void {
+    bpulse_period($pdo, $periodId);
+    if (!is_array($subjects) || !$subjects) throw new BpulseError('누구의 결과를 비공개로 할지 골라 주세요', 422);
+    foreach ($subjects as $id) if (!is_int($id)) throw new BpulseError('잘못된 요청입니다', 422);
+    $pdo->beginTransaction();
+    try {
+        foreach (bpulse_rows($pdo, 'SELECT id, subject_id FROM bpulse_share WHERE period_id = ? AND revoked_at IS NULL', [$periodId]) as $s) {
+            if (in_array((int)$s['subject_id'], $subjects, true)) bpulse_share_close($pdo, (int)$s['id']);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+}
+
 function bpulse_share_revoke(PDO $pdo, int $periodId, int $id): void {
     if (!bpulse_rows($pdo, 'SELECT 1 FROM bpulse_share WHERE id = ? AND period_id = ? AND revoked_at IS NULL', [$id, $periodId])) {
         throw new BpulseError('없는 공유입니다', 404);

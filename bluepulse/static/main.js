@@ -1,4 +1,4 @@
-const state = { periods: [], period: null, people: [], results: [], shares: [], slack: [], person: null };
+const state = { periods: [], period: null, people: [], results: [], shares: [], review: null, slack: [], person: null };
 
 function renderPeriods() {
   $("periods").innerHTML = state.periods.map((p) =>
@@ -25,7 +25,7 @@ function renderIndicators() {
   $("indicators").innerHTML = state.period.indicators.map((i) =>
     `<tr data-code="${i.code}" data-area="${i.area}"><td>${esc(BPULSE_BOOT.areas[i.area])}</td>
       <td><label><input type="checkbox" name="enabled" ${i.enabled ? "checked" : ""}> ${esc(i.name)}</label></td>
-      <td><input type="number" name="weight" min="1" max="100" step="1" value="${i.weight}" aria-label="${esc(i.name)} 비중"></td>
+      <td><input type="number" name="weight" min="0" max="100" step="1" value="${i.weight}" aria-label="${esc(i.name)} 비중"></td>
       <td class="eff"></td>
       <td><input type="number" name="target" min="0.1" max="9999" step="any" value="${i.target}" aria-label="${esc(i.name)} 분기 기준량"> ${esc(i.unit)}</td></tr>`).join("");
   savedInd = JSON.stringify(readIndicators());
@@ -129,8 +129,11 @@ function evidenceItem(e) {
   const safe = /^(https?:\/\/|\.\.\/)/.test(e.url);
   return `<li><span>${esc(e.date)}</span> ${safe ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}
     ${e.amount === undefined || e.amount === 1 ? "" : `<small>(${Math.round(e.amount * 100) / 100})</small>`}${e.reason ? ` — ${esc(e.reason)}` : ""}
-    ${e.recognition_id ? `<button type="button" class="link" data-del="${e.recognition_id}">지우기</button>` : ""}</li>`;
+    ${e.recognition_id ? `<button type="button" class="link" data-del="recognitions/${e.recognition_id}">지우기</button>` : ""}
+    ${e.build_id ? `<button type="button" class="link" data-del="builds/${e.build_id}">지우기</button>` : ""}</li>`;
 }
+
+const options = (map, text = (k, v) => v) => Object.entries(map).map(([k, v]) => `<option value="${k}">${esc(text(k, v))}</option>`).join("");
 
 function renderPerson() {
   const p = state.person;
@@ -143,8 +146,15 @@ function renderPerson() {
       ${i.na ? `<p class="hint">${esc(i.na)}</p>` : ""}
       ${i.evidence.length ? `<ul>${i.evidence.map(evidenceItem).join("")}</ul>` : '<p class="hint">기간 안의 기록이 없습니다.</p>'}
       <label><input type="checkbox" data-skip="${i.code}" ${p.skips.includes(i.code) ? "checked" : ""}> 이 사람에게는 해당 없음</label></details>`).join("")}
+    ${p.indicators.some((i) => i.code === "AX6") ? `<form id="buildForm" class="row">
+      <label>AI 개발 실적 <select name="kind">${options(BPULSE_BOOT.kinds)}</select></label>
+      <label class="grow">이름 <input name="title" maxlength="150" placeholder="예: 티켓 분석 스킬" required></label>
+      <label>날짜 <input name="made_on" type="date" min="${esc(state.period.start_date)}" max="${esc(state.period.end_date)}" required></label>
+      <label>활용 수준 <select name="level">${options(BPULSE_BOOT.levels, (k, v) => `${k}점 · ${v}`)}</select></label>
+      <label class="grow">링크 (선택) <input name="url" type="url" maxlength="500" placeholder="https://"></label>
+      <button type="submit">실적 추가</button></form>` : ""}
     <form id="recForm" class="row"><label>대표 인정 기여
-      <select name="grade">${Object.entries(BPULSE_BOOT.grades).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></label>
+      <select name="grade">${options(BPULSE_BOOT.grades)}</select></label>
       <label class="grow">사유 <input name="reason" maxlength="1000" required></label><button type="submit">인정 추가</button></form>`;
 }
 
@@ -188,11 +198,11 @@ async function openPeriod(id) {
   renderPeriods();
   renderDetail();
   renderIndicators();
-  await loadResults();
+  await Promise.all([loadResults(), loadReview()]);
 }
 
-/** 고치던 지표 설정이 있으면 버려도 되는지 묻는다 */
-const mayLeave = () => !state.period || !indicatorsChanged() || confirm("저장하지 않은 지표 설정이 있습니다. 버리고 옮길까요?");
+/** 고치던 설정이 있으면 버려도 되는지 묻는다 */
+const mayLeave = () => !state.period || !(indicatorsChanged() || reviewChanged()) || confirm("저장하지 않은 설정이 있습니다. 버리고 옮길까요?");
 
 const start = run(async () => {
   if (!BPULSE_BOOT.owner) return renderShared($("shared"), await api("shared"));
@@ -217,6 +227,8 @@ const start = run(async () => {
     renderPeriods();
     renderDetail();
     await loadResults();
+    // 고치던 리더 평가 설정은 남겨 둔다. 대상자 목록만 새로 그리면 고른 표시가 사라진다
+    if (!reviewChanged()) await loadReview();
     say(`대상자 ${ids.length}명을 저장했습니다.`);
   });
 
@@ -255,10 +267,14 @@ const start = run(async () => {
   });
   $("person").onclick = run(async (e) => {
     const id = e.target.dataset.del;
-    if (id && confirm("이 인정 기록을 지울까요?")) setPerson(await api(one("/recognitions/" + id), "DELETE"));
+    if (id && confirm("이 기록을 지울까요?")) setPerson(await api(one("/" + id), "DELETE"));
   });
   $("person").onsubmit = run(async (e) => {
     const f = new FormData(e.target);
+    if (e.target.id === "buildForm") {
+      setPerson(await api(one("/builds"), "POST", { ...Object.fromEntries(f), level: Number(f.get("level")) }));
+      return say("AI 개발 실적을 더했습니다.");
+    }
     setPerson(await api(one("/recognitions"), "POST", { grade: Number(f.get("grade")), reason: f.get("reason") }));
     say("대표 인정 기여를 더했습니다.");
   });
