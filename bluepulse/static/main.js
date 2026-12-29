@@ -1,4 +1,4 @@
-const state = { periods: [], period: null, people: [], results: [], shares: [], review: null, slack: [], person: null };
+const state = { periods: [], period: null, people: [], results: [], shares: [], review: null, slack: [], leaves: [], person: null };
 
 function renderPeriods() {
   $("periods").innerHTML = state.periods.map((p) =>
@@ -120,10 +120,12 @@ function renderResults() {
     ? `<tbody><tr><td>위의 '정보 수정'에서 평가 대상을 먼저 골라 주세요.</td></tr></tbody>`
     : `<thead><tr><th>이름</th><th>종합</th>${areas.map((a) => `<th>${esc(BPULSE_BOOT.areas[a])}</th>`).join("")}</tr></thead><tbody>`
       + rows.map((r) => `<tr class="${state.person?.id === r.id ? "sel" : ""}">
-        <td><button type="button" class="link" data-id="${r.id}">${esc(r.name)}</button>${r.joined ? ` <small>${esc(r.joined.on)} 입사</small>` : ""}</td>
+        <td><button type="button" class="link" data-id="${r.id}">${esc(r.name)}</button>${r.worked ? ` <small>${workedNote(r.worked)}</small>` : ""}</td>
         <td><b>${r.score === null ? "판단 보류" : num(r.score)}</b></td>
         ${areas.map((a) => { const v = areaScore(r, a); return `<td>${v === null ? "해당 없음" : num(Math.round(v * 10) / 10)}</td>`; }).join("")}</tr>`).join("") + "</tbody>";
 }
+
+const workedNote = (w) => [w.joined && `${esc(w.joined)} 입사`, w.leave && `휴직 ${w.leave}일`].filter(Boolean).join(" · ");
 
 function evidenceItem(e) {
   const safe = /^(https?:\/\/|\.\.\/)/.test(e.url);
@@ -139,9 +141,9 @@ function renderPerson() {
   const p = state.person;
   $("person").hidden = !p;
   if (!p) return;
-  $("person").innerHTML = `<h3>${esc(p.name)} · ${p.joined?.short ? `판단 보류 (평가 기간 안에서 입사 후 ${p.joined.days}일이라 점수를 내지 않습니다)` : p.score === null ? "판단 보류 (업무 지표가 모두 해당 없음이거나, 해당 없음인 지표가 절반을 넘습니다)" : num(p.score) + "점"}</h3>
-    ${p.joined ? `<p class="hint">${esc(p.joined.on)} 입사 · 기준량을 ${p.joined.total}일이 아니라 ${p.joined.days}일에 맞췄습니다.${
-      p.joined.dropped ? ` 입사 전 날짜의 기록 ${p.joined.dropped}건은 뺐습니다. 입사일이 맞는지 확인해 주세요.` : ""}</p>` : ""}
+  $("person").innerHTML = `<h3>${esc(p.name)} · ${p.worked?.short ? `판단 보류 (평가 기간 안에서 일한 날이 ${p.worked.days}일이라 점수를 내지 않습니다)` : p.score === null ? "판단 보류 (업무 지표가 모두 해당 없음이거나, 해당 없음인 지표가 절반을 넘습니다)" : num(p.score) + "점"}</h3>
+    ${p.worked ? `<p class="hint">${workedNote(p.worked)} · 기준량을 ${p.worked.total}일이 아니라 ${p.worked.days}일에 맞췄습니다.${
+      p.worked.dropped ? ` 입사 전 날짜의 기록 ${p.worked.dropped}건은 뺐습니다. 입사일이 맞는지 확인해 주세요.` : ""}</p>` : ""}
     ${p.indicators.map((i) => `<details><summary><span>${esc(i.name)}</span>
       <span>${i.na ? "해당 없음" : `${num(i.score)}점`}</span>
       <small>${num(i.amount)} / ${num(i.target)}${esc(i.unit)} · 반영 ${num(i.weight)}%</small></summary>
@@ -235,6 +237,14 @@ const closeDrawer = () => { if (mayCloseDrawer()) $("drawer").close(); };
 function renderJoined() {
   $("joined").innerHTML = state.people.map((u) =>
     `<label>${esc(u.name)} <input type="date" data-uid="${u.id}" value="${esc(u.joined_on)}"></label>`).join("");
+}
+
+function renderLeaves() {
+  $("leaves").innerHTML = state.leaves.length
+    ? `<thead><tr><th>이름</th><th>휴직 기간</th><th></th></tr></thead><tbody>` + state.leaves.map((l) =>
+      `<tr><td>${esc(l.name)}</td><td>${esc(l.start_on)} ~ ${l.end_on ? esc(l.end_on) : "휴직 중"}</td>
+        <td><button type="button" class="link" data-id="${l.id}">지우기</button></td></tr>`).join("") + "</tbody>"
+    : "<tbody><tr><td>적어 둔 휴직이 없습니다.</td></tr></tbody>";
 }
 
 async function openPeriod(id) {
@@ -362,6 +372,22 @@ const start = run(async () => {
     if (state.period) await loadResults();
     say("입사일을 저장했습니다.");
   });
+  $("leaveForm").onsubmit = run(async (e) => {
+    const f = e.target;
+    state.leaves = await api("leaves", "POST", { user_id: Number(f.user_id.value), start_on: f.start_on.value, end_on: f.end_on.value || null });
+    f.reset();
+    renderLeaves();
+    if (state.period) await loadResults();
+    say("휴직 기간을 더했습니다.");
+  });
+  $("leaves").onclick = run(async (e) => {
+    const id = e.target.dataset.id;
+    if (!id || !confirm("이 휴직 기록을 지울까요? 기준량이 원래대로 돌아갑니다.")) return;
+    state.leaves = await api("leaves/" + id, "DELETE");
+    renderLeaves();
+    if (state.period) await loadResults();
+    say("휴직 기록을 지웠습니다.");
+  });
   $("saveSlack").onclick = run(async () => {
     const map = {};
     $("slackMap").querySelectorAll("select").forEach((s) => { map[s.dataset.sid] = s.value ? Number(s.value) : null; });
@@ -371,7 +397,9 @@ const start = run(async () => {
     say("담당자 연결을 저장했습니다.");
   });
 
-  [state.periods, state.people, state.slack] = await Promise.all([api("periods"), api("candidates"), api("slack-map")]);
+  [state.periods, state.people, state.slack, state.leaves] = await Promise.all([api("periods"), api("candidates"), api("slack-map"), api("leaves")]);
+  $("leaveForm").user_id.innerHTML = '<option value="">고르기</option>' + state.people.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join("");
+  renderLeaves();
   renderPeriods();
   renderSlack();
   renderJoined();

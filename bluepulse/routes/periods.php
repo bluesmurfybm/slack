@@ -127,3 +127,16 @@ function bpulse_route_candidates(array $ctx, array $req): array {
     if ($req['method'] === 'PUT') bpulse_joined_save($ctx['pdo'], $req['body']['joined'] ?? null);
     return bpulse_json(bpulse_candidates($ctx['pdo']));
 }
+
+/**
+ *   GET    /leaves        휴직 기간
+ *   POST   /leaves        더하기 {user_id, start_on, end_on}
+ *   DELETE /leaves/{id}   지우기
+ */
+function bpulse_route_leaves(array $ctx, array $req): array {
+    $path = $req['method'] . ' ' . implode('/', array_slice($req['seg'], 1));
+    if ($path === 'POST ') bpulse_leave_add($ctx['pdo'], $req['body']);
+    elseif (preg_match('#^DELETE (\d+)$#', $path, $m)) bpulse_leave_delete($ctx['pdo'], (int)$m[1]);
+    elseif ($path !== 'GET ') throw new BpulseError('없는 API 입니다', 404);
+    return bpulse_json(bpulse_leaves($ctx['pdo']), $path === 'POST ' ? 201 : 200);
+}

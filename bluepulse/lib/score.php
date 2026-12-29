@@ -1,8 +1,8 @@
 <?php
 
 /** 기준량은 분기 기준이다. 기간이 다르면 일수에 맞춘다. 분기는 90~92일이라 반올림해 모두 1.0 이 된다. */
-function bpulse_period_factor(array $period): float {
-    return max(0.1, round(bpulse_days($period['start_date'], $period['end_date']) / 91.25, 1));
+function bpulse_factor(int $days): float {
+    return max(0.1, round($days / 91.25, 1));
 }
 
 /** 두 날을 모두 넣어 센 일수. 끝이 앞서면 0 */
@@ -10,13 +10,22 @@ function bpulse_days(string $start, string $end): int {
     return $end < $start ? 0 : (new DateTimeImmutable($start))->diff(new DateTimeImmutable($end))->days + 1;
 }
 
-const BPULSE_JOINED_MIN = 30;   // 입사 뒤 이만큼은 지나야 점수를 낸다. 더 짧으면 기준량이 작아져 몇 건으로도 100점이 된다
+const BPULSE_WORKED_MIN = 30;   // 평가 기간 안에서 이만큼은 일해야 점수를 낸다. 더 짧으면 기준량이 작아져 몇 건으로도 100점이 된다
 
-/** 평가 기간 중간에 입사했으면 그 뒤의 기간. 아니면 null */
-function bpulse_joined(array $period, ?string $joinedOn): ?array {
-    if ($joinedOn === null || $joinedOn <= $period['start_date']) return null;
-    $days = bpulse_days($joinedOn, $period['end_date']);
-    return ['on' => $joinedOn, 'days' => $days, 'total' => bpulse_days($period['start_date'], $period['end_date']), 'short' => $days < BPULSE_JOINED_MIN];
+/**
+ * 평가 기간 가운데 실제로 일한 날. 중간 입사도 휴직도 없으면 null.
+ *
+ * @param array<array{start_on: string, end_on: ?string}> $leaves 서로 겹치지 않는다(bpulse_leave_add 가 막는다)
+ * @return ?array{joined: ?string, leave: int, days: int, total: int, short: bool}
+ */
+function bpulse_worked(array $period, ?string $joinedOn, array $leaves): ?array {
+    $joined = $joinedOn !== null && $joinedOn > $period['start_date'] ? $joinedOn : null;
+    $from = $joined ?? $period['start_date'];
+    $leave = 0;
+    foreach ($leaves as $l) $leave += bpulse_days(max($from, $l['start_on']), min($period['end_date'], $l['end_on'] ?? $period['end_date']));
+    if (!$joined && !$leave) return null;
+    $days = bpulse_days($from, $period['end_date']) - $leave;
+    return ['joined' => $joined, 'leave' => $leave, 'days' => $days, 'total' => bpulse_days($period['start_date'], $period['end_date']), 'short' => $days < BPULSE_WORKED_MIN];
 }
 
 /**
@@ -86,24 +95,27 @@ function bpulse_results(PDO $pdo, int $periodId, ?int $only = null, ?array $indi
         $skips[(int)$s['user_id']][$s['code']] = '대표가 해당 없음으로 지정했습니다';
     }
 
-    $factor = bpulse_period_factor($period);
+    $total = bpulse_days($period['start_date'], $period['end_date']);
+    $leaves = [];
+    foreach (bpulse_leaves($pdo) as $l) $leaves[$l['user_id']][] = $l;
     $out = [];
     foreach ($users as $u) {
         $uid = (int)$u['id'];
         $mine = $skips[$uid] ?? [];
         $events = $got['events'][$uid];
-        $joined = bpulse_joined($period, $u['joined_on']);
-        if ($joined) {
-            // 줄인 기준량과 짝이 맞도록 입사 전 날짜의 기록은 뺀다. 몇 건을 뺐는지 알린다
-            $kept = array_map(static fn ($list) => array_values(array_filter($list, static fn ($e) => $e['date'] >= $joined['on'])), $events);
-            $joined['dropped'] = array_sum(array_map('count', $events)) - array_sum(array_map('count', $kept));
+        $worked = bpulse_worked($period, $u['joined_on'], $leaves[$uid] ?? []);
+        if ($worked && $worked['joined']) {
+            // 줄인 기준량과 짝이 맞도록 입사 전 날짜의 기록은 뺀다. 몇 건을 뺐는지 알린다.
+            // 휴직 중 날짜는 빼지 않는다 — 대표 인정과 리더 평가는 쉬는 사이에도 등록된다
+            $kept = array_map(static fn ($list) => array_values(array_filter($list, static fn ($e) => $e['date'] >= $worked['joined'])), $events);
+            $worked['dropped'] = array_sum(array_map('count', $events)) - array_sum(array_map('count', $kept));
             $events = $kept;
         }
         $row = ['id' => $uid, 'name' => $u['name'], 'skips' => array_map('strval', array_keys($mine))]
             + bpulse_score($period['indicators'], $events, $mine + $got['na'][$uid],
-                $joined ? bpulse_period_factor(['start_date' => $joined['on'], 'end_date' => max($joined['on'], $period['end_date'])]) : $factor);
-        $row['joined'] = $joined;
-        if ($joined && $joined['short']) $row = ['score' => null, 'held' => true] + $row;
+                bpulse_factor($worked['days'] ?? $total));
+        $row['worked'] = $worked;
+        if ($worked && $worked['short']) $row = ['score' => null, 'held' => true] + $row;
         if ($only === null && !$evidence) foreach ($row['indicators'] as &$i) unset($i['evidence']);
         unset($i);
         $out[] = $row;

@@ -303,39 +303,39 @@ final class share_test extends TestCase
         $row = function (int $uid): array {
             $all = array_column($this->ok('GET', $this->at('results')), null, 'id');
             $one = $this->ok('GET', $this->at("results/$uid"));
-            $this->assertSame([$one['score'], $one['joined']], [$all[$uid]['score'], $all[$uid]['joined']]);
+            $this->assertSame([$one['score'], $one['worked']], [$all[$uid]['score'], $all[$uid]['worked']]);
             return $one + ['AX6' => array_column($one['indicators'], null, 'code')['AX6'], 'R1' => array_column($one['indicators'], null, 'code')['R1']];
         };
         $lee = $row(self::LEE);
-        $this->assertSame([16.0, 4.0, 25.0, null], [$lee['AX6']['target'], $lee['AX6']['amount'], $lee['AX6']['score'], $lee['joined']]);
+        $this->assertSame([16.0, 4.0, 25.0, null], [$lee['AX6']['target'], $lee['AX6']['amount'], $lee['AX6']['score'], $lee['worked']]);
 
         $got = array_column($this->ok('PUT', 'candidates', ['joined' => [self::KIM => '2026-07-01']]), 'joined_on', 'id');
         $this->assertSame(['2026-07-01', null], [$got[self::KIM], $got[self::LEE]]);
         $kim = $row(self::KIM);
         // 절반만 일했으니 기준량도 절반. 입사 전 날짜의 기록은 빼고 알린다
         $this->assertSame([8.0, 2.0, 25.0], [$kim['AX6']['target'], $kim['AX6']['amount'], $kim['AX6']['score']]);
-        $this->assertSame(['on' => '2026-07-01', 'days' => 184, 'total' => 365, 'short' => false, 'dropped' => 1], $kim['joined']);
+        $this->assertSame(['joined' => '2026-07-01', 'leave' => 0, 'days' => 184, 'total' => 365, 'short' => false, 'dropped' => 1], $kim['worked']);
         $this->assertSame(100.0, $kim['R1']['target']);
         $this->assertSame($lee, $row(self::LEE));
 
         // 첫날이거나 그 전에 입사했으면 그대로다
         foreach (['2026-01-01', '2019-03-02'] as $on) {
             $this->ok('PUT', 'candidates', ['joined' => [self::KIM => $on]]);
-            $this->assertSame([16.0, null], [$row(self::KIM)['AX6']['target'], $row(self::KIM)['joined']]);
+            $this->assertSame([16.0, null], [$row(self::KIM)['AX6']['target'], $row(self::KIM)['worked']]);
         }
         foreach (['2026-12-02' => null, '2026-12-03' => true, '2027-02-01' => true] as $on => $short) {
             $this->ok('PUT', 'candidates', ['joined' => [self::KIM => $on]]);
             $kim = $row(self::KIM);
-            $this->assertSame((bool)$short, $kim['joined']['short'], $on);
+            $this->assertSame((bool)$short, $kim['worked']['short'], $on);
             if ($short) $this->assertSame([null, true], [$kim['score'], $kim['held']]);
         }
-        $this->assertSame(0, $row(self::KIM)['joined']['days']);
+        $this->assertSame(0, $row(self::KIM)['worked']['days']);
 
         foreach ([null, 'x', [99 => '2026-07-01'], [self::LEE => '2026-02-30'], [self::LEE => ''], [self::LEE => 5]] as $bad) {
             $this->assertSame(422, $this->call(self::OWNER, 'PUT', 'candidates', ['joined' => $bad])['status'], json_encode($bad));
         }
         $this->ok('PUT', 'candidates', ['joined' => [self::KIM => null]]);
-        $this->assertNull($row(self::KIM)['joined']);
+        $this->assertNull($row(self::KIM)['worked']);
         $this->assertSame(404, $this->call(self::KIM, 'PUT', 'candidates', ['joined' => []])['status']);
         $this->assertSame(404, $this->call(self::OWNER, 'DELETE', 'candidates')['status']);
     }
@@ -348,5 +348,52 @@ final class share_test extends TestCase
         $seen = json_encode($this->call(self::KIM, 'GET', 'shared')['data'], JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString('joined', $seen);
         $this->assertStringNotContainsString('2026-11-01', $seen);
+    }
+
+    public function test_leave_shrinks_the_target_and_keeps_records(): void
+    {
+        $path = "periods/{$this->period}";
+        $this->ok('PUT', $path, ['start_date' => '2026-01-01']);
+        $amount = fn (): array => array_intersect_key(array_column($this->ok('GET', $this->at('results/' . self::KIM))['indicators'], null, 'code')['AX5'], ['target' => 1, 'amount' => 1]);
+        $worked = fn (): ?array => $this->ok('GET', $this->at('results/' . self::KIM))['worked'];
+        $add = fn (string $from, ?string $to, int $uid = self::KIM) => $this->call(self::OWNER, 'POST', 'leaves', ['user_id' => $uid, 'start_on' => $from, 'end_on' => $to]);
+        $full = $amount();
+        $this->assertSame(12.0, $full['target']);
+
+        // 기간에 걸친 만큼만 센다. 다른 사람과 기간 밖의 휴직은 영향이 없다
+        $this->assertSame(201, $add('2025-11-01', '2026-01-31')['status']);
+        $this->assertSame(['joined' => null, 'leave' => 31, 'days' => 334, 'total' => 365, 'short' => false], $worked());
+        $this->assertSame(201, $add('2026-04-01', '2026-07-31')['status']);
+        $this->assertSame(201, $add('2027-01-01', '2027-02-01')['status']);
+        $this->assertSame(201, $add('2026-01-01', '2026-06-30', self::LEE)['status']);
+        $this->assertSame([153, 212], [$worked()['leave'], $worked()['days']]);
+        $this->assertSame(['target' => 6.9, 'amount' => $full['amount']], $amount());
+
+        // 입사 전 날짜와 겹친 휴직은 두 번 빼지 않는다
+        $this->ok('PUT', 'candidates', ['joined' => [self::KIM => '2026-07-01']]);
+        $this->assertSame([31, 153], [$worked()['leave'], $worked()['days']]);
+        $this->ok('PUT', 'candidates', ['joined' => [self::KIM => null]]);
+
+        foreach ([['2026-07-31', null], ['2026-03-01', '2026-04-01'], ['2026-05-01', '2026-05-02'], ['2025-01-01', '2028-01-01']] as [$a, $b]) $this->assertSame(409, $add($a, $b)['status'], "$a $b");
+        foreach ([['2026-09-02', '2026-09-01'], ['2026-02-30', null], ['2026-09-01', 'x'], ['2026-09-01', '']] as [$a, $b]) $this->assertSame(422, $add($a, $b)['status'], "$a $b");
+        $this->assertSame(422, $add('2026-09-01', null, 99)['status']);
+
+        // 아직 휴직 중이면 평가 종료일까지 쉰 것으로 본다. 대표 인정은 쉬는 사이에 등록해도 남는다
+        foreach ($this->ok('GET', 'leaves') as $l) $this->ok('DELETE', "leaves/{$l['id']}");
+        $this->assertNull($worked());
+        $this->assertSame(201, $add('2026-01-31', null)['status']);
+        $this->assertSame([335, 30, false], [$worked()['leave'], $worked()['days'], $worked()['short']]);
+        $this->assertSame($full['amount'], $amount()['amount']);
+        $this->ok('DELETE', 'leaves/' . $this->ok('GET', 'leaves')[0]['id']);
+        $add('2026-01-01', null);
+        $got = $this->ok('GET', $this->at('results/' . self::KIM));
+        $this->assertSame([0, null, true], [$got['worked']['days'], $got['score'], $got['held']]);
+
+        // 공유로 나가지 않고, 다른 사람은 볼 수 없다
+        $want = $this->body([self::KIM], 'self', 'evidence');
+        $this->ok('POST', $this->at('shares'), $want + ['digest' => $this->ok('POST', $this->at('shares/preview'), $want)['digest']], 201);
+        $this->assertStringNotContainsString('leave', json_encode($this->call(self::KIM, 'GET', 'shared')['data']));
+        foreach ([['GET', 'leaves'], ['POST', 'leaves'], ['DELETE', 'leaves/1']] as [$m, $p]) $this->assertSame(404, $this->call(self::KIM, $m, $p)['status']);
+        foreach ([['PUT', 'leaves'], ['DELETE', 'leaves/99'], ['GET', 'leaves/1']] as [$m, $p]) $this->assertSame(404, $this->call(self::OWNER, $m, $p)['status']);
     }
 }

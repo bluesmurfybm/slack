@@ -411,7 +411,7 @@ final class collect_test extends TestCase
     public function test_period_factor(): void
     {
         foreach ([['2026-01-01', '2026-03-31', 1.0], ['2026-07-01', '2026-09-30', 1.0], ['2026-07-01', '2026-12-31', 2.0], ['2026-11-01', '2026-11-30', 0.3]] as [$a, $b, $want]) {
-            $this->assertSame($want, bpulse_period_factor(['start_date' => $a, 'end_date' => $b]));
+            $this->assertSame($want, bpulse_factor(bpulse_days($a, $b)));
         }
     }
 }

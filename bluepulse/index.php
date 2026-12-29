@@ -244,9 +244,21 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
       <section class="card">
         <h2>구성원 입사일</h2>
         <p class="hint top">평가 기간 중간에 입사한 분만 적으면 됩니다. 기준량을 입사한 날부터의 일수에 맞춰 줄이며, 모든 평가에 함께 쓰입니다.
-          입사 후 <?= BPULSE_JOINED_MIN ?>일이 안 되는 분은 판단을 보류합니다. 리더 평가 점수에는 영향이 없습니다.</p>
+          입사 후 <?= BPULSE_WORKED_MIN ?>일이 안 되는 분은 판단을 보류합니다. 리더 평가 점수에는 영향이 없습니다.</p>
         <div id="joined" class="map"></div>
         <button type="button" id="saveJoined">입사일 저장</button>
+      </section>
+      <section class="card">
+        <h2>휴직 기간</h2>
+        <p class="hint top">쉰 날만큼 기준량을 줄이며, 모든 평가에 함께 쓰입니다. 아직 휴직 중이면 종료일을 비워 두세요.
+          평가 기간 안에서 일한 날이 <?= BPULSE_WORKED_MIN ?>일이 안 되면 판단을 보류합니다. 휴직 사유는 적지 않습니다.</p>
+        <table id="leaves"></table>
+        <form id="leaveForm" class="row">
+          <label>이름 <select name="user_id" required></select></label>
+          <label>시작일 <input name="start_on" type="date" required></label>
+          <label>종료일 <input name="end_on" type="date"></label>
+          <button type="submit">휴직 추가</button>
+        </form>
       </section>
       <section class="card">
         <h2>WorkHub 담당자 연결</h2>

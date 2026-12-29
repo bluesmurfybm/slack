@@ -102,6 +102,14 @@ function bpulse_migrate(PDO $pdo): void {
             `joined_on` DATE NOT NULL COMMENT '입사일. 평가 기간 중간이면 기준량을 그 뒤의 일수에 맞춘다',
             PRIMARY KEY (`user_id`)
         ) $E COMMENT='모든 평가에 함께 쓰는 구성원 정보'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_leave` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            `start_on` DATE NOT NULL,
+            `end_on` DATE NULL COMMENT '이 날까지 쉼. NULL=아직 휴직 중',
+            PRIMARY KEY (`id`),
+            KEY `ix_leave_user` (`user_id`)
+        ) $E COMMENT='휴직 기간. 그 일수만큼 기준량을 줄인다. 사유는 적지 않는다'",
         "CREATE TABLE IF NOT EXISTS `bpulse_recognition` (
             `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
             `period_id` INT UNSIGNED NOT NULL,

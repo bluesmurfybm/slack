@@ -217,6 +217,33 @@ function bpulse_joined_save(PDO $pdo, mixed $in): void {
     }
 }
 
+/** 휴직 기간. 최근 것부터 */
+function bpulse_leaves(PDO $pdo): array {
+    return array_map(static fn ($l) => ['id' => (int)$l['id'], 'user_id' => (int)$l['user_id']] + $l,
+        bpulse_rows($pdo, 'SELECT l.id, l.user_id, u.name, l.start_on, l.end_on FROM bpulse_leave l JOIN portal_users u ON u.id = l.user_id ORDER BY l.start_on DESC, l.id DESC'));
+}
+
+/** @param array $in {user_id, start_on, end_on: 'YYYY-MM-DD' | null(아직 휴직 중)} */
+function bpulse_leave_add(PDO $pdo, array $in): void {
+    $uid = $in['user_id'] ?? null;
+    if (!is_int($uid) || !in_array($uid, array_map('intval', array_column(bpulse_candidates($pdo), 'id')), true)) throw new BpulseError('누구의 휴직인지 골라 주세요', 422);
+    $start = bpulse_want_date($in['start_on'] ?? null, '휴직 시작일');
+    $end = ($in['end_on'] ?? null) === null ? null : bpulse_want_date($in['end_on'], '휴직 종료일');
+    if ($end !== null && $end < $start) throw new BpulseError('휴직 종료일이 시작일보다 빠릅니다', 422);
+    foreach (bpulse_leaves($pdo) as $l) {
+        if ($l['user_id'] === $uid && ($end === null || $l['start_on'] <= $end) && ($l['end_on'] === null || $l['end_on'] >= $start)) {
+            throw new BpulseError('이미 적은 휴직 기간과 겹칩니다. 먼저 적은 것을 지우고 다시 적어 주세요', 409);
+        }
+    }
+    $pdo->prepare('INSERT INTO bpulse_leave (user_id, start_on, end_on) VALUES (?, ?, ?)')->execute([$uid, $start, $end]);
+}
+
+function bpulse_leave_delete(PDO $pdo, int $id): void {
+    $st = $pdo->prepare('DELETE FROM bpulse_leave WHERE id = ?');
+    $st->execute([$id]);
+    if (!$st->rowCount()) throw new BpulseError('없는 휴직 기록입니다', 404);
+}
+
 function bpulse_want_date(mixed $value, string $label): string {
     $d = is_string($value) ? DateTimeImmutable::createFromFormat('!Y-m-d', $value) : false;
     if (!$d || $d->format('Y-m-d') !== $value) throw new BpulseError("{$label}을 YYYY-MM-DD 로 적어 주세요", 422);
