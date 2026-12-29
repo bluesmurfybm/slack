@@ -137,7 +137,7 @@ function renderSchoolMatrix() {
       if (!cell) return `<td class="mx-cell"></td>`;
       return `<td class="mx-cell ${rowClass(cell)}${cell.note ? " has-note" : ""}" onclick="goSchoolSheet(${c.id}, ${s.school_id})"
         oncontextmenu="openCellMenu(event, ${c.id}, ${s.school_id})"
-        title="${esc(c.title)}${cell.note ? "\n" + esc(cell.note) : ""}\n우클릭: 단계 바꾸기">${esc(cell.status)}</td>`;
+        title="${esc(c.title)}${cell.note ? "\n" + esc(cell.note) : ""}">${esc(cell.status)}</td>`;
     }).join("")}
     <td class="mx-left">${schoolLeft(s) || ""}</td>
   </tr>`).join("");
