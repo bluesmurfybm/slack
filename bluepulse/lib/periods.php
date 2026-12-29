@@ -196,11 +196,12 @@ function bpulse_members_put(PDO $pdo, int $periodId, array $ids): void {
     foreach ($ids as $id) $ins->execute([$periodId, $id]);
 }
 
-/** 대상자로 고를 수 있는 포털 계정. 봇 계정은 뺀다. */
+/** 대상자로 고를 수 있는 포털 계정. 봇 계정과, 다른 계정에 합친 계정은 뺀다. */
 function bpulse_candidates(PDO $pdo): array {
     $rows = $pdo->query("SELECT u.id, u.name, u.email, b.joined_on, d.name AS dept FROM portal_users u
                           LEFT JOIN bpulse_person b ON b.user_id = u.id LEFT JOIN bpulse_dept d ON d.user_id = u.id ORDER BY u.name, u.id")->fetchAll(PDO::FETCH_ASSOC);
-    return array_values(array_filter($rows, static fn (array $u) => !portal_bot_is_email($u['email'])));
+    $merged = bpulse_alias_map($pdo);
+    return array_values(array_filter($rows, static fn (array $u) => !portal_bot_is_email($u['email']) && !isset($merged[$u['id']])));
 }
 
 /** 입사일을 저장한다. 보낸 사람만 바뀌고, 빈 값이면 지운다. @param mixed $in {portal_users.id: 'YYYY-MM-DD'|null} */

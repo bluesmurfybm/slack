@@ -62,15 +62,17 @@ function bpulse_cands(PDO $pdo, int $periodId): array {
     }
 
     $saved = array_column(bpulse_rows($pdo, 'SELECT author, user_id FROM bpulse_git_map'), 'user_id', 'author');
+    $main = bpulse_alias_map($pdo);
     $byName = $byMail = [];
     foreach (bpulse_candidates($pdo) as $u) {
         $byName[$u['name']][] = (int)$u['id'];
         $byMail[strtolower($u['email'])] = (int)$u['id'];
     }
+    foreach (bpulse_aliases($pdo) as $a) $byMail[strtolower($a['alias_email'])] = $a['user_id'];
     foreach ($authors as $key => &$a) {
         $same = $byName[$a['name']] ?? [];
         $a['saved'] = array_key_exists($key, $saved);
-        $a['user_id'] = isset($saved[$key]) ? (int)$saved[$key] : null;
+        $a['user_id'] = isset($saved[$key]) ? $main[$saved[$key]] ?? (int)$saved[$key] : null;
         $a['suggest'] = $byMail[$key] ?? (count($same) === 1 ? $same[0] : null);   // 동명이인이면 추천하지 않는다
     }
     unset($a);

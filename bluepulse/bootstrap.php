@@ -11,6 +11,7 @@ require_once __DIR__ . '/lib/shares.php';
 require_once __DIR__ . '/lib/weights.php';
 require_once __DIR__ . '/lib/periods.php';
 require_once __DIR__ . '/lib/collect.php';
+require_once __DIR__ . '/lib/aliases.php';
 require_once __DIR__ . '/lib/score.php';
 require_once __DIR__ . '/lib/builds.php';
 require_once __DIR__ . '/lib/cands.php';

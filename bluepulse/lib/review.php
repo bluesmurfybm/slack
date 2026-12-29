@@ -187,6 +187,7 @@ function bpulse_review_clear(PDO $pdo, int $periodId): void {
 
 /** 이 사람이 평가위원이고 지금 열려 있는 평가. 없으면 그 사람에게는 이 기능이 없는 것과 같다. */
 function bpulse_review_mine(PDO $pdo, int $userId): array {
+    $userId = bpulse_main_id($pdo, $userId);
     $out = [];
     foreach (bpulse_rows($pdo, "SELECT p.id, p.title FROM bpulse_review r JOIN bpulse_period p ON p.id = r.period_id
                                   JOIN bpulse_review_person x ON x.period_id = r.period_id AND x.role = 'judge' AND x.user_id = ?
@@ -203,6 +204,7 @@ function bpulse_review_mine(PDO $pdo, int $userId): array {
 
 /** 위원의 답변 저장. 다시 내면 바뀐다. */
 function bpulse_review_submit(PDO $pdo, int $judgeId, array $in): void {
+    $judgeId = bpulse_main_id($pdo, $judgeId);
     $review = array_column(bpulse_review_mine($pdo, $judgeId), null, 'period')[is_int($in['period'] ?? null) ? $in['period'] : 0] ?? null;
     if (!$review) throw new BpulseError('열려 있지 않은 평가입니다', 409);
     if ($review['closed']) throw new BpulseError('마감일이 지나 저장할 수 없습니다', 409);

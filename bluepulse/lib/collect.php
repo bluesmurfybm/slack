@@ -28,6 +28,7 @@ function bpulse_collect(PDO $pdo, array $period, array $users, array $codes): ar
         $out['na'][(int)$u['id']] = [];
     }
     if (!$users) return $out;
+    $users = bpulse_with_accounts($pdo, $users);
 
     $sources = [
         'bpulse_from_workhub' => ['W1'],
@@ -78,10 +79,26 @@ function bpulse_marks(array $list): string {
     return implode(',', array_fill(0, count($list), '?'));
 }
 
-/** @return array<string, int> 소문자 이메일 → portal_users.id */
+/** 같은 사람으로 이은 계정까지 accounts 에 담는다. 첫 번째가 평가에 쓰는 계정이다. */
+function bpulse_with_accounts(PDO $pdo, array $users): array {
+    $more = [];
+    foreach (bpulse_rows($pdo, 'SELECT a.user_id AS main_id, u.id, u.email, u.gmail_user FROM bpulse_alias a JOIN portal_users u ON u.id = a.alias_id ORDER BY u.id') as $r) $more[(int)$r['main_id']][] = $r;
+    foreach ($users as &$u) $u['accounts'] = [$u, ...($more[(int)$u['id']] ?? [])];
+    unset($u);
+    return $users;
+}
+
+/** @return array<int, int> 계정의 portal_users.id → 평가에 쓰는 계정의 portal_users.id */
+function bpulse_by_account(array $users): array {
+    $map = [];
+    foreach ($users as $u) foreach ($u['accounts'] as $a) $map[(int)$a['id']] = (int)$u['id'];
+    return $map;
+}
+
+/** @return array<string, int> 소문자 이메일 → 평가에 쓰는 계정의 portal_users.id */
 function bpulse_by_email(array $users): array {
     $map = [];
-    foreach ($users as $u) $map[strtolower(trim($u['email']))] = (int)$u['id'];
+    foreach ($users as $u) foreach ($u['accounts'] as $a) $map[strtolower(trim($a['email']))] = (int)$u['id'];
     return $map;
 }
 
@@ -99,8 +116,9 @@ function bpulse_is_ai(string $text): bool {
  * 그것도 마지막 수정 시각으로 추정한 값이라 근거에 표시한다. */
 function bpulse_from_workhub(PDO $pdo, array $period, array $users, array $want): array {
     $map = [];
+    $main = bpulse_by_account($users);
     foreach (bpulse_rows($pdo, "SELECT slack_id, user_id FROM bpulse_slack_map WHERE user_id IS NOT NULL") as $r) {
-        $map[$r['slack_id']] = (int)$r['user_id'];
+        $map[$r['slack_id']] = $main[$r['user_id']] ?? (int)$r['user_id'];
     }
     $na = [];
     foreach ($users as $u) {
@@ -186,14 +204,15 @@ function bpulse_from_mail(PDO $pdo, array $period, array $users, array $want): a
         foreach ($r as $mail) if ($mail) $inside[strtolower(trim($mail))] = true;
     }
     $owner = [];
-    foreach ($users as $u) $owner[strtolower(trim($u['gmail_user'] ?: $u['email']))] = (int)$u['id'];
+    foreach ($users as $u) foreach ($u['accounts'] as $a) $owner[strtolower(trim($a['gmail_user'] ?: $a['email']))] = (int)$u['id'];
     $accounts = array_map('strval', array_keys($owner));
 
     $linked = [];
     foreach (bpulse_rows($pdo, "SELECT DISTINCT account FROM gmail_mails") as $r) $linked[strtolower($r['account'])] = true;
+    $has = array_flip(array_intersect_key($owner, $linked));   // 계정이 둘이면 하나만 연결되어 있어도 된다
     $na = [];
-    foreach ($owner as $account => $uid) {
-        if (!isset($linked[$account])) $na[$uid] = '포털에 Gmail 이 연결되지 않았습니다';
+    foreach ($owner as $uid) {
+        if (!isset($has[$uid])) $na[$uid] = '포털에 Gmail 이 연결되지 않았습니다';
     }
 
     $from = strtotime($period['start_date'] . ' 00:00:00');
@@ -246,11 +265,12 @@ function bpulse_from_playbooks(PDO $pdo, array $period, array $users, array $wan
 }
 
 function bpulse_from_coach(PDO $pdo, array $period, array $users, array $want): array {
+    $main = bpulse_by_account($users);
     $events = [];
     foreach (bpulse_rows($pdo, "SELECT user_id, title, created_at FROM slackai_coach_runs
                                  WHERE handling <> 'unknown' AND wrong = 0 AND created_at BETWEEN ? AND ? ORDER BY id",
                          bpulse_span($period)) as $r) {
-        $events[] = [(int)$r['user_id'], 'AX2', bpulse_event($r['created_at'], $r['title'])];
+        $events[] = [$main[$r['user_id']] ?? (int)$r['user_id'], 'AX2', bpulse_event($r['created_at'], $r['title'])];
     }
     return ['events' => $events];
 }

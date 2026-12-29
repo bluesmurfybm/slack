@@ -1,4 +1,4 @@
-const state = { periods: [], period: null, people: [], results: [], shares: [], review: null, slack: [], leaves: [], person: null, bonus: null };
+const state = { periods: [], period: null, people: [], results: [], shares: [], review: null, slack: [], leaves: [], aliases: [], person: null, bonus: null };
 
 function renderPeriods() {
   $("periods").innerHTML = state.periods.map((p) =>
@@ -257,6 +257,38 @@ function renderLeaves() {
     : "<tbody><tr><td>적어 둔 휴직이 없습니다.</td></tr></tbody>";
 }
 
+/** 이름이 같은 계정이 둘이면 메일을 붙여 가른다 */
+function setPeople(list) {
+  const seen = {};
+  for (const u of list) seen[u.name] = (seen[u.name] || 0) + 1;
+  state.people = list.map((u) => (seen[u.name] > 1 ? { ...u, name: `${u.name} (${u.email})`, twin: true } : u));
+}
+
+function renderAliases() {
+  $("aliases").innerHTML = state.aliases.length
+    ? `<thead><tr><th>이름</th><th>평가에 쓰는 계정</th><th>합친 계정</th><th></th></tr></thead><tbody>` + state.aliases.map((a) =>
+      `<tr><td>${esc(a.name)}</td><td>${esc(a.email)}</td><td>${a.alias_name === a.name ? "" : esc(a.alias_name) + " "}${esc(a.alias_email)}</td>
+        <td><button type="button" class="link" data-id="${a.alias_id}">연결 끊기</button></td></tr>`).join("") + "</tbody>"
+    : "<tbody><tr><td>연결한 계정이 없습니다.</td></tr></tbody>";
+  const opts = '<option value="">고르기</option>' + [...state.people].sort((a, b) => !!b.twin - !!a.twin).map((u) => `<option value="${u.id}">${esc(u.twin ? u.name : `${u.name} (${u.email})`)}</option>`).join("");
+  $("aliasForm").user_id.innerHTML = $("aliasForm").alias_id.innerHTML = opts;
+  const twins = state.people.filter((u) => u.twin).map((u) => u.name);
+  $("aliasTwins").textContent = twins.length ? `이름이 같은 계정이 있습니다. 같은 분인지 확인해 주세요: ${twins.join(", ")}` : "";
+}
+
+/** 설정 탭의 목록을 모두 다시 그린다 */
+async function loadSettings() {
+  let people;
+  [people, state.slack, state.leaves, state.aliases] = await Promise.all([api("candidates"), api("slack-map"), api("leaves"), api("aliases")]);
+  setPeople(people);
+  $("leaveForm").user_id.innerHTML = '<option value="">고르기</option>' + state.people.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join("");
+  renderLeaves();
+  renderSlack();
+  renderJoined();
+  renderDepts();
+  renderAliases();
+}
+
 async function openPeriod(id) {
   state.bonus = null;
   state.period = await api("periods/" + id);
@@ -388,7 +420,7 @@ const start = run(async () => {
       if (!i.reportValidity()) return;   // 날짜를 덜 적으면 빈 값으로 읽힌다. 지운 것으로 여기지 않게 막는다
       joined[i.dataset.uid] = i.value || null;
     }
-    state.people = await api("candidates", "PUT", { joined });
+    setPeople(await api("candidates", "PUT", { joined }));
     renderJoined();
     if (state.period) await loadResults();
     say("입사일을 저장했습니다.");
@@ -396,7 +428,7 @@ const start = run(async () => {
   $("saveDepts").onclick = run(async () => {
     const depts = {};
     for (const i of $("depts").querySelectorAll("input")) depts[i.dataset.uid] = i.value.trim() || null;
-    state.people = await api("candidates", "PUT", { depts });
+    setPeople(await api("candidates", "PUT", { depts }));
     renderDepts();
     say("부서를 저장했습니다.");
   });
@@ -416,6 +448,23 @@ const start = run(async () => {
     if (state.period) await loadResults();
     say("휴직 기록을 지웠습니다.");
   });
+  const aliasChanged = async (text) => {
+    await loadSettings();
+    if (state.period) await openPeriod(state.period.id);
+    say(text);
+  };
+  $("aliasForm").onsubmit = run(async (e) => {
+    const f = e.target;
+    if (!mayLeave()) return;
+    await api("aliases", "POST", { user_id: Number(f.user_id.value), alias_id: Number(f.alias_id.value) });
+    await aliasChanged("두 계정을 연결했습니다. 점수에 바로 반영됩니다.");
+  });
+  $("aliases").onclick = run(async (e) => {
+    const id = e.target.dataset.id;
+    if (!id || !mayLeave() || !confirm("이 연결을 끊을까요? 합친 계정의 기록은 다시 따로 셉니다.")) return;
+    await api("aliases/" + id, "DELETE");
+    await aliasChanged("연결을 끊었습니다.");
+  });
   $("saveSlack").onclick = run(async () => {
     const map = {};
     $("slackMap").querySelectorAll("select").forEach((s) => { map[s.dataset.sid] = s.value ? Number(s.value) : null; });
@@ -425,13 +474,8 @@ const start = run(async () => {
     say("담당자 연결을 저장했습니다.");
   });
 
-  [state.periods, state.people, state.slack, state.leaves] = await Promise.all([api("periods"), api("candidates"), api("slack-map"), api("leaves")]);
-  $("leaveForm").user_id.innerHTML = '<option value="">고르기</option>' + state.people.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join("");
-  renderLeaves();
+  [state.periods] = await Promise.all([api("periods"), loadSettings()]);
   renderPeriods();
-  renderSlack();
-  renderJoined();
-  renderDepts();
   if (state.periods[0]) return openPeriod(state.periods[0].id);
   renderDetail();
 });

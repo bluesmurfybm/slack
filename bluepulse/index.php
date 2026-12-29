@@ -372,6 +372,18 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
         <button type="button" id="saveDepts">부서 저장</button>
       </section>
       <section class="card">
+        <h2>같은 사람 계정 연결</h2>
+        <p class="hint top">메일을 새로 등록해 포털 계정이 둘이 된 분을 한 사람으로 합칩니다. 두 계정의 기록을 함께 세고, 합친 계정은 대상자 목록에서 빠집니다.
+          합친 계정으로 로그인해도 그분에게 공유한 결과와 리더 평가가 보이므로, 같은 분인지 꼭 확인해 주세요. 원래 기록은 바뀌지 않아 언제든 끊을 수 있습니다.</p>
+        <p id="aliasTwins" class="warn"></p>
+        <div class="scroll"><table id="aliases"></table></div>
+        <form id="aliasForm" class="row">
+          <label>평가에 쓸 계정 <select name="user_id" required></select></label>
+          <label>합칠 계정 <select name="alias_id" required></select></label>
+          <button type="submit">연결</button>
+        </form>
+      </section>
+      <section class="card">
         <h2>WorkHub 담당자 연결</h2>
         <p class="hint top">유지보수 실적은 여기서 저장한 연결로만 세며, 모든 평가에 함께 쓰입니다. 이름이 같은 사람은 미리 골라 두었으니 확인하고 저장해 주세요.</p>
         <div id="slackMap" class="map"></div>

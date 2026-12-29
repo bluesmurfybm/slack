@@ -67,6 +67,7 @@ function bpulse_route(array $ctx, array $req): array {
         'periods' => bpulse_route_periods($ctx, $req),
         'slack-map' => bpulse_route_slack_map($ctx, $req),
         'leaves' => bpulse_route_leaves($ctx, $req),
+        'aliases' => bpulse_route_aliases($ctx, $req),
         'candidates' => bpulse_route_candidates($ctx, $req),
         default => throw new BpulseError('없는 API 입니다', 404),
     };

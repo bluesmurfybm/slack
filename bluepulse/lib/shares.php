@@ -9,6 +9,7 @@ const BPULSE_DEPTHS = ['total', 'indicators', 'evidence'];   // 얕은 것부터
  * 같은 결과가 여러 길로 왔으면(본인 공유 + 전체 공개) 가장 자세한 것 하나만, 깊이가 같으면 나중 것을 준다.
  */
 function bpulse_shares_for(PDO $pdo, int $userId): array {
+    $userId = bpulse_main_id($pdo, $userId);
     $st = $pdo->prepare("SELECT s.*, p.title, p.start_date, p.end_date, u.name AS subject_name
                            FROM bpulse_share s
                            JOIN bpulse_period p ON p.id = s.period_id

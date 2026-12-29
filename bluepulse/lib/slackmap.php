@@ -3,8 +3,9 @@
 
 function bpulse_slack_people(PDO $pdo): array {
     $saved = [];
+    $main = bpulse_alias_map($pdo);
     foreach (bpulse_rows($pdo, "SELECT slack_id, user_id FROM bpulse_slack_map") as $r) {
-        $saved[$r['slack_id']] = $r['user_id'] === null ? null : (int)$r['user_id'];
+        $saved[$r['slack_id']] = $r['user_id'] === null ? null : $main[$r['user_id']] ?? (int)$r['user_id'];
     }
     $byName = [];
     foreach (bpulse_candidates($pdo) as $u) $byName[$u['name']][] = (int)$u['id'];

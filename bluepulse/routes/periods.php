@@ -175,6 +175,19 @@ function bpulse_route_candidates(array $ctx, array $req): array {
 }
 
 /**
+ *   GET    /aliases        같은 사람으로 이은 계정
+ *   POST   /aliases        잇기 {user_id: 평가에 쓸 계정, alias_id: 합칠 계정}
+ *   DELETE /aliases/{id}   끊기(합친 계정의 portal_users.id)
+ */
+function bpulse_route_aliases(array $ctx, array $req): array {
+    $path = $req['method'] . ' ' . implode('/', array_slice($req['seg'], 1));
+    if ($path === 'POST ') bpulse_alias_add($ctx['pdo'], $req['body']);
+    elseif (preg_match('#^DELETE (\d+)$#', $path, $m)) bpulse_alias_delete($ctx['pdo'], (int)$m[1]);
+    elseif ($path !== 'GET ') throw new BpulseError('없는 API 입니다', 404);
+    return bpulse_json(bpulse_aliases($ctx['pdo']), $path === 'POST ' ? 201 : 200);
+}
+
+/**
  *   GET    /leaves        휴직 기간
  *   POST   /leaves        더하기 {user_id, start_on, end_on}
  *   DELETE /leaves/{id}   지우기
