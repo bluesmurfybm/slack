@@ -112,6 +112,9 @@ function db($reconnect = false) {
               'archived' => "TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=보관(archived)'"] as $col => $def) {
         add_column_if_missing($pdo, "ALTER TABLE `requests` ADD COLUMN `$col` $def");
     }
+    // 완료로 바뀐 시각. done(사람이 적는 완료일)은 절반이 비어 있어 sync.php 가 따로 남긴다
+    add_column_if_missing($pdo, "ALTER TABLE `requests` ADD COLUMN `closed` INT UNSIGNED NULL COMMENT '완료로 바뀐 unixtime(완료가 아니면 NULL)'");
+    add_column_if_missing($pdo, "ALTER TABLE `requests` ADD COLUMN `closed_est` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=closed 가 추정값(기록을 시작하기 전에 완료된 티켓)'");
     // 백필: board 미설정 기존 행 = 블루소프트(현행 리스트)
     $blueId = $cfg['list_id'];
     $pdo->prepare("UPDATE requests SET list_id=?, board='블루소프트' WHERE board='' OR board IS NULL")->execute([$blueId]);

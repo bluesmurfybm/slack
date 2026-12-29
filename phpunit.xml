@@ -26,6 +26,9 @@
         <testsuite name="slackai">
             <directory suffix="_test.php">slackai/tests</directory>
         </testsuite>
+        <testsuite name="bluepulse">
+            <directory suffix="_test.php">bluepulse/tests</directory>
+        </testsuite>
         <testsuite name="bluecluster">
             <directory suffix="_test.php">bluecluster/tests</directory>
         </testsuite>
