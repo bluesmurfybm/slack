@@ -247,6 +247,13 @@ function portal_db() {
     add_column_if_missing($pdo, "ALTER TABLE `portal_users`
         ADD COLUMN `tile_collapsed` VARCHAR(255) NULL
         COMMENT '접어 둔 카드 묶음 id(콤마로 이음). 비면 모두 펼침' AFTER `tile_order`");
+    // 업무 시스템 보기 방식과 즐겨찾기. 둘 다 사람마다 다르다 — core/board.php::board_tile_view()
+    add_column_if_missing($pdo, "ALTER TABLE `portal_users`
+        ADD COLUMN `tile_view` VARCHAR(20) NULL
+        COMMENT '업무 시스템 보기: card|mini|icon|list|board. 비면 card' AFTER `tile_collapsed`");
+    add_column_if_missing($pdo, "ALTER TABLE `portal_users`
+        ADD COLUMN `tile_favs` VARCHAR(255) NULL
+        COMMENT '즐겨찾는 업무 시스템(key 를 콤마로 이음, 적힌 순서대로 보인다)' AFTER `tile_view`");
 
     // -----------------------------------------------------------------
     // 웹 푸시 알림 — core/push.php 가 읽고 쓴다

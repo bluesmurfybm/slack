@@ -60,6 +60,9 @@ $__collapsed = array_values(array_filter(array_map(
     'intval',
     explode(',', (string)($__u['tile_collapsed'] ?? ''))
 )));
+// 보기 방식과 즐겨찾기도 사람마다 다르다.
+$__tileView = board_tile_view($__u);
+$__tileFavs = board_tile_favs($__u, $__systems);
 // 카드 배지(안 읽은 알림 수). 처음부터 그려야 숫자가 뒤늦게 튀어나오지 않는다.
 // 어느 카드에 붙일지는 worksystems.json 의 "badge" — core/push.php::push_tile_badges.
 require_once __DIR__ . '/core/push.php';
@@ -84,7 +87,7 @@ $__notice = need_login_notice(isset($_GET['need_login']) ? (string)$_GET['need_l
 <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
 <link rel="stylesheet" href="styles/topbar.css?v=<?= (int)@filemtime(__DIR__ . '/styles/topbar.css') ?>">
-<link rel="stylesheet" href="styles/default.css">
+<link rel="stylesheet" href="styles/default.css?v=<?= (int)@filemtime(__DIR__ . '/styles/default.css') ?>">
 <link rel="stylesheet" href="styles/chatbot.css">
 <link rel="stylesheet" href="styles/board.css">
 <link rel="stylesheet" href="styles/wxfx.css">
@@ -208,14 +211,35 @@ $__notice = need_login_notice(isset($_GET['need_login']) ? (string)$_GET['need_l
 
     <!-- 알림판과 타일은 하는 일이 다르다(읽는 곳 / 가는 곳). 구역 이름과
          가는 선 하나로 경계를 준다 — 색을 더 쓰면 화면이 시끄러워진다. -->
-    <div class="sec">
+    <div class="sec sec--tiles">
       <h2>업무 시스템</h2>
       <span class="sec-hint">카드를 끌어 순서를 바꿀 수 있습니다</span>
       <!-- ::after 가 가는 선이라 그 뒤로 못 넣는다. order 로 맨 오른쪽에 세운다. -->
       <button type="button" class="sec-reset" id="tileResetBtn" onclick="resetTileOrder()"
               title="카드 순서를 제목순으로 되돌립니다" hidden>기본 순서로</button>
+      <div class="tile-tools">
+        <label class="tile-find">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M20 20l-4-4"/></svg>
+          <input type="search" id="tileFind" autocomplete="off" placeholder="이름이나 하는 일로 찾기"
+                 aria-label="업무 시스템 찾기" oninput="filterTiles()">
+        </label>
+        <div class="tile-views" role="group" aria-label="보기 방식">
+<?php foreach ([
+    'card'  => ['카드', 'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z'],
+    'mini'  => ['작은 카드', 'M3 5h8v5H3z M13 5h8v5h-8z M3 14h8v5H3z M13 14h8v5h-8z'],
+    'icon'  => ['아이콘', 'M4 4h2v2h-2z M11 4h2v2h-2z M18 4h2v2h-2z M4 11h2v2h-2z M11 11h2v2h-2z M18 11h2v2h-2z M4 18h2v2h-2z M11 18h2v2h-2z M18 18h2v2h-2z'],
+    'list'  => ['목록', 'M4 6h.01 M4 12h.01 M4 18h.01 M9 6h11 M9 12h11 M9 18h11'],
+    'board' => ['묶음판', 'M3 4h5v16H3z M10 4h5v11h-5z M17 4h4v7h-4z'],
+] as $__k => [$__label, $__path]): ?>
+          <button type="button" data-view="<?= $__k ?>" onclick="setTileView('<?= $__k ?>')"
+                  title="<?= $__label ?>" aria-label="<?= $__label ?>"
+                  aria-pressed="<?= $__k === $__tileView ? 'true' : 'false' ?>"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="<?= $__path ?>"/></svg><span><?= $__label ?></span></button>
+<?php endforeach; ?>
+        </div>
+      </div>
     </div>
-    <div class="grid" id="tiles"></div>
+    <div id="tiles"></div>
+    <p class="tile-none" id="tileNone" role="status" hidden>찾는 말에 맞는 시스템이 없습니다. 다른 말로 찾아보세요.</p>
   </div>
 
   <!-- 공지 목록 -->
@@ -581,6 +605,9 @@ let TILE_PREVIEWS = <?= json_encode($__tilePreviews ?: new stdClass(), JSON_UNES
 let TILE_ASSIGN = <?= json_encode($__tileAssign ?: new stdClass(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
 // 접어 둔 묶음 id. 사람마다 다르다.
 let TILE_COLLAPSED = <?= json_encode($__collapsed) ?>;
+// 보기 방식(card|mini|icon|list|board)과 즐겨찾는 카드 key 목록. 둘 다 사람마다 다르다.
+let TILE_VIEW = <?= json_encode($__tileView) ?>;
+let TILE_FAVS = <?= json_encode($__tileFavs) ?>;
 
 /* 모듈에서 미로그인으로 튕겨 온 경우에만 채워진다(?need_login=<key>) */
 const NOTICE = <?= json_encode($__notice, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
@@ -623,10 +650,9 @@ async function doLogin(){
     if(!r.ok) throw 0;
     if(saveId) localStorage.setItem(SAVED_EMAIL_KEY,email);
     else localStorage.removeItem(SAVED_EMAIL_KEY);
-    current=await r.json();
-    document.getElementById("login").classList.add("hidden");
-    document.getElementById("app").classList.remove("hidden");
-    renderShell(); enterApp();
+    // 카드 순서·묶음·즐겨찾기 같은 개인 설정은 서버가 페이지에 실어 준다. 로그인 전에 받은
+    // 페이지에는 비어 있으므로 새로 읽는다 — 빈 값 위에서 별을 누르면 저장해 둔 것을 덮어쓴다.
+    location.reload();
   }catch(e){ toast("이메일 또는 비밀번호가 올바르지 않습니다"); }
 }
 
@@ -1086,7 +1112,7 @@ async function togglePushDevice(){
   await renderPushDevice();
 }
 
-const arrow=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H8M17 7v9"/></svg>`;
+const starIcon=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/></svg>`;
 const plusIcon=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
 
 
@@ -1094,15 +1120,23 @@ const plusIcon=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 // 모르는 key 가 오면 plusIcon 으로 그려 타일이 통째로 사라지지는 않게 한다.
 const ICONS = <?= json_encode(work_system_icons(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
 
-/* 카드 한 장. 대시보드와 관리 화면이 같은 모양을 써야 해서 따로 뺐다. */
+/* 카드 한 장. 보기 방식이 달라도 마크업은 하나고, 모양은 #tiles 의 v-* 클래스가 정한다
+   (styles/default.css '보기 방식'). 별은 링크 안에 둘 수 없어 링크와 나란히 놓는다. */
 function tileHTML(s){
+  const fav = TILE_FAVS.includes(s.key);
+  // 묶음 하나가 전부 'Coursemos …' 라 앞말이 이름을 가린다. 촘촘한 보기에서 흐리게 하려고 가른다.
+  const pre = s.label.startsWith("Coursemos ") ? "Coursemos " : "";
   return `
-    <a class="tile" href="${esc(s.url)}" target="_blank" rel="noopener"
-       draggable="false" data-key="${esc(s.key)}">
-      <span class="go">${arrow}</span>
-      <span class="ic" style="background:${esc(s.color || "#5A667F")}">${s.icon || ICONS[s.key] || plusIcon}${s.badge ? tileBadgeHTML(TILE_BADGES[s.key], s.key) : ""}</span>
-      <div><h3>${esc(s.label)}</h3><p>${esc(s.desc || "")}</p></div>
-    </a>`;
+    <div class="tile" data-key="${esc(s.key)}">
+      <a class="tile-link" href="${esc(s.url)}" target="_blank" rel="noopener" draggable="false"
+         title="${esc(s.desc || "")}">
+        <span class="ic" style="background:${esc(s.color || "#5A667F")}">${s.icon || ICONS[s.key] || plusIcon}${s.badge ? tileBadgeHTML(TILE_BADGES[s.key], s.key) : ""}</span>
+        <div class="tile-tx"><h3>${pre ? `<span class="tile-pre">${pre}</span>` : ""}${esc(s.label.slice(pre.length))}</h3><p>${esc(s.desc || "")}</p></div>
+      </a>
+      <button type="button" class="tile-star" aria-pressed="${fav}" onclick="toggleTileFav(this)"
+              title="${fav ? "즐겨찾기 해제" : "즐겨찾기에 추가"}"
+              aria-label="${esc(s.label)} ${fav ? "즐겨찾기 해제" : "즐겨찾기에 추가"}">${starIcon}</button>
+    </div>`;
 }
 
 /* 카드 아이콘 오른쪽 위 숫자 — 그 시스템에서 온 안 읽은 알림 수.
@@ -1138,8 +1172,10 @@ function paintTileBadges(tiles){
 const soonHTML = `
     <div class="tile soon">
       <span class="badge-soon">준비중</span>
-      <span class="ic">${plusIcon}</span>
-      <div><h3>추가 예정</h3><p>새로운 사내 시스템이 이 자리에 추가됩니다.</p></div>
+      <div class="tile-link">
+        <span class="ic">${plusIcon}</span>
+        <div><h3>추가 예정</h3><p>새로운 사내 시스템이 이 자리에 추가됩니다.</p></div>
+      </div>
     </div>`;
 
 /*
@@ -1149,6 +1185,9 @@ const soonHTML = `
  * 나누기만 한다 — 각자 정해 둔 순서가 묶음 안에서 그대로 보인다.
  * 어느 묶음에도 안 든 카드는 맨 끝 '기타' 로 모은다. 없애면 관리자가
  * 새 카드를 넣어 주기 전까지 그 카드로 갈 길이 사라진다.
+ *
+ * 즐겨찾기(id "fav")는 맨 앞에 **한 번 더** 보여 준다. 원래 묶음에서 빼지 않는다 —
+ * 빼면 늘 있던 자리에서 카드가 사라져 찾게 된다.
  */
 function groupedTiles(){
   const buckets = TILE_GROUPS.map(g => ({ id:g.id, name:g.name, items:[] }));
@@ -1159,59 +1198,128 @@ function groupedTiles(){
     const b = byId[TILE_ASSIGN[s.key]];
     (b ? b.items : rest).push(s);
   });
-  if(rest.length) buckets.push({ id:null, name:"기타", items:rest });
+  if(rest.length) buckets.push({ id:null, name:TILE_GROUPS.length ? "기타" : "전체", items:rest });
+  const favs = TILE_FAVS.map(k => SYSTEMS.find(s => s.key === k)).filter(Boolean);
+  if(favs.length) buckets.unshift({ id:"fav", name:"즐겨찾기", items:favs });
   return buckets;
+}
+
+// 즐겨찾기·기타는 묶음 id 가 없어 계정에 남기지 않는다. 이 화면에 있는 동안만 기억한다.
+const TILE_CLOSED_HERE = new Set();
+function isTileGroupClosed(gid){
+  return /^\d+$/.test(gid) ? TILE_COLLAPSED.includes(+gid) : TILE_CLOSED_HERE.has(gid);
 }
 
 function renderTiles(){
   const box = document.getElementById("tiles");
-
-  // 묶음을 쓰지 않으면 지금까지처럼 한 판에 늘어놓는다. 안 쓰는 기능이
-  // 화면을 바꾸지 않게 — 묶음을 만들기 전에는 예전과 글자 하나 다르지 않다.
-  if(!TILE_GROUPS.length){
-    box.className = "grid";
-    box.innerHTML = SYSTEMS.map(tileHTML).join("") + soonHTML;
-    enableTileReorder(box);
-    document.getElementById("tileResetBtn").hidden = !TILE_ORDERED;
-    return;
-  }
+  const groups = groupedTiles();
+  // 묶음도 즐겨찾기도 안 쓰면 제목 줄 없이 예전처럼 한 판에 늘어놓는다.
+  const plain = !TILE_GROUPS.length && groups.length < 2;
 
   box.className = "tilegroups";
-  box.innerHTML = groupedTiles().map(g => {
+  box.innerHTML = groups.map(g => {
     const gid = g.id === null ? "" : String(g.id);
-    const off = g.id !== null && TILE_COLLAPSED.indexOf(g.id) >= 0;
+    const off = !plain && isTileGroupClosed(gid);
     return `
     <section class="tg${off ? " collapsed" : ""}" data-gid="${esc(gid)}">
-      <button type="button" class="tg-head" onclick="toggleTileGroup(this)"
+      ${plain ? "" : `<button type="button" class="tg-head" onclick="toggleTileGroup(this)"
               aria-expanded="${off ? "false" : "true"}">
         <span class="tg-caret">&#9662;</span>
         <span class="tg-name">${esc(g.name)}</span>
         <span class="tg-count">${g.items.length}</span>
-      </button>
-      <div class="grid tg-grid">${g.items.map(tileHTML).join("")}</div>
+      </button>`}
+      <div class="grid tg-grid">${g.items.map(tileHTML).join("")}${plain ? soonHTML : ""}</div>
     </section>`;
-  }).join("") + `<div class="grid tg-tail">${soonHTML}</div>`;
+  }).join("") + (plain ? "" : `<div class="grid tg-tail">${soonHTML}</div>`);
 
   // 끌어 놓기는 **묶음 안에서만** 된다. 상자마다 따로 걸면 그 상자 밖으로는
   // 자리표시가 넘어가지 않는다(enableTileReorder 가 box 안만 본다).
   // 다른 묶음으로 옮기는 것은 전사 배치라 관리 화면에서 관리자만 한다.
   box.querySelectorAll(".tg-grid").forEach(enableTileReorder);
   document.getElementById("tileResetBtn").hidden = !TILE_ORDERED;
+  paintTileView();
+  filterTiles();
 }
 
 /* 묶음 접기. 사람마다 다른 값이라 계정에 남긴다. */
 function toggleTileGroup(btn){
   const sec = btn.closest(".tg");
-  const gid = sec.dataset.gid ? parseInt(sec.dataset.gid, 10) : null;
+  const gid = sec.dataset.gid;
   const off = sec.classList.toggle("collapsed");
   btn.setAttribute("aria-expanded", off ? "false" : "true");
-  if(gid === null) return;                       // '기타' 는 기억하지 않는다
+  if(!/^\d+$/.test(gid)){                        // 즐겨찾기·기타
+    off ? TILE_CLOSED_HERE.add(gid) : TILE_CLOSED_HERE.delete(gid);
+    return;
+  }
   TILE_COLLAPSED = off
-    ? TILE_COLLAPSED.concat([gid])
-    : TILE_COLLAPSED.filter(x => x !== gid);
+    ? TILE_COLLAPSED.concat([+gid])
+    : TILE_COLLAPSED.filter(x => x !== +gid);
   // 접는 것은 되돌리기 쉬운 일이라 실패해도 조용히 둔다. 화면은 이미 접혔다.
   bapi("api/me.php", {method:"PUT", body:JSON.stringify({tile_collapsed:TILE_COLLAPSED})})
     .catch(() => {});
+}
+
+// ---- 보기 방식 · 찾기 · 즐겨찾기 ---------------------------------------
+function paintTileView(){
+  const box = document.getElementById("tiles");
+  box.className = box.className.replace(/\s*\bv-\w+/g, "") + " v-" + TILE_VIEW;
+  document.querySelectorAll(".tile-views button").forEach(b =>
+    b.setAttribute("aria-pressed", b.dataset.view === TILE_VIEW ? "true" : "false"));
+}
+function setTileView(v){
+  if(v === TILE_VIEW) return;
+  TILE_VIEW = v;
+  paintTileView();
+  bapi("api/me.php", {method:"PUT", body:JSON.stringify({tile_view:v})})
+    .catch(() => toast("보기 방식을 저장하지 못했습니다"));
+}
+
+/* 찾기. 카드를 다시 그리지 않고 가리기만 한다. 찾는 동안에는 접어 둔 묶음도 펼쳐
+   보이고, 같은 카드가 두 번 나오지 않게 즐겨찾기 묶음은 숨긴다. */
+function filterTiles(){
+  const q = document.getElementById("tileFind").value.trim().toLowerCase();
+  const box = document.getElementById("tiles");
+  box.classList.toggle("searching", !!q);
+  let total = 0;
+  box.querySelectorAll(".tg").forEach(sec => {
+    let n = 0;
+    sec.querySelectorAll(".tile:not(.soon)").forEach(t => {
+      const s = SYSTEMS.find(x => x.key === t.dataset.key);
+      const hit = !q || (s.label + " " + (s.desc || "")).toLowerCase().includes(q);
+      t.hidden = !hit;
+      if(hit) n++;
+    });
+    sec.hidden = !!q && (!n || sec.dataset.gid === "fav");
+    const count = sec.querySelector(".tg-count");
+    if(count) count.textContent = n;
+    if(!sec.hidden) total += n;
+  });
+  document.getElementById("tileNone").hidden = !q || total > 0;
+}
+
+function toggleTileFav(btn){
+  const tile = btn.closest(".tile"), key = tile.dataset.key;
+  const inFav = tile.closest(".tg").dataset.gid === "fav";
+  const top = tile.getBoundingClientRect().top;
+  const next = TILE_FAVS.includes(key) ? TILE_FAVS.filter(k => k !== key) : TILE_FAVS.concat([key]);
+  saveTileFavs(next);
+  if(inFav) return;
+  // 맨 앞에 즐겨찾기 줄이 생기거나 사라져도 방금 누른 카드가 제자리에 보이게 한다.
+  const again = document.querySelector(`#tiles .tg:not([data-gid="fav"]) .tile[data-key="${key}"]`);
+  if(!again) return;
+  window.scrollBy(0, again.getBoundingClientRect().top - top);
+  again.querySelector(".tile-star").focus({preventScroll:true});
+}
+async function saveTileFavs(next){
+  const before = TILE_FAVS;
+  TILE_FAVS = next;
+  renderTiles();
+  try{
+    await bapi("api/me.php", {method:"PUT", body:JSON.stringify({tile_favs:next})});
+  }catch(e){
+    toast("즐겨찾기를 저장하지 못했습니다");
+    if(TILE_FAVS === next){ TILE_FAVS = before; renderTiles(); }
+  }
 }
 
 // ---- 카드 순서 바꾸기 --------------------------------------------------
@@ -1241,7 +1349,9 @@ function enableTileReorder(box){
 
   box.addEventListener("pointerdown", e => {
     const tile = e.target.closest(".tile:not(.soon)");
-    if(!tile || e.button !== 0) return;
+    if(!tile || e.button !== 0 || e.target.closest(".tile-star")) return;
+    // 찾는 중에는 가려진 카드가 있어 어디에 놓이는지 알 수 없다.
+    if(document.getElementById("tiles").classList.contains("searching")) return;
     drag = tile; moved = false; startX = e.clientX; startY = e.clientY;
   });
 
@@ -1292,7 +1402,11 @@ function enableTileReorder(box){
     });
     if(!over) return;
     const r = over.getBoundingClientRect();
-    const ref = (e.clientX - r.left) > r.width/2 ? over.nextSibling : over;
+    // 한 줄에 하나씩 서는 보기(목록·묶음판)는 위아래로 가른다.
+    const after = TILE_VIEW === "list" || TILE_VIEW === "board"
+      ? (e.clientY - r.top) > r.height/2
+      : (e.clientX - r.left) > r.width/2;
+    const ref = after ? over.nextSibling : over;
     if(ref !== ph) box.insertBefore(ph, ref);
   });
 
@@ -1314,7 +1428,10 @@ function enableTileReorder(box){
     if(!wasMoved) return;              // 그냥 눌렀다 뗀 것 — 링크가 열리게 둔다
     justDragged = true;
     setTimeout(() => { justDragged = false; }, 100);
-    if(save) saveTileOrder();
+    if(!save) return;
+    if(box.closest(".tg").dataset.gid === "fav"){
+      saveTileFavs([...box.querySelectorAll(".tile")].map(t => t.dataset.key));
+    }else saveTileOrder();
   };
   box.addEventListener("pointerup", () => finish(true));
   // 끌기가 중간에 끊긴 것(창 밖으로 나감 등)은 저장하지 않는다.
@@ -1322,7 +1439,8 @@ function enableTileReorder(box){
 }
 
 async function saveTileOrder(){
-  const keys = [...document.querySelectorAll("#tiles .tile:not(.soon)")]
+  // 즐겨찾기에 한 번 더 나온 카드는 뺀다. 그 순서는 saveTileFavs() 가 따로 남긴다.
+  const keys = [...document.querySelectorAll('#tiles .tg:not([data-gid="fav"]) .tile:not(.soon)')]
                  .map(t => t.dataset.key);
   // 바꾼 순서를 SYSTEMS 에도 반영한다. 끌어 놓기는 DOM 만 바꾸는데, 이 화면은
   // 로그인·대시보드·마이페이지가 한 페이지라 renderTiles() 가 다시 불릴 일이
@@ -3108,7 +3226,7 @@ async function askBot(text, retried){
 
 /* ---- 로그인 여부는 PHP가 이미 판단해서 화면/현재사용자(current)를 내려줬다 ----
    반드시 스크립트의 모든 선언(const/let/function) 다음, 맨 마지막에 실행해야 한다.
-   위쪽에서 실행하면 아직 초기화 안 된 뒤쪽의 const/let(arrow, toastT 등)을
+   위쪽에서 실행하면 아직 초기화 안 된 뒤쪽의 const/let(starIcon, toastT 등)을
    먼저 참조하게 돼 TDZ ReferenceError로 스크립트 전체가 죽는다. */
 /* 모듈에서 미로그인으로 튕겨 왔으면 왜 튕겼는지 알린다. need_login 만 지운다 —
    pathname 으로 싹 지우면 enterApp() 이 읽는 need_token/view=profile 까지 날아간다. */

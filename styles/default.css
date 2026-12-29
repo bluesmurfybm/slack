@@ -61,15 +61,28 @@ body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15p
 .hero p{margin:0;color:var(--muted);font-size:14px}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));gap:16px;margin-top:6px}
-.tile{display:flex;flex-direction:column;gap:14px;background:var(--card);border:1px solid var(--line);
-  border-radius:16px;padding:22px;cursor:pointer;text-decoration:none;color:inherit;position:relative;
+.tile{background:var(--card);border:1px solid var(--line);
+  border-radius:16px;color:inherit;position:relative;min-width:0;
   transition:transform .1s ease, box-shadow .15s ease, border-color .15s ease}
+.tile[hidden],.tg[hidden]{display:none}
+.tile-link{display:flex;flex-direction:column;gap:14px;height:100%;padding:22px;border-radius:inherit;
+  cursor:pointer;text-decoration:none;color:inherit}
+.tile-link:focus-visible,.tile-star:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.tile-tx{min-width:0}
 .tile:hover{transform:translateY(-2px);box-shadow:var(--shadow);border-color:var(--blue-soft)}
 .tile .ic{width:52px;height:52px;border-radius:13px;display:inline-flex;align-items:center;justify-content:center}
 .tile .ic svg{width:26px;height:26px;color:#fff}
 .tile h3{margin:0;font-size:17px;font-weight:700;color:var(--navy)}
 .tile p{margin:3px 0 0;font-size:13px;color:var(--muted);line-height:1.5}
-.tile .go{position:absolute;top:22px;right:22px;color:var(--blue-soft);opacity:0;transition:opacity .15s ease}
+/* 즐겨찾기 별. 평소에는 숨기고 카드에 올렸을 때만 보인다. 켜 둔 별과 터치 기기에서는 늘 보인다. */
+.tile-star{position:absolute;top:12px;right:12px;width:32px;height:32px;padding:0;border:0;border-radius:8px;
+  display:flex;align-items:center;justify-content:center;background:none;color:#7C89AC;cursor:pointer;opacity:0}
+.tile-star svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.tile:hover .tile-star,.tile-star:focus-visible,.tile-star[aria-pressed="true"]{opacity:1}
+.tile-star:hover{background:var(--bg)}
+.tile-star[aria-pressed="true"]{color:#D98E00}
+.tile-star[aria-pressed="true"] svg{fill:currentColor}
+@media (hover:none){.tile-star{opacity:1}}
 /* 카드 배지 — 그 시스템에서 온 안 읽은 알림 수. 앱 아이콘 숫자처럼 아이콘 모서리에 얹는다.
    색·모양은 상단바 종(.nf-badge)과 같게 — 같은 알림함의 숫자다. */
 .tile .ic{position:relative}
@@ -77,8 +90,6 @@ body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15p
   border-radius:999px;background:#E5484D;color:#fff;border:2px solid var(--card);
   font-size:11px;font-weight:700;line-height:16px;text-align:center;font-family:var(--sans)}
 .tile-badge[hidden]{display:none}
-.tile:hover .go{opacity:1}
-.tile .go svg{width:20px;height:20px}
 /* ---- 카드 끌어 옮기기 ----
    끌면 카드가 손에 들린 듯 포인터를 따라온다. 원래 있던 칸에는 점선 자리를
    남겨 '여기로 놓인다' 를 보여 준다 — 카드가 떠 있는 동안 격자가 무너지지
@@ -124,6 +135,100 @@ body.tile-dragging .tile.soon{cursor:move}
 .tg.collapsed .tg-grid{display:none}
 .tg-grid{margin-top:0}
 .tg-tail{margin-top:0;opacity:.85}
+.tilegroups.searching .tg.collapsed .tg-grid{display:grid}
+.tilegroups.searching .tg-tail,.tilegroups.searching .soon{display:none}
+.tile-none{margin:6px 0 0;padding:40px 20px;text-align:center;color:var(--muted);
+  background:var(--card);border:1px solid var(--line);border-radius:16px}
+.tile-none[hidden]{display:none}
+
+/* ---- 찾기 칸과 보기 단추 (구역 이름 줄 오른쪽) ---- */
+.sec.sec--tiles{align-items:center;flex-wrap:wrap}
+.tile-tools{order:2;display:flex;flex-wrap:wrap;gap:10px}
+.tile-find{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;color:var(--muted);
+  background:var(--card);border:1px solid var(--line);border-radius:11px}
+.tile-find:focus-within{border-color:var(--blue)}
+.tile-find svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.tile-find input{flex:1;min-width:0;width:170px;border:0;outline:0;background:none;
+  font-family:inherit;font-size:13px;color:var(--ink)}
+.tile-views{display:flex;gap:2px;padding:3px;background:var(--card);border:1px solid var(--line);border-radius:11px}
+.tile-views button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 11px;
+  border:0;border-radius:8px;background:none;color:#4D5A80;cursor:pointer;
+  font-family:inherit;font-size:13px;font-weight:500;white-space:nowrap}
+.tile-views button:hover{color:var(--navy);background:var(--bg)}
+.tile-views button[aria-pressed="true"]{background:var(--blue);color:#fff;font-weight:700}
+.tile-views button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.tile-views svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;
+  stroke-linecap:round;stroke-linejoin:round}
+
+/* ================= 보기 방식 =================================================
+   카드 마크업(index.php tileHTML)은 하나다. #tiles 에 붙는 v-card · v-mini · v-icon ·
+   v-list · v-board 가 모양만 바꾼다. v-card 는 위의 기본 모양 그대로다. */
+.tilegroups:not(.v-card) .soon,.tilegroups:not(.v-card) .tg-tail{display:none}
+.tilegroups:not(.v-card) .tile:not(.dragging):hover{transform:none}
+
+/* 작은 카드 · 목록 · 묶음판 — 아이콘 옆에 이름과 한 줄 설명 */
+:is(.v-mini,.v-list,.v-board) .tile-link{flex-direction:row;align-items:center;gap:12px}
+:is(.v-mini,.v-list,.v-board) .tile-tx{flex:1}
+:is(.v-mini,.v-list,.v-board) :is(h3,p){margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(.v-mini,.v-list,.v-board) h3{font-size:14.5px}
+:is(.v-mini,.v-list,.v-board) p{font-size:12.5px}
+:is(.v-mini,.v-list,.v-board) .tile-star{top:50%;right:6px;margin-top:-16px}
+:is(.v-mini,.v-list,.v-board,.v-icon) .tile-pre{font-weight:400;color:var(--muted)}
+.v-mini .grid{gap:10px}
+.v-mini .tile{border-radius:12px}
+.v-mini .tile-link{padding:11px 30px 11px 14px}
+.v-mini h3{font-size:14px}
+.v-mini .tile-star{right:2px;width:28px}
+.v-mini .ic{width:38px;height:38px;border-radius:10px}
+:is(.v-mini,.v-board) .ic svg{width:19px;height:19px}
+
+/* 아이콘 — 설명은 마우스를 올리면 title 로 뜬다 */
+.v-icon .grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:6px 8px}
+.v-icon .tile:not(.dragging){background:none;border-color:transparent;box-shadow:none}
+.v-icon .tile:not(.dragging):hover{background:var(--card);border-color:var(--line)}
+.v-icon .tile-link{align-items:center;gap:9px;padding:13px 5px 11px;text-align:center}
+.v-icon .ic{width:56px;height:56px;border-radius:15px}
+.v-icon h3{font-size:13px;line-height:1.4}
+.v-icon p{display:none}
+.v-icon .tile-pre{display:block;font-size:11.5px}
+.v-icon .tile-star{top:2px;right:2px;width:28px;height:28px}
+
+/* 목록 · 묶음판 — 한 줄에 하나씩. 알림 수는 아이콘 모서리 대신 줄 오른쪽에 세운다 */
+:is(.v-list,.v-board) .grid{grid-template-columns:minmax(0,1fr);gap:0}
+:is(.v-list,.v-board) .tile:not(.dragging){border:0;background:none;box-shadow:none}
+:is(.v-list,.v-board) .tile:not(.dragging):hover{background:#F3F7FE}
+:is(.v-list,.v-board) .tile .ic{position:static}
+:is(.v-list,.v-board) .tile-badge{top:50%;right:44px;margin-top:-10px;border:0;line-height:20px}
+:is(.v-list,.v-board) .tile-link:has(.tile-badge:not([hidden])){padding-right:82px}
+.v-list .grid{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.v-list .tile{border-radius:0}
+.v-list .tile:not(.dragging)+.tile:not(.dragging){border-top:1px solid var(--line-soft)}
+.v-list .tile-link{min-height:40px;padding:5px 48px 5px 14px}
+.v-list .ic{width:28px;height:28px;border-radius:8px}
+.v-list .ic svg{width:15px;height:15px}
+.v-list .tile-tx{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:center}
+.v-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start}
+.v-board .tg{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 8px;min-width:0}
+.v-board .tg-head{padding-left:10px}
+.v-board .tile{border-radius:10px}
+.v-board .tile-link{padding:7px 44px 7px 10px}
+.v-board .ic{width:36px;height:36px;border-radius:10px}
+
+/* 밤하늘 배경 위에 바로 놓이는 글자. 좁은 화면에서는 이 줄이 하늘 아래로 내려가므로 넓을 때만 바꾼다 */
+@media (min-width:1001px){
+  body.bg-on[data-wx="night"] .sec--tiles :is(h2,.sec-hint,.sec-reset:not(:hover)){color:#F1F5FF}
+  body.bg-on[data-wx="night"] :is(.v-icon .tile-pre,.tg-count,.tg-caret){color:var(--navy)}
+}
+@media (max-width:900px){.v-list .tile-tx{display:block}}
+@media (max-width:760px){
+  .sec--tiles::after{display:none}
+  .tile-tools,.tile-find,.tile-views{width:100%}
+  .tile-find{height:44px}
+  .tile-find input{font-size:16px}              /* 16px 미만이면 iOS 가 화면을 확대한다 */
+  .tile-views button{flex:1;height:44px;padding:0}
+  .tile-views button span{display:none}
+  .v-icon .grid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}
+}
 
 /* ---- 관리 화면: 묶음과 소속 ---- */
 .tgm{display:flex;flex-direction:column;gap:12px}

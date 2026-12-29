@@ -113,6 +113,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'PUT') {
         $fields[] = 'tile_collapsed=?';
         $vals[]   = $ids ? implode(',', $ids) : null;
     }
+    // 업무 시스템 보기 방식. 보기 단추를 누를 때 이것만 따로 보낸다.
+    if (isset($body['tile_view'])) {
+        $view = is_string($body['tile_view']) ? $body['tile_view'] : '';
+        if (!in_array($view, TILE_VIEWS, true)) {
+            http_response_code(400);
+            echo json_encode(['error' => '알 수 없는 보기 방식입니다'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        $fields[] = 'tile_view=?';
+        $vals[]   = $view;
+    }
+    // 즐겨찾는 시스템. 별을 누르거나 즐겨찾기 안에서 끌어 옮길 때 목록을 통째로 보낸다.
+    if (isset($body['tile_favs']) && is_array($body['tile_favs'])) {
+        require_once __DIR__ . '/../core/worksystems.php';
+        $favs = board_clean_tile_order($body['tile_favs'], work_systems());
+        $fields[] = 'tile_favs=?';
+        $vals[]   = $favs ? implode(',', $favs) : null;
+    }
     if (!empty($body['color'])) {
         $color = trim((string)$body['color']);
         if (!preg_match('/^#[0-9a-fA-F]{6}$/', $color)) {

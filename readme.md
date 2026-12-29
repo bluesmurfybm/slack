@@ -253,6 +253,22 @@ push_send([
   모듈 목록의 건별 숫자는 `push_inbox_unread_urls($uid, 'onwatch.')`.
 - 다른 기준(처리 대기 건수 등)이 필요해지면 `badge` 에 새 값을 정의하고 `push_tile_badges()` 에 갈래를 더한다.
 
+### 업무 시스템 보기 방식 · 즐겨찾기 · 찾기
+
+첫 화면의 업무 시스템은 `카드` · `작은 카드` · `아이콘` · `목록` · `묶음판` 다섯 가지로 볼 수 있다.
+고른 적이 없으면 `카드` 다. 보기와 즐겨찾기는 계정에 남아 PC·휴대폰이 같은 값을 쓴다.
+
+```
+PUT api/me.php   {"tile_view":"card"|"mini"|"icon"|"list"|"board"}
+PUT api/me.php   {"tile_favs":["slack","access"]}      # 목록을 통째로 보낸다. 적힌 순서대로 보인다
+```
+
+- 저장: `portal_users.tile_view`, `portal_users.tile_favs`. 허용 값은 `core/board.php` 의 `TILE_VIEWS`.
+- **카드 마크업은 하나다**(`index.php::tileHTML`). 모양은 `#tiles` 의 `v-*` 클래스가 정한다
+  (`styles/default.css` '보기 방식'). 보기를 더하려면 `TILE_VIEWS`, `index.php` 의 단추 목록, CSS 세 곳을 고친다.
+- 즐겨찾기는 맨 앞에 **한 번 더** 보여 준다. 원래 묶음에서 빠지지 않는다.
+- 찾기는 이름과 설명에서 찾는다. 찾는 동안에는 접어 둔 묶음도 펼쳐 보이고 카드 끌기는 멈춘다.
+
 ### 모듈 상단바 종 (그 모듈의 안 읽은 알림)
 
 모듈 화면 상단바의 사용자 메뉴 왼쪽에 **그 모듈에서 온 안 읽은 알림 수**를 종으로 보인다. 마우스를 올리거나

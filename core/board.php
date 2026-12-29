@@ -53,6 +53,22 @@ function board_bg_pref($u)
     return in_array($v, BG_PREFS, true) ? $v : 'weather';
 }
 
+/** 업무 시스템 보기 방식. 고른 적 없으면 예전부터 쓰던 카드로 보인다. */
+const TILE_VIEWS = ['card', 'mini', 'icon', 'list', 'board'];
+
+function board_tile_view($u)
+{
+    $v = is_array($u) && isset($u['tile_view']) ? (string)$u['tile_view'] : '';
+    return in_array($v, TILE_VIEWS, true) ? $v : 'card';
+}
+
+/** 즐겨찾는 시스템 key 목록(사람이 정한 순서). 지금 없는 시스템은 버린다. */
+function board_tile_favs($u, array $systems)
+{
+    $saved = is_array($u) && isset($u['tile_favs']) ? (string)$u['tile_favs'] : '';
+    return board_clean_tile_order(explode(',', $saved), $systems);
+}
+
 /**
  * 업무 시스템 카드 순서.
  *
