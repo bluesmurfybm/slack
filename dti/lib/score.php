@@ -10,7 +10,15 @@ const DTI_SCORE_REACTION = 1;
 const DTI_SCORE_REACTION_DAILY_CAP = 3;
 const DTI_SCORE_KINDS = ['done', 'required', 'material', 'reaction'];
 
-function dti_score_events(PDO $pdo): array {
+/**
+ * 점수 사건 목록을 만든다.
+ * $roundId를 주면 그 회차의 발표 점수만 남기고 반응 점수는 뺀다.
+ *
+ * @param PDO $pdo
+ * @param int|null $roundId
+ * @return array[]
+ */
+function dti_score_events(PDO $pdo, $roundId = null): array {
     $materials = dti_material_grouped($pdo);
     $topics = [];
     foreach (dti_topic_all($pdo) as $topic) {
@@ -24,6 +32,7 @@ function dti_score_events(PDO $pdo): array {
         if ($pres['presenter_email'] === '' || $pres['done_date'] === '') continue;
         $topic = $topics[$pres['topic_id']] ?? null;
         if ($topic === null) continue;
+        if ($roundId !== null && $topic['round_id'] !== $roundId) continue;
 
         // 자료 등록 시각은 저장하지 않아 자료 점수도 발표일로 귀속한다
         $date = $pres['done_date'];
@@ -43,7 +52,7 @@ function dti_score_events(PDO $pdo): array {
         }
     }
 
-    foreach (dti_emotion_daily_counts($pdo) as $row) {
+    foreach ($roundId === null ? dti_emotion_daily_counts($pdo) : [] as $row) {
         $points = min($row['count'], DTI_SCORE_REACTION_DAILY_CAP) * DTI_SCORE_REACTION;
         $out[] = dti_score_event($row['email'], $row['date'], 'reaction', $points, ['count' => $row['count']]);
     }
@@ -51,21 +60,32 @@ function dti_score_events(PDO $pdo): array {
     return $out;
 }
 
-/** $members 는 구성원 명단이다 — 명단에서 빠진 사람도 기록이 있으면 보여 준다. */
-function dti_score_summary(PDO $pdo, array $members, string $start = '', string $end = ''): array {
+/**
+ * 구성원별 점수 합계를 만든다.
+ * $members 는 구성원 명단이다 — 명단에서 빠진 사람도 기록이 있으면 보여 준다.
+ *
+ * @param PDO $pdo
+ * @param array[] $members
+ * @param string $start
+ * @param string $end
+ * @param int|null $roundId
+ * @return array[]
+ */
+function dti_score_summary(PDO $pdo, array $members, string $start = '', string $end = '', $roundId = null): array {
     $rows = [];
     foreach ($members as $member) {
-        $rows[$member['email']] = dti_score_empty_row($member['email'], $member['name']);
+        $rows[strtolower($member['email'])] = dti_score_empty_row($member['email'], $member['name']);
     }
 
-    foreach (dti_score_events($pdo) as $event) {
+    foreach (dti_score_events($pdo, $roundId) as $event) {
         if (($start !== '' && $event['date'] < $start) || ($end !== '' && $event['date'] > $end)) {
             continue;
         }
-        $rows[$event['email']] ??= dti_score_empty_row(
+        $key = strtolower($event['email']);
+        $rows[$key] ??= dti_score_empty_row(
             $event['email'], dti_members_name_of($members, $event['email']) ?: $event['email']);
-        $rows[$event['email']]['total'] += $event['points'];
-        $rows[$event['email']]['breakdown'][$event['kind']] += $event['points'];
+        $rows[$key]['total'] += $event['points'];
+        $rows[$key]['breakdown'][$event['kind']] += $event['points'];
     }
 
     $out = array_values($rows);
@@ -77,10 +97,20 @@ function dti_score_summary(PDO $pdo, array $members, string $start = '', string 
 /**
  * 한 사람의 점수와 그 근거. 포상 근거로 쓸 수 있도록 점수 한 줄마다 어느 발표·어느 날에서
  * 왔는지 함께 내려 준다. 합계는 dti_score_summary() 와 같은 사건에서 나온다.
+ * $viewer를 주면 비공개 아티클의 제목과 자료 이름을 가린다.
+ *
+ * @param PDO $pdo
+ * @param array[] $members
+ * @param string $email
+ * @param string $start
+ * @param string $end
+ * @param string|null $viewer
+ * @return array<string, mixed>
  */
-function dti_score_member(PDO $pdo, array $members, string $email, string $start = '', string $end = ''): array {
+function dti_score_member(PDO $pdo, array $members, string $email, string $start = '', string $end = '', $viewer = null): array {
     $row = dti_score_empty_row($email, dti_members_name_of($members, $email) ?: $email);
     $row['events'] = [];
+    $topics = array_column(dti_topic_all($pdo), null, 'id');
 
     foreach (dti_score_events($pdo) as $event) {
         if (strcasecmp($event['email'], $email) !== 0) continue;
@@ -89,6 +119,12 @@ function dti_score_member(PDO $pdo, array $members, string $email, string $start
         }
         $row['total'] += $event['points'];
         $row['breakdown'][$event['kind']] += $event['points'];
+        // 발표 점수 사건의 email은 발표 행의 발표자다
+        if ($viewer !== null && isset($event['topic_id'])
+                && dti_topic_is_private($topics[$event['topic_id']], $event['email'], $viewer)) {
+            $event['title'] = '비공개 아티클';
+            if (isset($event['files'])) $event['files'] = array_fill(0, count($event['files']), '파일');
+        }
         unset($event['email']);
         $row['events'][] = $event;
     }

@@ -819,7 +819,7 @@ ul.cards li.empty{grid-column:1/-1;border:1px solid var(--bo-primary);border-rad
 .btn-submit:disabled{opacity:.45;pointer-events:none}
 .issue-pick .nm{font-size:13.5px;font-weight:700;color:var(--tx-secondary)}
 
-.stats-head{display:flex;justify-content:flex-end;margin-bottom:14px}
+.stats-head{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px}
 .stats-head select{
   font-family:var(--sans);font-size:13px;height:36px;padding:0 12px;
   border:1px solid var(--bo-tertiary);border-radius:var(--r8);background:var(--bg-card);color:var(--tx-secondary);
@@ -831,6 +831,12 @@ ul.cards li.empty{grid-column:1/-1;border:1px solid var(--bo-primary);border-rad
 .rtable tbody th{font-weight:700;color:var(--tx-secondary)}
 .rtable tbody tr:last-child th,.rtable tbody tr:last-child td{border-bottom:none}
 .rtable td{color:var(--tx-tertiary);font-weight:600}
+.rtable-scroll{overflow-x:auto}
+@media (max-width:620px){
+  .rtable-scroll .rtable th,.rtable-scroll .rtable td{padding:9px 6px}
+  .rtable-scroll .rtable tbody th,.rtable-scroll .rtable tbody td{white-space:nowrap}
+  .rtable-scroll .rtable tbody th{max-width:96px;overflow:hidden;text-overflow:ellipsis}
+}
 
 /* 자료 목록 (관리 모달) */
 .mat-count{font-size:11.5px;font-weight:600;color:var(--tx-quaternary);margin:14px 0 6px}

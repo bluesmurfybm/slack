@@ -116,4 +116,77 @@ final class TopicReadTest extends TestCase
         $this->assertSame('2026-05-05', $row['done_date']);
         $this->assertSame('발표완료', $row['status']);
     }
+
+    public function test_남이_발표한_보관_아티클은_구성원의_기본_목록에는_없고_scope_stats에는_있다()
+    {
+        // given
+        $tid = $this->makeTopic(['title' => '보관 완료', 'archived' => 1]);
+        $this->makePresentation($tid, ['presenter_email' => 'hjlee@bluesoft.co.kr', 'done_date' => '2026-03-01']);
+
+        // when
+        $stats = $this->get(['topics'], $this->user(), ['scope' => 'stats']);
+        $list = $this->get(['topics'], $this->user());
+
+        // then
+        $this->assertSame(200, $stats['status']);
+        $this->assertSame([$tid], array_column($stats['data'], 'id'));
+        $this->assertSame([], $list['data']);
+    }
+
+    public function test_scope_stats는_구성원에게_숨김과_남의_보관_아티클의_title_magazine_volume을_가린다()
+    {
+        // given
+        $values = ['magazine' => 'DBR', 'volume' => '410'];
+        $open = $this->makeTopic(['title' => '공개'] + $values);
+        $hidden = $this->makeTopic(['title' => '내 숨김', 'active' => 0] + $values);
+        $this->makePresentation($hidden, ['presenter_email' => 'siyu@bluesoft.co.kr']);
+        $others = $this->makeTopic(['title' => '남의 보관', 'archived' => 1] + $values);
+        $this->makePresentation($others, ['presenter_email' => 'hjlee@bluesoft.co.kr']);
+        $empty = $this->makeTopic(['title' => '발표 없는 보관', 'archived' => 1] + $values);
+        $own = $this->makeTopic(['title' => '내 보관', 'archived' => 1] + $values);
+        $this->makePresentation($own, ['presenter_email' => 'SIYU@bluesoft.co.kr']);
+
+        // when
+        $mine = array_column($this->get(['topics'], $this->user(), ['scope' => 'stats'])['data'], null, 'id');
+        $all = array_column($this->get(['topics'], $this->admin(), ['scope' => 'stats'])['data'], null, 'id');
+
+        // then
+        foreach ([$hidden, $others, $empty] as $tid) {
+            $this->assertSame('비공개 아티클', $mine[$tid]['title']);
+            $this->assertSame('', $mine[$tid]['magazine']);
+            $this->assertSame('', $mine[$tid]['volume']);
+        }
+        $this->assertSame('공개', $mine[$open]['title']);
+        $this->assertSame('내 보관', $mine[$own]['title']);
+        $this->assertSame('DBR', $mine[$own]['magazine']);
+        $this->assertSame('410', $mine[$own]['volume']);
+        $this->assertSame('내 숨김', $all[$hidden]['title']);
+        $this->assertSame('남의 보관', $all[$others]['title']);
+        $this->assertSame('410', $all[$others]['volume']);
+    }
+
+    public function test_scope_stats는_정해진_필드와_자료_종류만_싣는다()
+    {
+        // given
+        $tid = $this->makeTopic(['title' => '자료 있음']);
+        $this->post(['topics', (string)$tid, 'material', 'link'], $this->admin(), ['url' => 'https://x', 'name' => '슬라이드']);
+        $this->post(['topics', (string)$tid, 'scan', 'link'], $this->admin(), ['url' => 'https://y']);
+
+        // when
+        $row = $this->get(['topics'], $this->user(), ['scope' => 'stats'])['data'][0];
+
+        // then
+        $keys = array_keys($row);
+        sort($keys);
+        $this->assertSame(['active', 'archived', 'done_date', 'emotions', 'field', 'id', 'magazine', 'materials',
+            'planned_date', 'presenter', 'presenter_email', 'round_id', 'status', 'team', 'title', 'volume'], $keys);
+        $this->assertSame([['kind' => 'link']], $row['materials']);
+    }
+
+    public function test_scope가_stats가_아니면_422를_준다()
+    {
+        // when, then
+        $this->assertSame(422, $this->get(['topics'], $this->user(), ['scope' => 'all'])['status']);
+        $this->assertSame(422, $this->get(['topics'], $this->user(), ['scope' => ''])['status']);
+    }
 }

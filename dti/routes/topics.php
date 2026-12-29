@@ -6,7 +6,7 @@ function dti_route_topics(array $ctx, array $req): array {
 
     if ($tid === null) {
         return match ($req['method']) {
-            'GET' => dti_topic_index($ctx),
+            'GET' => dti_topic_index($ctx, $req['query']),
             'POST' => dti_topic_create($ctx, $req['body']),
             default => throw new DtiError('없는 API 입니다', 404),
         };
@@ -28,7 +28,12 @@ function dti_route_topics(array $ctx, array $req): array {
     };
 }
 
-function dti_topic_index(array $ctx): array {
+function dti_topic_index(array $ctx, $query = []): array {
+    if (array_key_exists('scope', $query)) {
+        if ($query['scope'] !== 'stats') throw new DtiError('없는 scope입니다', 422);
+        return dti_topic_stats($ctx);
+    }
+
     $pdo = $ctx['pdo'];
     $email = $ctx['identity']['email'];
 
@@ -41,6 +46,39 @@ function dti_topic_index(array $ctx): array {
     foreach ($rows as [$topic, $pres]) {
         $out[] = dti_topic_present($topic, $pres, $counts[$topic['id']] ?? null,
                                    $mine[$topic['id']] ?? null, $materials[$topic['id']] ?? []);
+    }
+    return dti_json($out);
+}
+
+/**
+ * 통계용 전체 아티클 목록을 반환한다.
+ * 관리자가 아니면 비공개 아티클의 제목과 매거진 정보를 가린다.
+ *
+ * @param array<string, mixed> $ctx
+ * @return array{status: int, data: array[]}
+ */
+function dti_topic_stats($ctx) {
+    $pdo = $ctx['pdo'];
+    $email = $ctx['identity']['email'];
+    $isAdmin = dti_is_admin($ctx['config'], $email);
+
+    [$counts] = dti_emotion_summary($pdo, $email);
+    $materials = dti_material_grouped($pdo);
+    $fields = array_flip(['id', 'title', 'magazine', 'volume', 'field', 'team', 'round_id', 'active', 'archived',
+        'status', 'presenter', 'presenter_email', 'planned_date', 'done_date', 'emotions', 'materials']);
+
+    $out = [];
+    foreach (dti_topic_list_with_presentations($pdo, true, $email) as [$topic, $pres]) {
+        $row = array_intersect_key(
+            dti_topic_present($topic, $pres, $counts[$topic['id']] ?? null, null, $materials[$topic['id']] ?? []),
+            $fields);
+        $row['materials'] = array_map(static fn ($m) => ['kind' => $m['kind']], $row['materials']);
+        if (!$isAdmin && dti_topic_is_private($topic, $row['presenter_email'], $email)) {
+            $row['title'] = '비공개 아티클';
+            $row['magazine'] = '';
+            $row['volume'] = '';
+        }
+        $out[] = $row;
     }
     return dti_json($out);
 }

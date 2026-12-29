@@ -33,10 +33,11 @@ final class ScoreTest extends TestCase
         $this->fail("{$email} 이 점수표에 없다");
     }
 
-    public function test_점수는_관리자만_본다(): void
+    public function test_로그인하지_않으면_점수는_401이고_구성원에게는_200을_준다(): void
     {
         $this->assertSame(401, $this->call('GET', ['score'], null)['status']);
-        $this->assertSame(403, $this->get(['score'], $this->user())['status']);
+        $this->assertSame(401, $this->call('GET', ['score', 'member'], null)['status']);
+        $this->assertSame(200, $this->get(['score'], $this->user())['status']);
     }
 
     public function test_발표완료는_10점(): void
@@ -221,9 +222,116 @@ final class ScoreTest extends TestCase
         $this->assertSame(3, $event['points']);
     }
 
-    public function test_한_사람_근거도_관리자만_본다(): void
+    public function test_구성원이_남의_근거를_요청하면_200이고_email이_없으면_422를_준다(): void
     {
-        $this->assertSame(403, $this->get(['score', 'member'], $this->user(), ['email' => 'siyu@bluesoft.co.kr'])['status']);
+        $this->assertSame(200, $this->get(['score', 'member'], $this->user(), ['email' => 'hjlee@bluesoft.co.kr'])['status']);
         $this->assertSame(422, $this->get(['score', 'member'], $this->admin())['status']);
+    }
+
+    public function test_round_id를_주면_해당_회차의_발표_점수만_더하고_반응_점수는_뺀다()
+    {
+        // given
+        $first = $this->post(['rounds'], $this->admin(), ['no' => 1])['data']['id'];
+        $second = $this->post(['rounds'], $this->admin(), ['no' => 2])['data']['id'];
+        $in = $this->makeTopic(['round_id' => $first, 'requirement' => 'required']);
+        $this->makePresentation($in, ['presenter_email' => 'siyu@bluesoft.co.kr', 'done_date' => '2026-09-01']);
+        $this->post(['topics', (string)$in, 'material', 'link'], $this->admin(), ['url' => 'https://x']);
+        $this->post(['topics', (string)$in, 'emotions', 'like'], $this->user());
+        $other = $this->makeTopic(['round_id' => $second]);
+        $this->makePresentation($other, ['presenter_email' => 'siyu@bluesoft.co.kr', 'done_date' => '2026-09-01']);
+        $none = $this->makeTopic();
+        $this->makePresentation($none, ['presenter_email' => 'siyu@bluesoft.co.kr', 'done_date' => '2026-09-01']);
+
+        // when
+        $rows = $this->get(['score'], $this->user(), ['round_id' => (string)$first])['data'];
+
+        // then
+        $me = array_column($rows, null, 'email')['siyu@bluesoft.co.kr'];
+        $this->assertSame(['done' => 10, 'required' => 5, 'material' => 3, 'reaction' => 0], $me['breakdown']);
+        $this->assertSame(18, $me['total']);
+    }
+
+    public function test_round_id가_1_이상의_정수가_아니면_422를_준다()
+    {
+        // when, then
+        foreach (['0', '-1', '1.5', 'abc', '', ['1']] as $value) {
+            $this->assertSame(422, $this->get(['score'], $this->user(), ['round_id' => $value])['status'], var_export($value, true));
+        }
+    }
+
+    public function test_presenter_email의_대소문자만_다르면_한_행으로_합산한다()
+    {
+        // given
+        $first = $this->makeTopic();
+        $this->makePresentation($first, ['presenter_email' => 'SIYU@bluesoft.co.kr', 'done_date' => '2026-09-01']);
+        $second = $this->makeTopic();
+        $this->makePresentation($second, ['presenter_email' => 'ghost@bluesoft.co.kr', 'done_date' => '2026-09-01']);
+        $third = $this->makeTopic();
+        $this->makePresentation($third, ['presenter_email' => 'Ghost@bluesoft.co.kr', 'done_date' => '2026-09-01']);
+
+        // when
+        $rows = $this->get(['score'], $this->user())['data'];
+
+        // then
+        $this->assertCount(count(self::PORTAL_USERS) + 1, $rows);
+        $totals = [];
+        foreach ($rows as $row) {
+            $totals[strtolower($row['email'])] = $row['total'];
+        }
+        $this->assertSame(10, $totals['siyu@bluesoft.co.kr']);
+        $this->assertSame(20, $totals['ghost@bluesoft.co.kr']);
+    }
+
+    public function test_구성원의_근거에서는_숨김_아티클의_title과_files를_가린다()
+    {
+        // given
+        $hidden = $this->makeTopic(['title' => '숨김', 'active' => 0]);
+        $this->makePresentation($hidden, ['presenter_email' => 'hjlee@bluesoft.co.kr', 'done_date' => '2026-09-01']);
+        $this->post(['topics', (string)$hidden, 'material', 'link'], $this->admin(), ['url' => 'https://x', 'name' => '비밀 1']);
+        $this->post(['topics', (string)$hidden, 'material', 'link'], $this->admin(), ['url' => 'https://y', 'name' => '비밀 2']);
+
+        // when
+        $mine = $this->get(['score', 'member'], $this->user(), ['email' => 'hjlee@bluesoft.co.kr'])['data']['events'];
+        $all = $this->get(['score', 'member'], $this->admin(), ['email' => 'hjlee@bluesoft.co.kr'])['data']['events'];
+
+        // then
+        $this->assertSame(['비공개 아티클', '비공개 아티클'], array_column($mine, 'title'));
+        $this->assertSame(['파일', '파일'], $mine[1]['files']);
+        $this->assertSame(['date', 'kind', 'points', 'topic_id', 'title', 'files'], array_keys($mine[1]));
+        $this->assertSame(['숨김', '숨김'], array_column($all, 'title'));
+        $this->assertSame(['비밀 1', '비밀 2'], $all[1]['files']);
+    }
+
+    public function test_본인이_발표한_보관_아티클의_근거는_title을_가리지_않는다()
+    {
+        // given
+        $tid = $this->makeTopic(['title' => '내 보관', 'archived' => 1]);
+        $this->makePresentation($tid, ['presenter_email' => 'siyu@bluesoft.co.kr', 'done_date' => '2026-09-01']);
+
+        // when
+        $events = $this->get(['score', 'member'], $this->user(), ['email' => 'siyu@bluesoft.co.kr'])['data']['events'];
+
+        // then
+        $this->assertSame(['내 보관'], array_column($events, 'title'));
+    }
+
+    public function test_구성원과_관리자의_통계_행_수와_점수가_같다()
+    {
+        // given
+        $hidden = $this->makeTopic(['active' => 0]);
+        $this->makePresentation($hidden, ['presenter_email' => 'hjlee@bluesoft.co.kr', 'done_date' => '2026-09-01']);
+        $archived = $this->makeTopic(['archived' => 1]);
+        $this->makePresentation($archived, ['presenter_email' => 'jian@bluesoft.co.kr', 'done_date' => '2026-09-01']);
+
+        // when
+        $userRows = $this->get(['topics'], $this->user(), ['scope' => 'stats'])['data'];
+        $adminRows = $this->get(['topics'], $this->admin(), ['scope' => 'stats'])['data'];
+        $userScores = $this->get(['score'], $this->user())['data'];
+        $adminScores = $this->get(['score'], $this->admin())['data'];
+
+        // then
+        $this->assertCount(2, $userRows);
+        $this->assertCount(2, $adminRows);
+        $this->assertSame($adminScores, $userScores);
     }
 }

@@ -40,13 +40,21 @@
 - **인증은 포털 세션**(`guard.php` 의 `dti_identity()`). 구성원 명단은 `portal_users` 에서
   오고, 팀 매핑과 관리자 명단만 `db.php` 의 `DTI_` 상수다. 개발 로그인(`DEV_LOGIN`)은 화면·API 에서 **없앴다** —
   포털 세션을 쓰는 이상 로그인 없이 화면을 보는 경로가 없다.
-- **화면은 탭마다 페이지다** — 구성원은 `dti/index.php`, 관리자 탭은 `dti/admin/*.php` 한 장씩이고,
-  페이지 목록은 `lib/pages.php` 의 `DTI_PAGES` 하나다(탭 링크·스크립트 목록·접근 판정이 여기서 나온다).
+- **화면은 탭마다 페이지다** — 구성원 페이지는 `dti/index.php`(목록)와 `dti/stats.php`(통계), 관리자 탭은
+  `dti/admin/*.php` 한 장씩이고, 페이지 목록은 `lib/pages.php`의 `DTI_PAGES` 하나다(탭 링크·스크립트
+  목록·접근 판정이 여기서 나온다). 예전 주소 `admin/stats.php`는 쿼리를 붙인 채 `stats.php`로 보낸다.
   관리자가 아닌 사람이 `admin/` 을 열면 `dti_page_begin()` 이 목록으로 돌려보낸다. 페이지 안은 여전히
   JS 가 API 로 그리며, `<body data-page>` 로 진입 함수를 고른다. **필터·열린 상세·통계 회차·점수 연도는
   주소 쿼리에 있다**(`static/url.js`) — 필터는 `replaceState`, 상세 열기만 `pushState` 라 뒤로가기가
   상세를 닫는다. `core.js` 의 `dtiApiURL()` 은 `/magazineapi/topics/3` 을 `DTI_BASE + api.php?p=/topics/3`
   으로 바꾼다(`DTI_BASE` 는 `admin/` 에서 `../`). `views/*.php` 는 `$page` 없이 직접 열리면 404 다.
+- **통계는 모든 구성원에게 공개한다** — 기본 `/topics`는 구성원에게 숨김 아티클과 남이 발표한 보관 아티클을
+  빼고 주므로, 통계 화면은 `/topics?scope=stats`로 전체를 받는다. 관리자와 구성원이 받는 행 수와 점수가
+  같다. 관리자가 아니면 기본 목록에 없는 아티클의 제목을 `비공개 아티클`로 바꾸고 매거진·호수를 비운다.
+  자료는 누구에게나 종류(`kind`)만 준다. 판정은 `dti_topic_is_private()` 하나이고 `/score/member`도
+  이것으로 제목과 자료 이름을 가린다. `/score`에 `round_id`를 주면 그 회차의 발표 점수만 더하고 반응
+  점수는 뺀다. 발표 랭킹은 점수순(같으면 발표 횟수순)이고 발표를 끝낸 사람만 나온다. `/score`와
+  `/score/member`는 로그인한 누구나 부르고, 점수 탭(`admin/score.php`)만 관리자 전용이다.
 - **연관 점수**는 `dti_related` 에 저장하고 등록·수정·삭제 때 다시 계산한다. 파이썬은 기동할
   때도 계산했지만 PHP 에는 기동 훅이 없으므로, 배점 상수를 바꾸면
   `php dti/tools/rebuild_related.php` 를 한 번 돌린다.
@@ -54,7 +62,7 @@
   로딩은 `dti/bootstrap.php` 의 `require_once` 목록이 한다. **composer 는 테스트에만 쓴다.**
   서버에 composer 가 없어도, `vendor/` 를 올리지 않아도 파일만 복사하면 돌아간다
   (access·moodle·learn 과 같은 배포).
-- **테스트**: `vendor/bin/phpunit` (214건). 테스트를 돌릴 때만 `composer install` 이 필요하다. 테스트 DB 는 `slackapi_test` 를 쓴다
+- **테스트**: `vendor/bin/phpunit` (246건). 테스트를 돌릴 때만 `composer install` 이 필요하다. 테스트 DB 는 `slackapi_test` 를 쓴다
   (`dti/tests/bootstrap.php`, 환경변수 `DTI_TEST_DB` 로 바꿀 수 있다).
   **이 환경은 커밋마다 fsync 가 돌아 쓰기 한 건이 0.2초다** — 픽스처는 트랜잭션으로 묶고
   테이블은 TRUNCATE 가 아니라 DELETE 로 비운다(TRUNCATE 는 InnoDB 에서 DDL 이라 3초 가까이
