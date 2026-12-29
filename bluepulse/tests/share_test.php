@@ -242,7 +242,7 @@ final class share_test extends TestCase
         $this->assertCount(2, $this->call(self::PARK, 'GET', 'shared')['data']);
 
         $seen = $this->ok('GET', "periods/$gone/contents");
-        $this->assertSame(['members' => 2, 'recognitions' => 2, 'builds' => 1, 'sheets' => 1, 'shares' => 1], $seen);
+        $this->assertSame(['members' => 2, 'recognitions' => 2, 'builds' => 1, 'sheets' => 1, 'shares' => 1, 'bonus' => 0], $seen);
         // 본 것과 다르면 아무것도 지우지 않는다
         foreach ([[], ['contents' => null], ['contents' => ['sheets' => 0] + $seen]] as $body) {
             $this->assertSame(409, $this->call(self::OWNER, 'DELETE', "periods/$gone", $body)['status']);

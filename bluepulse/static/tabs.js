@@ -11,8 +11,9 @@ function showTab() {
     if (a.hash === "#" + name) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
-  const left = state.period && [indicatorsChanged() && "지표 설정", state.review && reviewChanged() && "리더 평가 설정"].filter(Boolean).join(", ");
+  const left = state.period && [indicatorsChanged() && "지표 설정", state.review && reviewChanged() && "리더 평가 설정", bonusChanged() && "성과급"].filter(Boolean).join(", ");
   say(left ? `저장하지 않은 내용이 있습니다: ${left}` : "");
+  if (name === "bonus" && state.period) run(loadBonus)();
 }
 window.addEventListener("hashchange", showTab);
 showTab();

@@ -162,6 +162,19 @@ function bpulse_migrate(PDO $pdo): void {
             `submitted_at` DATETIME NOT NULL,
             PRIMARY KEY (`period_id`, `judge_id`, `target_id`)
         ) $E COMMENT='리더 평가 답변. 위원별 답변은 대표만 본다'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_dept` (
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            `name` VARCHAR(40) NOT NULL,
+            PRIMARY KEY (`user_id`)
+        ) $E COMMENT='구성원의 부서. 성과급을 부서별로 나눌 때만 쓴다'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_bonus` (
+            `period_id` INT UNSIGNED NOT NULL,
+            `plan_enc` MEDIUMTEXT NOT NULL COMMENT '총액·방식·개인별 값(JSON, 암호화)',
+            `done_enc` MEDIUMTEXT NULL COMMENT '확정한 순간의 점수와 금액(JSON, 암호화)',
+            `confirmed_at` DATETIME NULL COMMENT '확정 시각. NULL=아직 안이다',
+            `updated_at` DATETIME NOT NULL,
+            PRIMARY KEY (`period_id`)
+        ) $E COMMENT='평가마다의 성과급'",
         "CREATE TABLE IF NOT EXISTS `bpulse_share` (
             `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
             `period_id` INT UNSIGNED NOT NULL,

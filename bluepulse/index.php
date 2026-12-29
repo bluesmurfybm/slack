@@ -17,7 +17,7 @@ header('Cache-Control: no-store');
 $locked = $me['owner'] && !bpulse_unlocked(bpulse_ctx($me));
 $enrolled = $locked && bpulse_passkeys(portal_db(), $me['id']) !== [];
 $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'areas' => BPULSE_AREAS, 'grades' => BPULSE_GRADES,
-    'kinds' => BPULSE_BUILD_KINDS, 'levels' => BPULSE_BUILD_LEVELS],
+    'kinds' => BPULSE_BUILD_KINDS, 'levels' => BPULSE_BUILD_LEVELS, 'bonusMethods' => BPULSE_BONUS_METHODS],
     JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP);
 ?>
 <!DOCTYPE html>
@@ -99,6 +99,7 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
       <a href="#result">결과</a>
       <a href="#setup">지표 설정</a>
       <a href="#review">리더 평가</a>
+      <a href="#bonus">성과급</a>
       <a href="#access">권한 설정</a>
     </nav>
 
@@ -165,6 +166,64 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
             영역이 모두 꺼지면 AX를 뺀 다른 영역이 나눠 갖습니다. AX 지표는 하나 이상 켜 두어야 합니다.</p>
         </section>
       </div>
+    </div>
+
+    <div class="panel" data-panel="bonus" hidden>
+      <p id="bonusDone" class="note" hidden></p>
+      <form id="bonusForm" autocomplete="off">
+        <fieldset id="bonusFields" class="bare">
+          <section class="card">
+            <h2>지급 규모</h2>
+            <label class="total">총액 <input name="total" class="won" inputmode="numeric" placeholder="예: 18,000,000"> 원</label>
+            <p><label><input type="checkbox" name="byDept"> 부서별로 금액을 나눕니다</label></p>
+            <div id="deptBox" hidden>
+              <table id="bonusDeptTable"><tbody id="bonusDepts"></tbody></table>
+              <p id="deptSum" class="hint"></p>
+              <button type="button" id="splitDepts" class="plain">인원수대로 나누기</button>
+              <p class="hint">부서 안에서만 나누므로, 점수가 같아도 부서에 따라 금액이 다를 수 있습니다.</p>
+            </div>
+          </section>
+          <section class="card">
+            <h2>산정 방식</h2>
+            <div class="ways">
+              <label><input type="radio" name="method" value="mix"> <b>기본 + 성과</b><small>일부는 똑같이, 나머지는 점수에 비례해 나눕니다. 기록에 남지 않는 일이 많을 때 권합니다.</small></label>
+              <label><input type="radio" name="method" value="score"> <b>개별 비례</b><small>모두 점수에 비례해 나눕니다. 점수 차이가 금액에 그대로 옮겨집니다.</small></label>
+              <label><input type="radio" name="method" value="group"> <b>A~D 그룹</b><small>점수 구간으로 그룹을 나누고 그룹마다 배수를 줍니다. 경계에서는 1점 차이로도 금액이 크게 달라집니다.</small></label>
+            </div>
+            <div id="mixBox"><label>똑같이 나눌 몫 <input type="number" name="base" min="0" max="100" step="1"> %</label></div>
+            <div id="groupBox" hidden><table id="bonusGroups"><thead><tr><th>그룹</th><th>점수</th><th>배수</th><th>인원</th></tr></thead><tbody></tbody></table></div>
+            <details><summary>단위와 상한·하한</summary>
+              <div class="row">
+                <label>금액 단위 <select name="unit"><option value="1000">1,000원</option><option value="10000">1만 원</option><option value="100000">10만 원</option></select></label>
+                <label>1인 하한 (선택) <input name="min" class="won" inputmode="numeric"></label>
+                <label>1인 상한 (선택) <input name="max" class="won" inputmode="numeric"></label>
+              </div>
+              <p class="hint">단위 아래는 버리고, 버린 돈은 '남는 금액'에 모입니다. 상한·하한은 직접 넣은 금액에는 적용하지 않습니다.</p></details>
+          </section>
+          <section class="card">
+            <h2>성과급 안</h2>
+            <p class="hint top">'산정안'을 참고해 '직접 입력'에 금액을 넣으면 그 금액으로 정해집니다. 비워 두면 자동으로 계산합니다. 모두 세전 금액입니다.</p>
+            <div class="scroll"><table id="bonusPeople"></table></div>
+            <p><label><input type="checkbox" name="spread"> 직접 넣은 금액을 뺀 나머지를 다른 분들에게 다시 나눕니다</label></p>
+            <p class="hint">개인별 배수는 직급처럼 사람마다 기준을 달리할 때 씁니다(기본 1). 일한 기간은 중간 입사와 휴직을 뺀 비율입니다.
+              육아휴직이나 출산휴가를 이유로 금액을 줄이는 것은 법적으로 문제가 될 수 있으니 확정 전에 노무사에게 확인해 주세요.</p>
+          </section>
+        </fieldset>
+        <section class="card">
+          <p id="bonusSum" class="sum"></p>
+          <div id="bonusStop" class="warn"></div>
+          <details><summary>세 방식 비교</summary><p class="hint">직접 넣은 금액을 빼고, 같은 총액과 조건으로 계산한 산정안입니다.</p><div class="scroll"><table id="bonusCompare"></table></div></details>
+          <p id="bonusNote" role="status"></p>
+          <div class="row">
+            <button type="submit" id="saveBonus" class="plain" disabled>안 저장</button>
+            <button type="button" id="resetBonus" class="plain" hidden>되돌리기</button>
+            <button type="button" id="confirmBonus" disabled>금액 확정</button>
+            <button type="button" id="reopenBonus" class="plain" hidden>확정 취소</button>
+            <button type="button" id="exportBonus" class="plain" disabled>엑셀용 파일 받기</button>
+          </div>
+          <p class="hint">확정하기 전에는 '안'입니다. 성과급 금액은 결과를 공유해도 나가지 않습니다.</p>
+        </section>
+      </form>
     </div>
 
     <div class="panel" data-panel="access" hidden>
@@ -261,6 +320,13 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
         </form>
       </section>
       <section class="card">
+        <h2>구성원 부서</h2>
+        <p class="hint top">성과급을 부서별로 나눌 때만 씁니다. 같은 부서는 이름을 똑같이 적어 주세요. 점수에는 영향이 없습니다.</p>
+        <div id="depts" class="map"></div>
+        <datalist id="deptNames"></datalist>
+        <button type="button" id="saveDepts">부서 저장</button>
+      </section>
+      <section class="card">
         <h2>WorkHub 담당자 연결</h2>
         <p class="hint top">유지보수 실적은 여기서 저장한 연결로만 세며, 모든 평가에 함께 쓰입니다. 이름이 같은 사람은 미리 골라 두었으니 확인하고 저장해 주세요.</p>
         <div id="slackMap" class="map"></div>
@@ -308,7 +374,7 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
 
   <script>const BPULSE_BOOT = <?= $bootJson ?>;</script>
   <script src="<?= bpulse_asset('static/common.js') ?>"></script>
-  <?php foreach ($locked ? ['lock'] : ['share', 'review', 'main', 'devices', 'tabs'] as $js): ?>
+  <?php foreach ($locked ? ['lock'] : ['share', 'review', 'bonus', 'main', 'devices', 'tabs'] as $js): ?>
   <script src="<?= bpulse_asset("static/$js.js") ?>"></script>
   <?php endforeach; ?>
 </body>

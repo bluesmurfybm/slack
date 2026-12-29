@@ -25,6 +25,12 @@
  *   POST   /periods/{id}/shares                         공유 {같은 본문 + preview 가 준 digest}
  *   PUT    /periods/{id}/shares/private                 비공개로 되돌리기 {subjects}
  *   DELETE /periods/{id}/shares/{n}                     공유 거두기
+ *   GET    /periods/{id}/bonus                          성과급 설정과 산정안(확정했으면 확정한 금액)
+ *   POST   /periods/{id}/bonus/preview                  계산만 한다. 저장하지 않는다(본문은 bpulse_bonus_want)
+ *   PUT    /periods/{id}/bonus                          같은 본문을 저장
+ *   POST   /periods/{id}/bonus/confirm                  확정 {digest: 화면이 받은 result.digest}
+ *   DELETE /periods/{id}/bonus/confirm                  확정 취소
+ *   POST   /periods/{id}/bonus/export                   엑셀용 파일 내용. 받은 기록이 남는다
  */
 function bpulse_route_periods(array $ctx, array $req): array {
     $pdo = $ctx['pdo'];
@@ -102,6 +108,21 @@ function bpulse_route_periods(array $ctx, array $req): array {
         case 'DELETE /{n}/shares/{n}':
             bpulse_share_revoke($pdo, $id, $uid);   // 두 번째 숫자가 공유 번호다
             return bpulse_json(bpulse_shares_of($pdo, $id));
+        case 'POST /{n}/bonus/preview':
+            return bpulse_json(bpulse_bonus_preview($pdo, $id, $body));
+        case 'POST /{n}/bonus/export':
+            return bpulse_json(bpulse_bonus_export($ctx, $id));
+        case 'GET /{n}/bonus':
+            return bpulse_json(bpulse_bonus($pdo, $id));
+        case 'PUT /{n}/bonus':
+            bpulse_bonus_save($pdo, $id, $body);
+            return bpulse_json(bpulse_bonus($pdo, $id));
+        case 'POST /{n}/bonus/confirm':
+            bpulse_bonus_confirm($ctx, $id, $body['digest'] ?? null);
+            return bpulse_json(bpulse_bonus($pdo, $id));
+        case 'DELETE /{n}/bonus/confirm':
+            bpulse_bonus_reopen($ctx, $id);
+            return bpulse_json(bpulse_bonus($pdo, $id));
         default:
             throw new BpulseError('없는 API 입니다', 404);
     }
@@ -119,12 +140,13 @@ function bpulse_route_slack_map(array $ctx, array $req): array {
 }
 
 /**
- *   GET /candidates   대상자로 고를 수 있는 구성원과 입사일
- *   PUT /candidates   입사일 저장 {joined: {portal_users.id: 'YYYY-MM-DD' | null}}
+ *   GET /candidates   대상자로 고를 수 있는 구성원과 입사일·부서
+ *   PUT /candidates   입사일이나 부서 저장 {joined: {portal_users.id: 'YYYY-MM-DD' | null}} | {depts: {portal_users.id: 이름 | null}}
  */
 function bpulse_route_candidates(array $ctx, array $req): array {
     if (count($req['seg']) !== 1 || !in_array($req['method'], ['GET', 'PUT'], true)) throw new BpulseError('없는 API 입니다', 404);
-    if ($req['method'] === 'PUT') bpulse_joined_save($ctx['pdo'], $req['body']['joined'] ?? null);
+    if ($req['method'] === 'PUT' && isset($req['body']['depts'])) bpulse_depts_save($ctx['pdo'], $req['body']['depts']);
+    elseif ($req['method'] === 'PUT') bpulse_joined_save($ctx['pdo'], $req['body']['joined'] ?? null);
     return bpulse_json(bpulse_candidates($ctx['pdo']));
 }
 

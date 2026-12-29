@@ -1,4 +1,4 @@
-const state = { periods: [], period: null, people: [], results: [], shares: [], review: null, slack: [], leaves: [], person: null };
+const state = { periods: [], period: null, people: [], results: [], shares: [], review: null, slack: [], leaves: [], person: null, bonus: null };
 
 function renderPeriods() {
   $("periods").innerHTML = state.periods.map((p) =>
@@ -200,7 +200,7 @@ function renderSlack() {
 /* ── 드로워: 평가 만들기·기본 정보 고치기·지우기 ── */
 
 const CONTENT_NAMES = { members: ["평가 대상", "명"], recognitions: ["대표 인정 기여", "건"], builds: ["AI 개발 실적", "건"],
-  sheets: ["평가위원 답변", "건"], shares: ["공유 중인 결과", "건"] };
+  sheets: ["평가위원 답변", "건"], shares: ["공유 중인 결과", "건"], bonus: ["성과급", "건"] };
 let editing = null;    // 고치는 평가. null 이면 새로 만드는 중이다
 let deleting = null;   // 지우겠다고 보여 준 내용
 let savedInfo = "";
@@ -239,6 +239,12 @@ function renderJoined() {
     `<label>${esc(u.name)} <input type="date" data-uid="${u.id}" value="${esc(u.joined_on)}"></label>`).join("");
 }
 
+function renderDepts() {
+  $("depts").innerHTML = state.people.map((u) =>
+    `<label>${esc(u.name)} <input data-uid="${u.id}" list="deptNames" maxlength="40" value="${esc(u.dept)}"></label>`).join("");
+  $("deptNames").innerHTML = [...new Set(state.people.map((u) => u.dept).filter(Boolean))].map((d) => `<option value="${esc(d)}">`).join("");
+}
+
 function renderLeaves() {
   $("leaves").innerHTML = state.leaves.length
     ? `<thead><tr><th>이름</th><th>휴직 기간</th><th></th></tr></thead><tbody>` + state.leaves.map((l) =>
@@ -248,15 +254,16 @@ function renderLeaves() {
 }
 
 async function openPeriod(id) {
+  state.bonus = null;
   state.period = await api("periods/" + id);
   renderPeriods();
   renderDetail();
   renderIndicators();
-  await Promise.all([loadResults(), loadReview()]);
+  await Promise.all([loadResults(), loadReview(), location.hash === "#bonus" && loadBonus()]);
 }
 
 /** 고치던 설정이 있으면 버려도 되는지 묻는다 */
-const mayLeave = () => !state.period || !(indicatorsChanged() || reviewChanged()) || confirm("저장하지 않은 설정이 있습니다. 버리고 옮길까요?");
+const mayLeave = () => !state.period || !(indicatorsChanged() || reviewChanged() || bonusChanged()) || confirm("저장하지 않은 설정이 있습니다. 버리고 옮길까요?");
 
 const start = run(async () => {
   if (!BPULSE_BOOT.owner) return renderShared($("shared"), await api("shared"));
@@ -291,6 +298,7 @@ const start = run(async () => {
     await loadResults();
     // 고치던 리더 평가 설정은 남겨 둔다. 대상자 목록만 새로 그리면 고른 표시가 사라진다
     if (!reviewChanged()) await loadReview();
+    if (location.hash === "#bonus") await loadBonus();
     say("평가 정보를 저장했습니다.");
   });
   $("askDelete").onclick = run(async () => {
@@ -372,6 +380,13 @@ const start = run(async () => {
     if (state.period) await loadResults();
     say("입사일을 저장했습니다.");
   });
+  $("saveDepts").onclick = run(async () => {
+    const depts = {};
+    for (const i of $("depts").querySelectorAll("input")) depts[i.dataset.uid] = i.value.trim() || null;
+    state.people = await api("candidates", "PUT", { depts });
+    renderDepts();
+    say("부서를 저장했습니다.");
+  });
   $("leaveForm").onsubmit = run(async (e) => {
     const f = e.target;
     state.leaves = await api("leaves", "POST", { user_id: Number(f.user_id.value), start_on: f.start_on.value, end_on: f.end_on.value || null });
@@ -403,6 +418,7 @@ const start = run(async () => {
   renderPeriods();
   renderSlack();
   renderJoined();
+  renderDepts();
   if (state.periods[0]) return openPeriod(state.periods[0].id);
   renderDetail();
 });

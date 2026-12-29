@@ -2,6 +2,7 @@
 const LOG_NAMES = {
   unlock: "열기", unlock_fail: "열기 실패", password_fail: "비밀번호 틀림",
   approve: "기기 추가 허락", code: "등록 코드 받음", code_ok: "등록 코드 확인", code_fail: "등록 코드 틀림", code_cancel: "등록 코드 버림", register: "기기 등록", remove: "기기 지움", reset: "서버에서 초기화", period_delete: "평가 지움",
+  bonus_confirm: "성과급 확정", bonus_reopen: "성과급 확정 취소", bonus_export: "성과급 파일 받음",
 };
 
 function renderLock({ devices, log }) {

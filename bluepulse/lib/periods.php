@@ -148,6 +148,7 @@ function bpulse_period_contents(PDO $pdo, int $id): array {
         'builds' => $count('bpulse_build WHERE period_id = ?'),
         'sheets' => $count('bpulse_review_sheet WHERE period_id = ?'),
         'shares' => $count('bpulse_share WHERE period_id = ? AND revoked_at IS NULL'),
+        'bonus' => $count('bpulse_bonus WHERE period_id = ?'),
     ];
 }
 
@@ -161,7 +162,7 @@ function bpulse_period_delete(array $ctx, int $id, mixed $seen): void {
             throw new BpulseError('그 사이 내용이 바뀌었습니다. 지울 내용을 다시 확인해 주세요', 409);
         }
         $pdo->prepare('DELETE FROM bpulse_share_viewer WHERE share_id IN (SELECT id FROM bpulse_share WHERE period_id = ?)')->execute([$id]);
-        foreach (['share', 'review_sheet', 'review_item', 'review_person', 'review', 'build', 'recognition', 'member_skip', 'member', 'indicator'] as $t) {
+        foreach (['bonus', 'share', 'review_sheet', 'review_item', 'review_person', 'review', 'build', 'recognition', 'member_skip', 'member', 'indicator'] as $t) {
             $pdo->prepare("DELETE FROM bpulse_$t WHERE period_id = ?")->execute([$id]);
         }
         $pdo->prepare('DELETE FROM bpulse_period WHERE id = ?')->execute([$id]);
@@ -192,7 +193,8 @@ function bpulse_members_put(PDO $pdo, int $periodId, array $ids): void {
 
 /** 대상자로 고를 수 있는 포털 계정. 봇 계정은 뺀다. */
 function bpulse_candidates(PDO $pdo): array {
-    $rows = $pdo->query("SELECT u.id, u.name, u.email, b.joined_on FROM portal_users u LEFT JOIN bpulse_person b ON b.user_id = u.id ORDER BY u.name, u.id")->fetchAll(PDO::FETCH_ASSOC);
+    $rows = $pdo->query("SELECT u.id, u.name, u.email, b.joined_on, d.name AS dept FROM portal_users u
+                          LEFT JOIN bpulse_person b ON b.user_id = u.id LEFT JOIN bpulse_dept d ON d.user_id = u.id ORDER BY u.name, u.id")->fetchAll(PDO::FETCH_ASSOC);
     return array_values(array_filter($rows, static fn (array $u) => !portal_bot_is_email($u['email'])));
 }
 

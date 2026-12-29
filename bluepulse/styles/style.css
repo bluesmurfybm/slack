@@ -138,3 +138,28 @@ textarea{border:1px solid #c4c8cc;border-radius:8px;font:inherit;padding:10px;wi
 .tabs a[aria-current]{border-color:#1f5fbf;color:#1f5fbf}
 .tabs a:focus-visible{outline:2px solid #1f5fbf;outline-offset:-2px}
 @media(max-width:600px){.tabs a{padding:10px 11px}}
+fieldset.bare{border:0;margin:0;min-width:0;padding:0}
+.won{text-align:right;width:130px}
+.total{font-weight:600}
+.total .won{font-size:18px;font-weight:700;margin:0 4px;width:200px}
+.r{text-align:right}
+.ways label{display:block;padding:6px 0}
+.ways small{display:block;margin-left:22px}
+#mixBox,#groupBox{margin:10px 0}
+#mixBox input{width:80px}
+#bonusForm summary{font-weight:600}
+#bonusPeople td{vertical-align:top;white-space:nowrap}
+#bonusPeople td>small,#bonusPeople td>label{display:block;font-size:12px}
+#bonusPeople [name=mult]{width:66px}
+#bonusPeople [name=reason]{width:150px}
+#bonusPeople .r,#bonusPeople .pts,#bonusPeople .time{line-height:38px}
+#bonusPeople th.r{line-height:inherit}
+#bonusCompare .pick{background:#eef4fd;font-weight:700}
+#bonusSum{font-size:16px;margin:0 0 10px}
+#bonusStop p{margin:0}
+#bonusStop ul{margin:4px 0 12px;padding-left:20px}
+#bonusNote{margin:10px 0 0}
+#bonusDone{margin:0 0 16px}
+input:disabled,input[readonly]{background:#f3f4f6;color:#3f464b}
+button.plain:disabled{color:#9aa1a8}
+#splitDepts{margin-top:8px}
