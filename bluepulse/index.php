@@ -188,10 +188,15 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
             <div class="ways">
               <label><input type="radio" name="method" value="mix"> <b>기본 + 성과</b><small>일부는 똑같이, 나머지는 점수에 비례해 나눕니다. 기록에 남지 않는 일이 많을 때 권합니다.</small></label>
               <label><input type="radio" name="method" value="score"> <b>개별 비례</b><small>모두 점수에 비례해 나눕니다. 점수 차이가 금액에 그대로 옮겨집니다.</small></label>
-              <label><input type="radio" name="method" value="group"> <b>A~D 그룹</b><small>점수 구간으로 그룹을 나누고 그룹마다 배수를 줍니다. 경계에서는 1점 차이로도 금액이 크게 달라집니다.</small></label>
+              <label><input type="radio" name="method" value="group"> <b>A~D 그룹</b><small>최고점을 100%, 최저점을 0%로 환산해 그룹을 나누고 그룹마다 배수를 줍니다. 경계에서는 작은 차이로도 금액이 크게 달라집니다.</small></label>
             </div>
             <div id="mixBox"><label>똑같이 나눌 몫 <input type="number" name="base" min="0" max="100" step="1"> %</label></div>
-            <div id="groupBox" hidden><table id="bonusGroups"><thead><tr><th>그룹</th><th>점수</th><th>배수</th><th>인원</th></tr></thead><tbody></tbody></table></div>
+            <div id="groupBox" hidden>
+              <div class="note plainnote"><b>아래 %는 평가 점수가 아니라 환산 %입니다.</b>
+                <p>평가 대상 가운데 최고점을 100%, 최저점을 0%로 놓고, 각자의 점수가 그 사이 어디쯤인지 나타냅니다. 판단 보류인 분은 빼고 계산합니다.</p>
+                <p>예: 최고 50점, 최저 10점이면 30점은 한가운데라 50%입니다. 계산식은 (내 점수 − 최저점) ÷ (최고점 − 최저점)입니다.</p>
+                <p id="groupRange"></p></div>
+              <table id="bonusGroups"><thead><tr><th>그룹</th><th>환산 %</th><th>배수</th><th>인원</th></tr></thead><tbody></tbody></table></div>
             <details><summary>단위와 상한·하한</summary>
               <div class="row">
                 <label>금액 단위 <select name="unit"><option value="1000">1,000원</option><option value="10000">1만 원</option><option value="100000">10만 원</option></select></label>

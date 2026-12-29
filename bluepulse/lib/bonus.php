@@ -18,7 +18,7 @@ function bpulse_bonus_default(): array {
 /**
  * 화면에서 보낸 설정을 확인한다. 대상에서 빠진 사람의 값은 버린다.
  *
- * @param array $in {total, depts: null|[{name, amount}], method, base: 기본 몫 %, groups: [{min, mult}] A~D 순, unit, min, max,
+ * @param array $in {total, depts: null|[{name, amount}], method, base: 기본 몫 %, groups: [{min: 환산 %, mult}] A~D 순, unit, min, max,
  *                   spread: 직접 넣은 금액을 뺀 나머지를 다시 나눈다, people: [{id, mult, keep_leave: 휴직만큼 줄이지 않는다, amount: null|원, reason}]}
  * @param int[] $memberIds
  */
@@ -55,11 +55,11 @@ function bpulse_bonus_want(array $in, array $memberIds): array {
     $out['groups'] = [];
     foreach ($groups as $k => $g) {
         $label = BPULSE_BONUS_GROUPS[$k] . ' 그룹';
-        $out['groups'][] = ['min' => $number($g['min'] ?? null, 100, "$label 점수"), 'mult' => $number($g['mult'] ?? null, 10, "$label 배수")];
-        if ($k && $out['groups'][$k]['min'] >= $out['groups'][$k - 1]['min']) throw new BpulseError("$label 점수는 앞 그룹보다 낮아야 합니다", 422);
+        $out['groups'][] = ['min' => $number($g['min'] ?? null, 100, "$label 기준 %"), 'mult' => $number($g['mult'] ?? null, 10, "$label 배수")];
+        if ($k && $out['groups'][$k]['min'] >= $out['groups'][$k - 1]['min']) throw new BpulseError("$label 기준 %는 앞 그룹보다 낮아야 합니다", 422);
         if ($k && $out['groups'][$k]['mult'] > $out['groups'][$k - 1]['mult']) throw new BpulseError("$label 배수가 앞 그룹보다 큽니다", 422);
     }
-    if ($out['groups'][3]['min'] != 0) throw new BpulseError('D 그룹은 0점부터여야 합니다', 422);
+    if ($out['groups'][3]['min'] != 0) throw new BpulseError('D 그룹은 0%부터여야 합니다', 422);
 
     $out['unit'] = $in['unit'] ?? null;
     if (!in_array($out['unit'], BPULSE_BONUS_UNITS, true)) throw new BpulseError('금액 단위를 골라 주세요', 422);
@@ -130,22 +130,30 @@ function bpulse_bonus_people(PDO $pdo, int $periodId): array {
         bpulse_results($pdo, $periodId));
 }
 
-/** @return array{people: array, depts: ?array, used: int, left: int, blockers: string[], digest: string} */
+/**
+ * 그룹은 점수가 아니라 환산 %로 나눈다. 평가 대상 가운데 최고점을 100%, 최저점을 0%로 놓은 위치다(부서로 나눠도 전체에서 잰다).
+ * 판단 보류인 사람은 빼고 재며, 모두 같은 점수면 모두 100%다.
+ *
+ * @return array{people: array, range: ?array{low: float, high: float}, depts: ?array, used: int, left: int, blockers: string[], digest: string}
+ */
 function bpulse_bonus_calc(array $plan, array $people): array {
     $set = array_column($plan['people'], null, 'id');
     $pools = $plan['depts'] === null ? ['' => $plan['total']] : array_column($plan['depts'], 'amount', 'name');
+    $scores = array_filter(array_column($people, 'score'), static fn ($v) => $v !== null);
+    $range = $scores ? ['low' => min($scores), 'high' => max($scores)] : null;
     $rows = [];
     foreach ($people as $p) {
         $mine = $set[$p['id']] ?? ['mult' => 1.0, 'keep_leave' => false, 'amount' => null, 'reason' => ''];
         $work = $p['worked'];
         // 점수는 일한 기간에 맞춰 낸 '비율'이라 일한 날을 한 번 더 곱해야 한 달 일한 사람이 1년치를 받지 않는다
         $time = $work ? ($work['days'] + ($mine['keep_leave'] ? $work['leave'] : 0)) / $work['total'] : 1.0;
+        $pos = $p['score'] === null ? null : ($range['high'] > $range['low'] ? round(($p['score'] - $range['low']) / ($range['high'] - $range['low']) * 100, 1) : 100.0);
         $group = null;
-        foreach ($p['score'] === null ? [] : $plan['groups'] as $k => $g) if ($p['score'] >= $g['min']) { $group = $k; break; }
+        foreach ($pos === null ? [] : $plan['groups'] as $k => $g) if ($pos >= $g['min']) { $group = $k; break; }
         $pool = $plan['depts'] === null ? '' : $p['dept'];
         $need = $p['score'] === null ? '판단 보류' : ($pool === null ? '부서 없음' : (!isset($pools[$pool]) ? '부서 금액 없음' : null));
         $rows[$p['id']] = $p + ['mult' => $mine['mult'], 'keep_leave' => $mine['keep_leave'], 'fixed' => $mine['amount'], 'reason' => $mine['reason'],
-            'time' => round($time * 100, 1), 'group' => $group === null ? null : BPULSE_BONUS_GROUPS[$group], 'need' => $need,
+            'time' => round($time * 100, 1), 'pos' => $pos, 'group' => $group === null ? null : BPULSE_BONUS_GROUPS[$group], 'need' => $need,
             '_pool' => $pool, '_w' => $mine['mult'] * $time, '_rate' => $group === null ? 0 : $plan['groups'][$group]['mult']];
     }
 
@@ -200,7 +208,7 @@ function bpulse_bonus_calc(array $plan, array $people): array {
             if ($use > $amount) $stop[] = "{$name} 지급 합계가 부서 금액보다 " . number_format($use - $amount) . '원 많습니다.';
         }
     }
-    $out = ['people' => array_values($rows), 'depts' => $depts, 'used' => $used, 'left' => $plan['total'] - $used, 'blockers' => $stop];
+    $out = ['people' => array_values($rows), 'range' => $range, 'depts' => $depts, 'used' => $used, 'left' => $plan['total'] - $used, 'blockers' => $stop];
     return $out + ['digest' => hash('sha256', json_encode([$plan, $out], JSON_UNESCAPED_UNICODE))];
 }
 
@@ -281,12 +289,13 @@ function bpulse_bonus_export(array $ctx, int $periodId): array {
     if (!bpulse_bonus_row($ctx['pdo'], $periodId)) throw new BpulseError('저장한 성과급 안이 없습니다', 409);
     $b = bpulse_bonus($ctx['pdo'], $periodId);
     $state = $b['confirmed_at'] === null ? '안' : '확정';
-    $rows = [['이름', '부서', '종합 점수', '그룹', '개인별 배수', '일한 기간(%)', '산정안', '지급액(세전)', '직접 입력', '사유']];
+    $rows = [['이름', '부서', '종합 점수', '환산(%)', '그룹', '개인별 배수', '일한 기간(%)', '산정안', '지급액(세전)', '직접 입력', '사유']];
     foreach ($b['result']['people'] as $p) {
-        $rows[] = [$p['name'], $p['dept'] ?? '', $p['score'] ?? '판단 보류', $b['plan']['method'] === 'group' ? $p['group'] ?? '' : '', $p['mult'], $p['time'],
+        $rows[] = [$p['name'], $p['dept'] ?? '', $p['score'] ?? '판단 보류',
+            ...($b['plan']['method'] === 'group' ? [$p['pos'] ?? '', $p['group'] ?? ''] : ['', '']), $p['mult'], $p['time'],
             $p['draft'] ?? '', $p['final'] ?? '', $p['fixed'] === null ? '' : '예', $p['reason']];
     }
-    $rows[] = ['합계', '', '', '', '', '', '', $b['result']['used'], '', ''];
+    $rows[] = ['합계', '', '', '', '', '', '', '', $b['result']['used'], '', ''];
     // 글자가 = + - @ 로 시작하면 엑셀이 수식으로 읽는다
     $cell = static fn ($v) => '"' . str_replace('"', '""', is_string($v) && preg_match('/^[=+\-@\t\r]/', $v) ? "'$v" : (string)$v) . '"';
     $csv = "\u{FEFF}" . implode('', array_map(static fn ($r) => implode(',', array_map($cell, $r)) . "\r\n", $rows));

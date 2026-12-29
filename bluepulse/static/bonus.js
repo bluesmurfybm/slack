@@ -60,7 +60,7 @@ function drawBonus(plan, result) {
   bonusBox("method").value = plan.method;
   bonusBox("base").value = plan.base;
   $("bonusGroups").tBodies[0].innerHTML = plan.groups.map((g, k) => `<tr><td><b>${"ABCD"[k]}</b></td>
-    <td><input type="number" name="gmin" min="0" max="100" step="any" value="${g.min}" ${k === 3 ? "readonly" : ""} aria-label="${"ABCD"[k]} 그룹 점수"> 점 이상</td>
+    <td><input type="number" name="gmin" min="0" max="100" step="any" value="${g.min}" ${k === 3 ? "readonly" : ""} aria-label="${"ABCD"[k]} 그룹 기준 %"> % 이상 <small class="real"></small></td>
     <td><input type="number" name="gmult" min="0" max="10" step="any" value="${g.mult}" aria-label="${"ABCD"[k]} 그룹 배수"> 배</td><td class="count"></td></tr>`).join("");
   bonusBox("unit").value = plan.unit;
   bonusBox("min").value = plan.min === null ? "" : wonText(plan.min);
@@ -87,14 +87,19 @@ function showBonus(plan, result) {
   $("mixBox").hidden = plan.method !== "mix";
   for (const p of result.people) {
     const tr = $("bonusPeople").querySelector(`tr[data-id="${p.id}"]`);
-    tr.querySelector(".pts").textContent = p.score === null ? "판단 보류" : num(p.score) + (plan.method === "group" ? ` · ${p.group}` : "");
+    tr.querySelector(".pts").textContent = p.score === null ? "판단 보류" : num(p.score) + (plan.method === "group" ? `${p.pos == null ? "" : ` → ${num(p.pos)}%`} · ${p.group}` : "");
     tr.querySelector(".time").textContent = `${num(p.time)}%`;
     tr.querySelector(".draft").textContent = p.draft === null ? p.need : wonText(p.draft);
     tr.querySelector(".final").innerHTML = p.final === null ? '<b class="bad">입력 필요</b>' : `<b>${wonText(p.final)}</b>`;
   }
   [...$("bonusGroups").tBodies[0].rows].forEach((tr, k) => {
     tr.querySelector(".count").textContent = `${result.people.filter((p) => p.group === "ABCD"[k]).length}명`;
+    const r = result.range;
+    tr.querySelector(".real").textContent = r && r.high > r.low ? `(약 ${num(Math.round((r.low + (r.high - r.low) * plan.groups[k].min / 100) * 10) / 10)}점)` : "";
   });
+  $("groupRange").textContent = !result.range ? "" : result.range.high > result.range.low
+    ? `이번 평가: 최고 ${num(result.range.high)}점 = 100%, 최저 ${num(result.range.low)}점 = 0%`
+    : `점수가 모두 ${num(result.range.high)}점으로 같아 모두 100%로 봅니다.`;
   for (const i of $("bonusDepts").querySelectorAll("input")) {
     const d = result.depts?.find((x) => x.name === i.dataset.dept);
     i.closest("tr").querySelector(".used").textContent = d ? `지급 ${wonText(d.used)}원` : "";

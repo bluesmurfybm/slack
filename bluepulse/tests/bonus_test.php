@@ -37,13 +37,23 @@ final class bonus_test extends TestCase
 
     public function test_three_methods_on_the_same_people(): void
     {
-        foreach (['score' => [8000000, 6000000, 4000000], 'group' => [7800000, 6000000, 4200000], 'mix' => [7000000, 6000000, 5000000]] as $method => $want) {
+        foreach (['score' => [8000000, 6000000, 4000000], 'group' => [9750000, 5250000, 3000000], 'mix' => [7000000, 6000000, 5000000]] as $method => $want) {
             $got = bpulse_bonus_calc(['total' => 18000000, 'method' => $method] + bpulse_bonus_default(), $this->three());
             $this->assertSame($want, array_column($got['people'], 'final'), $method);
             $this->assertSame([18000000, 0, []], [$got['used'], $got['left'], $got['blockers']]);
             foreach ($want as $k => $v) $this->assertSame($v, $got['people'][$k]['drafts'][$method]);
         }
-        $this->assertSame(['A', 'B', 'C'], array_column($got['people'], 'group'));
+        $this->assertSame(['A', 'C', 'D'], array_column($got['people'], 'group'));
+    }
+
+    public function test_groups_go_by_the_place_between_the_lowest_and_the_highest(): void
+    {
+        $place = static fn (array $people) => array_map(static fn ($p) => [$p['pos'], $p['group']], bpulse_bonus_calc(['total' => 1000000] + bpulse_bonus_default(), $people)['people']);
+        // 모두 40점 아래여도 A 부터 D 까지 나뉜다. 판단 보류는 최저점이 되지 않는다
+        $this->assertSame([[100.0, 'A'], [80.0, 'A'], [79.7, 'B'], [40.0, 'C'], [0.0, 'D'], [null, null]],
+            $place([$this->person(1, 35.0), $this->person(2, 29.0), $this->person(3, 28.9), $this->person(4, 17.0), $this->person(5, 5.0), $this->person(6, null)]));
+        $this->assertSame([[100.0, 'A'], [100.0, 'A']], $place([$this->person(1, 12.3), $this->person(2, 12.3)]));
+        $this->assertSame([[null, null]], $place([$this->person(1, null)]));
     }
 
     public function test_time_and_personal_multiplier_scale_the_amount_once(): void
@@ -273,7 +283,7 @@ final class bonus_test extends TestCase
         $this->assertStringStartsWith("\u{FEFF}\"이름\"", $file['csv']);
         $this->assertStringContainsString("\"'=이\"", $file['csv']);
         $this->assertStringContainsString("\"'@SUM(1)\"\"\n다음\"", $file['csv']);
-        $this->assertStringContainsString('"합계","","","","","","","1000000"', $file['csv']);
+        $this->assertStringContainsString('"합계","","","","","","","","1000000"', $file['csv']);
         $this->assertSame('4/4분기 (안)', $this->pdo->query("SELECT detail FROM bpulse_lock_log WHERE kind = 'bonus_export'")->fetchColumn());
     }
 
