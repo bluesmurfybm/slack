@@ -267,7 +267,7 @@ function board_reorder_tile_groups(array $ids)
 function board_assign_tile($sysKey, $groupId)
 {
     $sysKey = trim((string)$sysKey);
-    $valid  = array_column(work_systems(), 'key');
+    $valid  = array_column(work_systems('', false), 'key');
     if (!in_array($sysKey, $valid, true)) {
         throw new BoardError('그런 카드가 없습니다.', 400);
     }

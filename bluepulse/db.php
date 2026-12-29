@@ -1,0 +1,119 @@
+<?php
+/**
+ * BluePulse DB — 포털과 같은 DB 에 bpulse_* 테이블로 들어간다.
+ *
+ *  비공개가 기본이다. 공개 여부를 담는 칸을 두지 않고, bpulse_share 에 줄이 있어야만 남에게 보인다.
+ *  그래서 새 기간·새 대상자는 아무것도 하지 않아도 대표에게만 보인다.
+ */
+
+const BPULSE_AREAS = ['W' => '업무 수행', 'AX' => 'AX 기여도', 'K' => '지식 공유', 'G' => '성장', 'I' => '개선·제안'];
+
+/**
+ * 지표 기본값. 기간을 만들 때 복사해 넣고, 그 뒤로는 기간마다 따로 고친다.
+ * target 은 한 분기에 이만큼이면 100점이 되는 양(2026년 4분기 임시값. 근거는 docs/scoring-design.md 7장).
+ * 태스크·교육(W2·AX3·G1)은 기록이 거의 없어 꺼 둔다. 쌓이면 켠다.
+ * 아이디어·R&D(I1·I2)는 자발적으로 남긴 기록이라 구성원에게 알리기 전에는 꺼 둔다.
+ */
+const BPULSE_INDICATORS = [
+    'W1'  => ['area' => 'W',  'name' => '유지보수 처리 (WorkHub)',   'weight' => 20, 'target' => 80, 'unit' => '건',   'enabled' => 1],
+    'W2'  => ['area' => 'W',  'name' => '프로젝트 태스크 (BlueStudio)', 'weight' => 15, 'target' => 10, 'unit' => '건', 'enabled' => 0],
+    'W3'  => ['area' => 'W',  'name' => '메일 요청 응대 (naddle)',   'weight' => 10, 'target' => 30, 'unit' => '대화', 'enabled' => 1],
+    'AX1' => ['area' => 'AX', 'name' => '자동화 지침',          'weight' => 8,  'target' => 1,  'unit' => '개',   'enabled' => 1],
+    'AX2' => ['area' => 'AX', 'name' => 'AI 처리 기록 공유',    'weight' => 5,  'target' => 20, 'unit' => '건',   'enabled' => 1],
+    'AX3' => ['area' => 'AX', 'name' => 'AI 교육 이수',         'weight' => 3,  'target' => 10, 'unit' => '시간', 'enabled' => 0],
+    'AX4' => ['area' => 'AX', 'name' => 'AI 지식 발표',         'weight' => 4,  'target' => 2,  'unit' => '건',   'enabled' => 1],
+    'AX5' => ['area' => 'AX', 'name' => '대표 인정 기여',       'weight' => 5,  'target' => 3,  'unit' => '점',   'enabled' => 1],
+    'K1'  => ['area' => 'K',  'name' => '매거진 발표',          'weight' => 10, 'target' => 18, 'unit' => '점',   'enabled' => 1],
+    'G1'  => ['area' => 'G',  'name' => '교육 이수',            'weight' => 10, 'target' => 20, 'unit' => '시간', 'enabled' => 0],
+    'I1'  => ['area' => 'I',  'name' => '아이디어',             'weight' => 5,  'target' => 4,  'unit' => '점',   'enabled' => 0],
+    'I2'  => ['area' => 'I',  'name' => 'R&D 산출물',           'weight' => 5,  'target' => 2,  'unit' => '건',   'enabled' => 0],
+];
+
+function bpulse_migrate(PDO $pdo): void {
+    $E = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+    foreach ([
+        "CREATE TABLE IF NOT EXISTS `bpulse_period` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `title` VARCHAR(100) NOT NULL COMMENT '예: 2026년 4분기',
+            `start_date` DATE NOT NULL,
+            `end_date` DATE NOT NULL COMMENT '이 날까지 포함',
+            `created_at` DATETIME NOT NULL,
+            PRIMARY KEY (`id`)
+        ) $E COMMENT='평가 기간'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_indicator` (
+            `period_id` INT UNSIGNED NOT NULL,
+            `code` VARCHAR(8) NOT NULL COMMENT 'BPULSE_INDICATORS 의 키',
+            `enabled` TINYINT(1) NOT NULL COMMENT '0=점수에서 뺀다',
+            `weight` SMALLINT UNSIGNED NOT NULL COMMENT '비중',
+            `target` DECIMAL(6,1) NOT NULL COMMENT '분기 기준량. 이만큼이면 100점',
+            PRIMARY KEY (`period_id`, `code`)
+        ) $E COMMENT='기간마다의 지표 설정'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_member` (
+            `period_id` INT UNSIGNED NOT NULL,
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            PRIMARY KEY (`period_id`, `user_id`)
+        ) $E COMMENT='기간마다의 대상자'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_member_skip` (
+            `period_id` INT UNSIGNED NOT NULL,
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            `code` VARCHAR(8) NOT NULL,
+            PRIMARY KEY (`period_id`, `user_id`, `code`)
+        ) $E COMMENT='해당 없음으로 둔 지표. 0점이 아니라 계산에서 뺀다'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_slack_map` (
+            `slack_id` VARCHAR(32) NOT NULL COMMENT 'requests.asg_id 의 슬랙 사용자 ID',
+            `user_id` INT UNSIGNED NULL COMMENT 'portal_users.id. NULL=구성원이 아닌 담당자',
+            PRIMARY KEY (`slack_id`)
+        ) $E COMMENT='WorkHub 담당자와 포털 계정의 연결. 대표가 확인한 것만 들어온다'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_recognition` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `period_id` INT UNSIGNED NOT NULL,
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            `grade` TINYINT UNSIGNED NOT NULL COMMENT '1=소 2=중 3=대',
+            `reason_enc` TEXT NULL COMMENT '사유(core/crypto.php 로 암호화)',
+            `created_at` DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            KEY `ix_period_user` (`period_id`, `user_id`)
+        ) $E COMMENT='대표 인정 기여(AX5)'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_share` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `period_id` INT UNSIGNED NOT NULL,
+            `subject_id` INT UNSIGNED NOT NULL COMMENT '누구의 결과인가. portal_users.id',
+            `audience` VARCHAR(8) NOT NULL COMMENT 'self(본인)|users(지정한 사람)|all(전체)',
+            `depth` VARCHAR(12) NOT NULL DEFAULT 'total' COMMENT 'total|indicators|evidence',
+            `show_reason` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=대표 인정 사유도 보인다(depth=evidence 일 때만)',
+            `snapshot_enc` MEDIUMTEXT NOT NULL COMMENT '공유한 순간의 결과(JSON, 암호화)',
+            `created_at` DATETIME NOT NULL,
+            `revoked_at` DATETIME NULL COMMENT '거둔 시각. 값이 있으면 아무에게도 안 보인다',
+            PRIMARY KEY (`id`),
+            KEY `ix_subject` (`subject_id`)
+        ) $E COMMENT='공유. 줄이 없으면 비공개다'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_share_viewer` (
+            `share_id` INT UNSIGNED NOT NULL,
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            PRIMARY KEY (`share_id`, `user_id`)
+        ) $E COMMENT='audience=users 일 때 볼 수 있는 사람'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_passkey` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            `cred_id` VARCHAR(700) NOT NULL COMMENT '기기가 만든 열쇠 번호(base64url)',
+            `public_key` TEXT NOT NULL COMMENT '공개 열쇠(PEM). 비밀 열쇠는 기기 밖으로 나오지 않는다',
+            `sign_count` BIGINT UNSIGNED NOT NULL COMMENT '기기가 센 사용 횟수. 0=세지 않는 기기',
+            `label` VARCHAR(40) NOT NULL COMMENT '기기 이름',
+            `created_at` DATETIME NOT NULL,
+            `last_used_at` DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            KEY `ix_passkey_user` (`user_id`)
+        ) $E COMMENT='잠금을 여는 기기(패스키)'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_lock_log` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            `kind` VARCHAR(16) NOT NULL COMMENT 'unlock|unlock_fail|password_fail|approve|register|remove|reset',
+            `detail` VARCHAR(200) NOT NULL,
+            `ip` VARCHAR(45) NOT NULL,
+            `ua` VARCHAR(250) NOT NULL COMMENT '브라우저',
+            `created_at` DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            KEY `ix_lock_user` (`user_id`, `kind`, `created_at`)
+        ) $E COMMENT='잠금 기록'",
+    ] as $sql) $pdo->exec($sql);
+}

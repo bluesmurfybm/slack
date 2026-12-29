@@ -38,7 +38,7 @@ function tg_payload()
         // 원본은 worksystems.json 이고 여기서는 그릴 만큼만 추린다.
         'systems' => array_map(static function ($s) {
             return ['key' => $s['key'], 'label' => $s['label'], 'color' => isset($s['color']) ? $s['color'] : null];
-        }, work_systems()),
+        }, work_systems('', false)),
         'default_name' => board_tile_group_default_name(),
     ];
 }

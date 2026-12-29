@@ -1,0 +1,179 @@
+<?php
+require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/../core/worksystems.php';
+
+$me = bpulse_identity();
+if (!$me) {
+    header('Location: ../index.php');
+    exit;
+}
+bpulse_migrate(portal_db());
+if (!bpulse_can_enter(portal_db(), $me)) {
+    http_response_code(404);
+    exit('Not Found');
+}
+header('Cache-Control: no-store');
+// 잠겨 있으면 여기서 끝난다. 평가 화면의 틀도 내려보내지 않는다
+$locked = $me['owner'] && !bpulse_unlocked(bpulse_ctx($me));
+$enrolled = $locked && bpulse_passkeys(portal_db(), $me['id']) !== [];
+$bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'areas' => BPULSE_AREAS, 'grades' => BPULSE_GRADES],
+    JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP);
+?>
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>BluePulse</title>
+  <?php require_once __DIR__ . '/../core/pwa.php'; echo pwa_head_tags('../'); ?>
+  <link rel="stylesheet"
+    href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
+  <link rel="stylesheet" href="../styles/topbar.css?v=<?= (int)@filemtime(__DIR__ . '/../styles/topbar.css') ?>">
+  <link rel="stylesheet" href="<?= bpulse_asset('styles/style.css') ?>">
+</head>
+
+<body>
+  <div class="topbar">
+    <div class="topbar-in">
+      <a class="logo" href="../" style="text-decoration:none"><b>blue</b><span class="dash">-</span>iWorks</a>
+      <div class="top-right"><?= portal_user_menu('../', 'bluepulse') ?></div>
+    </div>
+  </div>
+
+  <main class="wrap">
+    <h1>BluePulse</h1>
+    <?php if ($locked): ?>
+    <section class="card lockbox">
+      <?php if ($enrolled): ?>
+      <h2>🔒 잠겨 있습니다</h2>
+      <p>등록한 기기의 지문·얼굴·PIN으로 본인 확인을 하면 열립니다.</p>
+      <button type="button" id="unlock">본인 확인하고 열기</button>
+      <p class="hint">처음 쓰는 PC라면 확인 창에서 휴대폰을 골라 QR 코드로 열 수 있습니다.</p>
+      <?php else: ?>
+      <h2>🔒 이 기기를 등록해 주세요</h2>
+      <p>한 번 등록하면 다음부터는 지문·얼굴·PIN으로 엽니다. 본인 확인을 위해 iWorks 비밀번호를 먼저 입력해 주세요.</p>
+      <form id="passwordForm" class="row">
+        <label>iWorks 비밀번호 <input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">확인</button>
+      </form>
+      <form id="enrollForm" class="row" hidden>
+        <label>기기 이름 <input name="label" maxlength="40" placeholder="예: 사무실 PC" required></label>
+        <button type="submit">이 기기 등록</button>
+      </form>
+      <?php endif; ?>
+    </section>
+    <?php elseif ($me['owner']): ?>
+    <p class="lock">🔒 이 화면은 대표님만 볼 수 있습니다. 공유하지 않은 결과는 누구에게도 보이지 않습니다.</p>
+
+    <section class="card">
+      <h2>평가 기간</h2>
+      <div id="periods" class="chips"></div>
+      <form id="periodForm" class="row">
+        <label>이름 <input name="title" maxlength="100" placeholder="예: 2026년 4분기" required></label>
+        <label>시작일 <input name="start_date" type="date" required></label>
+        <label>종료일 <input name="end_date" type="date" required></label>
+        <button type="submit">기간 만들기</button>
+      </form>
+    </section>
+
+    <div id="detail" hidden>
+      <section class="card">
+        <div class="head"><h2>결과</h2>
+          <label><input type="checkbox" id="byScore"> 점수 높은 순</label></div>
+        <table id="results"></table>
+        <p class="hint">이름을 누르면 근거를 볼 수 있습니다. '해당 없음'은 0점이 아니라 계산에서 뺀 지표입니다.</p>
+        <div id="person" hidden></div>
+      </section>
+      <section class="card">
+        <div class="head"><h2>결과 공유</h2><button type="button" id="copyLink" class="plain">공유 주소 복사</button></div>
+        <p id="shareNone" class="hint top">이 기간의 결과는 아직 아무에게도 공유하지 않았습니다.</p>
+        <table id="shareList"></table>
+        <form id="shareForm">
+          <fieldset><legend>누구의 결과를</legend>
+            <div id="shareSubjects" class="people"></div>
+            <button type="button" id="shareAll" class="link">모두 고르기 / 풀기</button></fieldset>
+          <fieldset><legend>누구에게</legend>
+            <label><input type="radio" name="audience" value="self" checked> 본인에게만</label>
+            <label><input type="radio" name="audience" value="users"> 지정한 사람에게</label>
+            <label><input type="radio" name="audience" value="all"> 전체 공개</label>
+            <div id="viewerBox" hidden><p class="hint">볼 사람</p><div id="shareViewers" class="people"></div></div></fieldset>
+          <fieldset><legend>어디까지</legend>
+            <label><input type="radio" name="depth" value="total" checked> 종합 점수만</label>
+            <label><input type="radio" name="depth" value="indicators"> 지표 점수까지</label>
+            <label><input type="radio" name="depth" value="evidence"> 근거까지</label>
+            <div id="reasonBox" hidden><p class="hint">근거에는 티켓·과제·발표의 제목이 그대로 보입니다.</p>
+              <label><input type="checkbox" name="show_reason"> 대표 인정 사유도 보이기</label></div></fieldset>
+          <button type="submit">공유할 내용 확인</button>
+        </form>
+        <div id="sharePreview" hidden>
+          <h3>받는 사람에게 이렇게 보입니다</h3>
+          <p id="shareWho" class="warn"></p>
+          <div id="shareRows"></div>
+          <button type="button" id="shareGo">이대로 공유하기</button>
+        </div>
+        <p class="hint">공유한 순간의 결과가 그대로 고정됩니다. 나중에 설정을 바꿔도 공유한 내용은 바뀌지 않으니, 고치려면 다시 공유해 주세요.
+          받는 사람의 홈에는 카드가 생기지 않고 알림도 가지 않습니다. 공유 주소로 들어와야 볼 수 있습니다.</p>
+      </section>
+      <section class="card">
+        <h2>평가 대상</h2>
+        <div id="members" class="people"></div>
+        <button type="button" id="saveMembers">대상자 저장</button>
+      </section>
+      <section class="card">
+        <h2>지표 설정</h2>
+        <p class="hint top">고치면 아래에 바뀔 점수가 나옵니다. '설정 저장'을 누르기 전에는 바뀌지 않으며, 이 기간에만 적용됩니다.</p>
+        <table class="settings">
+          <thead><tr><th>영역</th><th>사용</th><th>비중</th><th>실제 반영</th><th>분기 기준량</th></tr></thead>
+          <tbody id="indicators"></tbody>
+        </table>
+        <p id="areaSum" class="sum"></p>
+        <p id="indNote" role="status"></p>
+        <div class="row">
+          <button type="button" id="saveInd" disabled>설정 저장</button>
+          <button type="button" id="resetInd" class="plain" hidden>되돌리기</button>
+        </div>
+        <table id="preview"></table>
+        <p class="hint">기준량은 한 분기에 이만큼이면 100점이 되는 양입니다. 꺼진 지표의 몫은 같은 영역이 나눠 갖고,
+          영역이 모두 꺼지면 AX를 뺀 다른 영역이 나눠 갖습니다. AX 지표는 하나 이상 켜 두어야 합니다.</p>
+      </section>
+      <section class="card">
+        <h2>WorkHub 담당자 연결</h2>
+        <p class="hint top">유지보수 실적은 여기서 저장한 연결로만 셉니다. 이름이 같은 사람은 미리 골라 두었으니 확인하고 저장해 주세요.</p>
+        <div id="slackMap" class="map"></div>
+        <button type="button" id="saveSlack">연결 저장</button>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="head"><h2>잠금</h2><button type="button" id="lockNow" class="plain">지금 잠그기</button></div>
+      <p class="hint top"><?= BPULSE_LOCK_IDLE / 60 ?>분 동안 쓰지 않으면 저절로 잠깁니다.</p>
+      <p id="deviceWarn" class="warn" hidden>등록된 기기가 한 대뿐입니다. 잃어버리면 서버에서 초기화해야 하니 휴대폰도 등록해 주세요.</p>
+      <table><thead><tr><th>기기</th><th>마지막 사용</th><th></th></tr></thead><tbody id="devices"></tbody></table>
+      <div class="row">
+        <button type="button" id="addDevice">기기 추가</button>
+        <form id="addForm" class="row" hidden>
+          <label>새 기기 이름 <input name="label" maxlength="40" placeholder="예: 휴대폰" required></label>
+          <button type="submit">새 기기 등록</button>
+        </form>
+      </div>
+      <details><summary>최근 기록</summary><table id="lockLog"></table></details>
+    </section>
+    <?php else: ?>
+    <section class="card">
+      <h2>공유받은 결과</h2>
+      <div id="shared"></div>
+    </section>
+    <?php endif; ?>
+    <p id="msg" role="status"></p>
+  </main>
+
+  <script>const BPULSE_BOOT = <?= $bootJson ?>;</script>
+  <script src="<?= bpulse_asset('static/common.js') ?>"></script>
+  <?php foreach ($locked ? ['lock'] : ['share', 'main', 'devices'] as $js): ?>
+  <script src="<?= bpulse_asset("static/$js.js") ?>"></script>
+  <?php endforeach; ?>
+</body>
+
+</html>

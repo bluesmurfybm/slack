@@ -8,15 +8,19 @@
  * slack/xxx/ 하위 폴더 = '../../', access = '../slack/' + '../').
  */
 
-/** 포털 루트 기준 path 에 $base 를 붙인 업무 시스템 목록. */
-function work_systems(string $base = ''): array {
+/**
+ * 포털 루트 기준 path 에 $base 를 붙인 업무 시스템 목록.
+ * 지금 로그인한 사람에게만 보이는 카드도 들어간다. 모두가 함께 쓰는 자료(묶음 배정 등)를 다룰 때는
+ * $private 를 false 로 준다.
+ */
+function work_systems(string $base = '', bool $private = true): array {
     // 한 요청에서 여러 번 불린다(대시보드 타일 + 드롭다운) — 원본 읽기는 한 번만 한다
     static $table = null;
     if ($table === null) {
         $table = json_decode(file_get_contents(__DIR__ . '/worksystems.json'), true);
     }
 
-    $systems = $table;
+    $systems = $private ? array_merge($table, work_systems_private()) : $table;
     foreach ($systems as &$sys) {
         // 절대주소면 그대로 두고, 상대경로면 포털 루트까지 되짚어준다.
         $url = $sys['path'];
@@ -25,6 +29,25 @@ function work_systems(string $base = ''): array {
     unset($sys);
 
     return $systems;
+}
+
+/** 지금 로그인한 사람에게만 보이는 카드. 확인에 실패하면 보이지 않는 쪽으로 둔다. */
+function work_systems_private(): array {
+    static $seen = [];
+    $uid = (int)($_SESSION['portal_uid'] ?? 0);
+    $file = dirname(__DIR__) . '/bluepulse/card.php';
+    if (!$uid || !function_exists('current_portal_user') || !is_file($file)) {
+        return [];
+    }
+    if (!isset($seen[$uid])) {
+        try {
+            $seen[$uid] = array_filter([(require $file)($uid)]);
+        } catch (Throwable $e) {
+            error_log('[worksystems] 전용 카드: ' . $e->getMessage());
+            $seen[$uid] = [];
+        }
+    }
+    return $seen[$uid];
 }
 
 /** key 에 해당하는 업무 시스템 이름. 모르는 key 면 null. */
