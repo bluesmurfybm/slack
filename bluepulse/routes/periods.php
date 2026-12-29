@@ -117,3 +117,13 @@ function bpulse_route_slack_map(array $ctx, array $req): array {
     if ($req['method'] === 'PUT') bpulse_slack_save($ctx['pdo'], $req['body']['map'] ?? null);
     return bpulse_json(bpulse_slack_people($ctx['pdo']));
 }
+
+/**
+ *   GET /candidates   대상자로 고를 수 있는 구성원과 입사일
+ *   PUT /candidates   입사일 저장 {joined: {portal_users.id: 'YYYY-MM-DD' | null}}
+ */
+function bpulse_route_candidates(array $ctx, array $req): array {
+    if (count($req['seg']) !== 1 || !in_array($req['method'], ['GET', 'PUT'], true)) throw new BpulseError('없는 API 입니다', 404);
+    if ($req['method'] === 'PUT') bpulse_joined_save($ctx['pdo'], $req['body']['joined'] ?? null);
+    return bpulse_json(bpulse_candidates($ctx['pdo']));
+}

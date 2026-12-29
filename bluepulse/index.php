@@ -97,8 +97,8 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
     </div>
     <nav class="tabs" aria-label="평가 안의 화면">
       <a href="#result">결과</a>
-      <a href="#review">리더 평가</a>
       <a href="#setup">지표 설정</a>
+      <a href="#review">리더 평가</a>
       <a href="#access">권한 설정</a>
     </nav>
 
@@ -242,6 +242,13 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
         <details><summary>최근 기록</summary><table id="lockLog"></table></details>
       </section>
       <section class="card">
+        <h2>구성원 입사일</h2>
+        <p class="hint top">평가 기간 중간에 입사한 분만 적으면 됩니다. 기준량을 입사한 날부터의 일수에 맞춰 줄이며, 모든 평가에 함께 쓰입니다.
+          입사 후 <?= BPULSE_JOINED_MIN ?>일이 안 되는 분은 판단을 보류합니다. 리더 평가 점수에는 영향이 없습니다.</p>
+        <div id="joined" class="map"></div>
+        <button type="button" id="saveJoined">입사일 저장</button>
+      </section>
+      <section class="card">
         <h2>WorkHub 담당자 연결</h2>
         <p class="hint top">유지보수 실적은 여기서 저장한 연결로만 세며, 모든 평가에 함께 쓰입니다. 이름이 같은 사람은 미리 골라 두었으니 확인하고 저장해 주세요.</p>
         <div id="slackMap" class="map"></div>
@@ -260,24 +267,23 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
           </div>
           <h3>평가 대상 <small id="memberCount"></small></h3>
           <div id="members" class="people"></div>
-          <div id="deleteArea">
-            <button type="button" id="askDelete" class="link bad">이 평가 지우기</button>
-            <div id="deleteBox" class="note" hidden>
-              <p id="deleteWhat"></p>
-              <p class="bad">되돌릴 수 없습니다. 공유받은 사람의 화면에서도 사라집니다.</p>
-              <div class="row">
-                <button type="button" id="doDelete" class="danger">영구히 지우기</button>
-                <button type="button" id="cancelDelete" class="plain">그만두기</button>
-              </div>
-            </div>
-          </div>
         </div>
         <div class="drawer-foot">
           <p id="drawerMsg" role="status"></p>
+          <button type="button" id="askDelete" class="danger-line">평가 지우기</button>
           <button type="button" id="cancelDrawer" class="plain">취소</button>
           <button type="submit" id="savePeriod"></button>
         </div>
       </form>
+    </dialog>
+
+    <dialog id="deleteDialog" class="confirm" role="alertdialog" aria-labelledby="deleteTitle" aria-describedby="deleteWhat">
+      <h2 id="deleteTitle">이 평가를 지울까요?</h2>
+      <div id="deleteWhat"></div>
+      <div class="confirm-foot">
+        <button type="button" id="cancelDelete" class="plain">그만두기</button>
+        <button type="button" id="doDelete" class="danger">영구히 지우기</button>
+      </div>
     </dialog>
     <?php else: ?>
     <section class="card">

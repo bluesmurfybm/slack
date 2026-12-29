@@ -287,4 +287,66 @@ final class share_test extends TestCase
         $this->assertSame(422, $this->call(self::OWNER, 'POST', 'periods', ['title' => 'x', 'start_date' => '2027-01-01', 'end_date' => '2027-03-31', 'ids' => [99]])['status']);
         $this->assertCount(2, $this->ok('GET', 'periods'));
     }
+
+    public function test_join_date_shrinks_the_target_only_for_that_person(): void
+    {
+        $path = "periods/{$this->period}";
+        $this->ok('PUT', $path, ['start_date' => '2026-01-01']);
+        $set = array_map(static fn ($i) => ['code' => $i['code'], 'enabled' => in_array($i['code'], ['AX6', 'R1'], true), 'weight' => $i['weight'], 'target' => $i['target']],
+            $this->ok('GET', $path)['indicators']);
+        $this->ok('PUT', $this->at('indicators'), ['indicators' => $set]);
+        $build = fn (int $uid, string $on) => $this->ok('POST', $this->at("results/$uid/builds"), ['kind' => 'app', 'title' => $on, 'made_on' => $on, 'level' => 2]);
+        foreach ([self::KIM, self::LEE] as $uid) {
+            $build($uid, '2026-03-01');
+            $build($uid, '2026-08-01');
+        }
+        $row = function (int $uid): array {
+            $all = array_column($this->ok('GET', $this->at('results')), null, 'id');
+            $one = $this->ok('GET', $this->at("results/$uid"));
+            $this->assertSame([$one['score'], $one['joined']], [$all[$uid]['score'], $all[$uid]['joined']]);
+            return $one + ['AX6' => array_column($one['indicators'], null, 'code')['AX6'], 'R1' => array_column($one['indicators'], null, 'code')['R1']];
+        };
+        $lee = $row(self::LEE);
+        $this->assertSame([16.0, 4.0, 25.0, null], [$lee['AX6']['target'], $lee['AX6']['amount'], $lee['AX6']['score'], $lee['joined']]);
+
+        $got = array_column($this->ok('PUT', 'candidates', ['joined' => [self::KIM => '2026-07-01']]), 'joined_on', 'id');
+        $this->assertSame(['2026-07-01', null], [$got[self::KIM], $got[self::LEE]]);
+        $kim = $row(self::KIM);
+        // 절반만 일했으니 기준량도 절반. 입사 전 날짜의 기록은 빼고 알린다
+        $this->assertSame([8.0, 2.0, 25.0], [$kim['AX6']['target'], $kim['AX6']['amount'], $kim['AX6']['score']]);
+        $this->assertSame(['on' => '2026-07-01', 'days' => 184, 'total' => 365, 'short' => false, 'dropped' => 1], $kim['joined']);
+        $this->assertSame(100.0, $kim['R1']['target']);
+        $this->assertSame($lee, $row(self::LEE));
+
+        // 첫날이거나 그 전에 입사했으면 그대로다
+        foreach (['2026-01-01', '2019-03-02'] as $on) {
+            $this->ok('PUT', 'candidates', ['joined' => [self::KIM => $on]]);
+            $this->assertSame([16.0, null], [$row(self::KIM)['AX6']['target'], $row(self::KIM)['joined']]);
+        }
+        foreach (['2026-12-02' => null, '2026-12-03' => true, '2027-02-01' => true] as $on => $short) {
+            $this->ok('PUT', 'candidates', ['joined' => [self::KIM => $on]]);
+            $kim = $row(self::KIM);
+            $this->assertSame((bool)$short, $kim['joined']['short'], $on);
+            if ($short) $this->assertSame([null, true], [$kim['score'], $kim['held']]);
+        }
+        $this->assertSame(0, $row(self::KIM)['joined']['days']);
+
+        foreach ([null, 'x', [99 => '2026-07-01'], [self::LEE => '2026-02-30'], [self::LEE => ''], [self::LEE => 5]] as $bad) {
+            $this->assertSame(422, $this->call(self::OWNER, 'PUT', 'candidates', ['joined' => $bad])['status'], json_encode($bad));
+        }
+        $this->ok('PUT', 'candidates', ['joined' => [self::KIM => null]]);
+        $this->assertNull($row(self::KIM)['joined']);
+        $this->assertSame(404, $this->call(self::KIM, 'PUT', 'candidates', ['joined' => []])['status']);
+        $this->assertSame(404, $this->call(self::OWNER, 'DELETE', 'candidates')['status']);
+    }
+
+    public function test_join_date_does_not_leave_with_a_share(): void
+    {
+        $this->ok('PUT', 'candidates', ['joined' => [self::KIM => '2026-11-01']]);
+        $want = $this->body([self::KIM], 'self', 'evidence');
+        $this->ok('POST', $this->at('shares'), $want + ['digest' => $this->ok('POST', $this->at('shares/preview'), $want)['digest']], 201);
+        $seen = json_encode($this->call(self::KIM, 'GET', 'shared')['data'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('joined', $seen);
+        $this->assertStringNotContainsString('2026-11-01', $seen);
+    }
 }

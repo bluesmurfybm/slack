@@ -192,8 +192,29 @@ function bpulse_members_put(PDO $pdo, int $periodId, array $ids): void {
 
 /** 대상자로 고를 수 있는 포털 계정. 봇 계정은 뺀다. */
 function bpulse_candidates(PDO $pdo): array {
-    $rows = $pdo->query("SELECT id, name, email FROM portal_users ORDER BY name, id")->fetchAll(PDO::FETCH_ASSOC);
+    $rows = $pdo->query("SELECT u.id, u.name, u.email, b.joined_on FROM portal_users u LEFT JOIN bpulse_person b ON b.user_id = u.id ORDER BY u.name, u.id")->fetchAll(PDO::FETCH_ASSOC);
     return array_values(array_filter($rows, static fn (array $u) => !portal_bot_is_email($u['email'])));
+}
+
+/** 입사일을 저장한다. 보낸 사람만 바뀌고, 빈 값이면 지운다. @param mixed $in {portal_users.id: 'YYYY-MM-DD'|null} */
+function bpulse_joined_save(PDO $pdo, mixed $in): void {
+    if (!is_array($in)) throw new BpulseError('입사일 목록이 없습니다', 422);
+    $names = array_column(bpulse_candidates($pdo), 'name', 'id');
+    foreach ($in as $id => $date) {
+        if (!isset($names[$id])) throw new BpulseError('포털 계정에 없는 사람이 있습니다', 422);
+        if ($date !== null) bpulse_want_date($date, "{$names[$id]} 님의 입사일");
+    }
+    $pdo->beginTransaction();
+    try {
+        foreach ($in as $id => $date) {
+            $pdo->prepare('DELETE FROM bpulse_person WHERE user_id = ?')->execute([$id]);
+            if ($date !== null) $pdo->prepare('INSERT INTO bpulse_person (user_id, joined_on) VALUES (?, ?)')->execute([$id, $date]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
 }
 
 function bpulse_want_date(mixed $value, string $label): string {

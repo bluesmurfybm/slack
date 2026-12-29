@@ -6,7 +6,7 @@
  *  그래서 새 기간·새 대상자는 아무것도 하지 않아도 대표에게만 보인다.
  */
 
-const BPULSE_AREAS = ['W' => '업무 수행', 'AX' => 'AX 기여도', 'R' => '리더 평가', 'K' => '지식 공유', 'G' => '성장', 'I' => '개선·제안'];
+const BPULSE_AREAS = ['W' => '업무 수행', 'AX' => 'AX 기여도', 'K' => '지식 공유', 'G' => '성장', 'I' => '개선·제안', 'R' => '리더 평가'];
 
 /**
  * 지표 기본값. 기간을 만들 때 복사해 넣고, 그 뒤로는 기간마다 따로 고친다.
@@ -25,11 +25,11 @@ const BPULSE_INDICATORS = [
     'AX3' => ['area' => 'AX', 'name' => 'AI 교육 이수',         'weight' => 2,  'target' => 10, 'unit' => '시간', 'enabled' => 0],
     'AX4' => ['area' => 'AX', 'name' => 'AI 지식 발표',         'weight' => 3,  'target' => 2,  'unit' => '건',   'enabled' => 1],
     'AX5' => ['area' => 'AX', 'name' => '대표 인정 기여',       'weight' => 3,  'target' => 3,  'unit' => '점',   'enabled' => 1],
-    'R1'  => ['area' => 'R',  'name' => '리더 평가',            'weight' => 15, 'target' => 100, 'unit' => '점',  'enabled' => 1, 'fixed' => true],
     'K1'  => ['area' => 'K',  'name' => '매거진 발표',          'weight' => 10, 'target' => 18, 'unit' => '점',   'enabled' => 1],
     'G1'  => ['area' => 'G',  'name' => '교육 이수',            'weight' => 5, 'target' => 20, 'unit' => '시간', 'enabled' => 0],
     'I1'  => ['area' => 'I',  'name' => '아이디어',             'weight' => 3,  'target' => 4,  'unit' => '점',   'enabled' => 0],
     'I2'  => ['area' => 'I',  'name' => 'R&D 산출물',           'weight' => 2,  'target' => 2,  'unit' => '건',   'enabled' => 0],
+    'R1'  => ['area' => 'R',  'name' => '리더 평가',            'weight' => 15, 'target' => 100, 'unit' => '점',  'enabled' => 1, 'fixed' => true],
 ];
 
 /** AX6·R1 이 생기기 전의 기본 비중. 이대로인 기간은 대표가 고치지 않은 것이다. */
@@ -97,6 +97,11 @@ function bpulse_migrate(PDO $pdo): void {
             `user_id` INT UNSIGNED NULL COMMENT 'portal_users.id. NULL=구성원이 아닌 담당자',
             PRIMARY KEY (`slack_id`)
         ) $E COMMENT='WorkHub 담당자와 포털 계정의 연결. 대표가 확인한 것만 들어온다'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_person` (
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
+            `joined_on` DATE NOT NULL COMMENT '입사일. 평가 기간 중간이면 기준량을 그 뒤의 일수에 맞춘다',
+            PRIMARY KEY (`user_id`)
+        ) $E COMMENT='모든 평가에 함께 쓰는 구성원 정보'",
         "CREATE TABLE IF NOT EXISTS `bpulse_recognition` (
             `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
             `period_id` INT UNSIGNED NOT NULL,

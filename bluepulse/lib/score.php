@@ -2,8 +2,21 @@
 
 /** 기준량은 분기 기준이다. 기간이 다르면 일수에 맞춘다. 분기는 90~92일이라 반올림해 모두 1.0 이 된다. */
 function bpulse_period_factor(array $period): float {
-    $days = (new DateTimeImmutable($period['start_date']))->diff(new DateTimeImmutable($period['end_date']))->days + 1;
-    return max(0.1, round($days / 91.25, 1));
+    return max(0.1, round(bpulse_days($period['start_date'], $period['end_date']) / 91.25, 1));
+}
+
+/** 두 날을 모두 넣어 센 일수. 끝이 앞서면 0 */
+function bpulse_days(string $start, string $end): int {
+    return $end < $start ? 0 : (new DateTimeImmutable($start))->diff(new DateTimeImmutable($end))->days + 1;
+}
+
+const BPULSE_JOINED_MIN = 30;   // 입사 뒤 이만큼은 지나야 점수를 낸다. 더 짧으면 기준량이 작아져 몇 건으로도 100점이 된다
+
+/** 평가 기간 중간에 입사했으면 그 뒤의 기간. 아니면 null */
+function bpulse_joined(array $period, ?string $joinedOn): ?array {
+    if ($joinedOn === null || $joinedOn <= $period['start_date']) return null;
+    $days = bpulse_days($joinedOn, $period['end_date']);
+    return ['on' => $joinedOn, 'days' => $days, 'total' => bpulse_days($period['start_date'], $period['end_date']), 'short' => $days < BPULSE_JOINED_MIN];
 }
 
 /**
@@ -59,8 +72,8 @@ function bpulse_score(array $indicators, array $events, array $na, float $factor
 function bpulse_results(PDO $pdo, int $periodId, ?int $only = null, ?array $indicators = null, bool $evidence = false): array {
     $period = bpulse_period($pdo, $periodId);
     if ($indicators !== null) $period['indicators'] = $indicators;
-    $users = bpulse_rows($pdo, "SELECT u.id, u.name, u.email, u.slack_email, u.gmail_user FROM bpulse_member m
-                                  JOIN portal_users u ON u.id = m.user_id WHERE m.period_id = ? ORDER BY u.name, u.id", [$periodId]);
+    $users = bpulse_rows($pdo, "SELECT u.id, u.name, u.email, u.slack_email, u.gmail_user, b.joined_on FROM bpulse_member m
+                                  JOIN portal_users u ON u.id = m.user_id LEFT JOIN bpulse_person b ON b.user_id = u.id WHERE m.period_id = ? ORDER BY u.name, u.id", [$periodId]);
     if ($only !== null) {
         $users = array_values(array_filter($users, static fn ($u) => (int)$u['id'] === $only));
         if (!$users) throw new BpulseError('이 기간의 대상자가 아닙니다', 404);
@@ -78,8 +91,19 @@ function bpulse_results(PDO $pdo, int $periodId, ?int $only = null, ?array $indi
     foreach ($users as $u) {
         $uid = (int)$u['id'];
         $mine = $skips[$uid] ?? [];
+        $events = $got['events'][$uid];
+        $joined = bpulse_joined($period, $u['joined_on']);
+        if ($joined) {
+            // 줄인 기준량과 짝이 맞도록 입사 전 날짜의 기록은 뺀다. 몇 건을 뺐는지 알린다
+            $kept = array_map(static fn ($list) => array_values(array_filter($list, static fn ($e) => $e['date'] >= $joined['on'])), $events);
+            $joined['dropped'] = array_sum(array_map('count', $events)) - array_sum(array_map('count', $kept));
+            $events = $kept;
+        }
         $row = ['id' => $uid, 'name' => $u['name'], 'skips' => array_map('strval', array_keys($mine))]
-            + bpulse_score($period['indicators'], $got['events'][$uid], $mine + $got['na'][$uid], $factor);
+            + bpulse_score($period['indicators'], $events, $mine + $got['na'][$uid],
+                $joined ? bpulse_period_factor(['start_date' => $joined['on'], 'end_date' => max($joined['on'], $period['end_date'])]) : $factor);
+        $row['joined'] = $joined;
+        if ($joined && $joined['short']) $row = ['score' => null, 'held' => true] + $row;
         if ($only === null && !$evidence) foreach ($row['indicators'] as &$i) unset($i['evidence']);
         unset($i);
         $out[] = $row;

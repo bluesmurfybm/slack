@@ -54,11 +54,12 @@ button.plain{background:#eef1f4;color:#161819}
 .lockbox{max-width:520px;margin-top:20px}
 .newdevice{border-top:1px solid #e0e3e5;margin-top:18px;padding-top:16px}
 #addBox{margin-top:12px}
-#codeBox,#deleteBox{padding:14px;white-space:normal}
-#codeBox p,#deleteBox p{margin:0 0 10px}
+#codeBox{padding:14px;white-space:normal}
+#codeBox p{margin:0 0 10px}
 .bad{color:#b3180d}
 button.danger{background:#b3180d}
-button.link.bad{color:#b3180d}
+button.danger-line{background:#fff;border:1px solid #e3b4b0;color:#b3180d;margin-right:auto}
+button.danger-line:hover{background:#fdf1f0}
 .title h1{margin:0 0 6px}
 .gear{color:#575e64;font-weight:600;padding:8px 4px;text-decoration:none}
 .gear:hover{color:#1f5fbf}
@@ -75,9 +76,19 @@ button.link.bad{color:#b3180d}
 .drawer-body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:4px 20px 20px}
 .drawer-body .wide{color:#575e64;font-size:13px}
 .drawer-body h3{margin:22px 0 10px}
-.drawer-foot{align-items:center;border-top:1px solid #e0e3e5;display:flex;gap:8px;padding:14px 20px}
-#drawerMsg{flex:1;margin:0}
-#deleteArea{border-top:1px solid #e0e3e5;margin-top:10px;padding-top:16px}
+.drawer-foot{align-items:center;border-top:1px solid #e0e3e5;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:14px 20px}
+#drawerMsg{flex:0 0 100%;margin:0}
+#drawerMsg:empty{display:none}
+html:has(dialog[open]){overflow:hidden}
+.confirm{border:0;border-radius:14px;box-shadow:0 20px 60px rgba(16,26,38,.3);color:inherit;max-width:calc(100vw - 32px);padding:24px;width:400px}
+.confirm::backdrop{background:rgba(16,26,38,.45)}
+.confirm h2{font-size:18px;margin:0 0 14px}
+.confirm p{margin:0 0 6px}
+.confirm ul{margin:0 0 14px;padding-left:20px}
+.confirm .target{background:#f6f7f9;border-radius:8px;margin-bottom:14px;padding:10px 14px}
+.confirm .target small{display:block}
+.confirm .alert{background:#fdf1f0;border-radius:8px;color:#b3180d;font-weight:600;margin:14px 0 0;padding:10px 14px}
+.confirm-foot{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}
 #reviewForm{margin-top:24px}
 #reviewItems{clear:both;padding-top:8px}
 #codeBox .code{font-size:30px;font-weight:700;letter-spacing:3px}

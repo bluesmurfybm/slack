@@ -25,7 +25,7 @@ final class weights_test extends TestCase
 
     public function test_all_on(): void
     {
-        $this->assertSame(['W' => 40.0, 'AX' => 25.0, 'R' => 15.0, 'K' => 10.0, 'G' => 5.0, 'I' => 5.0], $this->areas([]));
+        $this->assertSame(['W' => 40.0, 'AX' => 25.0, 'K' => 10.0, 'G' => 5.0, 'I' => 5.0, 'R' => 15.0], $this->areas([]));
     }
 
     public function test_share_stays_inside_the_area(): void
@@ -35,7 +35,7 @@ final class weights_test extends TestCase
 
     public function test_ax_does_not_grow_when_an_area_is_off(): void
     {
-        $this->assertSame(['W' => 42.9, 'AX' => 25.0, 'R' => 16.1, 'K' => 10.7, 'G' => 5.4], $this->areas(['I1', 'I2']));
+        $this->assertSame(['W' => 42.9, 'AX' => 25.0, 'K' => 10.7, 'G' => 5.4, 'R' => 16.1], $this->areas(['I1', 'I2']));
         $this->assertSame(['W' => 75.0, 'AX' => 25.0], $this->areas(['I1', 'I2', 'K1', 'G1', 'R1']));
     }
 

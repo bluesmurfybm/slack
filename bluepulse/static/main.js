@@ -120,7 +120,7 @@ function renderResults() {
     ? `<tbody><tr><td>위의 '정보 수정'에서 평가 대상을 먼저 골라 주세요.</td></tr></tbody>`
     : `<thead><tr><th>이름</th><th>종합</th>${areas.map((a) => `<th>${esc(BPULSE_BOOT.areas[a])}</th>`).join("")}</tr></thead><tbody>`
       + rows.map((r) => `<tr class="${state.person?.id === r.id ? "sel" : ""}">
-        <td><button type="button" class="link" data-id="${r.id}">${esc(r.name)}</button></td>
+        <td><button type="button" class="link" data-id="${r.id}">${esc(r.name)}</button>${r.joined ? ` <small>${esc(r.joined.on)} 입사</small>` : ""}</td>
         <td><b>${r.score === null ? "판단 보류" : num(r.score)}</b></td>
         ${areas.map((a) => { const v = areaScore(r, a); return `<td>${v === null ? "해당 없음" : num(Math.round(v * 10) / 10)}</td>`; }).join("")}</tr>`).join("") + "</tbody>";
 }
@@ -139,7 +139,9 @@ function renderPerson() {
   const p = state.person;
   $("person").hidden = !p;
   if (!p) return;
-  $("person").innerHTML = `<h3>${esc(p.name)} · ${p.score === null ? "판단 보류 (업무 지표가 모두 해당 없음이거나, 해당 없음인 지표가 절반을 넘습니다)" : num(p.score) + "점"}</h3>
+  $("person").innerHTML = `<h3>${esc(p.name)} · ${p.joined?.short ? `판단 보류 (평가 기간 안에서 입사 후 ${p.joined.days}일이라 점수를 내지 않습니다)` : p.score === null ? "판단 보류 (업무 지표가 모두 해당 없음이거나, 해당 없음인 지표가 절반을 넘습니다)" : num(p.score) + "점"}</h3>
+    ${p.joined ? `<p class="hint">${esc(p.joined.on)} 입사 · 기준량을 ${p.joined.total}일이 아니라 ${p.joined.days}일에 맞췄습니다.${
+      p.joined.dropped ? ` 입사 전 날짜의 기록 ${p.joined.dropped}건은 뺐습니다. 입사일이 맞는지 확인해 주세요.` : ""}</p>` : ""}
     ${p.indicators.map((i) => `<details><summary><span>${esc(i.name)}</span>
       <span>${i.na ? "해당 없음" : `${num(i.score)}점`}</span>
       <small>${num(i.amount)} / ${num(i.target)}${esc(i.unit)} · 반영 ${num(i.weight)}%</small></summary>
@@ -207,12 +209,6 @@ function readInfo() {
     ids: [...$("members").querySelectorAll("input:checked")].map((i) => Number(i.value)) };
 }
 
-function showDelete(on) {
-  $("deleteBox").hidden = !on;
-  $("askDelete").hidden = on;
-  if (!on) deleting = null;
-}
-
 const countMembers = () => { $("memberCount").textContent = `${readInfo().ids.length}명`; };
 
 function openDrawer(period) {
@@ -225,8 +221,7 @@ function openDrawer(period) {
     `<label><input type="checkbox" value="${u.id}" ${picked.has(u.id) ? "checked" : ""}> ${esc(u.name)}</label>`).join("");
   $("drawerTitle").textContent = period ? "평가 정보 수정" : "새 평가";
   $("savePeriod").textContent = period ? "저장" : "만들기";
-  $("deleteArea").hidden = !period;
-  showDelete(false);
+  $("askDelete").hidden = !period;
   countMembers();
   savedInfo = JSON.stringify(readInfo());
   $("drawer").showModal();
@@ -236,6 +231,11 @@ function openDrawer(period) {
 
 const mayCloseDrawer = () => JSON.stringify(readInfo()) === savedInfo || confirm("저장하지 않은 내용이 있습니다. 닫을까요?");
 const closeDrawer = () => { if (mayCloseDrawer()) $("drawer").close(); };
+
+function renderJoined() {
+  $("joined").innerHTML = state.people.map((u) =>
+    `<label>${esc(u.name)} <input type="date" data-uid="${u.id}" value="${esc(u.joined_on)}"></label>`).join("");
+}
 
 async function openPeriod(id) {
   state.period = await api("periods/" + id);
@@ -287,19 +287,18 @@ const start = run(async () => {
     const { id, title, start_date, end_date } = editing;
     const got = await api(`periods/${id}/contents`);
     if (editing?.id !== id || !$("drawer").open) return;
-    const parts = Object.entries(CONTENT_NAMES).filter(([k]) => got[k]).map(([k, [name, unit]]) => `${name} ${got[k]}${unit}`);
-    $("deleteWhat").innerHTML = `<b>${esc(title)}</b> (${esc(start_date)} ~ ${esc(end_date)}) 평가를 지웁니다.<br>`
-      + (parts.length ? `함께 사라지는 것: ${esc(parts.join(", "))}` : "딸린 자료는 없습니다.");
-    showDelete(true);
+    const gone = Object.entries(CONTENT_NAMES).filter(([k]) => got[k]).map(([k, [name, unit]]) => `<li>${name} <b>${got[k]}${unit}</b></li>`);
+    $("deleteWhat").innerHTML = `<p class="target"><b>${esc(title)}</b><small>${esc(start_date)} ~ ${esc(end_date)}</small></p>
+      ${gone.length ? `<p>아래 자료도 함께 지워집니다.</p><ul>${gone.join("")}</ul>` : "<p>딸린 자료는 없습니다.</p>"}
+      <p class="alert">지우면 되돌릴 수 없습니다.${got.shares ? " 공유받은 사람도 더 이상 볼 수 없습니다." : ""}</p>`;
     deleting = got;
-    $("cancelDelete").focus();
-    $("deleteBox").scrollIntoView({ block: "nearest" });
+    $("deleteDialog").showModal();
+    $("cancelDelete").focus();   // Enter 를 잘못 눌러도 지워지지 않게
   });
-  $("cancelDelete").onclick = () => showDelete(false);
+  $("cancelDelete").onclick = () => $("deleteDialog").close();
   $("doDelete").onclick = run(async () => {
-    const contents = deleting;
-    showDelete(false);
-    state.periods = await api("periods/" + editing.id, "DELETE", { contents });
+    $("deleteDialog").close();
+    state.periods = await api("periods/" + editing.id, "DELETE", { contents: deleting });
     $("drawer").close();
     if (!state.periods.length) return location.reload();
     await openPeriod(state.periods[0].id);
@@ -352,6 +351,17 @@ const start = run(async () => {
     setPerson(await api(one("/recognitions"), "POST", { grade: Number(f.get("grade")), reason: f.get("reason") }));
     say("대표 인정 기여를 더했습니다.");
   });
+  $("saveJoined").onclick = run(async () => {
+    const joined = {};
+    for (const i of $("joined").querySelectorAll("input")) {
+      if (!i.reportValidity()) return;   // 날짜를 덜 적으면 빈 값으로 읽힌다. 지운 것으로 여기지 않게 막는다
+      joined[i.dataset.uid] = i.value || null;
+    }
+    state.people = await api("candidates", "PUT", { joined });
+    renderJoined();
+    if (state.period) await loadResults();
+    say("입사일을 저장했습니다.");
+  });
   $("saveSlack").onclick = run(async () => {
     const map = {};
     $("slackMap").querySelectorAll("select").forEach((s) => { map[s.dataset.sid] = s.value ? Number(s.value) : null; });
@@ -364,6 +374,7 @@ const start = run(async () => {
   [state.periods, state.people, state.slack] = await Promise.all([api("periods"), api("candidates"), api("slack-map")]);
   renderPeriods();
   renderSlack();
+  renderJoined();
   if (state.periods[0]) return openPeriod(state.periods[0].id);
   renderDetail();
 });
