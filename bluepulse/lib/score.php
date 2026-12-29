@@ -28,6 +28,15 @@ function bpulse_worked(array $period, ?string $joinedOn, array $leaves): ?array 
     return ['joined' => $joined, 'leave' => $leave, 'days' => $days, 'total' => bpulse_days($period['start_date'], $period['end_date']), 'short' => $days < BPULSE_WORKED_MIN];
 }
 
+/** 큰 것부터 $cap 건만 남기고, 넘은 것에는 over 를 단다. 크기가 같으면 먼저 적힌 것을 남긴다. 순서는 그대로 둔다. */
+function bpulse_cap(array $events, ?int $cap): array {
+    if ($cap === null || count($events) <= $cap) return $events;
+    $order = array_keys($events);
+    usort($order, static fn ($a, $b) => [$events[$b]['amount'], $a] <=> [$events[$a]['amount'], $b]);
+    foreach (array_slice($order, $cap) as $k) $events[$k]['over'] = true;
+    return $events;
+}
+
 /**
  * 한 사람의 점수.
  *
@@ -48,7 +57,8 @@ function bpulse_score(array $indicators, array $events, array $na, float $factor
         $code = $i['code'];
         $on += $i['weight'];
         $target = $i['target'] * (empty(BPULSE_INDICATORS[$code]['fixed']) ? $factor : 1);
-        $amount = array_sum(array_column($events[$code] ?? [], 'amount'));
+        $list = bpulse_cap($events[$code] ?? [], $i['cap'] ?? null);
+        $amount = array_sum(array_column(array_filter($list, static fn ($e) => empty($e['over'])), 'amount'));
         $score = null;
         if (isset($na[$code])) {
             $missing += $i['weight'];
@@ -63,7 +73,8 @@ function bpulse_score(array $indicators, array $events, array $na, float $factor
             'amount' => round($amount, 1),
             'score' => $score === null ? null : round($score, 1),
             'na' => $na[$code] ?? null,
-            'evidence' => $events[$code] ?? [],
+            'evidence' => $list,
+            'cap' => $i['cap'] ?? null,
         ];
     }
     // 절반 넘게 비어 있으면 남은 몇 개로 그 사람을 말하게 된다. 숫자를 내지 않는다

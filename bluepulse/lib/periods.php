@@ -13,7 +13,7 @@ function bpulse_period(PDO $pdo, int $id): array {
     $period = $st->fetch(PDO::FETCH_ASSOC);
     if (!$period) throw new BpulseError('없는 기간입니다', 404);
 
-    $st = $pdo->prepare("SELECT code, enabled, weight, target FROM bpulse_indicator WHERE period_id = ?");
+    $st = $pdo->prepare("SELECT code, enabled, weight, target, cap FROM bpulse_indicator WHERE period_id = ?");
     $st->execute([$id]);
     $set = array_column($st->fetchAll(PDO::FETCH_ASSOC), null, 'code');
     $period['indicators'] = [];
@@ -24,7 +24,7 @@ function bpulse_period(PDO $pdo, int $id): array {
             'enabled' => (bool)$set[$code]['enabled'],
             'weight' => (int)$set[$code]['weight'],
             'target' => (float)$set[$code]['target'],
-        ];
+        ] + (isset($def['cap']) ? ['cap' => $set[$code]['cap'] === null ? null : (int)$set[$code]['cap']] : []);   // 건수를 제한할 수 있는 지표에만 cap 이 있다
     }
     $period['indicators'] = bpulse_with_effective($period['indicators']);
 
@@ -43,7 +43,7 @@ function bpulse_with_effective(array $indicators): array {
 /**
  * 화면에서 보낸 지표 설정을 확인해 그 기간의 설정에 덮어쓴 모양으로 돌려준다. 저장하지 않는다.
  *
- * @param mixed $in [{code, enabled, weight, target}] — 그 기간의 지표가 빠짐없이 한 번씩
+ * @param mixed $in [{code, enabled, weight, target, cap?: 정수|null(모두)}] — 그 기간의 지표가 빠짐없이 한 번씩
  */
 function bpulse_indicators_want(array $indicators, mixed $in): array {
     $codes = array_column($indicators, 'code');
@@ -60,6 +60,10 @@ function bpulse_indicators_want(array $indicators, mixed $in): array {
         if (!is_int($weight) || $weight < ($new['enabled'] ? 1 : 0) || $weight > 100) throw new BpulseError("{$i['name']}: 비중은 1~100 사이의 정수로 적어 주세요", 422);
         $target = is_int($target) || is_float($target) ? round($target, 1) : 0;
         if ($target < 0.1 || $target > 9999) throw new BpulseError("{$i['name']}: 기준량은 0.1~9999 사이로 적어 주세요", 422);
+        if (array_key_exists('cap', $i) && array_key_exists('cap', $new)) {
+            if ($new['cap'] !== null && (!is_int($new['cap']) || $new['cap'] < 1 || $new['cap'] > 999)) throw new BpulseError("{$i['name']}: 인정 건수는 1~999 사이의 정수로 적거나 비워 주세요", 422);
+            $i['cap'] = $new['cap'];
+        }
         $i = ['enabled' => $new['enabled'], 'weight' => $weight, 'target' => (float)$target] + $i;
     }
     unset($i);
@@ -73,8 +77,8 @@ function bpulse_indicators_save(PDO $pdo, int $periodId, mixed $in): void {
     $want = bpulse_indicators_want(bpulse_period($pdo, $periodId)['indicators'], $in);
     $pdo->beginTransaction();
     try {
-        $st = $pdo->prepare("UPDATE bpulse_indicator SET enabled = ?, weight = ?, target = ? WHERE period_id = ? AND code = ?");
-        foreach ($want as $i) $st->execute([(int)$i['enabled'], $i['weight'], $i['target'], $periodId, $i['code']]);
+        $st = $pdo->prepare("UPDATE bpulse_indicator SET enabled = ?, weight = ?, target = ?, cap = ? WHERE period_id = ? AND code = ?");
+        foreach ($want as $i) $st->execute([(int)$i['enabled'], $i['weight'], $i['target'], $i['cap'] ?? null, $periodId, $i['code']]);
         $pdo->commit();
     } catch (Throwable $e) {
         $pdo->rollBack();
@@ -102,9 +106,9 @@ function bpulse_period_create(PDO $pdo, array $in): int {
         $pdo->prepare("INSERT INTO bpulse_period (title, start_date, end_date, created_at) VALUES (?, ?, ?, ?)")
             ->execute([$title, $start, $end, date('Y-m-d H:i:s')]);
         $id = (int)$pdo->lastInsertId();
-        $ins = $pdo->prepare("INSERT INTO bpulse_indicator (period_id, code, enabled, weight, target) VALUES (?, ?, ?, ?, ?)");
+        $ins = $pdo->prepare("INSERT INTO bpulse_indicator (period_id, code, enabled, weight, target, cap) VALUES (?, ?, ?, ?, ?, ?)");
         foreach (BPULSE_INDICATORS as $code => $def) {
-            $ins->execute([$id, $code, $def['enabled'], $def['weight'], $def['target']]);
+            $ins->execute([$id, $code, $def['enabled'], $def['weight'], $def['target'], $def['cap'] ?? null]);
         }
         bpulse_members_put($pdo, $id, $ids);
         $pdo->commit();

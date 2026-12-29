@@ -44,6 +44,7 @@ function bpulse_share_pick(array $result, string $depth, bool $showReason): arra
         if ($depth === 'evidence') {
             $row['evidence'] = array_map(static function (array $e) use ($showReason) {
                 $item = ['date' => $e['date'] ?? '', 'title' => $e['title'] ?? '', 'url' => $e['url'] ?? ''];
+                if (!empty($e['over'])) $item['over'] = true;
                 if ($showReason && isset($e['reason'])) $item['reason'] = $e['reason'];
                 return $item;
             }, $ind['evidence'] ?? []);

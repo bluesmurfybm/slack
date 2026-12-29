@@ -19,7 +19,7 @@ const BPULSE_INDICATORS = [
     'W1'  => ['area' => 'W',  'name' => '유지보수 처리 (WorkHub)',   'weight' => 18, 'target' => 80, 'unit' => '건',   'enabled' => 1],
     'W2'  => ['area' => 'W',  'name' => '프로젝트 태스크 (BlueStudio)', 'weight' => 13, 'target' => 10, 'unit' => '건', 'enabled' => 0],
     'W3'  => ['area' => 'W',  'name' => '메일 요청 응대 (naddle)',   'weight' => 9, 'target' => 30, 'unit' => '대화', 'enabled' => 1],
-    'AX6' => ['area' => 'AX', 'name' => 'AI 개발 실적',         'weight' => 9,  'target' => 4,  'unit' => '점',   'enabled' => 1],
+    'AX6' => ['area' => 'AX', 'name' => 'AI 개발 실적',         'weight' => 9,  'target' => 4,  'unit' => '점',   'enabled' => 1, 'cap' => 6],
     'AX1' => ['area' => 'AX', 'name' => '자동화 지침',          'weight' => 5,  'target' => 1,  'unit' => '개',   'enabled' => 1],
     'AX2' => ['area' => 'AX', 'name' => 'AI 처리 기록 공유',    'weight' => 3,  'target' => 20, 'unit' => '건',   'enabled' => 1],
     'AX3' => ['area' => 'AX', 'name' => 'AI 교육 이수',         'weight' => 2,  'target' => 10, 'unit' => '시간', 'enabled' => 0],
@@ -48,9 +48,9 @@ function bpulse_add_new_indicators(PDO $pdo): void {
             $st->execute([$id]);
             $now = array_map('intval', array_column($st->fetchAll(PDO::FETCH_ASSOC), 'weight', 'code'));
             $untouched = $now == BPULSE_WEIGHTS_V1;
-            $ins = $pdo->prepare('INSERT INTO bpulse_indicator (period_id, code, enabled, weight, target) VALUES (?, ?, ?, ?, ?)');
+            $ins = $pdo->prepare('INSERT INTO bpulse_indicator (period_id, code, enabled, weight, target, cap) VALUES (?, ?, ?, ?, ?, ?)');
             foreach (array_diff_key(BPULSE_INDICATORS, $now) as $code => $def) {
-                $ins->execute([$id, $code, $untouched ? $def['enabled'] : 0, $untouched ? $def['weight'] : 0, $def['target']]);
+                $ins->execute([$id, $code, $untouched ? $def['enabled'] : 0, $untouched ? $def['weight'] : 0, $def['target'], $def['cap'] ?? null]);
             }
             $set = $pdo->prepare('UPDATE bpulse_indicator SET weight = ? WHERE period_id = ? AND code = ?');
             if ($untouched) foreach (BPULSE_WEIGHTS_V1 as $code => $w) $set->execute([BPULSE_INDICATORS[$code]['weight'], $id, $code]);
@@ -60,6 +60,24 @@ function bpulse_add_new_indicators(PDO $pdo): void {
             if (!$e instanceof PDOException || $e->getCode() !== '23000') throw $e;   // 동시에 온 다른 요청이 먼저 더했다
         }
     }
+}
+
+/** 인정 건수(cap)가 생기기 전에 만든 표에 칸을 더하고, 전에 만든 기간에도 기본값을 넣는다(대표 결정 2026-12-29). */
+function bpulse_add_cap(PDO $pdo): void {
+    try {
+        $pdo->query('SELECT cap FROM bpulse_indicator LIMIT 1')->fetchAll();
+        return;
+    } catch (PDOException $e) {
+        if ($e->getCode() !== '42S22' && !str_contains($e->getMessage(), 'no such column')) throw $e;
+    }
+    try {
+        $pdo->exec("ALTER TABLE `bpulse_indicator` ADD COLUMN `cap` SMALLINT UNSIGNED NULL COMMENT '한 사람당 큰 것부터 몇 건까지 세는가. NULL=모두'");
+    } catch (PDOException $e) {
+        if ($e->getCode() === '42S21') return;   // 동시에 온 다른 요청이 먼저 더했다
+        throw $e;
+    }
+    $set = $pdo->prepare('UPDATE bpulse_indicator SET cap = ? WHERE code = ?');
+    foreach (BPULSE_INDICATORS as $code => $def) if (isset($def['cap'])) $set->execute([$def['cap'], $code]);
 }
 
 function bpulse_migrate(PDO $pdo): void {
@@ -79,6 +97,7 @@ function bpulse_migrate(PDO $pdo): void {
             `enabled` TINYINT(1) NOT NULL COMMENT '0=점수에서 뺀다',
             `weight` SMALLINT UNSIGNED NOT NULL COMMENT '비중',
             `target` DECIMAL(6,1) NOT NULL COMMENT '분기 기준량. 이만큼이면 100점',
+            `cap` SMALLINT UNSIGNED NULL COMMENT '한 사람당 큰 것부터 몇 건까지 세는가. NULL=모두',
             PRIMARY KEY (`period_id`, `code`)
         ) $E COMMENT='기간마다의 지표 설정'",
         "CREATE TABLE IF NOT EXISTS `bpulse_member` (
@@ -247,5 +266,6 @@ function bpulse_migrate(PDO $pdo): void {
             PRIMARY KEY (`user_id`)
         ) $E COMMENT='다른 기기를 등록할 때 한 번 쓰는 코드'",
     ] as $sql) $pdo->exec($sql);
+    bpulse_add_cap($pdo);
     bpulse_add_new_indicators($pdo);
 }

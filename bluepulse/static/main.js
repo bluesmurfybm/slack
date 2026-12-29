@@ -27,7 +27,8 @@ function renderIndicators() {
       <td><label><input type="checkbox" name="enabled" ${i.enabled ? "checked" : ""}> ${esc(i.name)}</label></td>
       <td><input type="number" name="weight" min="0" max="100" step="1" value="${i.weight}" aria-label="${esc(i.name)} 비중"></td>
       <td class="eff"></td>
-      <td><input type="number" name="target" min="0.1" max="9999" step="any" value="${i.target}" aria-label="${esc(i.name)} 분기 기준량"> ${esc(i.unit)}</td></tr>`).join("");
+      <td><input type="number" name="target" min="0.1" max="9999" step="any" value="${i.target}" aria-label="${esc(i.name)} 분기 기준량"> ${esc(i.unit)}${"cap" in i ? `
+        <label class="cap">한 사람당 상위 <input type="number" name="cap" min="1" max="999" step="1" value="${i.cap ?? ""}" placeholder="모두" aria-label="${esc(i.name)} 인정 건수"> 건까지</label>` : ""}</td></tr>`).join("");
   savedInd = JSON.stringify(readIndicators());
   refreshPreview();
 }
@@ -40,6 +41,7 @@ function readIndicators() {
     enabled: value(tr, "enabled").checked,
     weight: number(value(tr, "weight")),
     target: number(value(tr, "target")),
+    ...(value(tr, "cap") ? { cap: number(value(tr, "cap")) } : {}),
   }));
 }
 
@@ -129,8 +131,8 @@ const workedNote = (w) => [w.joined && `${esc(w.joined)} 입사`, w.leave && `�
 
 function evidenceItem(e) {
   const safe = /^(https?:\/\/|\.\.\/)/.test(e.url);
-  return `<li><span>${esc(e.date)}</span> ${safe ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}
-    ${e.amount === undefined || e.amount === 1 ? "" : `<small>(${Math.round(e.amount * 100) / 100})</small>`}${e.reason ? ` — ${esc(e.reason)}` : ""}
+  return `<li${e.over ? ' class="over"' : ""}><span>${esc(e.date)}</span> ${safe ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}
+    ${e.amount === undefined || e.amount === 1 ? "" : `<small>(${Math.round(e.amount * 100) / 100})</small>`}${e.reason ? ` — ${esc(e.reason)}` : ""}${e.over ? " <small>인정 건수를 넘어 계산에서 뺌</small>" : ""}
     ${e.recognition_id ? `<button type="button" class="link" data-del="recognitions/${e.recognition_id}">지우기</button>` : ""}
     ${e.build_id ? `<select data-level="${e.build_id}" aria-label="활용 수준">${[1, 2, 3].map((n) => `<option ${n === e.level ? "selected" : ""} value="${n}">${n}점</option>`).join("")}</select>
       <button type="button" class="link" data-del="builds/${e.build_id}">지우기</button>` : ""}</li>`;
@@ -149,6 +151,7 @@ function renderPerson() {
       <span>${i.na ? "해당 없음" : `${num(i.score)}점`}</span>
       <small>${num(i.amount)} / ${num(i.target)}${esc(i.unit)} · 반영 ${num(i.weight)}%</small></summary>
       ${i.na ? `<p class="hint">${esc(i.na)}</p>` : ""}
+      ${i.evidence.some((e) => e.over) ? `<p class="hint">활용 수준이 높은 것부터 ${i.cap}건만 계산합니다. 나머지 ${i.evidence.filter((e) => e.over).length}건은 점수에 넣지 않았습니다.</p>` : ""}
       ${i.evidence.length ? `<ul>${i.evidence.map(evidenceItem).join("")}</ul>` : '<p class="hint">기간 안의 기록이 없습니다.</p>'}
       <label><input type="checkbox" data-skip="${i.code}" ${p.skips.includes(i.code) ? "checked" : ""}> 이 사람에게는 해당 없음</label></details>`).join("")}
     ${p.indicators.some((i) => i.code === "AX6") ? `<form id="buildForm" class="row">

@@ -88,8 +88,9 @@ function showPicked() {
     f.elements.user_id.innerHTML = '<option value="">고르기</option>' + state.period.members.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("");
     f.elements.user_id.value = ids.size === 1 ? [...ids][0] ?? "" : "";
   }
+  const cap = state.period.indicators.find((i) => i.code === "AX6")?.cap;
   const level = Number(f.elements.level.value) || 0, count = bundle ? 1 : list.length;
-  $("candEffect").textContent = level ? `실적 ${count}건, 활용 점수 합계 ${count * level}점으로 등록합니다.` : "";
+  $("candEffect").textContent = level ? `실적 ${count}건, 활용 점수 합계 ${count * level}점으로 등록합니다.${cap ? ` 점수는 한 사람당 수준이 높은 ${cap}건까지만 계산합니다.` : ""}` : "";
   const makers = [...new Set(list.map((c) => c.author))].map((a) => cands.authors.find((x) => x.author === a)?.name || a);
   const free = bundle ? [] : list.filter((c) => !cands.authors.find((a) => a.author === c.author).saved);
   $("candGo").disabled = free.length > 0;

@@ -213,6 +213,41 @@ final class cands_test extends TestCase
         $this->assertSame($this->call('GET', 'nothing', [], 2), $this->call('PUT', $builds, ['builds' => $ids, 'level' => 1], 2));
     }
 
+    public function test_only_the_best_few_count_and_the_rest_stay_visible(): void
+    {
+        $this->open();
+        $ax6 = fn () => $this->ok('GET', "periods/{$this->period}/results/2")['indicators'][0];
+        $put = fn (array $o) => $this->call('PUT', "periods/{$this->period}/indicators", ['indicators' => array_map(static fn ($i) => array_diff_key(($i['code'] === 'AX6' ? $o : []) + $i, ['area' => 1]),
+            $this->ok('GET', "periods/{$this->period}")['indicators'])]);
+        foreach ([1, 3, 1, 2, 1, 1, 3, 1] as $k => $level) $this->ok('POST', "periods/{$this->period}/results/2/builds", ['kind' => 'skill', 'title' => "실적$k", 'made_on' => '2026-10-1' . $k, 'level' => $level, 'url' => '']);
+        $this->assertSame([11.0, 6], [(float)$ax6()['amount'], $ax6()['cap']]);   // 3+3+2+1+1+1
+        $this->assertSame(['실적5', '실적7'], array_map(static fn ($e) => mb_substr($e['title'], -15, 3), array_values(array_filter($ax6()['evidence'], static fn ($e) => $e['over'] ?? false))));
+        $this->assertCount(8, $ax6()['evidence']);
+
+        $this->assertSame(200, $put(['cap' => 2])['status']);
+        $this->assertSame(6.0, (float)$ax6()['amount']);
+        $this->assertSame(200, $put([])['status']);   // 다른 것만 고쳐도 남는다
+        $this->assertSame(2, $ax6()['cap']);
+        $share = $this->ok('POST', "periods/{$this->period}/shares/preview", ['subjects' => [2], 'audience' => 'self', 'depth' => 'evidence', 'viewers' => [], 'show_reason' => false])['rows'][0]['indicators'][0];
+        $this->assertCount(6, array_filter($share['evidence'], static fn ($e) => $e['over'] ?? false));
+        $this->assertSame(200, $put(['cap' => null])['status']);
+        $this->assertSame([13.0, null], [(float)$ax6()['amount'], $ax6()['cap']]);
+        foreach ([0, -1, 1000, 1.5, '6', []] as $bad) $this->assertSame(422, $put(['cap' => $bad])['status']);
+        $this->assertArrayNotHasKey('cap', $this->ok('GET', "periods/{$this->period}")['indicators'][0]);   // 다른 지표에는 없다
+    }
+
+    public function test_old_evaluations_get_the_limit_once(): void
+    {
+        $this->open();
+        $cap = fn () => array_column($this->ok('GET', "periods/{$this->period}")['indicators'], 'cap', 'code')['AX6'];
+        $this->pdo->exec('ALTER TABLE bpulse_indicator DROP COLUMN cap');
+        bpulse_migrate($this->pdo);
+        $this->assertSame(6, $cap());
+        $this->pdo->exec("UPDATE bpulse_indicator SET cap = NULL WHERE code = 'AX6'");
+        bpulse_migrate($this->pdo);
+        $this->assertNull($cap());   // 대표가 비워 둔 것은 되살리지 않는다
+    }
+
     public function test_bad_requests_are_refused(): void
     {
         $this->open();
