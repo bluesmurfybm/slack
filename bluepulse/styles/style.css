@@ -166,3 +166,19 @@ button.plain:disabled{color:#9aa1a8}
 .plainnote{white-space:normal}
 .plainnote p{margin:4px 0 0}
 #groupRange{font-weight:600}
+#candBox{padding:14px 18px}
+#candBox>summary{font-size:16px;font-weight:700}
+#candBox summary small{font-weight:400}
+#candBox input[type=file]{height:auto;padding:8px}
+#candBody .inline{display:block;padding-bottom:9px}
+.candscroll{border:1px solid #e0e3e5;border-radius:8px;margin-top:14px;max-height:460px;overflow-y:auto}
+#candList td{vertical-align:top}
+#candList td:first-child{width:34px}
+#candList .who td{background:#f6f7f9}
+#candList .line2{display:block;overflow-wrap:anywhere}
+#candList .tag{background:#eef4fd;border-radius:6px;color:#1f5fbf;padding:2px 6px}
+#candForm{border:2px solid #1f5fbf;border-radius:10px;margin-top:14px;padding:14px 16px}
+#bundleBox{margin-top:10px}
+#bundleBox label{display:block;padding:3px 0}
+#bundleFields{flex:1 1 380px;margin-top:0}
+#candMixed{margin:12px 0 0}

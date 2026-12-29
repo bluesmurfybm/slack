@@ -133,6 +133,29 @@ function bpulse_migrate(PDO $pdo): void {
             PRIMARY KEY (`id`),
             KEY `ix_build_period` (`period_id`, `user_id`)
         ) $E COMMENT='AI 개발 실적(AX6)'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_cand` (
+            `ckey` VARCHAR(190) COLLATE utf8mb4_bin NOT NULL COMMENT '저장소:경로',
+            `repo` VARCHAR(40) NOT NULL,
+            `kind` VARCHAR(12) NOT NULL COMMENT 'BPULSE_BUILD_KINDS 의 키',
+            `title` VARCHAR(150) NOT NULL,
+            `detail` VARCHAR(200) NOT NULL,
+            `author` VARCHAR(190) NOT NULL COMMENT '처음 올린 사람의 저장소 계정(소문자 메일)',
+            `author_name` VARCHAR(60) NOT NULL,
+            `made_on` DATE NOT NULL COMMENT '처음 올린 날',
+            `info` TEXT NOT NULL COMMENT '함께 고친 사람·기록 수(JSON)',
+            `hidden` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=대표가 후보에서 뺐다',
+            PRIMARY KEY (`ckey`)
+        ) $E COMMENT='AI 개발 실적 후보. 등록하기 전에는 점수에 들어가지 않는다'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_build_source` (
+            `build_id` INT UNSIGNED NOT NULL,
+            `ckey` VARCHAR(190) COLLATE utf8mb4_bin NOT NULL,
+            PRIMARY KEY (`build_id`, `ckey`)
+        ) $E COMMENT='실적이 어느 후보에서 왔는가. 여러 후보를 한 건으로 묶을 수 있다'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_git_map` (
+            `author` VARCHAR(190) NOT NULL COMMENT '저장소 계정(소문자 메일)',
+            `user_id` INT UNSIGNED NULL COMMENT 'portal_users.id. NULL=구성원이 아니다',
+            PRIMARY KEY (`author`)
+        ) $E COMMENT='저장소 계정과 포털 계정의 연결. 대표가 확인한 것만 들어온다'",
         "CREATE TABLE IF NOT EXISTS `bpulse_review` (
             `period_id` INT UNSIGNED NOT NULL,
             `scale` TINYINT UNSIGNED NOT NULL COMMENT '5|10',

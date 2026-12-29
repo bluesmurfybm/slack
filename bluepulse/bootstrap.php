@@ -13,6 +13,7 @@ require_once __DIR__ . '/lib/periods.php';
 require_once __DIR__ . '/lib/collect.php';
 require_once __DIR__ . '/lib/score.php';
 require_once __DIR__ . '/lib/builds.php';
+require_once __DIR__ . '/lib/cands.php';
 require_once __DIR__ . '/lib/bonus.php';
 require_once __DIR__ . '/lib/review.php';
 require_once __DIR__ . '/lib/slackmap.php';

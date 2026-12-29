@@ -259,7 +259,7 @@ async function openPeriod(id) {
   renderPeriods();
   renderDetail();
   renderIndicators();
-  await Promise.all([loadResults(), loadReview(), location.hash === "#bonus" && loadBonus()]);
+  await Promise.all([loadResults(), loadReview(), location.hash === "#bonus" && loadBonus(), resetCands()]);
 }
 
 /** 고치던 설정이 있으면 버려도 되는지 묻는다 */
@@ -299,6 +299,7 @@ const start = run(async () => {
     // 고치던 리더 평가 설정은 남겨 둔다. 대상자 목록만 새로 그리면 고른 표시가 사라진다
     if (!reviewChanged()) await loadReview();
     if (location.hash === "#bonus") await loadBonus();
+    await resetCands();
     say("평가 정보를 저장했습니다.");
   });
   $("askDelete").onclick = run(async () => {
@@ -358,7 +359,9 @@ const start = run(async () => {
   });
   $("person").onclick = run(async (e) => {
     const id = e.target.dataset.del;
-    if (id && confirm("이 기록을 지울까요?")) setPerson(await api(one("/" + id), "DELETE"));
+    if (!id || !confirm("이 기록을 지울까요?")) return;
+    setPerson(await api(one("/" + id), "DELETE"));
+    if (id.startsWith("builds/")) await resetCands();   // 후보에서 등록한 것이면 후보로 되돌아간다
   });
   $("person").onsubmit = run(async (e) => {
     const f = new FormData(e.target);

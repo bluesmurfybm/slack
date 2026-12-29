@@ -162,6 +162,7 @@ function bpulse_period_delete(array $ctx, int $id, mixed $seen): void {
             throw new BpulseError('그 사이 내용이 바뀌었습니다. 지울 내용을 다시 확인해 주세요', 409);
         }
         $pdo->prepare('DELETE FROM bpulse_share_viewer WHERE share_id IN (SELECT id FROM bpulse_share WHERE period_id = ?)')->execute([$id]);
+        $pdo->prepare('DELETE FROM bpulse_build_source WHERE build_id IN (SELECT id FROM bpulse_build WHERE period_id = ?)')->execute([$id]);
         foreach (['bonus', 'share', 'review_sheet', 'review_item', 'review_person', 'review', 'build', 'recognition', 'member_skip', 'member', 'indicator'] as $t) {
             $pdo->prepare("DELETE FROM bpulse_$t WHERE period_id = ?")->execute([$id]);
         }

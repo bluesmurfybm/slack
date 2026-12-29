@@ -112,6 +112,43 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
           <p class="hint">이름을 누르면 근거를 볼 수 있습니다. '해당 없음'은 0점이 아니라 계산에서 뺀 지표입니다.</p>
           <div id="person" hidden></div>
         </section>
+        <details id="candBox" class="card">
+          <summary>AI 개발 실적 후보 <small>저장소 기록에서 찾아 골라 등록하기</small></summary>
+          <p class="hint">사내 플러그인과 iWorks 저장소의 기록에서 스킬·에이전트·모듈을 모은 목록입니다. 골라서 등록하기 전에는 점수가 바뀌지 않습니다.
+            처음 올린 사람을 만든 사람으로 보여 주므로 실제와 다를 수 있고, 개인 PC에만 있는 것과 아티팩트는 나오지 않습니다.</p>
+          <div class="row"><label>후보 파일 불러오기 <input type="file" id="candFile" accept=".json,application/json"></label></div>
+          <p id="candCount" class="hint"></p>
+          <div id="candBody" hidden>
+            <details id="gitMapBox"><summary>저장소 계정과 구성원 연결</summary>
+              <p class="hint">이름이나 메일이 같은 사람은 미리 골라 두었습니다. 확인하고 저장해 주세요.</p>
+              <div id="gitMap" class="map"></div>
+              <button type="button" id="saveGitMap" class="plain">연결 저장</button></details>
+            <div class="row">
+              <label class="grow">찾기 <input id="candFind" placeholder="예: bcve"></label>
+              <button type="button" id="candPickAll" class="plain">보이는 것 모두 고르기 / 풀기</button>
+              <label class="inline"><input type="checkbox" id="candAll"> 등록·제외한 것도 보기</label>
+            </div>
+            <div class="candscroll"><table id="candList"></table></div>
+            <form id="candForm" hidden>
+              <h3 id="candPicked"></h3>
+              <div id="bundleBox">
+                <label><input type="radio" name="bundle" value="1" checked> 한 건으로 묶어 등록 <small>비슷한 것을 여러 개 만들었을 때 권합니다.</small></label>
+                <label><input type="radio" name="bundle" value="0"> 하나씩 따로 등록 <small>연결해 둔 구성원에게 각각 등록합니다.</small></label>
+              </div>
+              <div class="row">
+                <div id="bundleFields" class="row">
+                  <label>누구의 실적 <select name="user_id"></select></label>
+                  <label class="grow">실적 이름 <input name="title" maxlength="150" placeholder="예: 보안 취약점 점검 스킬 묶음"></label>
+                </div>
+                <label>활용 수준 <select name="level" required><option value="">고르기</option><?php foreach (BPULSE_BUILD_LEVELS as $n => $text): ?><option value="<?= $n ?>"><?= $n ?>점 · <?= $text ?></option><?php endforeach; ?></select></label>
+                <button type="submit" id="candGo">실적으로 등록</button>
+                <button type="button" id="candHide" class="plain">후보에서 제외</button>
+              </div>
+              <p id="candMixed" class="warn" hidden></p>
+              <p id="candEffect" class="hint"></p>
+            </form>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -379,7 +416,7 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
 
   <script>const BPULSE_BOOT = <?= $bootJson ?>;</script>
   <script src="<?= bpulse_asset('static/common.js') ?>"></script>
-  <?php foreach ($locked ? ['lock'] : ['share', 'review', 'bonus', 'main', 'devices', 'tabs'] as $js): ?>
+  <?php foreach ($locked ? ['lock'] : ['share', 'review', 'bonus', 'cands', 'main', 'devices', 'tabs'] as $js): ?>
   <script src="<?= bpulse_asset("static/$js.js") ?>"></script>
   <?php endforeach; ?>
 </body>

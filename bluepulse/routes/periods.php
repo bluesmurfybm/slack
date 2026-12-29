@@ -25,6 +25,11 @@
  *   POST   /periods/{id}/shares                         공유 {같은 본문 + preview 가 준 digest}
  *   PUT    /periods/{id}/shares/private                 비공개로 되돌리기 {subjects}
  *   DELETE /periods/{id}/shares/{n}                     공유 거두기
+ *   GET    /periods/{id}/candidates                     AI 개발 실적 후보와 저장소 계정 연결
+ *   POST   /periods/{id}/candidates                     후보 파일 불러오기(본문이 파일 내용)
+ *   PUT    /periods/{id}/candidates/authors             저장소 계정 연결 {map: {계정: portal_users.id | null}}
+ *   PUT    /periods/{id}/candidates/hidden              후보에서 빼기·되돌리기 {keys, hidden}
+ *   POST   /periods/{id}/candidates/register            실적으로 등록 {keys, level, bundle, title?, user_id?}
  *   GET    /periods/{id}/bonus                          성과급 설정과 산정안(확정했으면 확정한 금액)
  *   POST   /periods/{id}/bonus/preview                  계산만 한다. 저장하지 않는다(본문은 bpulse_bonus_want)
  *   PUT    /periods/{id}/bonus                          같은 본문을 저장
@@ -108,6 +113,21 @@ function bpulse_route_periods(array $ctx, array $req): array {
         case 'DELETE /{n}/shares/{n}':
             bpulse_share_revoke($pdo, $id, $uid);   // 두 번째 숫자가 공유 번호다
             return bpulse_json(bpulse_shares_of($pdo, $id));
+        case 'GET /{n}/candidates':
+            return bpulse_json(bpulse_cands($pdo, $id));
+        case 'POST /{n}/candidates':
+            bpulse_period($pdo, $id);
+            bpulse_cands_import($pdo, $body);
+            return bpulse_json(bpulse_cands($pdo, $id));
+        case 'PUT /{n}/candidates/authors':
+            bpulse_git_map_save($pdo, $body['map'] ?? null);
+            return bpulse_json(bpulse_cands($pdo, $id));
+        case 'PUT /{n}/candidates/hidden':
+            bpulse_cands_hide($pdo, $id, $body);
+            return bpulse_json(bpulse_cands($pdo, $id));
+        case 'POST /{n}/candidates/register':
+            bpulse_cands_register($pdo, $id, $body);
+            return bpulse_json(bpulse_cands($pdo, $id));
         case 'POST /{n}/bonus/preview':
             return bpulse_json(bpulse_bonus_preview($pdo, $id, $body));
         case 'POST /{n}/bonus/export':
