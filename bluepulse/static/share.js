@@ -51,7 +51,7 @@ function renderShareForm() {
   const pick = (u, on) => `<label><input type="checkbox" value="${u.id}" ${on ? "checked" : ""}> ${esc(u.name)} <small data-who="${u.id}"></small></label>`;
   const f = $("shareForm");
   f.reset();
-  $("shareSubjects").innerHTML = state.period.members.map((u) => pick(u, false)).join("") || '<p class="hint">평가 대상을 먼저 골라 주세요.</p>';
+  $("shareSubjects").innerHTML = state.period.members.map((u) => pick(u, false)).join("") || `<p class="hint">'평가 설정'에서 평가 대상을 먼저 골라 주세요.</p>`;
   $("shareViewers").innerHTML = state.people.map((u) => pick(u, false)).join("");
   syncShareForm();
   clearShareDraft();

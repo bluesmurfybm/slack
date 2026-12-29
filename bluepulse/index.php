@@ -71,124 +71,152 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
     <section class="card">
       <h2>평가 기간</h2>
       <div id="periods" class="chips"></div>
-      <form id="periodForm" class="row">
-        <label>이름 <input name="title" maxlength="100" placeholder="예: 2026년 4분기" required></label>
-        <label>시작일 <input name="start_date" type="date" required></label>
-        <label>종료일 <input name="end_date" type="date" required></label>
-        <button type="submit">기간 만들기</button>
-      </form>
     </section>
 
-    <div id="detail" hidden>
-      <section class="card">
-        <div class="head"><h2>결과</h2>
-          <label><input type="checkbox" id="byScore"> 점수 높은 순</label></div>
-        <table id="results"></table>
-        <p class="hint">이름을 누르면 근거를 볼 수 있습니다. '해당 없음'은 0점이 아니라 계산에서 뺀 지표입니다.</p>
-        <div id="person" hidden></div>
-      </section>
-      <section class="card">
-        <div class="head"><h2>결과 공유</h2><button type="button" id="copyLink" class="plain">공유 주소 복사</button></div>
-        <p id="shareNone" class="hint top">이 기간의 결과는 아직 아무에게도 공유하지 않았습니다.</p>
-        <table id="shareList"></table>
-        <form id="shareForm">
-          <fieldset><legend>누구의 결과를</legend>
-            <div id="shareSubjects" class="people"></div>
-            <button type="button" id="shareAll" class="link">모두 고르기 / 풀기</button></fieldset>
-          <fieldset><legend>누구에게</legend>
-            <label><input type="radio" name="audience" value="none" checked> 비공개</label>
-            <label><input type="radio" name="audience" value="self"> 본인에게만</label>
-            <label><input type="radio" name="audience" value="users"> 지정한 사람에게</label>
-            <label><input type="radio" name="audience" value="all"> 전체 공개</label>
-            <p id="privateNote" class="hint">대표님만 봅니다. 이미 공유한 사람을 골라 저장하면 그 공유를 모두 거둡니다.</p>
-            <div id="viewerBox" hidden><p class="hint">볼 사람</p><div id="shareViewers" class="people"></div></div></fieldset>
-          <fieldset id="depthBox" hidden><legend>어디까지</legend>
-            <label><input type="radio" name="depth" value="total" checked> 종합 점수만</label>
-            <label><input type="radio" name="depth" value="indicators"> 지표 점수까지</label>
-            <label><input type="radio" name="depth" value="evidence"> 근거까지</label>
-            <div id="reasonBox" hidden><p class="hint">근거에는 티켓·과제·발표의 제목이 그대로 보입니다.</p>
-              <label><input type="checkbox" name="show_reason"> 대표 인정 사유도 보이기</label></div></fieldset>
-          <button type="submit" id="shareNext">비공개로 저장</button>
-        </form>
-        <div id="sharePreview" hidden>
-          <h3>받는 사람에게 이렇게 보입니다</h3>
-          <p id="shareWho" class="warn"></p>
-          <div id="shareRows"></div>
-          <button type="button" id="shareGo">이대로 공유하기</button>
-        </div>
-        <p class="hint">공유한 순간의 결과가 그대로 고정됩니다. 나중에 설정을 바꿔도 공유한 내용은 바뀌지 않으니, 고치려면 다시 공유해 주세요.
-          받는 사람의 홈에는 카드가 생기지 않고 알림도 가지 않습니다. 공유 주소로 들어와야 볼 수 있습니다.</p>
-      </section>
-      <section class="card">
-        <h2>평가 대상</h2>
-        <div id="members" class="people"></div>
-        <button type="button" id="saveMembers">대상자 저장</button>
-      </section>
-      <section class="card">
-        <div class="head"><h2>리더 평가</h2><button type="button" id="refreshReview" class="plain">새로 불러오기</button></div>
-        <p id="reviewState" class="hint top"></p>
-        <p id="reviewProgress"></p>
-        <div class="row">
-          <button type="button" id="reviewOpen" hidden></button>
-          <button type="button" id="copyReview" class="plain" hidden>평가 주소 복사</button>
-          <button type="button" id="clearReview" class="plain" hidden>받은 답변 모두 지우기</button>
-        </div>
-        <div id="reviewResults"></div>
-        <form id="reviewForm">
-          <fieldset><legend>평가위원 (책임급 이상)</legend><div id="reviewJudges" class="people"></div></fieldset>
-          <fieldset><legend>평가받을 사람 (선임 이하)</legend><div id="reviewTargets" class="people"></div></fieldset>
-          <fieldset><legend>척도와 마감일</legend>
-            <label><input type="radio" name="scale" value="5"> 5점</label>
-            <label><input type="radio" name="scale" value="10"> 10점</label>
-            <label>마감일 <input type="date" name="due_on" required></label></fieldset>
-          <fieldset><legend>문항</legend>
-            <p id="reviewLocked" class="warn" hidden>답변이 들어와 문항과 척도는 바꿀 수 없습니다.</p>
-            <div id="reviewItems"></div>
-            <button type="button" id="addArea" class="plain">분류 추가</button></fieldset>
-          <button type="submit">리더 평가 설정 저장</button>
-        </form>
-        <p class="hint">평가 화면은 여기서 고른 평가위원에게만 열리고, 홈에 카드가 생기거나 알림이 가지 않습니다. 평가위원은 자기 답변만 봅니다.
-          결과를 공유하면 분류별 평균만 나가며, 위원 이름과 의견은 나가지 않습니다. 위원이 적으면 누구의 점수인지 짐작할 수 있습니다.</p>
-      </section>
-      <section class="card">
-        <h2>지표 설정</h2>
-        <p class="hint top">고치면 아래에 바뀔 점수가 나옵니다. '설정 저장'을 누르기 전에는 바뀌지 않으며, 이 기간에만 적용됩니다.</p>
-        <table class="settings">
-          <thead><tr><th>영역</th><th>사용</th><th>비중</th><th>실제 반영</th><th>분기 기준량</th></tr></thead>
-          <tbody id="indicators"></tbody>
-        </table>
-        <p id="areaSum" class="sum"></p>
-        <p id="indNote" role="status"></p>
-        <div class="row">
-          <button type="button" id="saveInd" disabled>설정 저장</button>
-          <button type="button" id="resetInd" class="plain" hidden>되돌리기</button>
-        </div>
-        <table id="preview"></table>
-        <p class="hint">기준량은 한 분기에 이만큼이면 100점이 되는 양입니다. 꺼진 지표의 몫은 같은 영역이 나눠 갖고,
-          영역이 모두 꺼지면 AX를 뺀 다른 영역이 나눠 갖습니다. AX 지표는 하나 이상 켜 두어야 합니다.</p>
-      </section>
-      <section class="card">
-        <h2>WorkHub 담당자 연결</h2>
-        <p class="hint top">유지보수 실적은 여기서 저장한 연결로만 셉니다. 이름이 같은 사람은 미리 골라 두었으니 확인하고 저장해 주세요.</p>
-        <div id="slackMap" class="map"></div>
-        <button type="button" id="saveSlack">연결 저장</button>
-      </section>
+    <nav class="tabs" aria-label="화면 나누기">
+      <a href="#result">결과</a>
+      <a href="#review">리더 평가</a>
+      <a href="#setup">평가 설정</a>
+      <a href="#access">권한 설정</a>
+    </nav>
+
+    <div class="panel" data-panel="result" hidden>
+      <p class="card" data-no-period hidden>평가 기간이 없습니다. <a href="#setup">평가 설정</a>에서 먼저 만들어 주세요.</p>
+      <div data-need-period hidden>
+        <section class="card">
+          <div class="head"><h2>결과</h2>
+            <label><input type="checkbox" id="byScore"> 점수 높은 순</label></div>
+          <table id="results"></table>
+          <p class="hint">이름을 누르면 근거를 볼 수 있습니다. '해당 없음'은 0점이 아니라 계산에서 뺀 지표입니다.</p>
+          <div id="person" hidden></div>
+        </section>
+      </div>
     </div>
 
-    <section class="card">
-      <div class="head"><h2>잠금</h2><button type="button" id="lockNow" class="plain">지금 잠그기</button></div>
-      <p class="hint top"><?= BPULSE_LOCK_IDLE / 60 ?>분 동안 쓰지 않으면 저절로 잠깁니다.</p>
-      <p id="deviceWarn" class="warn" hidden>등록된 기기가 한 대뿐입니다. 잃어버리면 서버에서 초기화해야 하니 휴대폰도 등록해 주세요.</p>
-      <table><thead><tr><th>기기</th><th>마지막 사용</th><th></th></tr></thead><tbody id="devices"></tbody></table>
-      <div class="row">
-        <button type="button" id="addDevice">기기 추가</button>
-        <form id="addForm" class="row" hidden>
-          <label>새 기기 이름 <input name="label" maxlength="40" placeholder="예: 휴대폰" required></label>
-          <button type="submit">새 기기 등록</button>
-        </form>
+    <div class="panel" data-panel="review" hidden>
+      <p class="card" data-no-period hidden>평가 기간이 없습니다. <a href="#setup">평가 설정</a>에서 먼저 만들어 주세요.</p>
+      <div data-need-period hidden>
+        <section class="card">
+          <div class="head"><h2>리더 평가</h2><button type="button" id="refreshReview" class="plain">새로 불러오기</button></div>
+          <p id="reviewState" class="hint top"></p>
+          <p id="reviewProgress"></p>
+          <div class="row">
+            <button type="button" id="reviewOpen" hidden></button>
+            <button type="button" id="copyReview" class="plain" hidden>평가 주소 복사</button>
+            <button type="button" id="clearReview" class="plain" hidden>받은 답변 모두 지우기</button>
+          </div>
+          <div id="reviewResults"></div>
+          <form id="reviewForm">
+            <fieldset><legend>평가위원 (책임급 이상)</legend><div id="reviewJudges" class="people"></div></fieldset>
+            <fieldset><legend>평가받을 사람 (선임 이하)</legend><div id="reviewTargets" class="people"></div></fieldset>
+            <fieldset><legend>척도와 마감일</legend>
+              <label><input type="radio" name="scale" value="5"> 5점</label>
+              <label><input type="radio" name="scale" value="10"> 10점</label>
+              <label>마감일 <input type="date" name="due_on" required></label></fieldset>
+            <fieldset><legend>문항</legend>
+              <p id="reviewLocked" class="warn" hidden>답변이 들어와 문항과 척도는 바꿀 수 없습니다.</p>
+              <div id="reviewItems"></div>
+              <button type="button" id="addArea" class="plain">분류 추가</button></fieldset>
+            <button type="submit">리더 평가 설정 저장</button>
+          </form>
+          <p class="hint">평가 화면은 여기서 고른 평가위원에게만 열리고, 홈에 카드가 생기거나 알림이 가지 않습니다. 평가위원은 자기 답변만 봅니다.
+            결과를 공유하면 분류별 평균만 나가며, 위원 이름과 의견은 나가지 않습니다. 위원이 적으면 누구의 점수인지 짐작할 수 있습니다.</p>
+        </section>
       </div>
-      <details><summary>최근 기록</summary><table id="lockLog"></table></details>
-    </section>
+    </div>
+
+    <div class="panel" data-panel="setup" hidden>
+      <section class="card">
+        <h2>새 평가 기간</h2>
+        <form id="periodForm" class="row">
+          <label>이름 <input name="title" maxlength="100" placeholder="예: 2026년 4분기" required></label>
+          <label>시작일 <input name="start_date" type="date" required></label>
+          <label>종료일 <input name="end_date" type="date" required></label>
+          <button type="submit">기간 만들기</button>
+        </form>
+      </section>
+      <div data-need-period hidden>
+        <section class="card">
+          <h2>평가 대상</h2>
+          <div id="members" class="people"></div>
+          <button type="button" id="saveMembers">대상자 저장</button>
+        </section>
+        <section class="card">
+          <h2>지표 설정</h2>
+          <p class="hint top">고치면 아래에 바뀔 점수가 나옵니다. '설정 저장'을 누르기 전에는 바뀌지 않으며, 이 기간에만 적용됩니다.</p>
+          <table class="settings">
+            <thead><tr><th>영역</th><th>사용</th><th>비중</th><th>실제 반영</th><th>분기 기준량</th></tr></thead>
+            <tbody id="indicators"></tbody>
+          </table>
+          <p id="areaSum" class="sum"></p>
+          <p id="indNote" role="status"></p>
+          <div class="row">
+            <button type="button" id="saveInd" disabled>설정 저장</button>
+            <button type="button" id="resetInd" class="plain" hidden>되돌리기</button>
+          </div>
+          <table id="preview"></table>
+          <p class="hint">기준량은 한 분기에 이만큼이면 100점이 되는 양입니다. 꺼진 지표의 몫은 같은 영역이 나눠 갖고,
+            영역이 모두 꺼지면 AX를 뺀 다른 영역이 나눠 갖습니다. AX 지표는 하나 이상 켜 두어야 합니다.</p>
+        </section>
+        <section class="card">
+          <h2>WorkHub 담당자 연결</h2>
+          <p class="hint top">유지보수 실적은 여기서 저장한 연결로만 셉니다. 이름이 같은 사람은 미리 골라 두었으니 확인하고 저장해 주세요.</p>
+          <div id="slackMap" class="map"></div>
+          <button type="button" id="saveSlack">연결 저장</button>
+        </section>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="access" hidden>
+      <div data-need-period hidden>
+        <section class="card">
+          <div class="head"><h2>결과 공유</h2><button type="button" id="copyLink" class="plain">공유 주소 복사</button></div>
+          <p id="shareNone" class="hint top">이 기간의 결과는 아직 아무에게도 공유하지 않았습니다.</p>
+          <table id="shareList"></table>
+          <form id="shareForm">
+            <fieldset><legend>누구의 결과를</legend>
+              <div id="shareSubjects" class="people"></div>
+              <button type="button" id="shareAll" class="link">모두 고르기 / 풀기</button></fieldset>
+            <fieldset><legend>누구에게</legend>
+              <label><input type="radio" name="audience" value="none" checked> 비공개</label>
+              <label><input type="radio" name="audience" value="self"> 본인에게만</label>
+              <label><input type="radio" name="audience" value="users"> 지정한 사람에게</label>
+              <label><input type="radio" name="audience" value="all"> 전체 공개</label>
+              <p id="privateNote" class="hint">대표님만 봅니다. 이미 공유한 사람을 골라 저장하면 그 공유를 모두 거둡니다.</p>
+              <div id="viewerBox" hidden><p class="hint">볼 사람</p><div id="shareViewers" class="people"></div></div></fieldset>
+            <fieldset id="depthBox" hidden><legend>어디까지</legend>
+              <label><input type="radio" name="depth" value="total" checked> 종합 점수만</label>
+              <label><input type="radio" name="depth" value="indicators"> 지표 점수까지</label>
+              <label><input type="radio" name="depth" value="evidence"> 근거까지</label>
+              <div id="reasonBox" hidden><p class="hint">근거에는 티켓·과제·발표의 제목이 그대로 보입니다.</p>
+                <label><input type="checkbox" name="show_reason"> 대표 인정 사유도 보이기</label></div></fieldset>
+            <button type="submit" id="shareNext">비공개로 저장</button>
+          </form>
+          <div id="sharePreview" hidden>
+            <h3>받는 사람에게 이렇게 보입니다</h3>
+            <p id="shareWho" class="warn"></p>
+            <div id="shareRows"></div>
+            <button type="button" id="shareGo">이대로 공유하기</button>
+          </div>
+          <p class="hint">공유한 순간의 결과가 그대로 고정됩니다. 나중에 설정을 바꿔도 공유한 내용은 바뀌지 않으니, 고치려면 다시 공유해 주세요.
+            받는 사람의 홈에는 카드가 생기지 않고 알림도 가지 않습니다. 공유 주소로 들어와야 볼 수 있습니다.</p>
+        </section>
+      </div>
+      <section class="card">
+        <div class="head"><h2>잠금</h2><button type="button" id="lockNow" class="plain">지금 잠그기</button></div>
+        <p class="hint top"><?= BPULSE_LOCK_IDLE / 60 ?>분 동안 쓰지 않으면 저절로 잠깁니다.</p>
+        <p id="deviceWarn" class="warn" hidden>등록된 기기가 한 대뿐입니다. 잃어버리면 서버에서 초기화해야 하니 휴대폰도 등록해 주세요.</p>
+        <table><thead><tr><th>기기</th><th>마지막 사용</th><th></th></tr></thead><tbody id="devices"></tbody></table>
+        <div class="row">
+          <button type="button" id="addDevice">기기 추가</button>
+          <form id="addForm" class="row" hidden>
+            <label>새 기기 이름 <input name="label" maxlength="40" placeholder="예: 휴대폰" required></label>
+            <button type="submit">새 기기 등록</button>
+          </form>
+        </div>
+        <details><summary>최근 기록</summary><table id="lockLog"></table></details>
+      </section>
+    </div>
     <?php else: ?>
     <section class="card">
       <h2>공유받은 결과</h2>
@@ -200,7 +228,7 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
 
   <script>const BPULSE_BOOT = <?= $bootJson ?>;</script>
   <script src="<?= bpulse_asset('static/common.js') ?>"></script>
-  <?php foreach ($locked ? ['lock'] : ['share', 'review', 'main', 'devices'] as $js): ?>
+  <?php foreach ($locked ? ['lock'] : ['share', 'review', 'main', 'devices', 'tabs'] as $js): ?>
   <script src="<?= bpulse_asset("static/$js.js") ?>"></script>
   <?php endforeach; ?>
 </body>

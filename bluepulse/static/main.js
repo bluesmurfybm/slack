@@ -4,11 +4,12 @@ function renderPeriods() {
   $("periods").innerHTML = state.periods.map((p) =>
     `<button type="button" data-id="${p.id}" class="${state.period?.id === p.id ? "on" : ""}">${esc(p.title)}
       <small>${esc(p.start_date)} ~ ${esc(p.end_date)} · ${p.members}명</small></button>`).join("")
-    || '<p class="hint">아직 평가 기간이 없습니다. 아래에서 만들어 주세요.</p>';
+    || `<p class="hint">아직 평가 기간이 없습니다. '평가 설정'에서 만들어 주세요.</p>`;
 }
 
 function renderDetail() {
-  $("detail").hidden = !state.period;
+  document.querySelectorAll("[data-need-period]").forEach((e) => { e.hidden = !state.period; });
+  document.querySelectorAll("[data-no-period]").forEach((e) => { e.hidden = !!state.period; });
   if (!state.period) return;
   const picked = new Set(state.period.members.map((m) => m.id));
   $("members").innerHTML = state.people.map((u) =>
@@ -117,7 +118,7 @@ function renderResults() {
   const rows = [...state.results];
   if ($("byScore").checked) rows.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   $("results").innerHTML = !rows.length
-    ? '<tbody><tr><td>평가 대상을 먼저 골라 주세요.</td></tr></tbody>'
+    ? `<tbody><tr><td>'평가 설정'에서 평가 대상을 먼저 골라 주세요.</td></tr></tbody>`
     : `<thead><tr><th>이름</th><th>종합</th>${areas.map((a) => `<th>${esc(BPULSE_BOOT.areas[a])}</th>`).join("")}</tr></thead><tbody>`
       + rows.map((r) => `<tr class="${state.person?.id === r.id ? "sel" : ""}">
         <td><button type="button" class="link" data-id="${r.id}">${esc(r.name)}</button></td>
@@ -290,6 +291,8 @@ const start = run(async () => {
   [state.periods, state.people, state.slack] = await Promise.all([api("periods"), api("candidates"), api("slack-map")]);
   renderPeriods();
   renderSlack();
-  if (state.periods[0]) await openPeriod(state.periods[0].id);
+  if (state.periods[0]) return openPeriod(state.periods[0].id);
+  renderDetail();
+  if (!location.hash) location.hash = "setup";
 });
 start();

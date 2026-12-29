@@ -90,3 +90,8 @@ fieldset>label{display:inline-block;margin-right:18px;min-height:30px}
 .scale input:disabled+span{opacity:.6}
 .wide{display:grid;gap:4px;margin:16px 0}
 textarea{border:1px solid #c4c8cc;border-radius:8px;font:inherit;padding:10px;width:100%}
+.tabs{border-bottom:1px solid #d5d9dd;display:flex;gap:4px;margin-bottom:16px;overflow-x:auto}
+.tabs a{border-bottom:3px solid transparent;color:#575e64;flex:none;font-weight:600;padding:10px 16px;text-decoration:none}
+.tabs a[aria-current]{border-color:#1f5fbf;color:#1f5fbf}
+.tabs a:focus-visible{outline:2px solid #1f5fbf;outline-offset:-2px}
+@media(max-width:600px){.tabs a{padding:10px 11px}}

@@ -30,7 +30,7 @@ function renderReview() {
   const has = (list, id) => list.some((p) => p.id === id);
   const box = (u, on) => `<label><input type="checkbox" value="${u.id}" ${on ? "checked" : ""}> ${esc(u.name)}</label>`;
   $("reviewJudges").innerHTML = state.people.map((u) => box(u, has(r.judges, u.id))).join("");
-  $("reviewTargets").innerHTML = state.period.members.map((u) => box(u, has(r.targets, u.id))).join("") || '<p class="hint">평가 대상을 먼저 골라 저장해 주세요.</p>';
+  $("reviewTargets").innerHTML = state.period.members.map((u) => box(u, has(r.targets, u.id))).join("") || `<p class="hint">'평가 설정'에서 평가 대상을 먼저 골라 저장해 주세요.</p>`;
   f.scale.value = r.scale;
   f.scale.forEach((i) => { i.disabled = r.locked; });
   f.due_on.value = r.due_on ?? "";
