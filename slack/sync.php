@@ -41,13 +41,23 @@ if (!$token) {
 $locked = [];
 foreach ($pdo->query("SELECT id FROM requests WHERE locked = 1") as $r) $locked[$r['id']] = true;
 
+// 완료 시각 기록을 시작할 때 한 번: 이미 완료된 티켓은 지금의 수정 시각을 추정값으로 굳힌다.
+// 안 하면 옛 티켓을 고칠 때마다 아래 저장 구문이 '방금 완료' 로 적는다.
+if (meta_get('closed_baseline_v1') === null) {
+    $pdo->exec("UPDATE requests SET closed = updated, closed_est = 1 WHERE status = '완료' AND closed IS NULL AND updated > 0");
+    meta_set('closed_baseline_v1', time());
+}
+
+// closed(완료로 바뀐 시각): 처음 완료로 온 수정 시각을 지키고, 완료가 아니게 되면 비운다.
+// 상태 이름을 못 읽어 ID 가 그대로 온 때(status = status_id)는 완료인지 알 수 없으니 건드리지 않는다.
+// 따로 UPDATE 하지 않는 까닭: update.php 가 상태만 먼저 바꾼 티켓에 옛 수정 시각이 적힐 수 있다.
 $insertSql = "
     INSERT INTO requests
         (id, list_id, board, title, body, momo, lms, req_id, req, asg_id, asg, status_id, status,
-         priority_id, priority, team_id, team, kind_id, kind, `eta`, `date`, `done`, attachments, created, updated, synced_at)
+         priority_id, priority, team_id, team, kind_id, kind, `eta`, `date`, `done`, attachments, created, updated, closed, synced_at)
     VALUES
         (:id,:list_id,:board,:title,:body,:momo,:lms,:req_id,:req,:asg_id,:asg,:status_id,:status,
-         :priority_id,:priority,:team_id,:team,:kind_id,:kind,:eta,:date,:done,:attachments,:created,:updated,:synced_at)
+         :priority_id,:priority,:team_id,:team,:kind_id,:kind,:eta,:date,:done,:attachments,:created,:updated,:closed,:synced_at)
     ON DUPLICATE KEY UPDATE
         list_id=VALUES(list_id), board=VALUES(board), title=VALUES(title), body=VALUES(body),
         momo=VALUES(momo), lms=VALUES(lms), req_id=VALUES(req_id), req=VALUES(req),
@@ -55,6 +65,9 @@ $insertSql = "
         priority_id=VALUES(priority_id), priority=VALUES(priority), team_id=VALUES(team_id), team=VALUES(team),
         kind_id=VALUES(kind_id), kind=VALUES(kind),
         `eta`=VALUES(`eta`), `date`=VALUES(`date`), `done`=VALUES(`done`),
+        closed_est=CASE WHEN VALUES(status) IN ('완료', VALUES(status_id)) THEN closed_est ELSE 0 END,
+        closed=CASE WHEN VALUES(status) = '완료' THEN COALESCE(closed, VALUES(closed))
+                    WHEN VALUES(status) = VALUES(status_id) THEN closed ELSE NULL END,
         attachments=VALUES(attachments), updated=VALUES(updated), synced_at=VALUES(synced_at)
 ";
 $stmt     = $pdo->prepare($insertSql);
@@ -115,7 +128,8 @@ foreach ($boards as $listId => $b) {
             ':kind_id' => $row['kind_id'], ':kind' => $fit($row['kind'], 40),
             ':eta' => $row['eta'] ?: null, ':date' => $row['date'] ?: null, ':done' => $row['done'] ?: null,
             ':attachments' => $row['attachments'] ?? null,
-            ':created' => $row['created'], ':updated' => $row['updated'], ':synced_at' => $now,
+            ':created' => $row['created'], ':updated' => $row['updated'],
+            ':closed' => $row['status'] === '완료' && $row['updated'] > 0 ? $row['updated'] : null, ':synced_at' => $now,
         ]);
     }
     // 라이브에서 빠진 항목 처리 (allIds 비면 안전상 스킵 = 전체삭제 방지)
