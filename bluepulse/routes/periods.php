@@ -2,9 +2,11 @@
 
 /**
  *   GET    /periods                                     기간 목록
- *   POST   /periods                                     기간 만들기 {title, start_date, end_date}
+ *   POST   /periods                                     기간 만들기 {title, start_date, end_date, ids?: [portal_users.id]}
  *   GET    /periods/{id}                                기간 + 지표 설정 + 대상자
- *   PUT    /periods/{id}/members                        대상자 바꾸기 {ids: [portal_users.id]}
+ *   GET    /periods/{id}/contents                       지우면 함께 사라지는 것의 수
+ *   DELETE /periods/{id}                                기간 지우기 {contents: 위에서 받은 그대로}
+ *   PUT    /periods/{id}                                기본 정보 고치기 {title?, start_date?, end_date?, ids?}
  *   PUT    /periods/{id}/indicators                     지표 설정 저장 {indicators: [{code, enabled, weight, target}]}
  *   POST   /periods/{id}/preview                        같은 본문으로 계산만 한다. 저장하지 않는다
  *   GET    /periods/{id}/results                        대상자 모두의 점수(근거 없이)
@@ -43,8 +45,13 @@ function bpulse_route_periods(array $ctx, array $req): array {
             return bpulse_json(bpulse_period($pdo, bpulse_period_create($pdo, $body)), 201);
         case 'GET /{n}':
             return bpulse_json(bpulse_period($pdo, $id));
-        case 'PUT /{n}/members':
-            bpulse_members_save($pdo, $id, $body['ids'] ?? null);
+        case 'GET /{n}/contents':
+            return bpulse_json(bpulse_period_contents($pdo, $id));
+        case 'DELETE /{n}':
+            bpulse_period_delete($ctx, $id, $body['contents'] ?? null);
+            return bpulse_json(bpulse_periods($pdo));
+        case 'PUT /{n}':
+            bpulse_period_save($pdo, $id, $body);
             return bpulse_json(bpulse_period($pdo, $id));
         case 'PUT /{n}/indicators':
             bpulse_indicators_save($pdo, $id, $body['indicators'] ?? null);

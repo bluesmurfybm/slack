@@ -85,7 +85,7 @@ final class access_test extends TestCase
     public function test_new_period_is_private(): void
     {
         $id = $this->period();
-        $this->call(self::OWNER, 'PUT', "periods/$id/members", ['ids' => [self::KIM, self::LEE]]);
+        $this->call(self::OWNER, 'PUT', "periods/$id", ['ids' => [self::KIM, self::LEE]]);
 
         $this->assertTrue(bpulse_can_enter($this->pdo, $this->who(self::OWNER)));
         foreach ([self::KIM, self::LEE, self::PARK] as $uid) {
@@ -98,10 +98,10 @@ final class access_test extends TestCase
     public static function ownerOnlyPaths(): array
     {
         return [
-            ['GET', 'periods'], ['POST', 'periods'], ['GET', 'periods/1'], ['PUT', 'periods/1/members'],
+            ['GET', 'periods'], ['POST', 'periods'], ['GET', 'periods/1'], ['PUT', 'periods/1'],
             ['PUT', 'periods/1/indicators'], ['POST', 'periods/1/preview'],
             ['GET', 'candidates'], ['GET', 'slack-map'], ['PUT', 'slack-map'], ['GET', 'periods/1/results'], ['GET', 'periods/1/results/2'],
-            ['PUT', 'periods/1/results/2/skips'], ['POST', 'periods/1/results/2/recognitions'], ['POST', 'periods/1/results/2/builds'], ['GET', 'periods/1/review'], ['PUT', 'periods/1/review'], ['PUT', 'periods/1/review/open'], ['DELETE', 'periods/1/review/sheets'],
+            ['PUT', 'periods/1/results/2/skips'], ['POST', 'periods/1/results/2/recognitions'], ['POST', 'periods/1/results/2/builds'], ['GET', 'periods/1/contents'], ['DELETE', 'periods/1'], ['GET', 'periods/1/review'], ['PUT', 'periods/1/review'], ['PUT', 'periods/1/review/open'], ['DELETE', 'periods/1/review/sheets'],
             ['GET', 'review'], ['PUT', 'review'], ['GET', 'review/1'], ['DELETE', 'periods/1/results/2/builds/1'], ['POST', 'shared'], ['GET', 'shared/1'], ['GET', 'nothing'],
         ];
     }
@@ -184,9 +184,9 @@ final class access_test extends TestCase
     public function test_period_and_members(): void
     {
         $id = $this->period();
-        $res = $this->call(self::OWNER, 'PUT', "periods/$id/members", ['ids' => [self::KIM, self::LEE, self::KIM]]);
+        $res = $this->call(self::OWNER, 'PUT', "periods/$id", ['ids' => [self::KIM, self::LEE, self::KIM]]);
         $this->assertSame(['김', '이'], array_column($res['data']['members'], 'name'));
-        $this->assertSame(422, $this->call(self::OWNER, 'PUT', "periods/$id/members", ['ids' => [999]])['status']);
+        $this->assertSame(422, $this->call(self::OWNER, 'PUT', "periods/$id", ['ids' => [999]])['status']);
         $this->assertCount(2, $this->call(self::OWNER, 'GET', "periods/$id")['data']['members']);
         $this->assertSame(422, $this->call(self::OWNER, 'POST', 'periods', ['title' => 'x', 'start_date' => '2026-02-30', 'end_date' => '2026-03-01'])['status']);
         $this->assertSame(422, $this->call(self::OWNER, 'POST', 'periods', ['title' => 'x', 'start_date' => '2026-03-02', 'end_date' => '2026-03-01'])['status']);

@@ -4,16 +4,15 @@ function renderPeriods() {
   $("periods").innerHTML = state.periods.map((p) =>
     `<button type="button" data-id="${p.id}" class="${state.period?.id === p.id ? "on" : ""}">${esc(p.title)}
       <small>${esc(p.start_date)} ~ ${esc(p.end_date)} · ${p.members}명</small></button>`).join("")
-    || `<p class="hint">아직 평가 기간이 없습니다. '평가 설정'에서 만들어 주세요.</p>`;
+    || `<p class="hint">아직 평가가 없습니다. '새 평가'를 눌러 만들어 주세요.</p>`;
 }
 
 function renderDetail() {
-  document.querySelectorAll("[data-need-period]").forEach((e) => { e.hidden = !state.period; });
-  document.querySelectorAll("[data-no-period]").forEach((e) => { e.hidden = !!state.period; });
+  $("evalBody").hidden = !state.period;
   if (!state.period) return;
-  const picked = new Set(state.period.members.map((m) => m.id));
-  $("members").innerHTML = state.people.map((u) =>
-    `<label><input type="checkbox" value="${u.id}" ${picked.has(u.id) ? "checked" : ""}> ${esc(u.name)}</label>`).join("");
+  const { title, start_date, end_date, members } = state.period;
+  $("evalTitle").textContent = title;
+  $("evalInfo").textContent = `${start_date} ~ ${end_date} · 평가 대상 ${members.length}명`;
 }
 
 /* ── 지표 설정: 고치면 서버가 계산만 해 준다(preview). 저장해야 바뀐다 ── */
@@ -118,7 +117,7 @@ function renderResults() {
   const rows = [...state.results];
   if ($("byScore").checked) rows.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   $("results").innerHTML = !rows.length
-    ? `<tbody><tr><td>'평가 설정'에서 평가 대상을 먼저 골라 주세요.</td></tr></tbody>`
+    ? `<tbody><tr><td>위의 '정보 수정'에서 평가 대상을 먼저 골라 주세요.</td></tr></tbody>`
     : `<thead><tr><th>이름</th><th>종합</th>${areas.map((a) => `<th>${esc(BPULSE_BOOT.areas[a])}</th>`).join("")}</tr></thead><tbody>`
       + rows.map((r) => `<tr class="${state.person?.id === r.id ? "sel" : ""}">
         <td><button type="button" class="link" data-id="${r.id}">${esc(r.name)}</button></td>
@@ -194,6 +193,50 @@ function renderSlack() {
   $("saveSlack").hidden = !state.slack.length;
 }
 
+/* ── 드로워: 평가 만들기·기본 정보 고치기·지우기 ── */
+
+const CONTENT_NAMES = { members: ["평가 대상", "명"], recognitions: ["대표 인정 기여", "건"], builds: ["AI 개발 실적", "건"],
+  sheets: ["평가위원 답변", "건"], shares: ["공유 중인 결과", "건"] };
+let editing = null;    // 고치는 평가. null 이면 새로 만드는 중이다
+let deleting = null;   // 지우겠다고 보여 준 내용
+let savedInfo = "";
+
+function readInfo() {
+  const f = $("periodForm");
+  return { title: f.title.value, start_date: f.start_date.value, end_date: f.end_date.value,
+    ids: [...$("members").querySelectorAll("input:checked")].map((i) => Number(i.value)) };
+}
+
+function showDelete(on) {
+  $("deleteBox").hidden = !on;
+  $("askDelete").hidden = on;
+  if (!on) deleting = null;
+}
+
+const countMembers = () => { $("memberCount").textContent = `${readInfo().ids.length}명`; };
+
+function openDrawer(period) {
+  editing = period;
+  const f = $("periodForm");
+  f.reset();
+  if (period) for (const k of ["title", "start_date", "end_date"]) f[k].value = period[k];
+  const picked = new Set((period?.members ?? []).map((m) => m.id));
+  $("members").innerHTML = state.people.map((u) =>
+    `<label><input type="checkbox" value="${u.id}" ${picked.has(u.id) ? "checked" : ""}> ${esc(u.name)}</label>`).join("");
+  $("drawerTitle").textContent = period ? "평가 정보 수정" : "새 평가";
+  $("savePeriod").textContent = period ? "저장" : "만들기";
+  $("deleteArea").hidden = !period;
+  showDelete(false);
+  countMembers();
+  savedInfo = JSON.stringify(readInfo());
+  $("drawer").showModal();
+  say("");
+  f.title.focus();
+}
+
+const mayCloseDrawer = () => JSON.stringify(readInfo()) === savedInfo || confirm("저장하지 않은 내용이 있습니다. 닫을까요?");
+const closeDrawer = () => { if (mayCloseDrawer()) $("drawer").close(); };
+
 async function openPeriod(id) {
   state.period = await api("periods/" + id);
   renderPeriods();
@@ -212,25 +255,55 @@ const start = run(async () => {
     const b = e.target.closest("button[data-id]");
     if (b && mayLeave()) await openPeriod(Number(b.dataset.id));
   });
-  $("periodForm").onsubmit = run(async (e) => {
-    const form = e.target;
-    if (!mayLeave()) return;
-    const made = await api("periods", "POST", Object.fromEntries(new FormData(form)));
-    form.reset();
-    state.periods = await api("periods");
-    await openPeriod(made.id);
-    say("기간을 만들었습니다. 평가 대상을 골라 주세요.");
-  });
-  $("saveMembers").onclick = run(async () => {
-    const ids = [...$("members").querySelectorAll("input:checked")].map((i) => Number(i.value));
-    state.period = await api(`periods/${state.period.id}/members`, "PUT", { ids });
-    state.periods = await api("periods");
+  $("newPeriod").onclick = () => { if (mayLeave()) openDrawer(null); };
+  $("editPeriod").onclick = () => openDrawer(state.period);
+  $("closeDrawer").onclick = $("cancelDrawer").onclick = closeDrawer;
+  $("drawer").onpointerdown = (e) => { if (e.target === $("drawer")) closeDrawer(); };   // 바깥의 어두운 곳
+  $("drawer").oncancel = (e) => { if (!mayCloseDrawer()) e.preventDefault(); };          // Esc
+  $("members").onchange = countMembers;
+  $("periodForm").onsubmit = run(async () => {
+    const info = readInfo();
+    $("savePeriod").disabled = true;
+    try {
+      const got = editing ? await api("periods/" + editing.id, "PUT", info) : await api("periods", "POST", info);
+      state.periods = await api("periods");
+      $("drawer").close();
+      if (!editing) {
+        await openPeriod(got.id);
+        return say("평가를 만들었습니다.");
+      }
+      state.period = got;
+    } finally {
+      $("savePeriod").disabled = false;
+    }
     renderPeriods();
     renderDetail();
     await loadResults();
     // 고치던 리더 평가 설정은 남겨 둔다. 대상자 목록만 새로 그리면 고른 표시가 사라진다
     if (!reviewChanged()) await loadReview();
-    say(`대상자 ${ids.length}명을 저장했습니다.`);
+    say("평가 정보를 저장했습니다.");
+  });
+  $("askDelete").onclick = run(async () => {
+    const { id, title, start_date, end_date } = editing;
+    const got = await api(`periods/${id}/contents`);
+    if (editing?.id !== id || !$("drawer").open) return;
+    const parts = Object.entries(CONTENT_NAMES).filter(([k]) => got[k]).map(([k, [name, unit]]) => `${name} ${got[k]}${unit}`);
+    $("deleteWhat").innerHTML = `<b>${esc(title)}</b> (${esc(start_date)} ~ ${esc(end_date)}) 평가를 지웁니다.<br>`
+      + (parts.length ? `함께 사라지는 것: ${esc(parts.join(", "))}` : "딸린 자료는 없습니다.");
+    showDelete(true);
+    deleting = got;
+    $("cancelDelete").focus();
+    $("deleteBox").scrollIntoView({ block: "nearest" });
+  });
+  $("cancelDelete").onclick = () => showDelete(false);
+  $("doDelete").onclick = run(async () => {
+    const contents = deleting;
+    showDelete(false);
+    state.periods = await api("periods/" + editing.id, "DELETE", { contents });
+    $("drawer").close();
+    if (!state.periods.length) return location.reload();
+    await openPeriod(state.periods[0].id);
+    say("평가를 지웠습니다.");
   });
 
   $("indicators").oninput = () => {
@@ -284,7 +357,7 @@ const start = run(async () => {
     $("slackMap").querySelectorAll("select").forEach((s) => { map[s.dataset.sid] = s.value ? Number(s.value) : null; });
     state.slack = await api("slack-map", "PUT", { map });
     renderSlack();
-    await loadResults();
+    if (state.period) await loadResults();
     say("담당자 연결을 저장했습니다.");
   });
 
@@ -293,6 +366,5 @@ const start = run(async () => {
   renderSlack();
   if (state.periods[0]) return openPeriod(state.periods[0].id);
   renderDetail();
-  if (!location.hash) location.hash = "setup";
 });
 start();

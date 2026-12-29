@@ -36,7 +36,7 @@ final class share_test extends TestCase
         bpulse_migrate($this->pdo);
         $made = $this->ok('POST', 'periods', ['title' => '4분기', 'start_date' => '2026-10-01', 'end_date' => '2026-12-31'], 201);
         $this->period = (int)$made['id'];
-        $this->ok('PUT', $this->at('members'), ['ids' => [self::KIM, self::LEE]]);
+        $this->ok('PUT', "periods/{$this->period}", ['ids' => [self::KIM, self::LEE]]);
         $this->ok('PUT', $this->at('indicators'), ['indicators' => array_map(static fn ($i) => ['code' => $i['code'], 'enabled' => $i['code'] === 'AX5',
             'weight' => $i['weight'], 'target' => $i['target']], $made['indicators'])]);
         $this->recognize(self::KIM, 1, '김의 비밀사유');
@@ -211,5 +211,80 @@ final class share_test extends TestCase
             $this->assertSame(404, $this->call(self::KIM, $m, $this->at($p), $this->body([self::LEE], 'all'))['status']);
         }
         $this->assertCount(1, $this->seen(self::KIM));
+    }
+
+    public function test_deleting_a_period_takes_everything_with_it_and_nothing_else(): void
+    {
+        $tables = ['period', 'indicator', 'member', 'member_skip', 'recognition', 'build', 'review', 'review_person', 'review_item', 'review_sheet', 'share'];
+        $left = fn (int $id) => array_map(fn ($t) => (int)bpulse_rows($this->pdo, "SELECT COUNT(*) AS n FROM bpulse_$t WHERE " . ($t === 'period' ? 'id' : 'period_id') . ' = ?', [$id])[0]['n'], $tables);
+        $fill = function (int $id): void {
+            foreach (['member_skip (period_id, user_id, code) VALUES (?, 2, \'W1\')',
+                "build (period_id, user_id, kind, title, made_on, level, created_at) VALUES (?, 2, 'app', '도구', '2026-10-02', 1, '2026-10-02')",
+                "review (period_id, scale, due_on) VALUES (?, 5, '2026-12-31')", "review_person (period_id, user_id, role) VALUES (?, 4, 'judge')",
+                "review_item (period_id, area, question) VALUES (?, '태도', '질문')",
+                "review_sheet (period_id, judge_id, target_id, body_enc, submitted_at) VALUES (?, 4, 2, 'x', '2026-10-02')"] as $sql) {
+                $this->pdo->prepare("INSERT INTO bpulse_$sql")->execute([$id]);
+            }
+        };
+        $gone = $this->period;
+        $this->ok('PUT', "periods/{$this->period}", ['ids' => [self::KIM, self::LEE]]);
+        $want = $this->body([self::KIM], 'users', 'total', [self::PARK]);
+        $this->ok('POST', $this->at('shares'), $want + ['digest' => $this->ok('POST', $this->at('shares/preview'), $want)['digest']], 201);
+        $fill($gone);
+        $keep = (int)$this->ok('POST', 'periods', ['title' => '4분기', 'start_date' => '2026-10-01', 'end_date' => '2026-12-31'], 201)['id'];
+        $this->period = $keep;
+        $this->ok('PUT', "periods/{$this->period}", ['ids' => [self::KIM]]);
+        $this->recognize(self::KIM, 1, '사유');
+        $this->ok('POST', $this->at('shares'), $want + ['digest' => $this->ok('POST', $this->at('shares/preview'), $want)['digest']], 201);
+        $fill($keep);
+        $before = $left($keep);
+        $this->assertNotContains(0, $before);
+        $this->assertCount(2, $this->call(self::PARK, 'GET', 'shared')['data']);
+
+        $seen = $this->ok('GET', "periods/$gone/contents");
+        $this->assertSame(['members' => 2, 'recognitions' => 2, 'builds' => 1, 'sheets' => 1, 'shares' => 1], $seen);
+        // 본 것과 다르면 아무것도 지우지 않는다
+        foreach ([[], ['contents' => null], ['contents' => ['sheets' => 0] + $seen]] as $body) {
+            $this->assertSame(409, $this->call(self::OWNER, 'DELETE', "periods/$gone", $body)['status']);
+        }
+        $this->assertNotContains(0, $left($gone));
+
+        $this->assertSame([$keep], array_map('intval', array_column($this->ok('DELETE', "periods/$gone", ['contents' => $seen]), 'id')));
+        $this->assertSame(array_fill(0, count($tables), 0), $left($gone));
+        $this->assertSame($before, $left($keep));
+        $this->assertCount(1, bpulse_rows($this->pdo, 'SELECT * FROM bpulse_share_viewer'));
+        $this->assertCount(1, $this->call(self::PARK, 'GET', 'shared')['data']);
+        $this->assertCount(1, bpulse_rows($this->pdo, "SELECT * FROM bpulse_lock_log WHERE kind = 'period_delete'"));
+        $this->assertSame(404, $this->call(self::OWNER, 'DELETE', "periods/$gone", ['contents' => $seen])['status']);
+    }
+
+    public function test_basic_info_can_be_changed_safely(): void
+    {
+        $path = "periods/{$this->period}";
+        $got = $this->ok('PUT', $path, ['title' => ' 하반기 ', 'start_date' => '2026-07-01', 'end_date' => '2026-12-31', 'ids' => [self::KIM]]);
+        $this->assertSame(['하반기', '2026-07-01', [self::KIM]], [$got['title'], $got['start_date'], array_map('intval', array_column($got['members'], 'id'))]);
+        // 보내지 않은 칸은 그대로다
+        $got = $this->ok('PUT', $path, ['title' => '하반기 평가']);
+        $this->assertSame(['2026-07-01', 1], [$got['start_date'], count($got['members'])]);
+        foreach ([['title' => ' '], ['title' => str_repeat('가', 101)], ['end_date' => '2026-06-30'], ['start_date' => '2026-02-30'], ['ids' => [99]], ['ids' => 'x', 'title' => '바뀌면 안 됨']] as $bad) {
+            $this->assertSame(422, $this->call(self::OWNER, 'PUT', $path, $bad)['status'], json_encode($bad));
+        }
+        $this->assertSame('하반기 평가', $this->ok('GET', $path)['title']);
+        $this->assertSame(404, $this->call(self::OWNER, 'PUT', 'periods/99', ['title' => 'x'])['status']);
+
+        $this->ok('POST', $this->at('results/' . self::KIM . '/builds'), ['kind' => 'app', 'title' => '도구', 'made_on' => '2026-08-01', 'level' => 1]);
+        $this->assertSame(409, $this->call(self::OWNER, 'PUT', $path, ['start_date' => '2026-10-01'])['status']);
+        // 공유 중이면 이름은 바꿀 수 있어도 날짜는 바꿀 수 없다
+        $want = $this->body([self::KIM], 'self');
+        $this->ok('POST', $this->at('shares'), $want + ['digest' => $this->ok('POST', $this->at('shares/preview'), $want)['digest']], 201);
+        $this->assertSame(409, $this->call(self::OWNER, 'PUT', $path, ['start_date' => '2026-06-01'])['status']);
+        $this->ok('PUT', $path, ['title' => '새 이름', 'start_date' => '2026-07-01', 'ids' => [self::KIM, self::LEE]]);
+        $this->ok('PUT', $this->at('shares/private'), ['subjects' => [self::KIM]]);
+        $this->ok('PUT', $path, ['start_date' => '2026-06-01']);
+
+        $made = $this->ok('POST', 'periods', ['title' => '새 평가', 'start_date' => '2027-01-01', 'end_date' => '2027-03-31', 'ids' => [self::LEE]], 201);
+        $this->assertSame([self::LEE], array_map('intval', array_column($made['members'], 'id')));
+        $this->assertSame(422, $this->call(self::OWNER, 'POST', 'periods', ['title' => 'x', 'start_date' => '2027-01-01', 'end_date' => '2027-03-31', 'ids' => [99]])['status']);
+        $this->assertCount(2, $this->ok('GET', 'periods'));
     }
 }

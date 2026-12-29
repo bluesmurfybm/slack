@@ -97,7 +97,7 @@ final class lock_test extends TestCase
 
     public function test_every_owner_path_is_locked_until_unlocked(): void
     {
-        $paths = [['GET', 'periods'], ['POST', 'periods'], ['GET', 'periods/1'], ['PUT', 'periods/1/members'], ['PUT', 'periods/1/indicators'],
+        $paths = [['GET', 'periods'], ['POST', 'periods'], ['GET', 'periods/1'], ['PUT', 'periods/1'], ['PUT', 'periods/1/indicators'],
             ['POST', 'periods/1/preview'], ['GET', 'periods/1/results'], ['GET', 'periods/1/results/2'], ['GET', 'slack-map'], ['PUT', 'slack-map'],
             ['GET', 'candidates'], ['GET', 'lock'], ['POST', 'lock/now'], ['POST', 'lock/code'], ['DELETE', 'lock/code'], ['DELETE', 'lock/devices/1'], ['GET', 'nothing']];
         foreach ($paths as [$m, $p]) $this->assertSame(423, $this->call($m, $p)['status'], "$m $p");

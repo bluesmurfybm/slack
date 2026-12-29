@@ -37,8 +37,9 @@ function hideAndReload() {
 }
 
 function say(text, bad = false) {
-  $("msg").textContent = text;
-  $("msg").className = bad ? "bad" : "";
+  const box = $($("drawer")?.open ? "drawerMsg" : "msg");   // 드로워가 열려 있으면 뒤 화면의 글은 가려진다
+  box.textContent = text;
+  box.className = bad ? "bad" : "";
 }
 
 const run = (fn) => async (e) => {

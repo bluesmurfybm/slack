@@ -32,7 +32,7 @@ final class collect_test extends TestCase
         $this->table('portal_users', 'id INT, name VARCHAR(60), email VARCHAR(190), slack_email VARCHAR(190), gmail_user VARCHAR(190)', [
             [1, '대표', 'boss@x.kr', null, null], [self::KIM, '김', 'Kim@x.kr', null, 'kim@gmail.com'], [self::LEE, '이', 'lee@naddle.net', null, null]]);
         $this->period = (int)$this->call('POST', 'periods', ['title' => '4분기', 'start_date' => '2026-10-01', 'end_date' => '2026-12-31'])['data']['id'];
-        $this->call('PUT', "periods/{$this->period}/members", ['ids' => [self::KIM, self::LEE]]);
+        $this->call('PUT', "periods/{$this->period}", ['ids' => [self::KIM, self::LEE]]);
     }
 
     private function table(string $name, string $cols, array $rows): void

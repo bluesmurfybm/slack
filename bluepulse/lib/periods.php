@@ -82,12 +82,20 @@ function bpulse_indicators_save(PDO $pdo, int $periodId, mixed $in): void {
     }
 }
 
-function bpulse_period_create(PDO $pdo, array $in): int {
+/** 이름·시작일·종료일을 확인한다. */
+function bpulse_period_want(array $in): array {
     $title = is_string($in['title'] ?? null) ? trim($in['title']) : '';
-    if ($title === '' || mb_strlen($title) > 100) throw new BpulseError('기간 이름을 100자 안으로 적어 주세요', 422);
+    if ($title === '' || mb_strlen($title) > 100) throw new BpulseError('평가 이름을 100자 안으로 적어 주세요', 422);
     $start = bpulse_want_date($in['start_date'] ?? null, '시작일');
     $end = bpulse_want_date($in['end_date'] ?? null, '종료일');
     if ($end < $start) throw new BpulseError('종료일이 시작일보다 빠릅니다', 422);
+    return [$title, $start, $end];
+}
+
+/** @param array $in {title, start_date, end_date, ids?: 평가 대상} */
+function bpulse_period_create(PDO $pdo, array $in): int {
+    [$title, $start, $end] = bpulse_period_want($in);
+    $ids = isset($in['ids']) ? bpulse_members_want($pdo, $in['ids']) : [];
 
     $pdo->beginTransaction();
     try {
@@ -98,6 +106,7 @@ function bpulse_period_create(PDO $pdo, array $in): int {
         foreach (BPULSE_INDICATORS as $code => $def) {
             $ins->execute([$id, $code, $def['enabled'], $def['weight'], $def['target']]);
         }
+        bpulse_members_put($pdo, $id, $ids);
         $pdo->commit();
     } catch (Throwable $e) {
         $pdo->rollBack();
@@ -106,8 +115,65 @@ function bpulse_period_create(PDO $pdo, array $in): int {
     return $id;
 }
 
-function bpulse_members_save(PDO $pdo, int $periodId, mixed $ids): void {
-    bpulse_period($pdo, $periodId);
+/** 기본 정보를 고친다. 보낸 칸만 바뀐다. 지표 설정과 답변은 그대로다. */
+function bpulse_period_save(PDO $pdo, int $id, array $in): void {
+    $now = bpulse_period($pdo, $id);
+    [$title, $start, $end] = bpulse_period_want($in + $now);
+    $ids = isset($in['ids']) ? bpulse_members_want($pdo, $in['ids']) : null;
+    if ([$start, $end] !== [$now['start_date'], $now['end_date']]) {
+        // 공유한 점수는 고정본이라, 날짜만 바뀌면 받은 사람에게 그 기간의 점수가 아닌 것이 보인다
+        if (bpulse_period_contents($pdo, $id)['shares']) throw new BpulseError('공유 중인 결과가 있어 날짜를 바꿀 수 없습니다. 권한 설정에서 비공개로 바꾼 뒤 고쳐 주세요', 409);
+        $out = (int)bpulse_rows($pdo, 'SELECT COUNT(*) AS n FROM bpulse_build WHERE period_id = ? AND (made_on < ? OR made_on > ?)', [$id, $start, $end])[0]['n'];
+        if ($out) throw new BpulseError("새 날짜를 벗어나는 AI 개발 실적이 {$out}건 있습니다. 결과 화면에서 먼저 정리해 주세요", 409);
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('UPDATE bpulse_period SET title = ?, start_date = ?, end_date = ? WHERE id = ?')->execute([$title, $start, $end, $id]);
+        if ($ids !== null) bpulse_members_put($pdo, $id, $ids);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/** 기간을 지우면 함께 사라지는 것. 지우기 전에 보여 준다. */
+function bpulse_period_contents(PDO $pdo, int $id): array {
+    bpulse_period($pdo, $id);
+    $count = static fn (string $from): int => (int)bpulse_rows($pdo, "SELECT COUNT(*) AS n FROM $from", [$id])[0]['n'];
+    return [
+        'members' => $count('bpulse_member WHERE period_id = ?'),
+        'recognitions' => $count('bpulse_recognition WHERE period_id = ?'),
+        'builds' => $count('bpulse_build WHERE period_id = ?'),
+        'sheets' => $count('bpulse_review_sheet WHERE period_id = ?'),
+        'shares' => $count('bpulse_share WHERE period_id = ? AND revoked_at IS NULL'),
+    ];
+}
+
+/** 기간과 딸린 자료를 모두 지운다. $seen 은 화면이 보여 준 내용이다. 그 뒤에 답변이 더 들어왔으면 지우지 않는다. */
+function bpulse_period_delete(array $ctx, int $id, mixed $seen): void {
+    $pdo = $ctx['pdo'];
+    $period = bpulse_period($pdo, $id);
+    $pdo->beginTransaction();
+    try {
+        if ($seen != bpulse_period_contents($pdo, $id)) {
+            throw new BpulseError('그 사이 내용이 바뀌었습니다. 지울 내용을 다시 확인해 주세요', 409);
+        }
+        $pdo->prepare('DELETE FROM bpulse_share_viewer WHERE share_id IN (SELECT id FROM bpulse_share WHERE period_id = ?)')->execute([$id]);
+        foreach (['share', 'review_sheet', 'review_item', 'review_person', 'review', 'build', 'recognition', 'member_skip', 'member', 'indicator'] as $t) {
+            $pdo->prepare("DELETE FROM bpulse_$t WHERE period_id = ?")->execute([$id]);
+        }
+        $pdo->prepare('DELETE FROM bpulse_period WHERE id = ?')->execute([$id]);
+        bpulse_lock_log($ctx, 'period_delete', "{$period['title']} ({$period['start_date']} ~ {$period['end_date']})");
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+}
+
+function bpulse_members_want(PDO $pdo, mixed $ids): array {
     if (!is_array($ids)) throw new BpulseError('대상자 목록이 없습니다', 422);
     $known = array_map('intval', array_column(bpulse_candidates($pdo), 'id'));
     $want = [];
@@ -115,17 +181,13 @@ function bpulse_members_save(PDO $pdo, int $periodId, mixed $ids): void {
         if (!is_int($id) || !in_array($id, $known, true)) throw new BpulseError('포털 계정에 없는 대상자가 있습니다', 422);
         $want[$id] = $id;
     }
+    return $want;
+}
 
-    $pdo->beginTransaction();
-    try {
-        $pdo->prepare("DELETE FROM bpulse_member WHERE period_id = ?")->execute([$periodId]);
-        $ins = $pdo->prepare("INSERT INTO bpulse_member (period_id, user_id) VALUES (?, ?)");
-        foreach ($want as $id) $ins->execute([$periodId, $id]);
-        $pdo->commit();
-    } catch (Throwable $e) {
-        $pdo->rollBack();
-        throw $e;
-    }
+function bpulse_members_put(PDO $pdo, int $periodId, array $ids): void {
+    $pdo->prepare("DELETE FROM bpulse_member WHERE period_id = ?")->execute([$periodId]);
+    $ins = $pdo->prepare("INSERT INTO bpulse_member (period_id, user_id) VALUES (?, ?)");
+    foreach ($ids as $id) $ins->execute([$periodId, $id]);
 }
 
 /** 대상자로 고를 수 있는 포털 계정. 봇 계정은 뺀다. */

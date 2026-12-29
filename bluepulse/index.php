@@ -44,7 +44,12 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
   </div>
 
   <main class="wrap">
-    <h1>BluePulse</h1>
+    <div class="head title">
+      <h1>BluePulse</h1>
+      <?php if ($me['owner'] && !$locked): ?>
+      <a href="#settings" id="openSettings" class="gear"><span aria-hidden="true">⚙</span> 설정</a>
+      <?php endif; ?>
+    </div>
     <?php if ($locked): ?>
     <section class="card lockbox">
       <?php if ($enrolled): ?>
@@ -53,7 +58,7 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
       <button type="button" id="unlock">본인 확인하고 열기</button>
       <div class="newdevice">
         <h3>이 기기를 아직 등록하지 않았다면</h3>
-        <p class="hint">등록된 기기에서 권한 설정 → 기기 추가를 눌러 등록 코드를 받은 뒤 여기에 넣어 주세요. 위 버튼을 눌러 QR 코드가 떴다면 취소하면 됩니다.</p>
+        <p class="hint">등록된 기기에서 ⚙ 설정 → 기기 추가를 눌러 등록 코드를 받은 뒤 여기에 넣어 주세요. 위 버튼을 눌러 QR 코드가 떴다면 취소하면 됩니다.</p>
         <form id="codeForm" class="row">
           <label>등록 코드 <input name="code" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="숫자 8자리" required></label>
           <button type="submit" class="plain">코드 확인</button>
@@ -79,21 +84,26 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
     <?php elseif ($me['owner']): ?>
     <p class="lock">🔒 이 화면은 대표님만 볼 수 있습니다. 공유하지 않은 결과는 누구에게도 보이지 않습니다.</p>
 
+    <div id="evalView">
     <section class="card">
-      <h2>평가 기간</h2>
+      <div class="head"><h2>평가</h2><button type="button" id="newPeriod">+ 새 평가</button></div>
       <div id="periods" class="chips"></div>
     </section>
 
-    <nav class="tabs" aria-label="화면 나누기">
+    <div id="evalBody" hidden>
+    <div class="head evalhead">
+      <div><h2 id="evalTitle"></h2><p id="evalInfo" class="hint"></p></div>
+      <button type="button" id="editPeriod" class="plain">정보 수정</button>
+    </div>
+    <nav class="tabs" aria-label="평가 안의 화면">
       <a href="#result">결과</a>
       <a href="#review">리더 평가</a>
-      <a href="#setup">평가 설정</a>
+      <a href="#setup">지표 설정</a>
       <a href="#access">권한 설정</a>
     </nav>
 
     <div class="panel" data-panel="result" hidden>
-      <p class="card" data-no-period hidden>평가 기간이 없습니다. <a href="#setup">평가 설정</a>에서 먼저 만들어 주세요.</p>
-      <div data-need-period hidden>
+      <div>
         <section class="card">
           <div class="head"><h2>결과</h2>
             <label><input type="checkbox" id="byScore"> 점수 높은 순</label></div>
@@ -105,8 +115,7 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
     </div>
 
     <div class="panel" data-panel="review" hidden>
-      <p class="card" data-no-period hidden>평가 기간이 없습니다. <a href="#setup">평가 설정</a>에서 먼저 만들어 주세요.</p>
-      <div data-need-period hidden>
+      <div>
         <section class="card">
           <div class="head"><h2>리더 평가</h2><button type="button" id="refreshReview" class="plain">새로 불러오기</button></div>
           <p id="reviewState" class="hint top"></p>
@@ -137,24 +146,10 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
     </div>
 
     <div class="panel" data-panel="setup" hidden>
-      <section class="card">
-        <h2>새 평가 기간</h2>
-        <form id="periodForm" class="row">
-          <label>이름 <input name="title" maxlength="100" placeholder="예: 2026년 4분기" required></label>
-          <label>시작일 <input name="start_date" type="date" required></label>
-          <label>종료일 <input name="end_date" type="date" required></label>
-          <button type="submit">기간 만들기</button>
-        </form>
-      </section>
-      <div data-need-period hidden>
-        <section class="card">
-          <h2>평가 대상</h2>
-          <div id="members" class="people"></div>
-          <button type="button" id="saveMembers">대상자 저장</button>
-        </section>
+      <div>
         <section class="card">
           <h2>지표 설정</h2>
-          <p class="hint top">고치면 아래에 바뀔 점수가 나옵니다. '설정 저장'을 누르기 전에는 바뀌지 않으며, 이 기간에만 적용됩니다.</p>
+          <p class="hint top">고치면 아래에 바뀔 점수가 나옵니다. '설정 저장'을 누르기 전에는 바뀌지 않으며, 이 평가에만 적용됩니다.</p>
           <table class="settings">
             <thead><tr><th>영역</th><th>사용</th><th>비중</th><th>실제 반영</th><th>분기 기준량</th></tr></thead>
             <tbody id="indicators"></tbody>
@@ -169,20 +164,14 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
           <p class="hint">기준량은 한 분기에 이만큼이면 100점이 되는 양입니다. 꺼진 지표의 몫은 같은 영역이 나눠 갖고,
             영역이 모두 꺼지면 AX를 뺀 다른 영역이 나눠 갖습니다. AX 지표는 하나 이상 켜 두어야 합니다.</p>
         </section>
-        <section class="card">
-          <h2>WorkHub 담당자 연결</h2>
-          <p class="hint top">유지보수 실적은 여기서 저장한 연결로만 셉니다. 이름이 같은 사람은 미리 골라 두었으니 확인하고 저장해 주세요.</p>
-          <div id="slackMap" class="map"></div>
-          <button type="button" id="saveSlack">연결 저장</button>
-        </section>
       </div>
     </div>
 
     <div class="panel" data-panel="access" hidden>
-      <div data-need-period hidden>
+      <div>
         <section class="card">
           <div class="head"><h2>결과 공유</h2><button type="button" id="copyLink" class="plain">공유 주소 복사</button></div>
-          <p id="shareNone" class="hint top">이 기간의 결과는 아직 아무에게도 공유하지 않았습니다.</p>
+          <p id="shareNone" class="hint top">이 평가의 결과는 아직 아무에게도 공유하지 않았습니다.</p>
           <table id="shareList"></table>
           <form id="shareForm">
             <fieldset><legend>누구의 결과를</legend>
@@ -213,8 +202,14 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
             받는 사람의 홈에는 카드가 생기지 않고 알림도 가지 않습니다. 공유 주소로 들어와야 볼 수 있습니다.</p>
         </section>
       </div>
+    </div>
+    </div>
+    </div>
+
+    <div class="panel" data-panel="settings" hidden>
+      <p><a href="#result">← 평가로 돌아가기</a></p>
       <section class="card">
-        <div class="head"><h2>잠금</h2><button type="button" id="lockNow" class="plain">지금 잠그기</button></div>
+        <div class="head"><h2>잠금과 기기</h2><button type="button" id="lockNow" class="plain">지금 잠그기</button></div>
         <p class="hint top"><?= BPULSE_LOCK_IDLE / 60 ?>분 동안 쓰지 않으면 저절로 잠깁니다.</p>
         <p id="deviceWarn" class="warn" hidden>등록된 기기가 한 대뿐입니다. 잃어버리면 서버에서 초기화해야 하니 휴대폰도 등록해 주세요.</p>
         <table><thead><tr><th>기기</th><th>마지막 사용</th><th></th></tr></thead><tbody id="devices"></tbody></table>
@@ -246,7 +241,44 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
         </details>
         <details><summary>최근 기록</summary><table id="lockLog"></table></details>
       </section>
+      <section class="card">
+        <h2>WorkHub 담당자 연결</h2>
+        <p class="hint top">유지보수 실적은 여기서 저장한 연결로만 세며, 모든 평가에 함께 쓰입니다. 이름이 같은 사람은 미리 골라 두었으니 확인하고 저장해 주세요.</p>
+        <div id="slackMap" class="map"></div>
+        <button type="button" id="saveSlack">연결 저장</button>
+      </section>
     </div>
+
+    <dialog id="drawer" class="drawer" aria-labelledby="drawerTitle">
+      <form id="periodForm">
+        <div class="drawer-head"><h2 id="drawerTitle"></h2><button type="button" id="closeDrawer" class="link" aria-label="닫기">✕</button></div>
+        <div class="drawer-body">
+          <label class="wide">평가 이름 <input name="title" maxlength="100" placeholder="예: 2026년 4분기" required></label>
+          <div class="row">
+            <label>시작일 <input name="start_date" type="date" required></label>
+            <label>종료일 <input name="end_date" type="date" required></label>
+          </div>
+          <h3>평가 대상 <small id="memberCount"></small></h3>
+          <div id="members" class="people"></div>
+          <div id="deleteArea">
+            <button type="button" id="askDelete" class="link bad">이 평가 지우기</button>
+            <div id="deleteBox" class="note" hidden>
+              <p id="deleteWhat"></p>
+              <p class="bad">되돌릴 수 없습니다. 공유받은 사람의 화면에서도 사라집니다.</p>
+              <div class="row">
+                <button type="button" id="doDelete" class="danger">영구히 지우기</button>
+                <button type="button" id="cancelDelete" class="plain">그만두기</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="drawer-foot">
+          <p id="drawerMsg" role="status"></p>
+          <button type="button" id="cancelDrawer" class="plain">취소</button>
+          <button type="submit" id="savePeriod"></button>
+        </div>
+      </form>
+    </dialog>
     <?php else: ?>
     <section class="card">
       <h2>공유받은 결과</h2>

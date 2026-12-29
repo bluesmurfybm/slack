@@ -31,7 +31,7 @@ final class review_test extends TestCase
         bpulse_migrate($this->pdo);
         $made = $this->ok('POST', 'periods', ['title' => '4분기', 'start_date' => '2026-10-01', 'end_date' => '2026-12-31'], 201);
         $this->period = (int)$made['id'];
-        $this->ok('PUT', $this->at('members'), ['ids' => [4, 5]]);
+        $this->ok('PUT', "periods/{$this->period}", ['ids' => [4, 5]]);
         $this->ok('PUT', $this->at('indicators'), ['indicators' => array_map(static fn ($i) => ['code' => $i['code'], 'enabled' => in_array($i['code'], ['AX5', 'R1'], true),
             'weight' => $i['weight'], 'target' => $i['target']], $made['indicators'])]);
     }
@@ -139,7 +139,7 @@ final class review_test extends TestCase
     {
         $year = $this->ok('POST', 'periods', ['title' => '올해', 'start_date' => '2026-01-01', 'end_date' => '2026-12-31'], 201);
         $this->period = (int)$year['id'];
-        $this->ok('PUT', $this->at('members'), ['ids' => [4]]);
+        $this->ok('PUT', "periods/{$this->period}", ['ids' => [4]]);
         $this->ok('PUT', $this->at('indicators'), ['indicators' => array_map(static fn ($i) => ['code' => $i['code'], 'enabled' => in_array($i['code'], ['AX5', 'R1'], true),
             'weight' => $i['weight'], 'target' => $i['target']], $year['indicators'])]);
         $this->start(['scale' => 10, 'targets' => [4]]);
@@ -224,9 +224,9 @@ final class review_test extends TestCase
     {
         $this->start();
         $this->answer(2, 5, [5, 5, 5]);
-        $this->ok('PUT', $this->at('members'), ['ids' => [4]]);
+        $this->ok('PUT', "periods/{$this->period}", ['ids' => [4]]);
         $this->assertSame(['김'], array_column($this->call(2, 'GET', 'review')['data'][0]['targets'], 'name'));
-        $this->ok('PUT', $this->at('members'), ['ids' => [4, 5]]);
+        $this->ok('PUT', "periods/{$this->period}", ['ids' => [4, 5]]);
         $this->assertSame(100.0, $this->r1(5)['score']);
     }
 }

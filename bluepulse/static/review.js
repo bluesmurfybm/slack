@@ -30,7 +30,7 @@ function renderReview() {
   const has = (list, id) => list.some((p) => p.id === id);
   const box = (u, on) => `<label><input type="checkbox" value="${u.id}" ${on ? "checked" : ""}> ${esc(u.name)}</label>`;
   $("reviewJudges").innerHTML = state.people.map((u) => box(u, has(r.judges, u.id))).join("");
-  $("reviewTargets").innerHTML = state.period.members.map((u) => box(u, has(r.targets, u.id))).join("") || `<p class="hint">'평가 설정'에서 평가 대상을 먼저 골라 저장해 주세요.</p>`;
+  $("reviewTargets").innerHTML = state.period.members.map((u) => box(u, has(r.targets, u.id))).join("") || `<p class="hint">위의 '정보 수정'에서 평가 대상을 먼저 골라 주세요.</p>`;
   f.scale.value = r.scale;
   f.scale.forEach((i) => { i.disabled = r.locked; });
   f.due_on.value = r.due_on ?? "";
@@ -42,7 +42,7 @@ function renderReview() {
   reviewSaved = JSON.stringify(readReview());
 
   $("reviewState").textContent = !r.saved ? "아직 시작하지 않았습니다. 아래에서 정하고 저장해 주세요."
-    : r.opened ? `평가위원에게 열려 있습니다. ${r.due_on}까지 답할 수 있습니다.` : "저장했습니다. '평가 시작'을 누르면 평가위원에게 열립니다.";
+    : r.opened ? `평가위원에게 열려 있습니다. ${r.due_on}까지 답할 수 있습니다. 알림은 가지 않으니 '평가 주소 복사'를 눌러 주소를 보내 주세요.` : "저장했습니다. '평가 시작'을 누르면 평가위원에게 열립니다.";
   $("reviewOpen").hidden = !r.saved;
   $("reviewOpen").textContent = r.opened ? "평가 닫기" : "평가 시작";
   $("copyReview").hidden = !r.opened;

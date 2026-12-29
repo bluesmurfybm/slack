@@ -182,7 +182,7 @@ function bpulse_migrate(PDO $pdo): void {
         "CREATE TABLE IF NOT EXISTS `bpulse_lock_log` (
             `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
             `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
-            `kind` VARCHAR(16) NOT NULL COMMENT 'unlock|unlock_fail|password_fail|approve|code|code_ok|code_fail|code_cancel|register|remove|reset',
+            `kind` VARCHAR(16) NOT NULL COMMENT 'unlock|unlock_fail|password_fail|approve|code|code_ok|code_fail|code_cancel|register|remove|reset|period_delete',
             `detail` VARCHAR(200) NOT NULL,
             `ip` VARCHAR(45) NOT NULL,
             `ua` VARCHAR(250) NOT NULL COMMENT '브라우저',
