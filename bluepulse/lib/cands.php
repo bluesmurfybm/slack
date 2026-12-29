@@ -47,9 +47,9 @@ function bpulse_cands_import(PDO $pdo, array $in): void {
 function bpulse_cands(PDO $pdo, int $periodId): array {
     $period = bpulse_period($pdo, $periodId);
     $used = [];
-    foreach (bpulse_rows($pdo, 'SELECT s.ckey, b.title, u.name FROM bpulse_build_source s JOIN bpulse_build b ON b.id = s.build_id
+    foreach (bpulse_rows($pdo, 'SELECT s.ckey, b.id, b.title, b.level, u.name FROM bpulse_build_source s JOIN bpulse_build b ON b.id = s.build_id
                                   LEFT JOIN portal_users u ON u.id = b.user_id WHERE b.period_id = ?', [$periodId]) as $r) {
-        $used[$r['ckey']] = ['title' => $r['title'], 'name' => (string)$r['name']];
+        $used[$r['ckey']] = ['id' => (int)$r['id'], 'title' => $r['title'], 'level' => (int)$r['level'], 'name' => (string)$r['name']];
     }
     $items = $authors = [];
     $outside = 0;
@@ -74,6 +74,10 @@ function bpulse_cands(PDO $pdo, int $periodId): array {
         $a['suggest'] = $byMail[$key] ?? (count($same) === 1 ? $same[0] : null);   // 동명이인이면 추천하지 않는다
     }
     unset($a);
+    // 연결이 저장된 사람 가운데 이 평가의 대상이 아니면 고를 수 없다. 추천만 된 사람은 아직 모르는 것이다
+    $members = array_map('intval', array_column($period['members'], 'id'));
+    foreach ($items as &$i) $i['out'] = $authors[$i['author']]['saved'] && !in_array($authors[$i['author']]['user_id'], $members, true);
+    unset($i);
     return ['items' => $items, 'authors' => array_values($authors), 'outside' => $outside];
 }
 
@@ -129,7 +133,10 @@ function bpulse_cands_register(PDO $pdo, int $periodId, array $in): void {
     try {
         $all = bpulse_cands($pdo, $periodId);
         $picked = bpulse_cands_pick($all, $in['keys'] ?? null);
-        foreach ($picked as $c) if ($c['used']) throw new BpulseError("이미 등록한 후보입니다: {$c['title']}", 409);
+        foreach ($picked as $c) {
+            if ($c['used']) throw new BpulseError("이미 등록한 후보입니다: {$c['title']}", 409);
+            if ($c['out']) throw new BpulseError("{$c['title']}: 만든 사람이 이 평가의 대상이 아닙니다", 422);
+        }
 
         $source = $pdo->prepare('INSERT INTO bpulse_build_source (build_id, ckey) VALUES (?, ?)');
         $add = static function (int $userId, string $kind, mixed $title, string $madeOn, array $keys) use ($pdo, $periodId, $in, $source): void {
@@ -143,11 +150,9 @@ function bpulse_cands_register(PDO $pdo, int $periodId, array $in): void {
             $add($in['user_id'], array_key_first($kinds), $in['title'] ?? null, max(array_column($picked, 'made_on')), array_keys($picked));
         } else {
             $who = array_column($all['authors'], null, 'author');
-            $members = array_map('intval', array_column(bpulse_period($pdo, $periodId)['members'], 'id'));
             foreach ($picked as $key => $c) {
                 $uid = $who[$c['author']]['user_id'];
                 if ($uid === null) throw new BpulseError("{$c['title']}: 만든 사람의 저장소 계정을 구성원과 먼저 연결해 주세요", 422);
-                if (!in_array($uid, $members, true)) throw new BpulseError("{$c['title']}: 만든 사람이 이 평가의 대상이 아닙니다", 422);
                 $add($uid, $c['kind'], $c['title'], $c['made_on'], [$key]);
             }
         }

@@ -30,6 +30,7 @@
  *   PUT    /periods/{id}/candidates/authors             저장소 계정 연결 {map: {계정: portal_users.id | null}}
  *   PUT    /periods/{id}/candidates/hidden              후보에서 빼기·되돌리기 {keys, hidden}
  *   POST   /periods/{id}/candidates/register            실적으로 등록 {keys, level, bundle, title?, user_id?}
+ *   PUT    /periods/{id}/builds                         등록한 실적의 수준 바꾸기·취소 {builds: [], level: 1|2|3|null}
  *   GET    /periods/{id}/bonus                          성과급 설정과 산정안(확정했으면 확정한 금액)
  *   POST   /periods/{id}/bonus/preview                  계산만 한다. 저장하지 않는다(본문은 bpulse_bonus_want)
  *   PUT    /periods/{id}/bonus                          같은 본문을 저장
@@ -127,6 +128,9 @@ function bpulse_route_periods(array $ctx, array $req): array {
             return bpulse_json(bpulse_cands($pdo, $id));
         case 'POST /{n}/candidates/register':
             bpulse_cands_register($pdo, $id, $body);
+            return bpulse_json(bpulse_cands($pdo, $id));
+        case 'PUT /{n}/builds':
+            bpulse_builds_change($pdo, $id, $body);
             return bpulse_json(bpulse_cands($pdo, $id));
         case 'POST /{n}/bonus/preview':
             return bpulse_json(bpulse_bonus_preview($pdo, $id, $body));

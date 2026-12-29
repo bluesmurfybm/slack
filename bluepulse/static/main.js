@@ -132,7 +132,8 @@ function evidenceItem(e) {
   return `<li><span>${esc(e.date)}</span> ${safe ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}
     ${e.amount === undefined || e.amount === 1 ? "" : `<small>(${Math.round(e.amount * 100) / 100})</small>`}${e.reason ? ` — ${esc(e.reason)}` : ""}
     ${e.recognition_id ? `<button type="button" class="link" data-del="recognitions/${e.recognition_id}">지우기</button>` : ""}
-    ${e.build_id ? `<button type="button" class="link" data-del="builds/${e.build_id}">지우기</button>` : ""}</li>`;
+    ${e.build_id ? `<select data-level="${e.build_id}" aria-label="활용 수준">${[1, 2, 3].map((n) => `<option ${n === e.level ? "selected" : ""} value="${n}">${n}점</option>`).join("")}</select>
+      <button type="button" class="link" data-del="builds/${e.build_id}">지우기</button>` : ""}</li>`;
 }
 
 const options = (map, text = (k, v) => v) => Object.entries(map).map(([k, v]) => `<option value="${k}">${esc(text(k, v))}</option>`).join("");
@@ -353,6 +354,12 @@ const start = run(async () => {
     if (b) setPerson(await api(`periods/${state.period.id}/results/${b.dataset.id}`));
   });
   $("person").onchange = run(async (e) => {
+    if (e.target.dataset.level) {
+      cands = await api(`periods/${state.period.id}/builds`, "PUT", { builds: [Number(e.target.dataset.level)], level: Number(e.target.value) });
+      renderCands();
+      setPerson(await api(one()));
+      return say("활용 수준을 바꿨습니다. 점수에 바로 반영됩니다.");
+    }
     if (!e.target.dataset.skip) return;
     const codes = [...$("person").querySelectorAll("[data-skip]:checked")].map((i) => i.dataset.skip);
     setPerson(await api(one("/skips"), "PUT", { codes }));

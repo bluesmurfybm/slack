@@ -150,7 +150,9 @@ final class cands_test extends TestCase
         $this->open();
         $body = ['keys' => ['a', 'b'], 'level' => 2, 'bundle' => true, 'title' => '스킬 묶음', 'user_id' => 2];
         $got = $this->ok('POST', $this->at('/register'), $body);
-        $this->assertSame([['title' => '스킬 묶음', 'name' => '김'], ['title' => '스킬 묶음', 'name' => '김'], null], array_column($got['items'], 'used'));
+        $used = array_column($got['items'], 'used');
+        $this->assertSame([$used[0], $used[0], null], $used);
+        $this->assertSame(['스킬 묶음', 2, '김'], [$used[0]['title'], $used[0]['level'], $used[0]['name']]);
         $this->assertSame(2.0, $this->amount(2));
         $ev = $this->ok('GET', "periods/{$this->period}/results/2")['indicators'][0]['evidence'];
         $this->assertSame([1, '2026-12-31'], [count($ev), $ev[0]['date']]);
@@ -180,6 +182,35 @@ final class cands_test extends TestCase
         $this->assertSame([2.0, 1.0], [$this->amount(2), $this->amount(3)]);
         $got = $this->ok('PUT', $this->at('/authors'), ['map' => ['u3@x.kr' => null]]);
         $this->assertSame([true, null], [array_column($got['authors'], null, 'author')['u3@x.kr']['saved'], array_column($got['authors'], null, 'author')['u3@x.kr']['user_id']]);
+    }
+
+    public function test_people_outside_the_evaluation_cannot_be_registered(): void
+    {
+        $this->open();
+        $this->assertSame([false, false, false], array_column($this->ok('GET', $this->at())['items'], 'out'));   // 연결 전에는 모른다
+        $got = $this->ok('PUT', $this->at('/authors'), ['map' => ['kim@dev' => 4, 'u3@x.kr' => null]]);
+        $this->assertSame([true, true, true], array_column($got['items'], 'out'));
+        foreach (['a', 'c'] as $key) $this->assertSame(422, $this->call('POST', $this->at('/register'), ['keys' => [$key], 'level' => 1, 'bundle' => true, 'title' => 't', 'user_id' => 2])['status']);
+        $this->ok('PUT', "periods/{$this->period}", ['ids' => [2, 3, 4]]);
+        $this->assertSame([false, false, true], array_column($this->ok('GET', $this->at())['items'], 'out'));
+    }
+
+    public function test_registered_ones_can_be_changed_or_cancelled_together(): void
+    {
+        $this->open();
+        $this->ok('PUT', $this->at('/authors'), ['map' => ['kim@dev' => 2, 'u3@x.kr' => 3]]);
+        $got = $this->ok('POST', $this->at('/register'), ['keys' => ['a', 'b', 'c'], 'level' => 3, 'bundle' => false]);
+        $ids = array_column(array_column($got['items'], 'used'), 'id');
+        $builds = "periods/{$this->period}/builds";
+        $this->assertSame([6.0, 3.0], [$this->amount(2), $this->amount(3)]);
+        $this->assertSame([1, 3, 1], array_column(array_column($this->ok('PUT', $builds, ['builds' => [$ids[0], $ids[2]], 'level' => 1])['items'], 'used'), 'level'));
+        $this->assertSame([4.0, 1.0], [$this->amount(2), $this->amount(3)]);
+        foreach ([[], ['builds' => $ids], ['builds' => [], 'level' => 1], ['builds' => $ids, 'level' => 4], ['builds' => $ids, 'level' => '1'], ['builds' => ['1'], 'level' => 1]] as $b) $this->assertSame(422, $this->call('PUT', $builds, $b)['status']);
+        $this->assertSame(404, $this->call('PUT', $builds, ['builds' => [$ids[0], 999], 'level' => null])['status']);   // 하나라도 없으면 모두 그대로다
+        $this->assertSame([4.0, 1.0], [$this->amount(2), $this->amount(3)]);
+        $this->assertSame([null, null, null], array_column($this->ok('PUT', $builds, ['builds' => $ids, 'level' => null])['items'], 'used'));
+        $this->assertSame([0.0, 0.0], [$this->amount(2), $this->amount(3)]);
+        $this->assertSame($this->call('GET', 'nothing', [], 2), $this->call('PUT', $builds, ['builds' => $ids, 'level' => 1], 2));
     }
 
     public function test_bad_requests_are_refused(): void

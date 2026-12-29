@@ -182,3 +182,6 @@ button.plain:disabled{color:#9aa1a8}
 #bundleBox label{display:block;padding:3px 0}
 #bundleFields{flex:1 1 380px;margin-top:0}
 #candMixed{margin:12px 0 0}
+#candList tr.out{color:#6d767e}
+#candList tr.out .tag{background:#f3f4f6;color:#575e64}
+#person li select{height:28px;padding:0 4px}

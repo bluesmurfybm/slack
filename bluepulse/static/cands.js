@@ -8,12 +8,14 @@ const pickedCands = () => {
 };
 const userName = (id) => state.people.find((u) => u.id === id)?.name;
 
+const candView = (c) => (c.used ? "used" : c.hidden ? "hidden" : "todo");
+
 function candRow(c) {
   const facts = [c.made_on + (c.unsure ? " 이전" : ""), `기록 ${c.commits}개` + (c.ai_commits ? `, 클로드 표시 ${c.ai_commits}개` : ""),
     c.people.length > 1 && "함께 고친 사람: " + c.people.map((p) => `${p.name} ${p.commits}`).join(", ")].filter(Boolean);
-  const status = c.used ? `등록함 · ${c.used.name} · ${c.used.title}` : c.hidden ? "제외함" : "";
-  return `<tr data-key="${esc(c.key)}" data-text="${esc(`${c.title} ${c.detail} ${c.repo}`.toLowerCase())}">
-    <td><input type="checkbox" aria-label="${esc(c.title)} 고르기" ${c.used ? "disabled" : ""}></td>
+  const status = c.used ? `${c.used.level}점 · ${c.used.name} · ${c.used.title}` : c.out ? "평가 대상 아님" : "";
+  return `<tr data-key="${esc(c.key)}" class="${c.out && !c.used ? "out" : ""}" data-text="${esc(`${c.title} ${c.detail} ${c.repo}`.toLowerCase())}">
+    <td><input type="checkbox" aria-label="${esc(c.title)} 고르기" ${c.out && !c.used ? "disabled" : ""}></td>
     <td><b>${esc(c.title)}</b> <small>${esc(BPULSE_BOOT.kinds[c.kind])}</small>${status ? ` <small class="tag">${esc(status)}</small>` : ""}
       ${c.detail ? `<small class="line2">${esc(c.detail)}</small>` : ""}<small class="line2">${facts.map(esc).join(" · ")}</small></td></tr>`;
 }
@@ -31,12 +33,13 @@ function renderCands() {
         `<option value="${u.id}" ${u.id === pick ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>`;
   }).join("");
   if (authors.some((a) => !a.saved)) $("gitMapBox").open = true;
-  const all = $("candAll").checked;
-  $("candList").innerHTML = authors.map((a) => {
-    const mine = items.filter((c) => c.author === a.author && (all || (!c.used && !c.hidden)));
-    const who = a.saved ? (a.user_id ? userName(a.user_id) ?? a.name : `${a.name} (구성원 아님)`) : `${a.name || a.author} (연결 전)`;
+  const inView = (c) => candView(c) === $("candView").value;
+  const isOut = (a) => items.some((c) => c.author === a.author && c.out);
+  $("candList").innerHTML = [...authors].sort((a, b) => isOut(a) - isOut(b)).map((a) => {
+    const mine = items.filter((c) => c.author === a.author && inView(c));
+    const who = (a.saved ? (a.user_id && userName(a.user_id)) || a.name : a.name || a.author) + (a.saved ? (isOut(a) ? " (평가 대상 아님)" : "") : " (연결 전)");
     return mine.length ? `<tbody><tr class="who"><td colspan="2"><b>${esc(who)}</b> <small>${mine.length}건</small></td></tr>${mine.map(candRow).join("")}</tbody>` : "";
-  }).join("") || "<tbody><tr><td>남은 후보가 없습니다.</td></tr></tbody>";
+  }).join("") || "<tbody><tr><td>해당하는 후보가 없습니다.</td></tr></tbody>";
   filterCands();
 }
 
@@ -57,7 +60,23 @@ function showPicked() {
   if (!list.length) return;
   const hiddenByFind = list.filter((c) => [...$("candList").querySelectorAll("tr[hidden]")].some((tr) => tr.dataset.key === c.key)).length;
   $("candPicked").textContent = `${list.length}건을 골랐습니다` + (hiddenByFind ? ` (찾기에 가려진 ${hiddenByFind}건 포함)` : "");
-  $("bundleBox").hidden = list.length === 1;
+  const view = $("candView").value, todo = view === "todo", used = view === "used";
+  $("levelBox").hidden = view === "hidden";
+  $("candGo").hidden = view === "hidden";
+  $("candHide").hidden = used;
+  $("candUndo").hidden = !used;
+  $("candGo").textContent = used ? "수준 바꾸기" : "실적으로 등록";
+  $("candHide").textContent = todo ? "후보에서 제외" : "제외 취소";
+  f.elements.level.required = view !== "hidden";
+  $("bundleBox").hidden = !todo || list.length === 1;
+  if (!todo) {
+    $("bundleFields").hidden = true;
+    f.elements.title.required = f.elements.user_id.required = $("candGo").disabled = false;
+    $("candMixed").hidden = true;
+    const builds = usedBuilds(list), back = cands.items.filter((c) => c.used && builds.includes(c.used.id)).length;
+    $("candEffect").textContent = used ? `실적 ${builds.length}건입니다.` + (back > list.length ? ` 묶어 등록한 것은 통째로 바뀌거나 취소됩니다(후보 ${back}건).` : "") : "";
+    return;
+  }
   const bundle = list.length === 1 || f.elements.bundle.value === "1";
   $("bundleFields").hidden = !bundle;
   f.elements.title.required = f.elements.user_id.required = bundle;
@@ -72,9 +91,21 @@ function showPicked() {
   const level = Number(f.elements.level.value) || 0, count = bundle ? 1 : list.length;
   $("candEffect").textContent = level ? `실적 ${count}건, 활용 점수 합계 ${count * level}점으로 등록합니다.` : "";
   const makers = [...new Set(list.map((c) => c.author))].map((a) => cands.authors.find((x) => x.author === a)?.name || a);
-  $("candMixed").hidden = !bundle || makers.length < 2;
-  $("candMixed").textContent = `만든 사람이 ${makers.length}명입니다: ${makers.join(", ")}. 한 건으로 묶으면 고른 한 사람의 실적이 됩니다. 사람마다 나눠 고르는 것을 권합니다.`;
-  $("candHide").textContent = list.every((c) => c.hidden) ? "제외 취소" : "후보에서 제외";
+  const free = bundle ? [] : list.filter((c) => !cands.authors.find((a) => a.author === c.author).saved);
+  $("candGo").disabled = free.length > 0;
+  $("candMixed").hidden = !free.length && (!bundle || makers.length < 2);
+  $("candMixed").textContent = free.length ? `${free.length}건은 저장소 계정이 연결되지 않아 따로 등록할 수 없습니다: ${[...new Set(free.map((c) => cands.authors.find((a) => a.author === c.author).name || c.author))].join(", ")}. 위의 '저장소 계정과 구성원 연결'을 먼저 저장해 주세요.`
+    : `만든 사람이 ${makers.length}명입니다: ${makers.join(", ")}. 한 건으로 묶으면 고른 한 사람의 실적이 됩니다. 사람마다 나눠 고르는 것을 권합니다.`;
+}
+
+const usedBuilds = (list) => [...new Set(list.filter((c) => c.used).map((c) => c.used.id))];
+
+/** 실적이 바뀌면 표의 점수와 펼쳐 둔 사람의 근거도 다시 받는다 */
+async function refreshScores() {
+  renderCands();
+  const open = state.person?.id;
+  await loadResults();
+  if (open) setPerson(await api(`periods/${state.period.id}/results/${open}`));
 }
 
 async function loadCands() {
@@ -117,7 +148,7 @@ if ($("candBox")) {
     renderCands();
     say("저장소 계정 연결을 저장했습니다.");
   });
-  $("candAll").onchange = renderCands;
+  $("candView").onchange = renderCands;
   $("candFind").oninput = filterCands;
   $("candFind").onkeydown = (e) => { if (e.key === "Enter") e.preventDefault(); };
   $("candList").onchange = showPicked;
@@ -129,13 +160,25 @@ if ($("candBox")) {
   };
   $("candForm").onchange = showPicked;
   $("candHide").onclick = run(async () => {
-    const list = pickedCands(), hidden = !list.every((c) => c.hidden);
+    const list = pickedCands(), hidden = $("candView").value === "todo";
     cands = await api(candPath("/hidden"), "PUT", { keys: list.map((c) => c.key), hidden });
     renderCands();
-    say(hidden ? `${list.length}건을 후보에서 제외했습니다. '등록·제외한 것도 보기'에서 되돌릴 수 있습니다.` : "제외를 취소했습니다.");
+    say(hidden ? `${list.length}건을 후보에서 제외했습니다. '보기'를 '제외한 것'으로 바꾸면 되돌릴 수 있습니다.` : "제외를 취소했습니다.");
+  });
+  const changeBuilds = async (level) => {
+    const builds = usedBuilds(pickedCands());
+    cands = await api(`periods/${state.period.id}/builds`, "PUT", { builds, level });
+    $("candForm").elements.level.value = "";
+    await refreshScores();
+    say(level ? `실적 ${builds.length}건의 활용 수준을 ${level}점으로 바꿨습니다.` : `실적 ${builds.length}건의 등록을 취소했습니다. 후보로 돌아갔습니다.`);
+  };
+  $("candUndo").onclick = run(async () => {
+    if (confirm(`실적 ${usedBuilds(pickedCands()).length}건의 등록을 취소할까요? 점수에서 빠지고 후보로 돌아갑니다.`)) await changeBuilds(null);
   });
   $("candForm").onsubmit = run(async () => {
     const list = pickedCands(), f = $("candForm").elements;
+    if ($("candView").value === "used") return changeBuilds(Number(f.level.value));
+    if ($("candView").value === "hidden") return;
     const bundle = list.length === 1 || f.bundle.value === "1";
     $("candGo").disabled = true;
     try {
@@ -145,10 +188,7 @@ if ($("candBox")) {
       $("candGo").disabled = false;
     }
     f.level.value = "";
-    renderCands();
-    const open = state.person?.id;
-    await loadResults();
-    if (open) setPerson(await api(`periods/${state.period.id}/results/${open}`));
+    await refreshScores();
     say(`AI 개발 실적 ${bundle ? 1 : list.length}건을 등록했습니다.`);
   });
 }

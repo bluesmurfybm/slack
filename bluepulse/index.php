@@ -126,7 +126,7 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
             <div class="row">
               <label class="grow">찾기 <input id="candFind" placeholder="예: bcve"></label>
               <button type="button" id="candPickAll" class="plain">보이는 것 모두 고르기 / 풀기</button>
-              <label class="inline"><input type="checkbox" id="candAll"> 등록·제외한 것도 보기</label>
+              <label>보기 <select id="candView"><option value="todo">등록할 후보</option><option value="used">등록한 것</option><option value="hidden">제외한 것</option></select></label>
             </div>
             <div class="candscroll"><table id="candList"></table></div>
             <form id="candForm" hidden>
@@ -140,9 +140,10 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
                   <label>누구의 실적 <select name="user_id"></select></label>
                   <label class="grow">실적 이름 <input name="title" maxlength="150" placeholder="예: 보안 취약점 점검 스킬 묶음"></label>
                 </div>
-                <label>활용 수준 <select name="level" required><option value="">고르기</option><?php foreach (BPULSE_BUILD_LEVELS as $n => $text): ?><option value="<?= $n ?>"><?= $n ?>점 · <?= $text ?></option><?php endforeach; ?></select></label>
+                <label id="levelBox">활용 수준 <select name="level"><option value="">고르기</option><?php foreach (BPULSE_BUILD_LEVELS as $n => $text): ?><option value="<?= $n ?>"><?= $n ?>점 · <?= $text ?></option><?php endforeach; ?></select></label>
                 <button type="submit" id="candGo">실적으로 등록</button>
                 <button type="button" id="candHide" class="plain">후보에서 제외</button>
+                <button type="button" id="candUndo" class="danger-line">등록 취소</button>
               </div>
               <p id="candMixed" class="warn" hidden></p>
               <p id="candEffect" class="hint"></p>
