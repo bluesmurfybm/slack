@@ -148,6 +148,20 @@ function dti_topic_delete(PDO $pdo, int $id): void {
 }
 
 /**
+ * $viewer의 기본 목록에 나오지 않는 아티클인지 판정한다.
+ *
+ * @param array<string, mixed> $topic
+ * @param string $presenterEmail 발표 행의 presenter_email
+ * @param string $viewer
+ * @return bool
+ */
+function dti_topic_is_private($topic, $presenterEmail, $viewer) {
+    if ($topic['active'] !== 1) return true;
+    if ($topic['archived'] === 0) return false;
+    return $presenterEmail === '' || strcasecmp($presenterEmail, $viewer) !== 0;
+}
+
+/**
  * 상태는 저장하지 않고 발표 행에서 파생한다 — 원본 xlsx 에 "발표자·예정일이 있는데 비고는
  * 미지정" 인 행이 있어서 컬럼으로 들고 있으면 계속 어긋난다.
  */

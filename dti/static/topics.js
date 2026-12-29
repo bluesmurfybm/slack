@@ -261,6 +261,6 @@ function actionsHtml(t) {
 
 async function reload() {
   [APP.topics, APP.fields, APP.rounds] = await Promise.all([
-    api("/magazineapi/topics"), api("/magazineapi/fields"), api("/magazineapi/rounds")]);
+    api(APP.view.tab === "stats" ? "/magazineapi/topics?scope=stats" : "/magazineapi/topics"), api("/magazineapi/fields"), api("/magazineapi/rounds")]);
   renderPage();
 }

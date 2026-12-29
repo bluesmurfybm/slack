@@ -1,6 +1,7 @@
 const STATS_MONTHS = 6;
 const STATS_ROUNDS = 6;
 let STATS_ROUND = queryOf("round");
+let STATS_SEQ = 0;
 
 function setStatsRound(v) {
   STATS_ROUND = v;
@@ -24,17 +25,22 @@ function recentMonths(n) {
 
 const doneOf = rows => rows.filter(t => t.done_date);
 
+// 관리자가 아니면 active인 아티클이 없는 회차의 title을 비운다. 회차를 빼면 관리자 화면과 숫자가 달라진다
+const statsRounds = () => APP.me.is_admin ? APP.rounds
+  : APP.rounds.map(r => topicsOfRound(r.id).some(t => t.active) ? r : { ...r, title: "" });
+
 // 고른 회차에서 끝나는 최근 회차들. 회차 하나 안에서는 월별 막대가 의미가 없다
 function recentRoundBars(round) {
-  const asc = [...APP.rounds].sort((a, b) => a.no - b.no);
+  const asc = [...statsRounds()].sort((a, b) => a.no - b.no);
   const end = asc.findIndex(r => r.id === round.id);
   return asc.slice(Math.max(0, end - STATS_ROUNDS + 1), end + 1).map(r => ({
     key: r.id, label: `${r.no}회`, v: doneOf(topicsOfRound(r.id)).length,
   }));
 }
 
-function statsData() {
-  const round = STATS_ROUND ? roundById(Number(STATS_ROUND)) : null;
+function statsData(round, scores) {
+  const totals = scores && new Map(scores.map(r => [r.email.toLowerCase(), r.total]));
+  const scoreOf = email => totals ? totals.get(email.toLowerCase()) || 0 : null;
   const all = round ? topicsOfRound(round.id) : APP.topics;
   const done = doneOf(all);
 
@@ -66,7 +72,10 @@ function statsData() {
     byPresenter[key] ??= { email: t.presenter_email, name: t.presenter || t.presenter_email, v: 0 };
     byPresenter[key].v++;
   });
-  const rank = Object.values(byPresenter).sort((a, b) => b.v - a.v).slice(0, 5);
+  const rank = Object.values(byPresenter)
+    .map(p => ({ ...p, score: scoreOf(p.email) }))
+    .sort((a, b) => b.score - a.score || b.v - a.v || a.name.localeCompare(b.name, "ko"))
+    .slice(0, 5);
 
   const fields = [...new Set(all.map(t => t.field).filter(Boolean))]
     .map(f => {
@@ -79,11 +88,12 @@ function statsData() {
     .sort((a, b) => b.v - a.v);
 
   return { round, all, done, bars, cur, prev, waiting, spoke: spoke.size, headcount,
-           rate, likes, teams, rank, fields, reactions, people: memberActivity(all) };
+           rate, likes, teams, rank, fields, reactions,
+           people: memberActivity(all, scores || []).map(p => ({ ...p, score: scoreOf(p.email) })) };
 }
 
 // 명단 전원과, 명단에서 빠졌어도 발표 기록이 있는 사람. 발표가 없는 사람도 보여야 참여를 챙길 수 있다
-function memberActivity(rows) {
+function memberActivity(rows, scores) {
   const people = new Map();
   const add = (email, name) => {
     const key = String(email).toLowerCase();
@@ -101,6 +111,7 @@ function memberActivity(rows) {
     }
     if ((t.materials || []).length) p.material++;
   });
+  scores.filter(r => r.total > 0).forEach(r => add(r.email, r.name));
   return [...people.values()].sort((a, b) =>
     b.done - a.done || b.planned - a.planned || a.name.localeCompare(b.name, "ko"));
 }
@@ -109,12 +120,12 @@ function memberActivityHtml(people) {
   if (!people.length) return "";
   return `<div class="box2" style="margin-top:14px">
     <h3>구성원별 활동 <span class="muted" style="font-weight:600">· 이름을 누르면 발표 이력과 점수 근거를 봅니다</span></h3>
-    <table class="rtable">
-      <thead><tr><th>구성원</th><th>발표 완료</th><th>발표 예정</th><th>자료 올린 발표</th><th>받은 반응</th></tr></thead>
+    <div class="rtable-scroll"><table class="rtable">
+      <thead><tr><th>구성원</th><th>발표 완료</th><th>발표 예정</th><th>자료 올린 발표</th><th>받은 반응</th><th>점수</th></tr></thead>
       <tbody>${people.map(p => `<tr class="click" ${memberAttrs(p.email, p.name, "")}>
-        <th>${esc(p.name)}</th><td>${p.done}</td><td>${p.planned}</td><td>${p.material}</td><td>${p.received}</td>
+        <th>${esc(p.name)}</th><td>${p.done}</td><td>${p.planned}</td><td>${p.material}</td><td>${p.received}</td><td>${p.score ?? "—"}</td>
       </tr>`).join("")}</tbody>
-    </table>
+    </table></div>
   </div>`;
 }
 
@@ -146,7 +157,7 @@ function roundCompareRow(name, rows) {
 }
 
 function roundCompareHtml() {
-  const rounds = [...APP.rounds].sort(byRoundNoDesc);
+  const rounds = [...statsRounds()].sort(byRoundNoDesc);
   if (!rounds.length) return "";
   const loose = APP.topics.filter(t => t.round_id == null);
   return `<div class="box2" style="margin-top:14px">
@@ -160,15 +171,17 @@ function roundCompareHtml() {
 }
 
 function statsRoundPicker(round) {
-  if (!APP.rounds.length) return "";
+  const rounds = [...statsRounds()].sort(byRoundNoDesc);
+  if (!rounds.length) return "";
   const picked = round ? String(round.id) : "";
-  const options = [["", "전체"], ...[...APP.rounds].sort(byRoundNoDesc).map(r => [String(r.id), roundLabel(r)])]
+  const options = [["", "전체"], ...rounds.map(r => [String(r.id), roundLabel(r)])]
     .map(([v, l]) => `<option value="${v}"${v === picked ? " selected" : ""}>${esc(l)}</option>`).join("");
-  return `<div class="stats-head"><select onchange="setStatsRound(this.value)">${options}</select></div>`;
+  const note = round ? '<span class="muted">회차 점수에는 반응 점수가 들어가지 않습니다 · 이름을 누르면 전체 기간 점수를 봅니다</span>' : "";
+  return `<div class="stats-head">${note}<select onchange="setStatsRound(this.value)">${options}</select></div>`;
 }
 
-function statsHtml() {
-  const d = statsData();
+function statsHtml(round, scores) {
+  const d = statsData(round, scores);
   const perTalk = d.done.length ? (d.likes / d.done.length).toFixed(1) : "0.0";
   return `${statsRoundPicker(d.round)}
   <div class="stats">
@@ -194,7 +207,7 @@ function statsHtml() {
       ${d.rank.length
         ? d.rank.map((r, i) =>
             `<div class="rank click" ${memberAttrs(r.email, r.name, "")}><span class="n">${i + 1}</span>
-             <span class="nm">${esc(r.name)}</span><span class="v">${r.v}회</span></div>`).join("")
+             <span class="nm">${esc(r.name)}</span><span class="v">${r.v}회 · ${r.score === null ? "—" : `${r.score}점`}</span></div>`).join("")
         : '<p class="muted">아직 발표 기록이 없습니다.</p>'}
     </div>
   </div>
@@ -217,6 +230,14 @@ function statsHtml() {
   ${roundCompareHtml()}`;
 }
 
-function renderStatsPage() {
-  document.getElementById("statsPage").innerHTML = statsHtml();
+async function renderStatsPage() {
+  const seq = ++STATS_SEQ;
+  const round = statsRounds().find(r => r.id === Number(STATS_ROUND)) || null;
+  let scores = null;
+  try {
+    scores = await api(`/magazineapi/score${round ? `?round_id=${round.id}` : ""}`);
+  } catch (e) { }
+  if (seq !== STATS_SEQ) return;
+  if (!scores) showToast("점수를 불러오지 못했습니다");
+  document.getElementById("statsPage").innerHTML = statsHtml(round, scores);
 }

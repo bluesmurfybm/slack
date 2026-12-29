@@ -21,7 +21,8 @@ final class PageTest extends TestCase
     {
         $user = ['email' => 'siyu@bluesoft.co.kr', 'name' => '유승인'];
         $this->assertNull(dti_page_redirect($this->config(), $user, dti_page('list')));
-        foreach (['articles', 'archive', 'rounds', 'fields', 'stats', 'score'] as $key) {
+        $this->assertNull(dti_page_redirect($this->config(), $user, dti_page('stats')));
+        foreach (['articles', 'archive', 'rounds', 'fields', 'score'] as $key) {
             $this->assertSame('../index.php', dti_page_redirect($this->config(), $user, dti_page($key)), $key);
         }
     }
@@ -37,8 +38,10 @@ final class PageTest extends TestCase
     public function test_관리자_페이지는_한_단계_아래에서_경로를_잡는다(): void
     {
         $this->assertSame('', dti_page('list')['base']);
-        $this->assertSame('../', dti_page('stats')['base']);
-        $this->assertSame('../admin/rounds.php', dti_page_href(dti_page('stats'), 'rounds'));
+        $this->assertSame('../', dti_page('score')['base']);
+        $this->assertSame('../admin/rounds.php', dti_page_href(dti_page('score'), 'rounds'));
+        $this->assertSame('', dti_page('stats')['base']);
+        $this->assertSame('admin/rounds.php', dti_page_href(dti_page('stats'), 'rounds'));
         $this->assertSame('admin/index.php', dti_page_href(dti_page('list'), 'articles'));
         $this->assertSame('../index.php', dti_page_href(dti_page('rounds'), 'list'));
     }
@@ -66,6 +69,8 @@ final class PageTest extends TestCase
         $this->assertSame("../static/core.js?v={$mtime}", dti_asset(dti_page('rounds'), 'static/core.js'));
         $this->assertSame("static/core.js?v={$mtime}", dti_asset(dti_page('list'), 'static/core.js'));
         $this->assertSame('../../styles/topbar.css?v=' . filemtime(__DIR__ . '/../../styles/topbar.css'),
+            dti_asset(dti_page('score'), '../styles/topbar.css'));
+        $this->assertSame('../styles/topbar.css?v=' . filemtime(__DIR__ . '/../../styles/topbar.css'),
             dti_asset(dti_page('stats'), '../styles/topbar.css'));
     }
 

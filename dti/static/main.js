@@ -55,7 +55,7 @@ function renderPage() {
 
 async function loadAll() {
   APP.me = await api("/magazineapi/whoami");
-  if (typeof loadMembers === "function") await loadMembers(); // 관리자만 실제로 받아온다
+  if (typeof loadMembers === "function") await loadMembers();
   try {
     await reload();
   } catch (e) {

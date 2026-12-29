@@ -6,7 +6,7 @@ const DTI_PAGES = [
     'archive' => ['path' => 'admin/archive.php', 'label' => '보관함', 'admin' => true],
     'rounds' => ['path' => 'admin/rounds.php', 'label' => '회차', 'admin' => true],
     'fields' => ['path' => 'admin/fields.php', 'label' => '기타 관리', 'admin' => true],
-    'stats' => ['path' => 'admin/stats.php', 'label' => '통계', 'admin' => true],
+    'stats' => ['path' => 'stats.php', 'label' => '통계', 'admin' => false],
     'score' => ['path' => 'admin/score.php', 'label' => '점수', 'admin' => true],
 ];
 

@@ -5,7 +5,8 @@ if (!isset($page)) {
 }
 ?>
   <div class="wrap">
-    <?php if ($page['admin']): include __DIR__ . '/tabs.php'; else: ?>
+    <?php include __DIR__ . '/tabs.php'; ?>
+    <?php if (!$page['admin']): ?>
       <div class="sch-board">
         <section class="sch-panel" aria-labelledby="sch-list-title">
           <div class="sch-head">

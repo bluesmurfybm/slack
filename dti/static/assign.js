@@ -2,7 +2,7 @@ let MEMBERS = [];
 let ASSIGN_ID = null;
 
 async function loadMembers() {
-  if (!APP.me.is_admin || MEMBERS.length) return;
+  if ((!APP.me.is_admin && APP.view.tab !== "stats") || MEMBERS.length) return;
   try { MEMBERS = await api("/magazineapi/members"); } catch (e) { MEMBERS = []; }
 }
 
