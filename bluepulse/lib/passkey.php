@@ -5,13 +5,15 @@
  * 세션에 두는 값
  *   bpulse_open       열린 상태 {uid, cred, seen}. 등록을 지운 기기로 열었으면 곧바로 닫힌다
  *   bpulse_challenge  기기에 보낸 문제 {kind, value, exp}. 한 번 쓰면 버린다
- *   bpulse_enroll     기기 등록 허락 {first, exp}. first=비밀번호로 받은 첫 등록 허락
+ *   bpulse_enroll     기기 등록 허락 {by, exp}. by: password(첫 기기) | approve(등록된 기기로 확인) | code(등록 코드)
  */
 
 const BPULSE_LOCK_IDLE = 1800;       // 쓰지 않으면 다시 잠기는 시간(초)
 const BPULSE_CHALLENGE_TTL = 300;
 const BPULSE_PASSWORD_TRIES = 5;     // 이만큼 틀리면 아래 시간 동안 받지 않는다
 const BPULSE_PASSWORD_WAIT = 900;
+const BPULSE_CODE_TTL = 300;
+const BPULSE_CODE_TRIES = 5;         // 이만큼 입력해 보면 코드를 버린다
 
 function bpulse_b64u(string $raw): string {
     return rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
@@ -58,11 +60,16 @@ function bpulse_open(array $ctx, string $credId): void {
     $ctx['session']['bpulse_open'] = ['uid' => $ctx['identity']['id'], 'cred' => hash('sha256', $credId), 'seen' => time()];
 }
 
-/** 기기 등록을 허락받았는가. 첫 등록 허락은 등록된 기기가 하나도 없을 때만 통한다. */
+/** 기기 등록을 허락받았는가. 비밀번호는 등록된 기기가 하나도 없을 때만, 코드는 하나라도 있을 때만 통한다. */
 function bpulse_may_enroll(array $ctx): bool {
     $e = $ctx['session']['bpulse_enroll'] ?? null;
     if (!$e || $e['exp'] < time()) return false;
-    return $e['first'] ? !bpulse_passkeys($ctx['pdo'], $ctx['identity']['id']) : bpulse_unlocked($ctx);
+    return match ($e['by'] ?? '') {
+        'password' => !bpulse_passkeys($ctx['pdo'], $ctx['identity']['id']),
+        'code' => bpulse_passkeys($ctx['pdo'], $ctx['identity']['id']) !== [],
+        'approve' => bpulse_unlocked($ctx),
+        default => false,
+    };
 }
 
 /** 기기에 보낼 문제. $kind: unlock(열기) | approve(기기 추가 허락) | register(등록) */
@@ -85,11 +92,13 @@ function bpulse_passkey_options(array $ctx, mixed $kind): array {
     if ($kind !== 'register') {
         return $common + ['rpId' => $rpId, 'allowCredentials' => $known, 'userVerification' => 'required'];
     }
+    // 코드로 등록할 때는 코드를 넣은 그 기기에만 열쇠를 만든다. 다른 기기를 찾는 QR 창이 뜨지 않는다
+    $here = $ctx['session']['bpulse_enroll']['by'] === 'code' ? ['authenticatorAttachment' => 'platform'] : [];
     return $common + [
         'rp' => ['id' => $rpId, 'name' => 'iWorks'],
         'user' => ['id' => bpulse_b64u(hash('sha256', 'bluepulse:' . $me['id'], true)), 'name' => 'BluePulse', 'displayName' => 'BluePulse'],
         'pubKeyCredParams' => [['type' => 'public-key', 'alg' => -7], ['type' => 'public-key', 'alg' => -257]],
-        'authenticatorSelection' => ['residentKey' => 'preferred', 'userVerification' => 'required'],
+        'authenticatorSelection' => $here + ['residentKey' => 'preferred', 'userVerification' => 'required'],
         'attestation' => 'none',
         'excludeCredentials' => $known,
     ];
@@ -157,7 +166,7 @@ function bpulse_passkey_verify(array $ctx, array $body): void {
         ->execute([$info['count'], date('Y-m-d H:i:s'), $key['id']]);
     bpulse_open($ctx, $key['cred_id']);
     if ($c['kind'] === 'approve') {
-        $ctx['session']['bpulse_enroll'] = ['first' => false, 'exp' => time() + BPULSE_CHALLENGE_TTL];
+        $ctx['session']['bpulse_enroll'] = ['by' => 'approve', 'exp' => time() + BPULSE_CHALLENGE_TTL];
     }
     bpulse_lock_log($ctx, $c['kind'], $key['label']);
 }
@@ -178,7 +187,63 @@ function bpulse_enroll_password(array $ctx, mixed $password): void {
         bpulse_lock_log($ctx, 'password_fail');
         throw new BpulseError('비밀번호가 맞지 않습니다', 403);
     }
-    $ctx['session']['bpulse_enroll'] = ['first' => true, 'exp' => time() + BPULSE_CHALLENGE_TTL];
+    $ctx['session']['bpulse_enroll'] = ['by' => 'password', 'exp' => time() + BPULSE_CHALLENGE_TTL];
+}
+
+/** 다른 기기에 넣을 등록 코드를 만든다. 방금 등록된 기기로 확인한 허락 한 번을 쓴다. 코드는 이때만 알 수 있다. */
+function bpulse_code_issue(array $ctx): array {
+    if (($ctx['session']['bpulse_enroll']['by'] ?? '') !== 'approve' || !bpulse_may_enroll($ctx)) {
+        throw new BpulseError('먼저 본인 확인이 필요합니다', 409);
+    }
+    unset($ctx['session']['bpulse_enroll']);
+    $code = str_pad((string)random_int(0, 99999999), 8, '0', STR_PAD_LEFT);
+    $uid = $ctx['identity']['id'];
+    $ctx['pdo']->prepare('DELETE FROM bpulse_enroll_code WHERE user_id = ?')->execute([$uid]);
+    $ctx['pdo']->prepare('INSERT INTO bpulse_enroll_code (user_id, code_hash, tries, expires_at) VALUES (?, ?, 0, ?)')
+        ->execute([$uid, password_hash($code, PASSWORD_DEFAULT), date('Y-m-d H:i:s', time() + BPULSE_CODE_TTL)]);
+    bpulse_lock_log($ctx, 'code');
+    return ['code' => $code, 'seconds' => BPULSE_CODE_TTL];
+}
+
+/** 아직 쓸 수 있는 코드가 있는가 */
+function bpulse_code_alive(array $ctx): bool {
+    $st = $ctx['pdo']->prepare('SELECT COUNT(*) FROM bpulse_enroll_code WHERE user_id = ? AND tries < ? AND expires_at > ?');
+    $st->execute([$ctx['identity']['id'], BPULSE_CODE_TRIES, date('Y-m-d H:i:s')]);
+    return (int)$st->fetchColumn() > 0;
+}
+
+function bpulse_code_cancel(array $ctx): void {
+    $st = $ctx['pdo']->prepare('DELETE FROM bpulse_enroll_code WHERE user_id = ?');
+    $st->execute([$ctx['identity']['id']]);
+    if ($st->rowCount()) bpulse_lock_log($ctx, 'code_cancel');
+}
+
+/** 새 기기에서 코드를 넣는다. 맞으면 코드를 버리고 이 브라우저에 등록을 허락한다. 화면이 열리는 것은 아니다. */
+function bpulse_code_redeem(array $ctx, mixed $code): void {
+    $pdo = $ctx['pdo'];
+    $uid = $ctx['identity']['id'];
+    try {
+        // 맞춰 보기 전에 횟수부터 올린다. 한꺼번에 여러 번 보내도 정한 횟수를 넘지 못한다
+        $st = $pdo->prepare('UPDATE bpulse_enroll_code SET tries = tries + 1 WHERE user_id = ? AND tries < ? AND expires_at > ?');
+        $st->execute([$uid, BPULSE_CODE_TRIES, date('Y-m-d H:i:s')]);
+        if (!$st->rowCount()) throw new BpulseError('쓸 수 있는 코드가 없습니다. 등록된 기기에서 코드를 새로 받아 주세요', 409);
+        $st = $pdo->prepare('SELECT code_hash, tries FROM bpulse_enroll_code WHERE user_id = ?');
+        $st->execute([$uid]);
+        $row = $st->fetch();
+        if (!$row || !is_string($code) || !password_verify(preg_replace('/\D/', '', $code), $row['code_hash'])) {
+            $left = $row ? BPULSE_CODE_TRIES - (int)$row['tries'] : 0;
+            throw new BpulseError($left > 0 ? "코드가 맞지 않습니다({$left}번 더 할 수 있음)" : '여러 번 틀려 코드를 버렸습니다. 등록된 기기에서 새로 받아 주세요', 403);
+        }
+        // 동시에 두 곳에서 맞혀도 지운 쪽 하나만 통한다
+        $st = $pdo->prepare('DELETE FROM bpulse_enroll_code WHERE user_id = ? AND code_hash = ?');
+        $st->execute([$uid, $row['code_hash']]);
+        if (!$st->rowCount()) throw new BpulseError('이미 쓴 코드입니다', 409);
+    } catch (BpulseError $e) {
+        bpulse_lock_log($ctx, 'code_fail', $e->getMessage());
+        throw $e;
+    }
+    $ctx['session']['bpulse_enroll'] = ['by' => 'code', 'exp' => time() + BPULSE_CHALLENGE_TTL];
+    bpulse_lock_log($ctx, 'code_ok');
 }
 
 function bpulse_passkey_register(array $ctx, array $body): void {

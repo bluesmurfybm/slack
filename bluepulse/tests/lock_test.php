@@ -99,7 +99,7 @@ final class lock_test extends TestCase
     {
         $paths = [['GET', 'periods'], ['POST', 'periods'], ['GET', 'periods/1'], ['PUT', 'periods/1/members'], ['PUT', 'periods/1/indicators'],
             ['POST', 'periods/1/preview'], ['GET', 'periods/1/results'], ['GET', 'periods/1/results/2'], ['GET', 'slack-map'], ['PUT', 'slack-map'],
-            ['GET', 'candidates'], ['GET', 'lock'], ['POST', 'lock/now'], ['DELETE', 'lock/devices/1'], ['GET', 'nothing']];
+            ['GET', 'candidates'], ['GET', 'lock'], ['POST', 'lock/now'], ['POST', 'lock/code'], ['DELETE', 'lock/code'], ['DELETE', 'lock/devices/1'], ['GET', 'nothing']];
         foreach ($paths as [$m, $p]) $this->assertSame(423, $this->call($m, $p)['status'], "$m $p");
         $this->enrollFirst();
         $this->assertTrue($this->open());
@@ -108,7 +108,7 @@ final class lock_test extends TestCase
     public function test_others_cannot_tell_the_lock_exists(): void
     {
         $missing = $this->call('GET', 'nothing', [], 2);
-        foreach ([['GET', 'lock'], ['POST', 'lock/options'], ['POST', 'lock/password'], ['POST', 'lock/unlock'], ['POST', 'lock/register']] as [$m, $p]) {
+        foreach ([['GET', 'lock'], ['POST', 'lock/options'], ['POST', 'lock/password'], ['POST', 'lock/unlock'], ['POST', 'lock/redeem'], ['POST', 'lock/code'], ['POST', 'lock/register']] as [$m, $p]) {
             $this->assertSame($missing, $this->call($m, $p, ['kind' => 'unlock', 'password' => 'right'], 2));
         }
         $this->assertSame(200, $this->call('GET', 'shared', [], 2)['status']);
@@ -123,7 +123,7 @@ final class lock_test extends TestCase
         $this->enrollFirst();
         // 기기가 있으면 비밀번호로는 더 늘릴 수 없다
         $this->assertSame(409, $this->call('POST', 'lock/password', ['password' => 'right'])['status']);
-        $this->session = ['bpulse_enroll' => ['first' => true, 'exp' => time() + 100]];
+        $this->session = ['bpulse_enroll' => ['by' => 'password', 'exp' => time() + 100]];
         $this->assertSame(409, $this->call('POST', 'lock/options', ['kind' => 'register'])['status']);
     }
 
@@ -257,6 +257,94 @@ final class lock_test extends TestCase
         $this->assertSame(409, $this->call('DELETE', 'lock/devices/' . $data['devices'][1]['id'])['status']);
         $this->session = $other;
         $this->assertFalse($this->open());
+    }
+
+    /** 등록된 기기에서 코드를 받는다. 받은 쪽 세션은 그대로 둔다. */
+    private function code(array $dev): string
+    {
+        $this->assertSame(200, $this->unlock($dev, [], 'approve'));
+        $res = $this->call('POST', 'lock/code');
+        $this->assertSame(201, $res['status'], json_encode($res['data'], JSON_UNESCAPED_UNICODE));
+        $this->assertMatchesRegularExpression('/^\d{8}$/', $res['data']['code']);
+        return $res['data']['code'];
+    }
+
+    private function redeem(mixed $code): int
+    {
+        return $this->call('POST', 'lock/redeem', ['code' => $code])['status'];
+    }
+
+    public function test_code_registers_another_device_once(): void
+    {
+        $pc = $this->enrollFirst();
+        // 열려 있는 것만으로는 코드를 받을 수 없다
+        $this->assertSame(409, $this->call('POST', 'lock/code')['status']);
+        $code = $this->code($pc);
+        // 허락 한 번에 코드 하나. 코드를 받았으면 이 자리에서 따로 등록할 수도 없다
+        $this->assertSame(409, $this->call('POST', 'lock/code')['status']);
+        $this->assertSame(409, $this->call('POST', 'lock/options', ['kind' => 'register'])['status']);
+        $data = $this->call('GET', 'lock')['data'];
+        $this->assertTrue($data['code']);
+        $this->assertStringNotContainsString($code, json_encode([$data, $this->pdo->query('SELECT * FROM bpulse_enroll_code')->fetchAll()]));
+        $pcSession = $this->session;
+
+        $this->session = [];
+        $this->assertSame(200, $this->redeem(substr($code, 0, 4) . ' ' . substr($code, 4)));
+        // 코드는 등록만 허락한다. 열거나 새 코드를 만들지는 못한다
+        $this->assertFalse($this->open());
+        $this->assertSame(423, $this->call('POST', 'lock/code')['status']);
+        $opt = $this->options('register');
+        $this->assertSame('platform', $opt['authenticatorSelection']['authenticatorAttachment']);
+        $phone = $this->device();
+        $this->assertSame(201, $this->call('POST', 'lock/register', $this->answer($phone, $opt, ['label' => '휴대폰']))['status']);
+        $this->assertTrue($this->open());
+        $this->assertSame(409, $this->call('POST', 'lock/options', ['kind' => 'register'])['status']);
+
+        $this->session = [];
+        $this->assertSame(409, $this->redeem($code));
+        $this->assertSame(200, $this->unlock($phone));
+        $this->session = $pcSession;
+        $data = $this->call('GET', 'lock')['data'];
+        $this->assertFalse($data['code']);
+        $this->assertCount(2, $data['devices']);
+        $this->assertSame([1, 1, 1], [$this->logged('code'), $this->logged('code_ok'), $this->logged('code_fail')]);
+    }
+
+    public function test_code_guessing_is_stopped_even_with_a_new_login(): void
+    {
+        $code = $this->code($this->enrollFirst());
+        $wrong = $code === '00000000' ? '00000001' : '00000000';
+        foreach ([$wrong, '', null, [$code], $wrong] as $c) {
+            $this->session = [];
+            $this->assertSame(403, $this->redeem($c));
+        }
+        $this->assertSame(409, $this->redeem($code));
+        $this->assertSame(409, $this->call('POST', 'lock/options', ['kind' => 'register'])['status']);
+        $this->assertSame(6, $this->logged('code_fail'));
+    }
+
+    public function test_code_expires_and_can_be_cancelled_or_replaced(): void
+    {
+        $pc = $this->enrollFirst();
+        $code = $this->code($pc);
+        $this->pdo->prepare('UPDATE bpulse_enroll_code SET expires_at = ?')->execute([date('Y-m-d H:i:s', time() - 1)]);
+        $this->assertFalse($this->call('GET', 'lock')['data']['code']);
+        $this->assertSame(409, $this->redeem($code));
+
+        $code = $this->code($pc);
+        $this->assertFalse($this->call('DELETE', 'lock/code')['data']['code']);
+        $this->assertSame(409, $this->redeem($code));
+
+        $old = $this->code($pc);
+        $new = $this->code($pc);
+        if ($old !== $new) $this->assertSame(403, $this->redeem($old));
+        $this->assertSame(200, $this->redeem($new));
+        // 허락도 5분이면 끝난다. 그 사이 기기가 모두 초기화되면 통하지 않는다
+        $this->session['bpulse_enroll']['exp'] = time() - 1;
+        $this->assertSame(409, $this->call('POST', 'lock/options', ['kind' => 'register'])['status']);
+        $this->session['bpulse_enroll']['exp'] = time() + 100;
+        $this->pdo->exec('DELETE FROM bpulse_passkey');
+        $this->assertSame(409, $this->call('POST', 'lock/options', ['kind' => 'register'])['status']);
     }
 
     public function test_bad_registrations(): void

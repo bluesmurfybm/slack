@@ -182,7 +182,7 @@ function bpulse_migrate(PDO $pdo): void {
         "CREATE TABLE IF NOT EXISTS `bpulse_lock_log` (
             `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
             `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id',
-            `kind` VARCHAR(16) NOT NULL COMMENT 'unlock|unlock_fail|password_fail|approve|register|remove|reset',
+            `kind` VARCHAR(16) NOT NULL COMMENT 'unlock|unlock_fail|password_fail|approve|code|code_ok|code_fail|code_cancel|register|remove|reset',
             `detail` VARCHAR(200) NOT NULL,
             `ip` VARCHAR(45) NOT NULL,
             `ua` VARCHAR(250) NOT NULL COMMENT '브라우저',
@@ -190,6 +190,13 @@ function bpulse_migrate(PDO $pdo): void {
             PRIMARY KEY (`id`),
             KEY `ix_lock_user` (`user_id`, `kind`, `created_at`)
         ) $E COMMENT='잠금 기록'",
+        "CREATE TABLE IF NOT EXISTS `bpulse_enroll_code` (
+            `user_id` INT UNSIGNED NOT NULL COMMENT 'portal_users.id. 살아 있는 코드는 한 사람에 하나다',
+            `code_hash` VARCHAR(255) NOT NULL COMMENT '등록 코드의 해시. 코드 자체는 남기지 않는다',
+            `tries` INT UNSIGNED NOT NULL COMMENT '입력해 본 횟수',
+            `expires_at` DATETIME NOT NULL,
+            PRIMARY KEY (`user_id`)
+        ) $E COMMENT='다른 기기를 등록할 때 한 번 쓰는 코드'",
     ] as $sql) $pdo->exec($sql);
     bpulse_add_new_indicators($pdo);
 }

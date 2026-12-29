@@ -51,10 +51,18 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
       <h2>🔒 잠겨 있습니다</h2>
       <p>등록한 기기의 지문·얼굴·PIN으로 본인 확인을 하면 열립니다.</p>
       <button type="button" id="unlock">본인 확인하고 열기</button>
-      <p class="hint on-pc">처음 쓰는 PC라면 확인 창에서 휴대폰을 골라 QR 코드로 열 수 있습니다.</p>
-      <div class="note on-phone"><b>이 휴대폰을 아직 등록하지 않았다면 PC에서 등록해 주세요.</b>
-QR 코드가 떴다면 찍지 말고 취소해 주세요. 열쇠가 다른 기기에 있다는 뜻입니다.
-등록된 PC에서 BluePulse를 열고 권한 설정 → 기기 추가를 누르면 등록할 수 있습니다.</div>
+      <div class="newdevice">
+        <h3>이 기기를 아직 등록하지 않았다면</h3>
+        <p class="hint">등록된 기기에서 권한 설정 → 기기 추가를 눌러 등록 코드를 받은 뒤 여기에 넣어 주세요. 위 버튼을 눌러 QR 코드가 떴다면 취소하면 됩니다.</p>
+        <form id="codeForm" class="row">
+          <label>등록 코드 <input name="code" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="숫자 8자리" required></label>
+          <button type="submit" class="plain">코드 확인</button>
+        </form>
+        <form id="enrollForm" class="row" hidden>
+          <label>기기 이름 <input name="label" maxlength="40" placeholder="예: 휴대폰" required></label>
+          <button type="submit">이 기기 등록</button>
+        </form>
+      </div>
       <?php else: ?>
       <h2>🔒 이 기기를 등록해 주세요</h2>
       <p>한 번 등록하면 다음부터는 지문·얼굴·PIN으로 엽니다. 본인 확인을 위해 iWorks 비밀번호를 먼저 입력해 주세요.</p>
@@ -212,26 +220,29 @@ QR 코드가 떴다면 찍지 말고 취소해 주세요. 열쇠가 다른 기�
         <table><thead><tr><th>기기</th><th>마지막 사용</th><th></th></tr></thead><tbody id="devices"></tbody></table>
         <div class="row">
           <button type="button" id="addDevice">기기 추가</button>
-          <form id="addForm" class="row" hidden>
-            <label>새 기기 이름 <input name="label" maxlength="40" placeholder="예: 휴대폰" required></label>
-            <button type="submit">새 기기 등록</button>
-          </form>
         </div>
-        <details class="howto"><summary>휴대폰을 등록하는 방법</summary>
+        <div id="addBox" hidden>
+          <button type="button" id="getCode">등록 코드 받기</button>
+          <details class="howto"><summary>코드 대신 QR이나 보안 키로 등록하기</summary>
+            <p class="hint">QR은 이 기기와 휴대폰에 모두 블루투스가 있어야 합니다. 이름을 적고 누른 뒤, 저장할 곳으로 휴대폰이나 보안 키를 골라 주세요.</p>
+            <form id="addForm" class="row">
+              <label>새 기기 이름 <input name="label" maxlength="40" placeholder="예: 휴대폰" required></label>
+              <button type="submit">새 기기 등록</button>
+            </form>
+          </details>
+        </div>
+        <div id="codeBox" class="note" hidden>
+          <p id="codeText" class="code"></p>
+          <p id="codeState"></p>
+          <button type="button" id="codeCancel" class="plain">코드 버리기</button>
+        </div>
+        <details class="howto"><summary>휴대폰이나 노트북을 등록하는 방법</summary>
           <ol>
-            <li>휴대폰이 아니라 <b>등록된 PC에서</b> 시작합니다. PC와 휴대폰의 블루투스를 모두 켜 주세요.</li>
-            <li><b>기기 추가</b>를 눌러 PC에서 본인 확인을 하고, 이름을 적은 뒤 <b>새 기기 등록</b>을 누릅니다.</li>
-            <li>저장할 곳으로 <b>휴대폰(iPhone·iPad·Android)</b>을 고릅니다. 안 보이면 다른 방법이나 다른 기기를 눌러 주세요.</li>
-            <li><b>PC 화면에 뜬 QR 코드</b>를 휴대폰 카메라로 찍고, 휴대폰에서 지문이나 얼굴로 저장합니다.</li>
+            <li>이 화면에서 <b>기기 추가</b>를 눌러 본인 확인을 하고 <b>등록 코드 받기</b>를 누릅니다.</li>
+            <li><b>등록할 휴대폰이나 노트북에서</b> iWorks에 로그인해 BluePulse를 열고, 잠금 화면에 코드를 넣습니다.</li>
+            <li>기기 이름을 적고 <b>이 기기 등록</b>을 누른 뒤, 그 기기의 지문·얼굴·PIN으로 확인합니다.</li>
           </ol>
-        </details>
-        <details class="howto"><summary>노트북이나 다른 PC를 등록하는 방법</summary>
-          <ol>
-            <li>휴대폰을 먼저 등록해 둡니다. 노트북과 휴대폰의 블루투스를 모두 켜 주세요.</li>
-            <li><b>등록할 노트북에서</b> BluePulse를 열고 <b>본인 확인하고 열기</b>를 누른 뒤, 휴대폰을 골라 QR 코드를 찍습니다.</li>
-            <li>열리면 그 노트북에서 <b>기기 추가</b>를 누르고, 휴대폰으로 한 번 더 본인 확인을 합니다.</li>
-            <li>이름을 적고 <b>새 기기 등록</b>을 누른 뒤, 저장할 곳으로 <b>이 기기(Windows Hello 등)</b>를 고릅니다.</li>
-          </ol>
+          <p class="hint">코드는 <?= BPULSE_CODE_TTL / 60 ?>분 동안 한 번만 쓸 수 있습니다. 누구에게도 알려 주지 마세요. 기기에 화면 잠금(지문·얼굴·PIN)이 설정되어 있어야 합니다.</p>
         </details>
         <details><summary>최근 기록</summary><table id="lockLog"></table></details>
       </section>

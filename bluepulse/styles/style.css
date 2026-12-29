@@ -52,8 +52,11 @@ button.plain{background:#eef1f4;color:#161819}
   td input[type=number]{width:60px;padding:0 6px}
 }
 .lockbox{max-width:520px;margin-top:20px}
-.on-phone{display:none}
-@media(pointer:coarse){.on-phone{display:block}.on-pc{display:none}}
+.newdevice{border-top:1px solid #e0e3e5;margin-top:18px;padding-top:16px}
+#addBox{margin-top:12px}
+#codeBox{padding:14px;white-space:normal}
+#codeBox p{margin:0 0 10px}
+#codeBox .code{font-size:30px;font-weight:700;letter-spacing:3px}
 .howto{margin:12px 0}
 .howto ol{margin:8px 0 0;padding-left:22px}
 .howto li{margin:6px 0}

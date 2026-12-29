@@ -6,15 +6,27 @@ if ($("unlock")) {
     location.reload();
   });
 }
+if ($("codeForm")) {
+  $("codeForm").onsubmit = run(async (e) => {
+    await api("lock/redeem", "POST", { code: e.target.code.value });
+    e.target.reset();
+    allowEnroll(e.target);
+  });
+}
 if ($("passwordForm")) {
   $("passwordForm").onsubmit = run(async (e) => {
     await api("lock/password", "POST", { password: e.target.password.value });
     e.target.reset();
-    e.target.hidden = true;
-    $("enrollForm").hidden = false;
-    $("enrollForm").label.focus();
-    say("확인했습니다. 이 기기를 등록해 주세요.");
+    allowEnroll(e.target);
   });
+}
+function allowEnroll(asked) {
+  asked.hidden = true;
+  $("enrollForm").hidden = false;
+  $("enrollForm").label.focus();
+  say("확인했습니다. 이름을 적고 이 기기를 등록해 주세요.");
+}
+if ($("enrollForm")) {
   $("enrollForm").onsubmit = run(async (e) => {
     await registerDevice(e.target.label.value);
     location.reload();

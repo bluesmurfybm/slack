@@ -23,4 +23,5 @@ foreach ($owners as $o) {
     bpulse_lock_log(['pdo' => $pdo, 'identity' => ['id' => (int)$o['user_id']]], 'reset', "서버에서 {$o['n']}대 지움");
 }
 $pdo->exec('DELETE FROM bpulse_passkey');
+$pdo->exec('DELETE FROM bpulse_enroll_code');
 echo "모두 지웠습니다.\n";

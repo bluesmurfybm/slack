@@ -3,13 +3,19 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let lastUsed = Date.now();   // 서버가 마지막으로 잠금을 확인해 준 시각
 
+const pending = new Set();
+
 async function api(path, method = "GET", body) {
-  const r = await fetch("api.php?p=" + encodeURIComponent(path), {
+  // 이 둘은 로그인 번호를 바꾼다. 옛 번호로 보낸 요청이 남아 있으면 로그인이 풀린 것으로 답이 온다
+  if (path === "lock/unlock" || path === "lock/register") await Promise.allSettled([...pending]);
+  const sent = fetch("api.php?p=" + encodeURIComponent(path), {
     method,
     credentials: "same-origin",
     headers: { "X-Requested-With": "bluepulse", "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  pending.add(sent);
+  const r = await sent.finally(() => pending.delete(sent));
   if (r.status === 401) {
     location.href = "../index.php";
     throw new Error("로그인이 필요합니다");
