@@ -52,6 +52,11 @@ button.plain{background:#eef1f4;color:#161819}
   td input[type=number]{width:60px;padding:0 6px}
 }
 .lockbox{max-width:520px;margin-top:20px}
+.on-phone{display:none}
+@media(pointer:coarse){.on-phone{display:block}.on-pc{display:none}}
+.howto{margin:12px 0}
+.howto ol{margin:8px 0 0;padding-left:22px}
+.howto li{margin:6px 0}
 .warn{color:#8a4b00;margin:0 0 12px}
 tr.alert td{color:#b3180d}
 #lockLog small{display:block}

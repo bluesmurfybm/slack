@@ -51,7 +51,10 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
       <h2>🔒 잠겨 있습니다</h2>
       <p>등록한 기기의 지문·얼굴·PIN으로 본인 확인을 하면 열립니다.</p>
       <button type="button" id="unlock">본인 확인하고 열기</button>
-      <p class="hint">처음 쓰는 PC라면 확인 창에서 휴대폰을 골라 QR 코드로 열 수 있습니다.</p>
+      <p class="hint on-pc">처음 쓰는 PC라면 확인 창에서 휴대폰을 골라 QR 코드로 열 수 있습니다.</p>
+      <div class="note on-phone"><b>이 휴대폰을 아직 등록하지 않았다면 PC에서 등록해 주세요.</b>
+QR 코드가 떴다면 찍지 말고 취소해 주세요. 열쇠가 다른 기기에 있다는 뜻입니다.
+등록된 PC에서 BluePulse를 열고 권한 설정 → 기기 추가를 누르면 등록할 수 있습니다.</div>
       <?php else: ?>
       <h2>🔒 이 기기를 등록해 주세요</h2>
       <p>한 번 등록하면 다음부터는 지문·얼굴·PIN으로 엽니다. 본인 확인을 위해 iWorks 비밀번호를 먼저 입력해 주세요.</p>
@@ -214,6 +217,22 @@ $bootJson = json_encode(['owner' => $me['owner'], 'idle' => BPULSE_LOCK_IDLE, 'a
             <button type="submit">새 기기 등록</button>
           </form>
         </div>
+        <details class="howto"><summary>휴대폰을 등록하는 방법</summary>
+          <ol>
+            <li>휴대폰이 아니라 <b>등록된 PC에서</b> 시작합니다. PC와 휴대폰의 블루투스를 모두 켜 주세요.</li>
+            <li><b>기기 추가</b>를 눌러 PC에서 본인 확인을 하고, 이름을 적은 뒤 <b>새 기기 등록</b>을 누릅니다.</li>
+            <li>저장할 곳으로 <b>휴대폰(iPhone·iPad·Android)</b>을 고릅니다. 안 보이면 다른 방법이나 다른 기기를 눌러 주세요.</li>
+            <li><b>PC 화면에 뜬 QR 코드</b>를 휴대폰 카메라로 찍고, 휴대폰에서 지문이나 얼굴로 저장합니다.</li>
+          </ol>
+        </details>
+        <details class="howto"><summary>노트북이나 다른 PC를 등록하는 방법</summary>
+          <ol>
+            <li>휴대폰을 먼저 등록해 둡니다. 노트북과 휴대폰의 블루투스를 모두 켜 주세요.</li>
+            <li><b>등록할 노트북에서</b> BluePulse를 열고 <b>본인 확인하고 열기</b>를 누른 뒤, 휴대폰을 골라 QR 코드를 찍습니다.</li>
+            <li>열리면 그 노트북에서 <b>기기 추가</b>를 누르고, 휴대폰으로 한 번 더 본인 확인을 합니다.</li>
+            <li>이름을 적고 <b>새 기기 등록</b>을 누른 뒤, 저장할 곳으로 <b>이 기기(Windows Hello 등)</b>를 고릅니다.</li>
+          </ol>
+        </details>
         <details><summary>최근 기록</summary><table id="lockLog"></table></details>
       </section>
     </div>
