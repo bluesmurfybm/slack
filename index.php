@@ -221,7 +221,7 @@ $__notice = need_login_notice(isset($_GET['need_login']) ? (string)$_GET['need_l
                  aria-label="업무 시스템 찾기" oninput="filterTiles()">
         </label>
         <button type="button" class="tile-reset" id="tileResetBtn" onclick="resetTileOrder()"
-                data-tip="기본 순서로" aria-label="카드 순서를 기본 순서로 되돌리기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4.5"/></svg></button>
+                data-tip="기본 순서로" aria-label="카드 순서를 기본 순서로 되돌리기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4.5"/></svg></button>
         <div class="tile-views" role="group" aria-label="보기 방식">
 <?php foreach ([
     'card'  => ['카드', 'M5 4h5v6H5z M14 4h5v6h-5z M5 14h5v6H5z M14 14h5v6h-5z'],
@@ -591,7 +591,7 @@ $__notice = need_login_notice(isset($_GET['need_login']) ? (string)$_GET['need_l
 /* ===== 타일 링크 ===== */
 /* config.php 의 links 설정을 그대로 씀(서버가 단일 소스) */
 const SYSTEMS = <?= json_encode($__systems, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
-// 카드 순서를 직접 정해 둔 사람인지. '기본 순서로' 단추를 그 사람에게만 보인다.
+// 카드 순서를 직접 정해 둔 사람인지. '기본 순서로' 단추를 누를 수 있는지가 갈린다.
 let TILE_ORDERED = <?= json_encode(!empty($__u['tile_order'])) ?>;
 // 카드 묶음 [{id, name, sort_no}, …]. 위에서 아래 순.
 // **빈 배열이면 묶음을 안 쓴다는 뜻**이라 화면은 지금까지처럼 한 판에 그린다.
@@ -1236,7 +1236,7 @@ function renderTiles(){
   // 자리표시가 넘어가지 않는다(enableTileReorder 가 box 안만 본다).
   // 다른 묶음으로 옮기는 것은 전사 배치라 관리 화면에서 관리자만 한다.
   box.querySelectorAll(".tg-grid").forEach(enableTileReorder);
-  document.getElementById("tileResetBtn").hidden = !TILE_ORDERED;
+  paintTileReset();
   paintTileView();
   filterTiles();
 }
@@ -1467,13 +1467,21 @@ async function saveTileOrder(){
   try{
     await bapi("api/me.php", {method:"PUT", body:JSON.stringify({tile_order:keys})});
     TILE_ORDERED = keys.length > 0;
-    document.getElementById("tileResetBtn").hidden = !TILE_ORDERED;
+    paintTileReset();
   }catch(e){
     toast("카드 순서를 저장하지 못했습니다");
   }
 }
 
+/* '기본 순서로' 는 늘 보인다. 순서를 바꾼 적이 없으면 흐리게 두고 까닭을 말풍선에 적는다 —
+   숨기면 있던 단추가 없어진 것처럼 보인다. */
+function paintTileReset(){
+  const b = document.getElementById("tileResetBtn");
+  b.setAttribute("aria-disabled", TILE_ORDERED ? "false" : "true");
+  b.dataset.tip = TILE_ORDERED ? "기본 순서로" : "지금 기본 순서입니다";
+}
 async function resetTileOrder(){
+  if(!TILE_ORDERED) return;
   try{
     await bapi("api/me.php", {method:"PUT", body:JSON.stringify({tile_order:[]})});
   }catch(e){
@@ -1485,6 +1493,7 @@ async function resetTileOrder(){
   SYSTEMS.sort((a,b) => a.label < b.label ? -1 : a.label > b.label ? 1 : 0);
   TILE_ORDERED = false;
   renderTiles();
+  toast("카드를 기본 순서로 되돌렸습니다");
 }
 
 /* ---- profile save ---- */

@@ -175,8 +175,9 @@ body.tile-dragging .tile.soon{cursor:move}
 .tile-reset,.tile-views button{position:relative;display:inline-flex;align-items:center;justify-content:center;
   width:34px;height:32px;padding:0;border:0;border-radius:10px;background:none;color:inherit;cursor:pointer;
   transition:background .15s ease,color .15s ease,box-shadow .15s ease}
-.tile-reset[hidden]{display:none}
-.tile-reset:hover,.tile-views button:hover{background:var(--tb-hover)}
+.tile-reset[aria-disabled="true"]{cursor:default}
+.tile-reset[aria-disabled="true"] svg{opacity:.38}
+.tile-reset:not([aria-disabled="true"]):hover,.tile-views button:hover{background:var(--tb-hover)}
 .tile-views button[aria-pressed="true"]{background:var(--tb-on-bg);color:var(--tb-on);
   box-shadow:0 1px 2px rgba(16,35,90,.14),0 3px 8px -3px rgba(16,35,90,.28)}
 .tile-reset:focus-visible,.tile-views button:focus-visible{outline:2px solid var(--tb-focus);outline-offset:0}
@@ -186,7 +187,8 @@ body.tile-dragging .tile.soon{cursor:move}
   font-size:11.5px;font-weight:500;line-height:1.5;white-space:nowrap;pointer-events:none;
   opacity:0;transition:opacity .12s ease,transform .12s ease}
 [data-tip]:hover::after,[data-tip]:focus-visible::after{opacity:1;transform:translate(-50%,0)}
-.tile-views button:last-child::after{left:auto;right:0;transform:none}
+.tile-views button:last-child::after,.tile-views button:last-child:hover::after,
+.tile-views button:last-child:focus-visible::after{left:auto;right:0;transform:none}
 @media (hover:none){[data-tip]::after{display:none}}
 /* 밤하늘. 좁은 화면에서는 이 줄이 하늘 아래 밝은 곳으로 내려가므로 넓을 때만 바꾼다. */
 @media (min-width:1001px){
@@ -195,35 +197,29 @@ body.tile-dragging .tile.soon{cursor:move}
     --tb-bg:rgba(18,28,58,.42); --tb-line:rgba(255,255,255,.2); --tb-edge:transparent;
     --tb-ink:#E6ECFB; --tb-hover:rgba(255,255,255,.14); --tb-sep:rgba(255,255,255,.2);
     --tb-on-bg:rgba(255,255,255,.95); --tb-on:#22304F; --tb-focus:rgba(255,255,255,.7)}
-  body.bg-on[data-wx="night"] .v-card .tg-count{color:var(--navy)}
-  body.bg-on[data-wx="night"] .v-card .tg-caret{border-color:var(--navy);opacity:.8}
-  body.bg-on[data-wx="night"] .v-card .tg-star{color:#FFE3A0}
+  body.bg-on[data-wx="night"] .tilegroups:not(.v-board) .tg-count{color:var(--navy)}
+  body.bg-on[data-wx="night"] .tilegroups:not(.v-board) .tg-caret{border-color:var(--navy);opacity:.8}
+  body.bg-on[data-wx="night"] .tilegroups:not(.v-board) .tg-star{color:#FFE3A0}
 }
 
 /* ================= 보기 방식 =================================================
    카드 마크업(index.php tileHTML)은 하나다. #tiles 에 붙는 v-card · v-mini · v-icon ·
    v-list · v-board 가 모양만 바꾼다.
 
-     card            흰 카드가 하늘 위에 뜬다
-     mini·icon·list  흰 판 한 장. 왼쪽 열에 묶음 이름, 오른쪽에 내용 — 보기를 바꿔도
-                     이름과 내용의 시작선이 그대로라 눈이 따라갈 필요가 없다
-     board           묶음마다 판 하나, 세로 열로 채운다 */
+     card · mini  카드가 하늘 위에 하나씩 뜬다
+     icon         묶음마다 하늘이 비치는 옅은 유리판
+     list         묶음마다 흰 판
+     board        묶음마다 흰 판, 제목까지 안에 넣고 세로 열로 채운다
+
+   card·mini·icon·list 는 묶음 제목이 모두 판 바깥 왼쪽 위에 서서, 보기를 바꿔도 자리가 같다. */
 .v-card .grid{grid-auto-rows:1fr}
 .tilegroups:not(.v-card) .soon{display:none}
-
-/* 판 위의 칸들: 테두리와 그림자를 걷고 올렸을 때만 옅은 바탕 */
-.tilegroups:not(.v-card) .tile:not(.dragging){background:none;border-color:transparent;box-shadow:none;transform:none}
-.tilegroups:not(.v-card) .tile:not(.dragging):hover{background:#F2F6FD}
 .tilegroups:not(.v-card) .tile,.tilegroups:not(.v-card) .tile-ph{border-radius:12px}
 .tilegroups:not(.v-card) .tile-pre{font-weight:400;color:var(--muted)}
 
-:is(.v-mini,.v-icon,.v-list).tilegroups{gap:0;padding:4px 20px;background:var(--card);
-  border:1px solid var(--line);border-radius:18px;box-shadow:0 10px 30px -22px rgba(16,35,90,.28)}
-:is(.v-mini,.v-icon,.v-list) .tg:has(.tg-head){display:grid;grid-template-columns:138px minmax(0,1fr);gap:14px}
-:is(.v-mini,.v-icon,.v-list) .tg{padding:12px 0}
-:is(.v-mini,.v-icon,.v-list) .tg:not([hidden])~.tg:not([hidden]){border-top:1px solid var(--line-soft)}
-:is(.v-mini,.v-icon,.v-list) .tg-head{height:var(--cell);margin:0;align-self:start}
-:is(.v-mini,.v-icon,.v-list) .tg.collapsed .tg-head{height:32px}
+/* 판 위의 칸들: 테두리와 그림자를 걷고 올렸을 때만 옅은 바탕 */
+:is(.v-icon,.v-list,.v-board) .tile:not(.dragging){background:none;border-color:transparent;box-shadow:none;transform:none}
+:is(.v-icon,.v-list,.v-board) .tile:not(.dragging):hover{background:#F2F6FD}
 
 /* 작은 카드 · 목록 · 묶음판 — 아이콘 옆에 이름과 한 줄 설명 */
 :is(.v-mini,.v-list,.v-board) .tile-link{flex-direction:row;align-items:center;gap:12px;padding:0 12px 0 10px}
@@ -234,16 +230,17 @@ body.tile-dragging .tile.soon{cursor:move}
 :is(.v-mini,.v-list,.v-board) .tile-star{top:50%;right:7px;margin-top:-16px}
 :is(.v-mini,.v-list,.v-board) .tile:hover .tile-link{padding-right:44px}
 
-.v-mini{--cell:58px}
-.v-mini .grid{grid-template-columns:repeat(auto-fill,minmax(262px,1fr));gap:4px 10px}
-.v-mini .tile-link{height:56px}
+.v-mini .grid{gap:10px 12px}
+.v-mini .tile-link{height:62px;padding:0 14px 0 13px}
 .v-mini .ic{width:36px;height:36px;border-radius:10px}
 
 /* 아이콘 — 이름 앞의 'Coursemos' 는 화면에서만 뺀다. 묶음 이름과 겹치고, 있는 것과 없는 것의
    이름 줄이 어긋난다. 전체 이름과 설명은 마우스를 올리면 title 로 뜬다. */
-.v-icon{--cell:48px}
-.v-icon .tg{padding:16px 0 12px}
-.v-icon .grid{grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px}
+.v-icon.tilegroups{gap:20px}
+.v-icon .grid{grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:4px;padding:8px;
+  background:rgba(255,255,255,.6);border:1px solid rgba(255,255,255,.85);border-radius:18px;
+  box-shadow:0 0 0 1px rgba(40,70,130,.06)}
+.v-icon .tile:not(.dragging):hover{background:#fff}
 .v-icon .tile-link{align-items:center;gap:9px;padding:10px 4px 9px;text-align:center}
 .v-icon .ic{width:48px;height:48px;border-radius:14px}
 .v-icon h3{font-size:12.5px;font-weight:600;line-height:1.4;letter-spacing:-.015em}
@@ -261,7 +258,8 @@ body.tile-dragging .tile.soon{cursor:move}
 :is(.v-list,.v-board) .tile:hover .tile-badge{right:44px}
 :is(.v-list,.v-board) .tile-link:has(.tile-badge:not([hidden])){padding-right:52px}
 :is(.v-list,.v-board) .tile:hover .tile-link:has(.tile-badge:not([hidden])){padding-right:80px}
-.v-list{--cell:42px}
+.v-list.tilegroups{gap:20px}
+.v-list .grid{padding:6px;background:var(--card);border:1px solid var(--line);border-radius:16px}
 .v-list .tile-link{height:40px}
 .v-list .ic{width:26px;height:26px;border-radius:8px}
 .v-list .tile-tx{display:grid;grid-template-columns:232px minmax(0,1fr);gap:16px;align-items:center}
@@ -282,10 +280,6 @@ body.tile-dragging .tile.soon{cursor:move}
   :is(.v-list,.v-board) .tile-link:has(.tile-badge:not([hidden])){padding-right:80px}
 }
 @media (max-width:900px){
-  :is(.v-mini,.v-icon,.v-list) .tg:has(.tg-head){display:block}
-  :is(.v-mini,.v-icon,.v-list) .tg-head,:is(.v-mini,.v-icon,.v-list) .tg.collapsed .tg-head{height:auto;padding:4px 10px}
-  :is(.v-mini,.v-icon,.v-list) .tg:not(.collapsed) .tg-head{margin-bottom:4px}
-  :is(.v-mini,.v-icon,.v-list).tilegroups{padding:2px 8px}
   .v-list .tile-tx{display:block}
   .v-list .tile-link{height:52px}
   .v-list .ic{width:32px;height:32px;border-radius:9px}
@@ -295,6 +289,7 @@ body.tile-dragging .tile.soon{cursor:move}
   .tile-find{flex:1;height:44px}
   .tile-find input{font-size:16px}              /* 16px 미만이면 iOS 가 화면을 확대한다 */
   .tile-reset{width:44px;height:44px}
+  .tile-reset::after,.tile-reset:hover::after,.tile-reset:focus-visible::after{left:auto;right:0;transform:none}
   .tile-views{width:100%;margin:4px 0 0;padding:4px 0 0;border-left:0;border-top:1px solid var(--tb-sep)}
   .tile-views button{flex:1;height:44px}
   .v-icon .grid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}
