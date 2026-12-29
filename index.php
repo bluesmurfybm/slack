@@ -1127,10 +1127,9 @@ function tileHTML(s){
   const pre = s.label.startsWith("Coursemos ") ? "Coursemos " : "";
   return `
     <div class="tile" data-key="${esc(s.key)}">
-      <a class="tile-link" href="${esc(s.url)}" target="_blank" rel="noopener" draggable="false"
-         title="${esc(s.label + (s.desc ? "\n" + s.desc : ""))}">
+      <a class="tile-link" href="${esc(s.url)}" target="_blank" rel="noopener" draggable="false">
         <span class="ic" style="background:${esc(s.color || "#5A667F")}">${s.icon || ICONS[s.key] || plusIcon}${s.badge ? tileBadgeHTML(TILE_BADGES[s.key], s.key) : ""}</span>
-        <div class="tile-tx"><h3>${pre ? `<span class="tile-pre">${pre}</span>` : ""}${esc(s.label.slice(pre.length))}</h3><p>${esc(s.desc || "")}</p></div>
+        <div class="tile-tx"><h3>${pre ? `<span class="tile-pre">${pre}</span>` : ""}${esc(s.label.slice(pre.length))}</h3><p data-label="${esc(s.label)}">${esc(s.desc || "")}</p></div>
       </a>
       <button type="button" class="tile-star" aria-pressed="${fav}" onclick="toggleTileFav(this)"
               title="${fav ? "즐겨찾기 해제" : "즐겨찾기에 추가"}"
@@ -1266,6 +1265,13 @@ function paintTileView(){
   box.className = box.className.replace(/\s*\bv-\w+/g, "") + " v-" + TILE_VIEW;
   document.querySelectorAll(".tile-views button").forEach(b =>
     b.setAttribute("aria-pressed", b.dataset.view === TILE_VIEW ? "true" : "false"));
+  // 아이콘·묶음판은 설명을 우리 말풍선(CSS)으로 띄운다. title 까지 두면 두 개가 겹쳐 뜬다.
+  const bubble = TILE_VIEW === "icon" || TILE_VIEW === "board";
+  box.querySelectorAll(".tile[data-key]").forEach(t => {
+    const p = t.querySelector("p"), a = t.querySelector(".tile-link");
+    if(bubble) a.removeAttribute("title");
+    else a.title = p.dataset.label + (p.textContent ? "\n" + p.textContent : "");
+  });
 }
 /* 묶음판의 열 수. 가장 긴 묶음 높이에 맞춰 앞에서부터 채웠을 때 필요한 만큼만 쓴다 —
    화면 너비만 보고 정하면 짧은 묶음들이 한 열에 모이면서 오른쪽 열이 통째로 빈다.

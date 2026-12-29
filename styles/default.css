@@ -235,7 +235,7 @@ body.tile-dragging .tile.soon{cursor:move}
 .v-mini .ic{width:36px;height:36px;border-radius:10px}
 
 /* 아이콘 — 이름 앞의 'Coursemos' 는 화면에서만 뺀다. 묶음 이름과 겹치고, 있는 것과 없는 것의
-   이름 줄이 어긋난다. 전체 이름과 설명은 마우스를 올리면 title 로 뜬다. */
+   이름 줄이 어긋난다. 전체 이름과 설명은 마우스를 올리면 말풍선으로 뜬다. */
 .v-icon.tilegroups{gap:20px}
 .v-icon .grid{grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:4px;padding:8px;
   background:rgba(255,255,255,.6);border:1px solid rgba(255,255,255,.85);border-radius:18px;
@@ -244,7 +244,6 @@ body.tile-dragging .tile.soon{cursor:move}
 .v-icon .tile-link{align-items:center;gap:9px;padding:10px 4px 9px;text-align:center}
 .v-icon .ic{width:48px;height:48px;border-radius:14px}
 .v-icon h3{font-size:12.5px;font-weight:600;line-height:1.4;letter-spacing:-.015em}
-.v-icon p{display:none}
 .v-icon .tile-pre{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .v-icon .tile-star{top:4px;right:4px;width:26px;height:26px}
 .v-icon .tile-star svg{width:15px;height:15px}
@@ -265,16 +264,33 @@ body.tile-dragging .tile.soon{cursor:move}
 .v-list .tile-tx{display:grid;grid-template-columns:232px minmax(0,1fr);gap:16px;align-items:center}
 .v-list p{font-size:13px}
 
-.v-board.tilegroups{display:block;columns:var(--board-cols,4) 300px;column-gap:16px}
-.v-board .tg{break-inside:avoid;margin-bottom:16px;padding:14px 8px 8px;background:var(--card);
+.v-board.tilegroups{display:block;columns:var(--board-cols,4) 300px;column-gap:16px;
+  orphans:1;widows:1}   /* 기본값 2 는 묶음을 두 개씩 붙여 다녀 오른쪽 열이 빈다 */
+/* inline-block — 말풍선이 열 아래로 넘칠 때 다음 열로 쪼개져 나가지 않게 한 덩어리로 묶는다 */
+.v-board .tg{display:inline-block;width:100%;vertical-align:top;margin-bottom:16px;padding:14px 8px 8px;background:var(--card);
   border:1px solid var(--line);border-radius:18px;box-shadow:0 10px 30px -22px rgba(16,35,90,.28)}
 .v-board .tg-head{margin:0 0 6px;padding:0 10px}
 .v-board .tg.collapsed{padding-bottom:14px}
 .v-board .tg.collapsed .tg-head{margin:0}
-.v-board .tile-link{height:52px}
-.v-board .ic{width:34px;height:34px;border-radius:10px}
+.v-board .tile-link{height:44px}
+.v-board .ic{width:30px;height:30px;border-radius:9px}
+
+/* 아이콘 · 묶음판의 설명 말풍선. 스쳐 지나갈 때마다 번쩍이지 않게 조금 있다 띄운다. */
+:is(.v-icon,.v-board) .tile:not(.dragging):is(:hover,:focus-within){z-index:4}
+:is(.v-icon,.v-board) .tile p{position:absolute;z-index:1;width:max-content;margin:0;padding:7px 11px;
+  border-radius:9px;background:#1B2743;color:#E9EEFA;font-size:12px;line-height:1.55;text-align:left;
+  white-space:normal;overflow:visible;word-break:keep-all;box-shadow:0 10px 24px -10px rgba(16,35,90,.5);
+  pointer-events:none;opacity:0;transform:translateY(-3px);transition:opacity .12s ease,transform .12s ease}
+:is(.v-icon,.v-board) .tile p:empty{display:none}
+:is(.v-icon,.v-board) .tile:hover p,:is(.v-icon,.v-board) .tile-link:focus-visible p{
+  opacity:1;transform:none;transition-delay:.25s}
+:is(.v-icon,.v-board) :is(.reordering,.dragging) p{display:none}
+.v-board .tile p{top:calc(100% - 3px);left:50px;max-width:calc(100% - 56px)}
+.v-icon .tile p{top:calc(100% - 2px);left:50%;max-width:176px;margin-left:-88px;width:176px;text-align:center}
+.v-icon .tile p::before{content:attr(data-label);display:block;font-weight:700;color:#fff}
 
 @media (hover:none){
+  :is(.v-icon,.v-board) .tile p{display:none}
   :is(.v-mini,.v-list,.v-board) .tile-link{padding-right:44px}
   :is(.v-list,.v-board) .tile-badge{right:44px}
   :is(.v-list,.v-board) .tile-link:has(.tile-badge:not([hidden])){padding-right:80px}
@@ -285,6 +301,7 @@ body.tile-dragging .tile.soon{cursor:move}
   .v-list .ic{width:32px;height:32px;border-radius:9px}
 }
 @media (max-width:760px){
+  .v-icon .tile p{display:none}
   .tile-tools{width:100%;height:auto;flex-wrap:wrap}
   .tile-find{flex:1;height:44px}
   .tile-find input{font-size:16px}              /* 16px 미만이면 iOS 가 화면을 확대한다 */
