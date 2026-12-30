@@ -289,7 +289,7 @@ function resetReveal(all) {
   const g = game();
   if (g && g.is_live) all = true;   // 실시간 놀이는 한 사람씩 공개하는 연출이 없다 — 끝나면 순위가 그대로 결과다
   S.token++; S.busy = false; S.auto = false; S.cards = {};
-  WH.hold = null;   // 돌림판 — 멈춰 둔 모습을 지운다
+  WH.hold = null; WH.power = 0; WH.charging = 0; clearTimeout(WH.launch);   // 돌림판 — 멈춰 둔 모습과 모으던 세기를 지운다
   S.rev = new Set(all && g ? g.players.map((_, i) => i) : []);
   if (all && g) fillCards(g);
 }
@@ -710,9 +710,10 @@ async function animLadder(g, p) {
 
 /* ---------- 돌림판 ----------
  * 결과는 서버가 이미 정했다. 여기는 그 칸에 멈추도록 돌리는 연출이다 — 다만 진짜 돌림판처럼 보이게 몇 가지를 흉내 낸다:
- *   강약    돌릴 때마다 세기를 고른다. 셀수록 여러 바퀴를 돌고 오래 돈다.
+ *   세기    단추를 여러 번 누르거나 꾹 누르면 게이지가 (오르락내리락하며) 차오르고, 손을 떼면 그 세기로 돈다. 셀수록 여러 바퀴를 오래 돈다.
  *   바늘    위쪽 바늘은 뻣뻣하지 않다. 칸 경계마다 박힌 못이 지나가며 바늘을 밀어 젖히고, 못이 빠져나가면 튕겨 돌아온다.
- *   아슬아슬 멈출 즈음 못 하나가 바늘에 걸려 넘어갈까 말까 하다가 — 넘어가거나, 도로 물러난다.
+ *   걸림    판이 느려질수록 못을 넘을 때마다 멈칫했다가 넘어간다. 멈출 즈음에는 못 하나가 바늘에 걸려, 뒤로 밀렸다 다시 밀기를
+ *           몇 번 하다가 — 넘어가거나, 끝내 못 넘고 물러난다. 얼마나 걸릴지는 판의 옵션(opts.catch 0~3)이다.
  *   뽑힌 칸  멈춘 뒤에는 그대로 두고(무엇이 뽑혔는지 보인다) 다음 사람이 돌릴 때 빼고 돈다. 옵션(opts.remove)을 끄면 빼지 않는다.
  * 옆에는 돌리는 사람 목록이 있고, 뽑힌 것이 차례로 적힌다.
  */
@@ -725,14 +726,54 @@ function wheelRemain(g, m) {
 }
 
 // hold — 방금 멈춘 모습 { id 판, rem 그때 판에 있던 칸들, theta 멈춘 각도, hit 뽑힌 칸 }. 다음에 돌릴 때까지 그대로 보여 준다
-const WH = { hold: null, power: 5, raf: 0 };
+// power — 모은 세기(0~100). charging — 누르고 있기 시작한 때. launch — 손을 뗀 뒤 돌기까지의 타이머
+const WH = { hold: null, power: 0, charging: 0, from: 0, launch: 0, raf: 0 };
+const WHEEL_CATCH = ['없음', '약하게', '보통', '세게'];
 
 /** 돌림판에 그릴 칸들 — 뽑힌 칸을 빼는 판이면 남은 것만, 아니면 늘 전부 */
 function wheelCells(g, m) {
   return g.opts && g.opts.remove === 0 ? m.slots.map((_, i) => i) : wheelRemain(g, m);
 }
-/** 그 세기로 도는 바퀴 수(1~10 → 3~12바퀴) */
-function wheelTurns(power) { return 2 + power; }
+/** 그 세기(0~100)로 도는 바퀴 수 — 3바퀴에서 25바퀴까지 */
+function wheelTurns(power) { return Math.round(3 + power * 0.22); }
+
+/** 지금 게이지 값. 누르고 있는 동안에는 차오르되 고르게 오르지 않고 오르락내리락한다 — 원하는 세기에서 떼기가 쉽지 않다 */
+function wheelPowerNow() {
+  if (!WH.charging) return WH.power;
+  const e = performance.now() - WH.charging;
+  const wob = Math.min(1, e / 250) * (9 * Math.sin(e / 1000 * Math.PI * 2 * 1.9) + 4 * Math.sin(e / 1000 * Math.PI * 2 * 4.3));
+  return Math.max(0, Math.min(100, WH.from + e * 0.034 + wob));
+}
+function wheelGaugeDraw() {
+  const p = wheelPowerNow(), bar = $('wheelGauge'), txt = $('wheelGaugeV');
+  if (bar) { bar.style.width = p.toFixed(1) + '%'; bar.className = p >= 80 ? 'max' : p >= 45 ? 'mid' : ''; }
+  if (txt) txt.textContent = p < 1 ? '세기를 모으세요' : `세기 ${Math.round(p)} · ${wheelTurns(p)}바퀴쯤`;
+}
+/** 단추를 눌렀다 — 누를 때마다 조금씩 차고, 누르고 있으면 계속 찬다 */
+function wheelPress() {
+  const g = game();
+  if (!g || g.kind !== 'wheel' || g.status !== 'done' || S.busy || nextPlayer(g) < 0) return;
+  clearTimeout(WH.launch);
+  WH.from = Math.min(100, wheelPowerNow() + 6);
+  WH.power = WH.from;
+  WH.charging = performance.now();
+  sfx('tick');
+  cancelAnimationFrame(WH.raf);
+  (function loop() {
+    wheelGaugeDraw();
+    if (WH.charging) WH.raf = requestAnimationFrame(loop);
+  })();
+}
+/** 손을 뗐다 — 잠깐 기다렸다가(그 사이 또 누르면 더 모은다) 돌린다 */
+function wheelRelease() {
+  if (!WH.charging) return;
+  WH.power = wheelPowerNow();
+  WH.charging = 0;
+  wheelGaugeDraw();
+  clearTimeout(WH.launch);
+  const id = S.cur;
+  WH.launch = setTimeout(() => { if (S.cur === id && !S.busy) step(); }, 700);
+}
 
 function drawWheel(g, m) {
   const hold = WH.hold && WH.hold.id === g.id ? WH.hold : null;
@@ -792,16 +833,23 @@ function drawWheel(g, m) {
         <path class="wstar" d="M0,-7 L2.1,-2.3 L7,-1.9 L3.2,1.4 L4.4,6.3 L0,3.6 L-4.4,6.3 L-3.2,1.4 L-7,-1.9 L-2.1,-2.3 Z"/>
         <g id="wheelPin"><path class="wpin" d="M-8,-124 Q0,-133 8,-124 L1.2,-92.5 Q0,-90.5 -1.2,-92.5 Z"/><circle class="wpivot" cx="0" cy="-124" r="3.4"/></g>
       </svg>` : '<div class="wheeldone">🎉 모두 뽑았습니다</div>'}
-      ${canSpin ? `<div class="wheel-power" title="돌리는 세기 — 셀수록 여러 바퀴를 돌고 오래 돕니다">
-        <span>약하게</span><input type="range" id="wheelPower" min="1" max="10" step="1" value="${WH.power}" aria-label="돌리는 세기"><span>세게</span>
-        <b id="wheelPowerV">${wheelTurns(WH.power)}바퀴쯤</b></div>` : ''}
+      ${canSpin ? `<div class="wheel-go">
+        <div class="wheel-gauge" title="모은 세기 — 셀수록 여러 바퀴를 오래 돕니다"><i id="wheelGauge"></i><b id="wheelGaugeV"></b></div>
+        <button type="button" class="wheel-btn" data-wheel="go">🎡 눌러서 세기 모으기</button>
+        <p class="wheel-tip">여러 번 누르거나 꾹 누르고 있으면 세기가 차오릅니다. 손을 떼면 돕니다.</p>
+      </div>` : ''}
     </div>
     <ol class="wheel-side" aria-label="돌리는 사람과 결과">${side}</ol>
   </div>`;
+  wheelGaugeDraw();
 }
 
 async function animWheel(g, p) {
   const m = model(g), token = S.token;
+  // 모은 세기로 돈다. 안 모으고 돌렸으면(위쪽 [돌리기]·끝까지 자동) 적당한 세기를 아무거나
+  clearTimeout(WH.launch);
+  const power = WH.charging ? wheelPowerNow() : WH.power >= 1 ? WH.power : 30 + Math.random() * 40;
+  WH.charging = 0; WH.power = 0;
   // 앞사람이 뽑은 칸은 지금 뺀다(멈춘 뒤에는 그대로 두었다) — 칸이 빠진 판을 잠깐 보여 주고 돌린다
   if (WH.hold) {
     WH.hold = null;
@@ -810,31 +858,56 @@ async function animWheel(g, p) {
     await sleep(550);
     if (token !== S.token) return;
   }
+  const btn = $('stage').querySelector('.wheel-btn');
+  if (btn) { btn.disabled = true; btn.textContent = `🎡 ${wheelTurns(power)}바퀴쯤 돕니다`; }
   const rem = wheelCells(g, m), M = rem.length, k = rem.indexOf(m.assign[p]);
   const wheel = $('wheelG'), pin = $('wheelPin');
   if (!wheel || k < 0) { await sleep(400); return; }
   const done = theta => { WH.hold = { id: g.id, rem, theta, hit: rem[k] }; };
   if (M <= 1) { done(0); await sleep(500); return; }   // 마지막 하나는 돌릴 것이 없다
 
-  const a = 360 / M, power = WH.power, turns = wheelTurns(power);
-  const c = Math.min(5, a * 0.3);   // 못이 바늘에 닿아 있는 폭(도) — 한가운데에서 좌우로
-  // 어떻게 멈출까 — 칸이 넉넉하면 셋에 둘은 아슬아슬하게: 못을 간신히 넘기거나('pass'), 못에 걸렸다가 도로 물러나거나('back')
-  const roll = Math.random();
-  const tease = a < 14 ? '' : roll < 0.38 ? 'pass' : roll < 0.68 ? 'back' : '';
+  const a = 360 / M, turns = wheelTurns(power);
+  const lv = g.opts && g.opts.catch != null ? g.opts.catch : 2;   // 못에 걸리는 정도 0~3
+  const c = Math.min(5, a * 0.3);                                // 못이 바늘에 닿아 있는 폭(도) — 한가운데에서 좌우로
+  // 느려질수록 못을 넘을 때마다 멈칫한다 — 각도를 칸마다 '못 근처에서는 더디고 그 사이에서는 빠르게' 비튼다(K 가 클수록 심하다)
+  const K = [0, 0.5, 0.74, 0.9][lv];
+  const warp = (th, kk) => { const u = th / a, n = Math.floor(u), fr = u - n; return (n + fr - kk * Math.sin(2 * Math.PI * fr) / (2 * Math.PI)) * a; };
+  const unwarp = y => { let lo = y - a, hi = y + a; for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (warp(mid, K) < y) lo = mid; else hi = mid; } return (lo + hi) / 2; };
+  // 어떻게 멈출까 — 못을 끝내 넘기거나('pass'), 걸렸다가 못 넘고 물러나거나('back'), 칸 한가운데쯤에 순하게 서거나
+  const roll = Math.random(), chance = [0, 0.5, 0.74, 0.92][lv];
+  const tease = a < 12 || roll >= chance ? '' : roll < chance * 0.56 ? 'pass' : 'back';
   // f — 바늘이 뽑힌 칸의 어디쯤에 서는가(0 = 이제 막 들어온 쪽의 못, 1 = 다음에 넘어갈 못)
   let f, hold;
-  if (tease === 'pass')      { f = 1 - (c + 1.5 + Math.random() * 2) / a; hold = -((1 - f) * a - c * 0.7); }   // 못을 막 넘긴 자리. 그 못에 걸려 있던 데서 온다
-  else if (tease === 'back') { f = (c + 1.5 + Math.random() * 2) / a;     hold = f * a + c * 0.3; }            // 다음 못에 걸렸다가 물러난 자리
-  else                       { f = 0.3 + Math.random() * 0.4;             hold = 0; }
+  if (tease === 'pass')      { f = 1 - (c + 1.2 + Math.random() * 2.2) / a; hold = -((1 - f) * a - c * (0.55 + Math.random() * 0.3)); }   // 못을 막 넘긴 자리. 그 못에 걸려 있던 데서 온다
+  else if (tease === 'back') { f = (c + 1.5 + Math.random() * 2.5) / a;     hold = f * a + c * (Math.random() * 0.45 - 0.1); }            // 다음 못에 걸렸다가 물러난 자리
+  else                       { f = 0.3 + Math.random() * 0.4;               hold = 0; }
   const end = 360 * turns - (k + f) * a;   // 바늘은 12시. 이만큼 돌면 뽑힌 칸이 바늘 아래에 온다
   const stopAt = end + hold;               // 못에 걸려 멈칫하는 자리
-  const T1 = 2300 + 340 * power, T2 = tease ? 700 + Math.random() * 500 : 0, T3 = tease ? 620 : 0, total = T1 + T2 + T3;
+  const rawStop = unwarp(stopAt);
+  // 걸려서 밀고 당기기 — 뒤로 조금 밀렸다가 다시 못을 미는 것을 몇 번. 갈수록 힘이 빠진다
+  const rocks = !tease ? 0 : lv === 1 ? 1 : lv === 2 ? 1 + rand(2) : 2 + rand(3);
+  const rockAmp = c * (0.9 + Math.random() * 0.7);
+  const T1 = 2600 + 75 * power, T2 = rocks * (430 + Math.random() * 140), T3 = tease ? 680 : 0, total = T1 + T2 + T3;
   const ease = u => 1 - Math.pow(1 - u, 3.6);
+  let prevRaw = 0, prevT = 0, kk = 0;
   const angleAt = t => {
-    if (t <= T1) return stopAt * ease(t / T1);
-    if (t <= T1 + T2) { const u = (t - T1) / T2; return stopAt + Math.sin(u * Math.PI * (4 + power * 0.2)) * 0.55 * (1 - u * 0.4); }   // 걸려서 떤다
-    const u = Math.min(1, (t - T1 - T2) / T3), e = 1 - Math.pow(1 - u, 3);
-    return stopAt + (end - stopAt) * e + Math.sin(u * Math.PI) * (end > stopAt ? 0.9 : -0.9) * (1 - u);   // 넘어가거나 물러나며 조금 출렁인다
+    if (t <= T1) {
+      const raw = rawStop * ease(t / T1);
+      const v = t > prevT ? (raw - prevRaw) / (t - prevT) * 1000 : 9999;   // 지금 빠르기(도/초)
+      prevRaw = raw; prevT = t;
+      kk = K * Math.max(0, Math.min(1, 1 - v / 420));                      // 빠를 때는 못이 거의 안 느껴진다
+      return warp(raw, kk);
+    }
+    if (t <= T1 + T2) {
+      const u = (t - T1) / T2, w = Math.abs(Math.sin(u * Math.PI * rocks));
+      return stopAt - rockAmp * Math.pow(w, 1.25) * (1 - u * 0.45) + Math.sin(t / 37) * 0.18;   // 밀렸다 — 다시 민다. 그 사이 바르르 떤다
+    }
+    const u = Math.min(1, (t - T1 - T2) / T3);
+    if (end > stopAt) {   // 넘어간다 — 못에서 바늘이 '톡' 빠지며 훅 나갔다가 잦아든다
+      const e = u < 0.3 ? 0.62 * Math.pow(u / 0.3, 2) : 0.62 + 0.38 * (1 - Math.pow(1 - (u - 0.3) / 0.7, 2.4));
+      return stopAt + (end - stopAt) * e + Math.sin(u * Math.PI * 2.2) * 0.7 * (1 - u);
+    }
+    return stopAt + (end - stopAt) * (1 - Math.pow(1 - u, 2.6)) - Math.sin(u * Math.PI * 1.6) * 0.5 * (1 - u);   // 못 넘고 물러난다
   };
   let phi = 0, lastPeg = -1, lastTick = 0;
   const frame = t => {
@@ -842,8 +915,8 @@ async function animWheel(g, p) {
     wheel.setAttribute('transform', `rotate(${(th % 360).toFixed(3)})`);
     // 바늘 — 못이 지나가는 동안 밀려 젖혀지고, 빠져나가면 튕겨 돌아온다
     const s1 = ((th % a) + a) % a, s = s1 <= c ? s1 : s1 - a >= -c ? s1 - a : null;
-    const want = s == null ? 0 : 30 * (s + c) / (2 * c);
-    phi = want > phi ? phi + (want - phi) * 0.6 : phi + (want - phi) * 0.38;
+    const want = s == null ? 0 : 32 * (s + c) / (2 * c);
+    phi = want > phi ? phi + (want - phi) * 0.6 : phi + (want - phi) * 0.4;
     if (pin) pin.setAttribute('transform', `rotate(${phi.toFixed(2)} 0 -124)`);
     const peg = Math.floor((th - c) / a);   // 못 하나가 바늘을 빠져나갈 때마다 딸깍
     if (peg !== lastPeg) { if (lastPeg >= 0 && peg > lastPeg && t - lastTick > 38) { sfx('tick'); lastTick = t; } lastPeg = peg; }
@@ -857,12 +930,12 @@ async function animWheel(g, p) {
       const t = now - t0;
       frame(Math.min(t, total));
       if (t >= total) { fin(); return; }
-      WH.raf = requestAnimationFrame(loop);
+      requestAnimationFrame(loop);
     })(t0);
     setTimeout(fin, total + 600);   // 탭이 가려져 있으면 움직임이 멈춘다 — 걸릴 시간만큼만 기다리고 넘어간다
   });
   if (token !== S.token) return;
-  frame(total);
+  wheel.setAttribute('transform', `rotate(${(end % 360).toFixed(3)})`);
   if (pin) pin.setAttribute('transform', 'rotate(0 0 -124)');
   done(((end % 360) + 360) % 360);
   await sleep(450);
@@ -1193,7 +1266,7 @@ function openForm(src, asCopy) {
     purpose: g ? g.purpose : 'gift',
     players: g ? g.players.map(p => ({ name: p.name, email: p.email || '' })) : [],
     prizes: g ? g.prizes.map(p => ({ label: p.label, amount: p.amount, qty: p.qty })) : [{ label: '', amount: 0, qty: 1 }],
-    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy', teams: 2, banner: '', robot: 0, robot_lv: 'normal', dist: 'mid', balloons: 0, darts: 5, time: 60, remove: 1 }, g && g.opts ? g.opts : {}),
+    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy', teams: 2, banner: '', robot: 0, robot_lv: 'normal', dist: 'mid', balloons: 0, darts: 5, time: 60, remove: 1, catch: 2 }, g && g.opts ? g.opts : {}),
   };
   $('formTitle').textContent = S.form.id ? '판 고치기' : '새 판 만들기';
   $('formKind').textContent = S.form.id ? '고치는 중' : (asCopy ? '복사' : '새 판');
@@ -1749,7 +1822,9 @@ function renderLiveOpts() {
         <button type="button" data-opt="remove" data-v="0" class="${rm ? '' : 'on'}"><b>뽑힌 칸 그대로 두기</b><i>판이 줄지 않습니다. 돌릴 때마다 모든 칸 가운데 하나라, 같은 것이 여러 번 나올 수 있습니다.</i></button>
       </div>
       <p class="note">${rm ? '칸(상품+꽝)은 참가자 수만큼은 있어야 합니다. 더 많아도 됩니다 — 남는 칸은 끝까지 안 뽑힙니다.' : '칸 수는 참가자 수와 상관없습니다. 1등·2등·3등·꽝처럼 몇 칸만 두어도 모두가 돌릴 수 있습니다(같은 상품이 여러 명에게 갈 수 있으니 전체금액은 넘을 수 있습니다).'}</p>
-      <p class="muted">아래 <b>상품</b>에 등수(1등·2등·3등)나 상품 이름을 한 줄씩 적고, 꽝 갯수를 정하면 그것이 돌림판의 칸이 됩니다. 돌릴 때마다 세기(약하게~세게)를 골라 회전수를 바꿀 수 있고, 바늘이 칸 경계의 못에 걸려 넘어갈 듯 말 듯 멈춥니다.</p>`;
+      <div class="field"><label>바늘이 못에 걸리는 정도</label><div class="seg">${WHEEL_CATCH.map((t, v) => `<button type="button" data-opt="catch" data-v="${v}" class="${(o.catch == null ? 2 : o.catch) === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>
+      <p class="note">${['못에 걸리지 않고 스르르 멈춥니다.', '가끔 못에 한 번 걸렸다가 넘어가거나 물러납니다.', '느려질수록 못마다 멈칫하고, 자주 못에 걸려 한두 번 밀고 당기다 멈춥니다.', '거의 매번 못에 걸려 여러 번 밀고 당깁니다 — 넘어갈지 말지 끝까지 모릅니다.'][o.catch == null ? 2 : o.catch]} 연출일 뿐 결과는 달라지지 않습니다.</p>
+      <p class="muted">아래 <b>상품</b>에 등수(1등·2등·3등)나 상품 이름을 한 줄씩 적고, 꽝 갯수를 정하면 그것이 돌림판의 칸이 됩니다. 돌릴 때는 단추를 여러 번 누르거나 꾹 눌러 세기를 모읍니다(3바퀴쯤에서 25바퀴쯤까지).</p>`;
     return;
   }
   const solo = f.players.length === 1;
@@ -2543,7 +2618,7 @@ function bind() {
   // 효과음 — 따로 소리가 붙지 않은 단추·칩·탭·판 카드는 누를 때 '딸깍'
   document.addEventListener('click', e => {
     const el = e.target.closest && e.target.closest('button, .gcard, .lname.can, .lnum.can');
-    if (!el || el.disabled || el.closest('[data-hand], [data-card], [data-dash], [data-bak], [data-dart], [data-sound], [data-act=step], [data-act=auto]')) return;
+    if (!el || el.disabled || el.closest('[data-hand], [data-card], [data-dash], [data-bak], [data-dart], [data-wheel], [data-sound], [data-act=step], [data-act=auto]')) return;
     sfx(el.getAttribute('role') === 'tab' ? 'tab' : 'click');
   }, true);
   $('btnSound').textContent = soundBtnText();
@@ -2650,13 +2725,11 @@ function bind() {
     else step({ player: parseInt(el.dataset.player, 10) });
   });
   $('stageBar').addEventListener('change', e => { if (e.target.id === 'pickFor') S.pickFor = parseInt(e.target.value, 10); });
-  // 돌림판 — 돌리는 세기
-  $('stage').addEventListener('input', e => {
-    if (e.target.id !== 'wheelPower') return;
-    WH.power = Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 5));
-    const v = $('wheelPowerV');
-    if (v) v.textContent = wheelTurns(WH.power) + '바퀴쯤';
-  });
+  // 돌림판 — 세기 모으기 단추: 누를 때마다 차고, 누르고 있으면 계속 찬다. 떼면 돈다
+  $('stage').addEventListener('pointerdown', e => { if (e.target.closest('[data-wheel]')) { e.preventDefault(); wheelPress(); } });
+  ['pointerup', 'pointercancel', 'blur'].forEach(ev => window.addEventListener(ev, wheelRelease));
+  $('stage').addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && e.target.closest('[data-wheel]')) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) wheelPress(); } });
+  $('stage').addEventListener('keyup', e => { if ((e.key === ' ' || e.key === 'Enter') && e.target.closest('[data-wheel]')) { e.preventDefault(); wheelRelease(); } });
   $('resultBox').addEventListener('change', async e => {
     const cb = e.target.closest('[data-paid]');
     if (!cb) return;

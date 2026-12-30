@@ -107,11 +107,11 @@ foreach (array_keys(BV_KINDS) as $kind) {
 }
 throws(fn() => bv_build_result('card', 4, $g['prizes'], 2), '맞지 않습니다', '자리 수가 다르면 뽑지 않는다');
 // 돌림판 — 칸 수가 참가자 수와 달라도 된다
-ok(bv_clean_opts('wheel', null) === ['remove' => 1] && bv_clean_opts('wheel', ['remove' => 0]) === ['remove' => 0] && bv_clean_opts('wheel', ['remove' => '1']) === ['remove' => 1], '돌림판 옵션 — 뽑힌 칸을 뺄지');
+ok(bv_clean_opts('wheel', null) === ['remove' => 1, 'catch' => 2] && bv_clean_opts('wheel', ['remove' => 0, 'catch' => 9]) === ['remove' => 0, 'catch' => 3] && bv_clean_opts('wheel', ['remove' => '1', 'catch' => 0]) === ['remove' => 1, 'catch' => 0], '돌림판 옵션 — 뽑힌 칸을 뺄지 · 못에 걸리는 정도');
 $wb = ['kind' => 'wheel', 'budget' => 0, 'cap' => 0] + $base;
 throws(fn() => bv_clean_game(['blank_count' => 0, 'prizes' => [['label' => '1등', 'qty' => 1], ['label' => '2등', 'qty' => 1]]] + $wb, $members), '참가자 수만큼', '빼고 돌리는 판 — 칸이 참가자보다 적으면 안 된다');
 $wk = bv_clean_game(['opts' => ['remove' => 0], 'blank_count' => 1, 'prizes' => [['label' => '1등', 'qty' => 1], ['label' => '2등', 'qty' => 1]]] + $wb, $members);
-ok(count($wk['players']) === 5 && $wk['opts'] === ['remove' => 0] && $wk['blank_count'] === 1, '그대로 두는 판 — 세 칸으로 다섯 명이 돌린다');
+ok(count($wk['players']) === 5 && $wk['opts'] === ['remove' => 0, 'catch' => 2] && $wk['blank_count'] === 1, '그대로 두는 판 — 세 칸으로 다섯 명이 돌린다');
 ok(count(bv_clean_game(['blank_count' => 6, 'prizes' => [['label' => '1등', 'qty' => 1], ['label' => '2등', 'qty' => 1]]] + $wb, $members)['players']) === 5, '빼고 돌리는 판 — 칸이 참가자보다 많아도 된다');
 throws(fn() => bv_clean_game(['opts' => ['remove' => 0], 'blank_count' => 30, 'prizes' => [['label' => '상', 'qty' => 7]]] + $wb, $members), '36개까지', '돌림판 칸은 36개까지');
 $wp = [['label' => '1등', 'amount' => 0, 'qty' => 1], ['label' => '2등', 'amount' => 0, 'qty' => 1]];
@@ -127,7 +127,7 @@ ok($bad === '' && $rep, "돌림판 추첨 — 빼고 돌리면 서로 다른 칸
 throws(fn() => bv_build_result('wheel', 5, $wp, 1, null, ['remove' => 1]), '적습니다', '빼고 돌리는데 칸이 모자라면 뽑지 않는다');
 $wid = bv_save_game($pdo, $alice, ['title' => '돌림판', 'opts' => ['remove' => 0], 'blank_count' => 1, 'prizes' => $wp] + $wb, $members);
 $wd = bv_one_game($pdo, $alice, bv_run_game($pdo, $alice, $wid)['id']);
-ok($wd['status'] === 'done' && count($wd['results']) === 5 && count($wd['result']['slots']) === 3 && $wd['opts'] === ['remove' => 0], '돌림판 판 — 세 칸으로 다섯 명 결과가 나온다');
+ok($wd['status'] === 'done' && count($wd['results']) === 5 && count($wd['result']['slots']) === 3 && $wd['opts'] === ['remove' => 0, 'catch' => 2], '돌림판 판 — 세 칸으로 다섯 명 결과가 나온다');
 bv_delete_game($pdo, $admin, $wid);
 
 // 쏠림 — 5명·1등 하나를 6천 번 뽑으면 각자 1,200번 언저리여야 한다(세 놀이 모두)
