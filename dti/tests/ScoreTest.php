@@ -315,6 +315,72 @@ final class ScoreTest extends TestCase
         $this->assertSame(['내 보관'], array_column($events, 'title'));
     }
 
+    /** 이한재(hjlee)를 유승인(siyu)에 합친다 */
+    private function link(): void
+    {
+        $this->pdo->exec('CREATE TABLE IF NOT EXISTS bpulse_alias (alias_id INT UNSIGNED NOT NULL PRIMARY KEY, user_id INT UNSIGNED NOT NULL)');
+        $this->pdo->exec('DELETE FROM bpulse_alias');
+        $this->pdo->exec("INSERT INTO bpulse_alias SELECT a.id, u.id FROM portal_users a, portal_users u
+                          WHERE a.email = 'hjlee@bluesoft.co.kr' AND u.email = 'siyu@bluesoft.co.kr'");
+    }
+
+    public function test_합친_계정의_점수는_대표_계정_한_줄로_센다()
+    {
+        // given
+        $this->done($this->user());
+        $this->done($this->other(), '2026-09-02', ['requirement' => 'required']);
+        $before = $this->scores();
+        $this->link();
+
+        try {
+            // when
+            $rows = $this->scores();
+            $byAlias = $this->scoresOf('hjlee@bluesoft.co.kr');
+            $members = array_column($this->get(['members'])['data'], null, 'email');
+
+            // then
+            $this->assertCount(count($before) - 1, $rows);
+            $this->assertSame(25, $this->of($rows, 'siyu@bluesoft.co.kr')['total']);
+            $this->assertNotContains('hjlee@bluesoft.co.kr', array_column($rows, 'email'));
+            $this->assertSame(array_sum(array_column($before, 'total')), array_sum(array_column($rows, 'total')));
+            $this->assertSame($this->scoresOf('siyu@bluesoft.co.kr'), $byAlias);
+            $this->assertSame(25, $byAlias['total']);
+            $this->assertSame(['siyu@bluesoft.co.kr', 'hjlee@bluesoft.co.kr'], $byAlias['emails']);
+            $this->assertSame('siyu@bluesoft.co.kr', $members['hjlee@bluesoft.co.kr']['main_email']);
+            $this->assertArrayNotHasKey('main_email', $members['siyu@bluesoft.co.kr']);
+        } finally {
+            $this->pdo->exec('DROP TABLE bpulse_alias');
+        }
+        $this->assertSame($before, $this->scores());
+    }
+
+    public function test_합친_계정의_반응은_더한_뒤에_하루_상한을_적용한다()
+    {
+        // given
+        $pid = $this->makePresentation($this->makeTopic());
+        $add = $this->pdo->prepare("INSERT INTO dti_emotions (presentation_id, email, kind, created_at) VALUES (?, ?, ?, '2026-09-01 10:00:00')");
+        foreach (['siyu@bluesoft.co.kr', 'hjlee@bluesoft.co.kr'] as $email) {
+            foreach (['like', 'apply'] as $kind) $add->execute([$pid, $email, $kind]);
+        }
+        $this->link();
+
+        try {
+            // when
+            $me = $this->scoresOf('siyu@bluesoft.co.kr');
+
+            // then
+            $this->assertSame(3, $me['total']);
+            $this->assertSame([4], array_column($me['events'], 'count'));
+        } finally {
+            $this->pdo->exec('DROP TABLE bpulse_alias');
+        }
+    }
+
+    private function scoresOf(string $email): array
+    {
+        return $this->get(['score', 'member'], $this->admin(), ['email' => $email])['data'];
+    }
+
     public function test_구성원과_관리자의_통계_행_수와_점수가_같다()
     {
         // given

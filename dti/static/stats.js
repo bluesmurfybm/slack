@@ -23,6 +23,14 @@ function recentMonths(n) {
   return out;
 }
 
+// 같은 사람의 합친 계정은 대표 계정 메일로 센다(연결은 BluePulse 설정에서 한다)
+function mainEmail(email) {
+  const key = String(email || "").toLowerCase();
+  const m = (typeof MEMBERS !== "undefined" ? MEMBERS : []).find(x => x.main_email && x.email.toLowerCase() === key);
+  return m ? m.main_email : email;
+}
+const spokeCount = done => new Set(done.filter(t => t.presenter_email).map(t => mainEmail(t.presenter_email).toLowerCase())).size;
+
 const doneOf = rows => rows.filter(t => t.done_date);
 
 // 관리자가 아니면 active인 아티클이 없는 회차의 title을 비운다. 회차를 빼면 관리자 화면과 숫자가 달라진다
@@ -52,9 +60,9 @@ function statsData(round, scores) {
 
   const waiting = all.filter(t => t.status === "미지정" && t.active && !t.archived).length;
 
-  const spoke = new Set(done.map(t => t.presenter_email).filter(Boolean));
-  const headcount = (typeof MEMBERS !== "undefined" ? MEMBERS.length : 0);
-  const rate = headcount ? Math.round(spoke.size / headcount * 100) : 0;
+  const spoke = spokeCount(done);
+  const headcount = (typeof MEMBERS !== "undefined" ? MEMBERS.filter(m => !m.main_email).length : 0);
+  const rate = headcount ? Math.round(spoke / headcount * 100) : 0;
 
   const likes = all.reduce((s, t) => s + emotionCount(t, "like"), 0);
 
@@ -68,8 +76,8 @@ function statsData(round, scores) {
   const byPresenter = {};
   done.forEach(t => {
     if (!t.presenter_email) return;
-    const key = t.presenter_email.toLowerCase();
-    byPresenter[key] ??= { email: t.presenter_email, name: t.presenter || t.presenter_email, v: 0 };
+    const email = mainEmail(t.presenter_email), key = email.toLowerCase();
+    byPresenter[key] ??= { email, name: t.presenter || t.presenter_email, v: 0 };
     byPresenter[key].v++;
   });
   const rank = Object.values(byPresenter)
@@ -87,7 +95,7 @@ function statsData(round, scores) {
     .map(e => ({ ...e, v: all.reduce((s, t) => s + emotionCount(t, e.kind), 0) }))
     .sort((a, b) => b.v - a.v);
 
-  return { round, all, done, bars, cur, prev, waiting, spoke: spoke.size, headcount,
+  return { round, all, done, bars, cur, prev, waiting, spoke, headcount,
            rate, likes, teams, rank, fields, reactions,
            people: memberActivity(all, scores || []).map(p => ({ ...p, score: scoreOf(p.email) })) };
 }
@@ -100,9 +108,9 @@ function memberActivity(rows, scores) {
     if (!people.has(key)) people.set(key, { email, name: name || email, done: 0, planned: 0, material: 0, received: 0 });
     return people.get(key);
   };
-  (typeof MEMBERS !== "undefined" ? MEMBERS : []).forEach(m => add(m.email, m.name));
+  (typeof MEMBERS !== "undefined" ? MEMBERS : []).filter(m => !m.main_email).forEach(m => add(m.email, m.name));
   rows.filter(t => t.presenter_email).forEach(t => {
-    const p = add(t.presenter_email, t.presenter);
+    const p = add(mainEmail(t.presenter_email), t.presenter);
     if (t.done_date) {
       p.done++;
       if ((t.materials || []).length) p.material++;
@@ -151,7 +159,7 @@ const hbar = (name, pct, value) => `<div class="hbar">
 
 function roundCompareRow(name, rows) {
   const done = doneOf(rows);
-  const spoke = new Set(done.map(t => t.presenter_email).filter(Boolean)).size;
+  const spoke = spokeCount(done);
   const likes = rows.reduce((s, t) => s + emotionCount(t, "like"), 0);
   return `<tr><th>${esc(name)}</th><td>${rows.length}</td><td>${done.length}</td>
     <td>${spoke}</td><td>${likes}</td></tr>`;

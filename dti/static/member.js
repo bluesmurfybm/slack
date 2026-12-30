@@ -67,10 +67,14 @@ const memberInYear = d => !MEMBER.year || String(d || "").startsWith(MEMBER.year
 const sameEmail = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
 const receivedOf = t => EMOTIONS.reduce((s, e) => s + emotionCount(t, e.kind), 0);
 
+// 같은 사람의 합친 계정까지. 첫 번째가 대표 계정이다
+const memberEmails = () => MEMBER.data?.emails || [MEMBER.email];
+
 // 날짜가 없는 예정 발표는 어느 해에나 보인다 — 아직 일정이 안 잡혔을 뿐 진행 중이다
 function memberTopics() {
+  const emails = memberEmails();
   return APP.topics
-    .filter(t => sameEmail(t.presenter_email, MEMBER.email))
+    .filter(t => emails.some(e => sameEmail(t.presenter_email, e)))
     .filter(t => {
       const d = t.done_date || t.planned_date;
       return d ? memberInYear(d) : !t.done_date;
@@ -83,7 +87,7 @@ function memberHeadHtml() {
     .map(([v, l]) => `<option value="${v}"${v === MEMBER.year ? " selected" : ""}>${l}</option>`).join("");
   return `<div class="sheet-head">
     <div><span class="k">구성원 활동</span><h2>${esc(MEMBER.name)}</h2>
-      <span class="muted member-mail">${esc(MEMBER.email)}</span></div>
+      <span class="muted member-mail">${esc(memberEmails().join(" · "))}</span></div>
     <select class="member-year" onchange="setMemberYear(this.value)">${options}</select>
   </div>`;
 }

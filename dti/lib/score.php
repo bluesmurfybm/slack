@@ -52,7 +52,16 @@ function dti_score_events(PDO $pdo, $roundId = null): array {
         }
     }
 
+    // 하루 상한은 사람 기준이다. 같은 사람의 두 계정이 같은 날 남긴 반응은 더한 뒤에 자른다
+    $main = dti_member_main_map($pdo);
+    $daily = [];
     foreach ($roundId === null ? dti_emotion_daily_counts($pdo) : [] as $row) {
+        $row['email'] = dti_member_main_email($main, $row['email']);
+        $key = strtolower($row['email']) . '|' . $row['date'];
+        $row['count'] += $daily[$key]['count'] ?? 0;
+        $daily[$key] = $row;
+    }
+    foreach ($daily as $row) {
         $points = min($row['count'], DTI_SCORE_REACTION_DAILY_CAP) * DTI_SCORE_REACTION;
         $out[] = dti_score_event($row['email'], $row['date'], 'reaction', $points, ['count' => $row['count']]);
     }
@@ -72,8 +81,10 @@ function dti_score_events(PDO $pdo, $roundId = null): array {
  * @return array[]
  */
 function dti_score_summary(PDO $pdo, array $members, string $start = '', string $end = '', $roundId = null): array {
+    $main = dti_member_main_map($pdo);
     $rows = [];
     foreach ($members as $member) {
+        if (isset($main[strtolower($member['email'])])) continue;
         $rows[strtolower($member['email'])] = dti_score_empty_row($member['email'], $member['name']);
     }
 
@@ -81,9 +92,9 @@ function dti_score_summary(PDO $pdo, array $members, string $start = '', string 
         if (($start !== '' && $event['date'] < $start) || ($end !== '' && $event['date'] > $end)) {
             continue;
         }
-        $key = strtolower($event['email']);
-        $rows[$key] ??= dti_score_empty_row(
-            $event['email'], dti_members_name_of($members, $event['email']) ?: $event['email']);
+        $email = dti_member_main_email($main, $event['email']);
+        $key = strtolower($email);
+        $rows[$key] ??= dti_score_empty_row($email, dti_members_name_of($members, $email) ?: $email);
         $rows[$key]['total'] += $event['points'];
         $rows[$key]['breakdown'][$event['kind']] += $event['points'];
     }
@@ -97,6 +108,7 @@ function dti_score_summary(PDO $pdo, array $members, string $start = '', string 
 /**
  * 한 사람의 점수와 그 근거. 포상 근거로 쓸 수 있도록 점수 한 줄마다 어느 발표·어느 날에서
  * 왔는지 함께 내려 준다. 합계는 dti_score_summary() 와 같은 사건에서 나온다.
+ * 합친 계정이 있으면 그 기록도 함께 센다. emails 는 함께 센 계정들이다.
  * $viewer를 주면 비공개 아티클의 제목과 자료 이름을 가린다.
  *
  * @param PDO $pdo
@@ -108,12 +120,15 @@ function dti_score_summary(PDO $pdo, array $members, string $start = '', string 
  * @return array<string, mixed>
  */
 function dti_score_member(PDO $pdo, array $members, string $email, string $start = '', string $end = '', $viewer = null): array {
+    $main = dti_member_main_map($pdo);
+    $email = dti_member_main_email($main, $email);
     $row = dti_score_empty_row($email, dti_members_name_of($members, $email) ?: $email);
+    $row['emails'] = [$email, ...array_map('strval', array_keys(array_filter($main, static fn ($to) => strcasecmp($to, $email) === 0)))];
     $row['events'] = [];
     $topics = array_column(dti_topic_all($pdo), null, 'id');
 
     foreach (dti_score_events($pdo) as $event) {
-        if (strcasecmp($event['email'], $email) !== 0) continue;
+        if (strcasecmp(dti_member_main_email($main, $event['email']), $email) !== 0) continue;
         if (($start !== '' && $event['date'] < $start) || ($end !== '' && $event['date'] > $end)) {
             continue;
         }
