@@ -838,8 +838,10 @@ body.focus .toast{bottom:auto;top:96px;font-size:24px;font-weight:700;padding:16
   .tbl td:first-child,.tbl th:first-child{padding-left:8px}
   .cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
   .wheelbox{gap:14px}
-  .wheel-col{width:100%}
-  .wheel-go{margin:0}
+  /* 좁은 화면 — 돌리기 단추를 판 위로 올린다(첫 화면에 보이게). 목록은 판 아래 */
+  .wheel-col{display:contents}
+  .wheel-go{margin:0;width:100%;order:-1}
+  .wheel-col .wheel-side{width:100%}
   .wheel-side{width:100%;max-height:260px}
   body.focus .wheelbox{width:340px;column-gap:14px;flex-wrap:wrap}
   .lane{grid-template-columns:76px minmax(0,1fr) 96px}
