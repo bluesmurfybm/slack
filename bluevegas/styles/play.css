@@ -235,7 +235,7 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
   radial-gradient(circle at 50% 42%,#2f4390 0%,#18224f 55%,#0e1433 100%)}
 .stage[data-kind="wheel"]::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.5;
   background:radial-gradient(#fff 1px,transparent 1.4px) 0 0/46px 46px,radial-gradient(#ffd166 1px,transparent 1.4px) 23px 23px/46px 46px}
-.wheelbox{display:flex;align-items:center;justify-content:center;gap:26px;flex-wrap:wrap;width:100%;position:relative}
+.wheelbox{display:flex;align-items:center;justify-content:center;gap:26px clamp(26px,11vw,170px);flex-wrap:wrap;width:100%;position:relative}
 .wheelwrap{width:min(440px,100%);position:relative}
 .wheel .wpeg{fill:#fff;stroke:#8a5d0a;stroke-width:.9}
 .wheel .wpivot{fill:#fff;stroke:#8a1522;stroke-width:1.2}
@@ -261,7 +261,12 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
 .wheel-side li i{font-style:normal;font-family:var(--disp);font-size:11.5px;opacity:.7;text-align:center}
 .wheel-side li b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wheel-side li span{font-size:12.5px;opacity:.6;white-space:nowrap;max-width:9em;overflow:hidden;text-overflow:ellipsis}
-.wheel-side li.cur{background:#ffd166;color:#5b3d00}
+.wheel-side li{position:relative}
+.wheel-side{padding-left:22px}
+.wheel-side li.cur{background:#ffd166;color:#5b3d00;box-shadow:0 0 0 2px #fff,0 0 14px rgba(255,209,102,.75)}
+/* 이번 차례 — 칸 앞에 화살표가 까딱거린다 */
+.wheel-side li.cur::before{content:'';position:absolute;left:-18px;top:50%;margin-top:-8px;border:8px solid transparent;border-left:13px solid #ff4d5e;border-right:0;filter:drop-shadow(0 0 3px rgba(255,255,255,.9));animation:bv-wcur .7s ease-in-out infinite alternate}
+@keyframes bv-wcur{from{transform:translateX(-4px)}to{transform:translateX(2px)}}
 .wheel-side li.cur b{font-weight:800}
 .wheel-side li.cur span{opacity:1;font-weight:800}
 .wheel-side li.done{background:#fff;color:var(--gray10)}
@@ -707,7 +712,7 @@ body.focus .stage{flex:1;min-height:0;padding:24px;align-items:center}
 body.focus .stage>*{flex:none}
 body.focus .scrollx{max-width:none;overflow:visible;padding:0}
 body.focus .cards{width:760px}
-body.focus .wheelbox{width:760px;flex-wrap:nowrap}
+body.focus .wheelbox{width:900px;column-gap:170px;flex-wrap:nowrap}
 body.focus .race{width:860px}
 body.focus .lv{width:820px}
 body.focus .drace,body.focus .bakg,body.focus .dartg{width:900px}
@@ -830,7 +835,7 @@ body.focus .toast{bottom:auto;top:96px;font-size:24px;font-weight:700;padding:16
   .cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
   .wheelbox{gap:14px}
   .wheel-side{width:100%;max-height:260px}
-  body.focus .wheelbox{width:340px;flex-wrap:wrap}
+  body.focus .wheelbox{width:340px;column-gap:14px;flex-wrap:wrap}
   .lane{grid-template-columns:76px minmax(0,1fr) 96px}
   .lane .rn{padding:0 6px;font-size:12.5px}
   .lane .rn i{display:none}
