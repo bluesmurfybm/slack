@@ -769,7 +769,7 @@ function wheelPowerNow() {
 function wheelGaugeDraw() {
   const p = wheelPowerNow(), bar = $('wheelGauge'), txt = $('wheelGaugeV');
   if (bar) { bar.style.width = p.toFixed(1) + '%'; bar.className = p >= 80 ? 'max' : p >= 45 ? 'mid' : ''; }
-  if (txt) txt.textContent = p < 1 ? '세기를 모으세요' : `세기 ${Math.round(p)} · ${wheelTurns(p)}바퀴쯤`;
+  if (txt) txt.textContent = p < 1 ? '' : `세기 ${Math.round(p)} · ${wheelTurns(p)}바퀴쯤`;
 }
 /** 단추를 눌렀다 — 누를 때마다 조금씩 차고, 누르고 있으면 계속 찬다 */
 function wheelPress() {
@@ -864,13 +864,15 @@ function drawWheel(g, m) {
         <path class="wstar" d="M0,-7 L2.1,-2.3 L7,-1.9 L3.2,1.4 L4.4,6.3 L0,3.6 L-4.4,6.3 L-3.2,1.4 L-7,-1.9 L-2.1,-2.3 Z"/>
         <g id="wheelPin"><path class="wpin" d="M-8,-124 Q0,-133 8,-124 L1.2,-92.5 Q0,-90.5 -1.2,-92.5 Z"/><circle class="wpivot" cx="0" cy="-124" r="3.4"/></g>
       </svg>` : '<div class="wheeldone">🎉 모두 뽑았습니다</div>'}
+    </div>
+    <div class="wheel-col">
       ${canSpin ? `<div class="wheel-go">
         <div class="wheel-gauge" title="모은 세기 — 셀수록 여러 바퀴를 오래 돕니다"><i id="wheelGauge"></i><b id="wheelGaugeV"></b></div>
-        <button type="button" class="wheel-btn" data-wheel="go">🎡 눌러서 세기 모으기</button>
-        <p class="wheel-tip">여러 번 누르거나 꾹 누르고 있으면 세기가 차오릅니다. 손을 떼면 돕니다.</p>
+        <button type="button" class="wheel-btn" data-wheel="go">🎡 판 돌리기 <small>(눌러서 세기 조정)</small></button>
+        <p class="wheel-tip">여러 번 누르거나 꾹 누르고 있으면 세기가 차오릅니다.</p>
       </div>` : ''}
-    </div>
     <ol class="wheel-side${nm ? ' byname' : ''}" aria-label="${nm ? '뽑을 것과 뽑힌 사람' : '돌리는 사람과 결과'}">${side}</ol>
+    </div>
   </div>`;
   wheelGaugeDraw();
 }
