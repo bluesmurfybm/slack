@@ -756,8 +756,8 @@ function wheelCells(g, m) {
   if (wheelByName(g)) return g.players.map((_, i) => i).filter(i => !(m.live && S.rev.has(i)));   // 이름 판 — 아직 안 뽑힌 사람들
   return g.opts && g.opts.remove === 0 ? m.slots.map((_, i) => i) : wheelRemain(g, m);
 }
-/** 그 세기(0~100)로 도는 바퀴 수 — 3바퀴에서 25바퀴까지 */
-function wheelTurns(power) { return Math.round(3 + power * 0.22); }
+/** 그 세기(0~100)로 도는 바퀴 수 — 3바퀴에서 100바퀴까지. 고르게 늘지 않고 셀수록 훨씬 많이 돈다(절반 세기에 35바퀴쯤) */
+function wheelTurns(power) { return Math.round(3 + 97 * Math.pow(Math.max(0, Math.min(100, power)) / 100, 1.6)); }
 
 /** 지금 게이지 값. 누르고 있는 동안에는 차오르되 고르게 오르지 않고 오르락내리락한다 — 원하는 세기에서 떼기가 쉽지 않다 */
 function wheelPowerNow() {
@@ -820,6 +820,8 @@ function drawWheel(g, m) {
       s += `<path d="${d}" fill="${fill}"/>`;
       if (hit) ring = `<path class="whit" d="${d}"/>`;
     }
+    // 마지막 하나 — 판 가득 크게 적는다(가운데는 축에 가리므로 그 위에)
+    if (M === 1) { const t1 = cut(txt, 9), n1 = [...t1].length; s += `<text class="wlast${slot.blank && !hidden ? ' wblank' : ''}" font-size="${n1 <= 3 ? 40 : n1 <= 5 ? 28 : n1 <= 7 ? 21 : 16}" transform="translate(0,-50)">${esc(t1)}</text></g>`; return; }
     s += `<text class="${slot.blank && !hidden ? 'wblank' : ''}" font-size="${fs}" transform="rotate(${(k + 0.5) * a - 90}) translate(${M === 1 ? 0 : 62},0)${M > 1 && (k + 0.5) * a > 180 ? ' rotate(180)' : ''}">${esc(cut(txt, M > 12 ? 7 : 9))}</text></g>`;
   });
   // 칸 경계의 못 — 바늘이 여기에 걸린다
@@ -916,7 +918,7 @@ async function animWheel(g, p) {
   // 걸려서 밀고 당기기 — 뒤로 조금 밀렸다가 다시 못을 미는 것을 몇 번. 갈수록 힘이 빠진다
   const rocks = !tease ? 0 : lv === 1 ? 1 : lv === 2 ? 1 + rand(2) : 2 + rand(3);
   const rockAmp = c * (0.9 + Math.random() * 0.7);
-  const T1 = 2600 + 75 * power, T2 = rocks * (430 + Math.random() * 140), T3 = tease ? 680 : 0, total = T1 + T2 + T3;
+  const T1 = 2600 + 75 * power + 55 * turns, T2 = rocks * (430 + Math.random() * 140), T3 = tease ? 680 : 0, total = T1 + T2 + T3;
   const ease = u => 1 - Math.pow(1 - u, 3.6);
   let prevRaw = 0, prevT = 0, kk = 0;
   const angleAt = t => {
@@ -1879,7 +1881,7 @@ function renderLiveOpts() {
       </div>
       <p class="note">${rm ? '칸(상품+꽝)은 참가자 수만큼은 있어야 합니다. 더 많아도 됩니다 — 남는 칸은 끝까지 안 뽑힙니다.' : '칸 수는 참가자 수와 상관없습니다. 1등·2등·3등·꽝처럼 몇 칸만 두어도 모두가 돌릴 수 있습니다(같은 상품이 여러 명에게 갈 수 있으니 전체금액은 넘을 수 있습니다).'}</p>
       ${catchOpt}
-      <p class="muted">아래 <b>상품</b>에 등수(1등·2등·3등)나 상품 이름을 한 줄씩 적고, 꽝 갯수를 정하면 그것이 돌림판의 칸이 됩니다. 돌릴 때는 단추를 여러 번 누르거나 꾹 눌러 세기를 모읍니다(3바퀴쯤에서 25바퀴쯤까지).</p>`;
+      <p class="muted">아래 <b>상품</b>에 등수(1등·2등·3등)나 상품 이름을 한 줄씩 적고, 꽝 갯수를 정하면 그것이 돌림판의 칸이 됩니다. 돌릴 때는 단추를 여러 번 누르거나 꾹 눌러 세기를 모읍니다(3바퀴쯤에서 100바퀴까지).</p>`;
     return;
   }
   const solo = f.players.length === 1;
