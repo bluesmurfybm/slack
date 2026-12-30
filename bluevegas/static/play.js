@@ -289,6 +289,7 @@ function resetReveal(all) {
   const g = game();
   if (g && g.is_live) all = true;   // 실시간 놀이는 한 사람씩 공개하는 연출이 없다 — 끝나면 순위가 그대로 결과다
   S.token++; S.busy = false; S.auto = false; S.cards = {};
+  WH.hold = null;   // 돌림판 — 멈춰 둔 모습을 지운다
   S.rev = new Set(all && g ? g.players.map((_, i) => i) : []);
   if (all && g) fillCards(g);
 }
@@ -707,69 +708,163 @@ async function animLadder(g, p) {
   await sleep(200);
 }
 
-/* ---------- 돌림판 ---------- */
+/* ---------- 돌림판 ----------
+ * 결과는 서버가 이미 정했다. 여기는 그 칸에 멈추도록 돌리는 연출이다 — 다만 진짜 돌림판처럼 보이게 몇 가지를 흉내 낸다:
+ *   강약    돌릴 때마다 세기를 고른다. 셀수록 여러 바퀴를 돌고 오래 돈다.
+ *   바늘    위쪽 바늘은 뻣뻣하지 않다. 칸 경계마다 박힌 못이 지나가며 바늘을 밀어 젖히고, 못이 빠져나가면 튕겨 돌아온다.
+ *   아슬아슬 멈출 즈음 못 하나가 바늘에 걸려 넘어갈까 말까 하다가 — 넘어가거나, 도로 물러난다.
+ *   뽑힌 칸  멈춘 뒤에는 그대로 두고(무엇이 뽑혔는지 보인다) 다음 사람이 돌릴 때 빼고 돈다. 옵션(opts.remove)을 끄면 빼지 않는다.
+ * 옆에는 돌리는 사람 목록이 있고, 뽑힌 것이 차례로 적힌다.
+ */
 
-/** 아직 남은 자리 번호들(돌림판에 그려지는 순서) */
+/** 아직 남은 자리 번호들(돌림판에 그려지는 순서). 슬롯머신도 같이 쓴다 */
 function wheelRemain(g, m) {
   const taken = new Set();
   if (m.live) S.rev.forEach(p => taken.add(m.assign[p]));
   return m.slots.map((_, i) => i).filter(i => !taken.has(i));
 }
 
+// hold — 방금 멈춘 모습 { id 판, rem 그때 판에 있던 칸들, theta 멈춘 각도, hit 뽑힌 칸 }. 다음에 돌릴 때까지 그대로 보여 준다
+const WH = { hold: null, power: 5, raf: 0 };
+
+/** 돌림판에 그릴 칸들 — 뽑힌 칸을 빼는 판이면 남은 것만, 아니면 늘 전부 */
+function wheelCells(g, m) {
+  return g.opts && g.opts.remove === 0 ? m.slots.map((_, i) => i) : wheelRemain(g, m);
+}
+/** 그 세기로 도는 바퀴 수(1~10 → 3~12바퀴) */
+function wheelTurns(power) { return 2 + power; }
+
 function drawWheel(g, m) {
-  const rem = wheelRemain(g, m), M = rem.length, R = 100;
-  if (!M) { $('stage').innerHTML = '<div class="wheelwrap"><div class="wheeldone">🎉 모두 뽑았습니다</div></div>'; return; }
-  const a = 360 / M;
+  const hold = WH.hold && WH.hold.id === g.id ? WH.hold : null;
+  const rem = hold ? hold.rem : wheelCells(g, m), M = rem.length, R = 100;
+  const a = M ? 360 / M : 360;
   const pt = (deg, r) => { const t = deg * Math.PI / 180; return [((r || R) * Math.sin(t)).toFixed(2), (-(r || R) * Math.cos(t)).toFixed(2)]; };
   const PAL = ['#ff6b6b', '#ffa94d', '#ffd43b', '#69db7c', '#38d9a9', '#4dabf7', '#748ffc', '#b197fc', '#f783ac'];
-  let s = '';
+  let s = '', ring = '';   // ring — 뽑힌 칸의 금빛 테두리. 다른 칸에 가리지 않게 맨 위에 따로 그린다
   rem.forEach((si, k) => {
-    const slot = m.slots[si];
-    const hidden = g.hide_prize;   // 돌림판에 남아 있는 것은 아직 아무도 안 뽑은 자리다
+    const slot = m.slots[si], hit = hold && hold.hit === si;
+    const hidden = g.hide_prize && !hit;   // 가린 판 — 뽑힌 칸만 무엇인지 보인다
     // 색은 자리 번호에 묶는다 — 한 조각이 빠져도 남은 조각의 색이 바뀌지 않는다. 꽝은 옅은 두 가지 회색을 번갈아
     const fill = !hidden && slot.blank ? (k % 2 ? '#e4e9f4' : '#f1f4fa') : PAL[(hidden ? k : si) % PAL.length];
+    const txt = hidden ? '?' : slotText(g, slot);
+    const fs = M > 20 ? 5.5 : M > 12 ? 7 : M > 6 ? 8.5 : 10;
+    s += `<g class="wseg${hold ? (hit ? ' hit' : ' dim') : ''}">`;
     if (M === 1) s += `<circle r="${R}" fill="${fill}"/>`;
     else {
       const p0 = pt(k * a), p1 = pt((k + 1) * a);
-      s += `<path d="M0,0 L${p0[0]},${p0[1]} A${R},${R} 0 ${a > 180 ? 1 : 0} 1 ${p1[0]},${p1[1]} Z" fill="${fill}"/>`;
+      const d = `M0,0 L${p0[0]},${p0[1]} A${R},${R} 0 ${a > 180 ? 1 : 0} 1 ${p1[0]},${p1[1]} Z`;
+      s += `<path d="${d}" fill="${fill}"/>`;
+      if (hit) ring = `<path class="whit" d="${d}"/>`;
     }
-    const txt = hidden ? '?' : slotText(g, slot);
-    const fs = M > 20 ? 5.5 : M > 12 ? 7 : M > 6 ? 8.5 : 10;
-    s += `<text class="${slot.blank && !hidden ? 'wblank' : ''}" font-size="${fs}" transform="rotate(${(k + 0.5) * a - 90}) translate(${M === 1 ? 0 : 62},0)${M > 1 && (k + 0.5) * a > 180 ? ' rotate(180)' : ''}">${esc(cut(txt, M > 12 ? 7 : 9))}</text>`;
+    s += `<text class="${slot.blank && !hidden ? 'wblank' : ''}" font-size="${fs}" transform="rotate(${(k + 0.5) * a - 90}) translate(${M === 1 ? 0 : 62},0)${M > 1 && (k + 0.5) * a > 180 ? ' rotate(180)' : ''}">${esc(cut(txt, M > 12 ? 7 : 9))}</text></g>`;
   });
+  // 칸 경계의 못 — 바늘이 여기에 걸린다
+  let pegs = '';
+  if (M > 1) for (let k = 0; k < M; k++) { const q = pt(k * a, 95.5); pegs += `<circle class="wpeg" cx="${q[0]}" cy="${q[1]}" r="${M > 24 ? 1.6 : 2.3}"/>`; }
   // 테두리 전구 — 조각 수와 상관없이 24개
   let bulbs = '';
   for (let i = 0; i < 24; i++) { const q = pt(i * 15, 107); bulbs += `<circle class="wbulb${i % 2 ? ' alt' : ''}" cx="${q[0]}" cy="${q[1]}" r="2.6"/>`; }
-  $('stage').innerHTML = `<div class="wheelwrap">
-    <svg class="wheel" viewBox="-122 -128 244 272" role="img" aria-label="돌림판">
-      <defs>
-        <radialGradient id="bvw-gloss" cx="35%" cy="28%" r="80%"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient>
-        <linearGradient id="bvw-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset=".5" stop-color="#f2b632"/><stop offset="1" stop-color="#c98a12"/></linearGradient>
-      </defs>
-      <path class="wstand" d="M-26,140 L-9,60 L9,60 L26,140 Z"/>
-      <ellipse class="wshadow" cx="0" cy="140" rx="62" ry="6"/>
-      <circle r="114" fill="url(#bvw-gold)"/>
-      <circle r="101.5" class="wrim"/>
-      ${bulbs}
-      <g id="wheelG">${s}<circle r="${R}" fill="none" class="wline"/></g>
-      <circle r="${R}" fill="url(#bvw-gloss)" pointer-events="none"/>
-      <circle r="13" fill="url(#bvw-gold)" class="whub"/>
-      <path class="wstar" d="M0,-7 L2.1,-2.3 L7,-1.9 L3.2,1.4 L4.4,6.3 L0,3.6 L-4.4,6.3 L-3.2,1.4 L-7,-1.9 L-2.1,-2.3 Z"/>
-      <path class="wpin" d="M-11,-128 L11,-128 L0,-100 Z"/>
-    </svg></div>`;
+
+  // 돌리는 사람 목록 — 차례, 그리고 뽑힌 것
+  const next = m.live ? nextPlayer(g) : -1;
+  const side = g.players.map((pl, i) => {
+    const done = m.live && S.rev.has(i), slot = done ? m.slots[m.assign[i]] : null;
+    return `<li class="${done ? (slot.blank ? 'done blank' : 'done hit') : ''}${i === next ? ' cur' : ''}${g.my_seq === i ? ' me' : ''}">
+      <i>${i + 1}</i><b title="${esc(pl.name)}">${esc(pl.name)}</b><span>${done ? esc(slotText(g, slot)) : i === next ? '차례' : '…'}</span></li>`;
+  }).join('');
+  const canSpin = m.live && next >= 0;
+
+  $('stage').innerHTML = `<div class="wheelbox">
+    <div class="wheelwrap">
+      ${M ? `<svg class="wheel" viewBox="-122 -134 244 278" role="img" aria-label="돌림판">
+        <defs>
+          <radialGradient id="bvw-gloss" cx="35%" cy="28%" r="80%"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient>
+          <linearGradient id="bvw-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset=".5" stop-color="#f2b632"/><stop offset="1" stop-color="#c98a12"/></linearGradient>
+        </defs>
+        <path class="wstand" d="M-26,140 L-9,60 L9,60 L26,140 Z"/>
+        <ellipse class="wshadow" cx="0" cy="140" rx="62" ry="6"/>
+        <circle r="114" fill="url(#bvw-gold)"/>
+        <circle r="101.5" class="wrim"/>
+        ${bulbs}
+        <g id="wheelG" transform="rotate(${hold ? hold.theta.toFixed(2) : 0})">${s}<circle r="${R}" fill="none" class="wline"/>${ring}${pegs}</g>
+        <circle r="${R}" fill="url(#bvw-gloss)" pointer-events="none"/>
+        <circle r="13" fill="url(#bvw-gold)" class="whub"/>
+        <path class="wstar" d="M0,-7 L2.1,-2.3 L7,-1.9 L3.2,1.4 L4.4,6.3 L0,3.6 L-4.4,6.3 L-3.2,1.4 L-7,-1.9 L-2.1,-2.3 Z"/>
+        <g id="wheelPin"><path class="wpin" d="M-8,-124 Q0,-133 8,-124 L1.2,-92.5 Q0,-90.5 -1.2,-92.5 Z"/><circle class="wpivot" cx="0" cy="-124" r="3.4"/></g>
+      </svg>` : '<div class="wheeldone">🎉 모두 뽑았습니다</div>'}
+      ${canSpin ? `<div class="wheel-power" title="돌리는 세기 — 셀수록 여러 바퀴를 돌고 오래 돕니다">
+        <span>약하게</span><input type="range" id="wheelPower" min="1" max="10" step="1" value="${WH.power}" aria-label="돌리는 세기"><span>세게</span>
+        <b id="wheelPowerV">${wheelTurns(WH.power)}바퀴쯤</b></div>` : ''}
+    </div>
+    <ol class="wheel-side" aria-label="돌리는 사람과 결과">${side}</ol>
+  </div>`;
 }
 
 async function animWheel(g, p) {
-  const m = model(g), rem = wheelRemain(g, m), M = rem.length;
-  const k = rem.indexOf(m.assign[p]);
-  const wheel = $('wheelG');
-  if (!wheel || k < 0 || M <= 1) { await sleep(500); return; }   // 마지막 하나는 돌릴 것이 없다
-  const a = 360 / M;
-  // 바늘은 12시에 있다. 뽑힌 조각의 가운데(조금 어긋나게)가 12시에 오도록 여러 바퀴 돌린다
-  const end = 360 * 6 - (k + 0.5) * a + (Math.random() - 0.5) * a * 0.6;
-  for (let t = 0, gap = 42; t < 4100; gap *= 1.085, t += gap) sfxAt(t, 'tick');   // 딸깍 소리가 점점 느려진다
-  await play(wheel, [{ transform: 'rotate(0deg)' }, { transform: `rotate(${end}deg)` }],
-    { duration: 4200, easing: 'cubic-bezier(.12,.62,.08,1)', fill: 'forwards' });
+  const m = model(g), token = S.token;
+  // 앞사람이 뽑은 칸은 지금 뺀다(멈춘 뒤에는 그대로 두었다) — 칸이 빠진 판을 잠깐 보여 주고 돌린다
+  if (WH.hold) {
+    WH.hold = null;
+    drawWheel(g, m);
+    fitStage();
+    await sleep(550);
+    if (token !== S.token) return;
+  }
+  const rem = wheelCells(g, m), M = rem.length, k = rem.indexOf(m.assign[p]);
+  const wheel = $('wheelG'), pin = $('wheelPin');
+  if (!wheel || k < 0) { await sleep(400); return; }
+  const done = theta => { WH.hold = { id: g.id, rem, theta, hit: rem[k] }; };
+  if (M <= 1) { done(0); await sleep(500); return; }   // 마지막 하나는 돌릴 것이 없다
+
+  const a = 360 / M, power = WH.power, turns = wheelTurns(power);
+  const c = Math.min(5, a * 0.3);   // 못이 바늘에 닿아 있는 폭(도) — 한가운데에서 좌우로
+  // 어떻게 멈출까 — 칸이 넉넉하면 셋에 둘은 아슬아슬하게: 못을 간신히 넘기거나('pass'), 못에 걸렸다가 도로 물러나거나('back')
+  const roll = Math.random();
+  const tease = a < 14 ? '' : roll < 0.38 ? 'pass' : roll < 0.68 ? 'back' : '';
+  // f — 바늘이 뽑힌 칸의 어디쯤에 서는가(0 = 이제 막 들어온 쪽의 못, 1 = 다음에 넘어갈 못)
+  let f, hold;
+  if (tease === 'pass')      { f = 1 - (c + 1.5 + Math.random() * 2) / a; hold = -((1 - f) * a - c * 0.7); }   // 못을 막 넘긴 자리. 그 못에 걸려 있던 데서 온다
+  else if (tease === 'back') { f = (c + 1.5 + Math.random() * 2) / a;     hold = f * a + c * 0.3; }            // 다음 못에 걸렸다가 물러난 자리
+  else                       { f = 0.3 + Math.random() * 0.4;             hold = 0; }
+  const end = 360 * turns - (k + f) * a;   // 바늘은 12시. 이만큼 돌면 뽑힌 칸이 바늘 아래에 온다
+  const stopAt = end + hold;               // 못에 걸려 멈칫하는 자리
+  const T1 = 2300 + 340 * power, T2 = tease ? 700 + Math.random() * 500 : 0, T3 = tease ? 620 : 0, total = T1 + T2 + T3;
+  const ease = u => 1 - Math.pow(1 - u, 3.6);
+  const angleAt = t => {
+    if (t <= T1) return stopAt * ease(t / T1);
+    if (t <= T1 + T2) { const u = (t - T1) / T2; return stopAt + Math.sin(u * Math.PI * (4 + power * 0.2)) * 0.55 * (1 - u * 0.4); }   // 걸려서 떤다
+    const u = Math.min(1, (t - T1 - T2) / T3), e = 1 - Math.pow(1 - u, 3);
+    return stopAt + (end - stopAt) * e + Math.sin(u * Math.PI) * (end > stopAt ? 0.9 : -0.9) * (1 - u);   // 넘어가거나 물러나며 조금 출렁인다
+  };
+  let phi = 0, lastPeg = -1, lastTick = 0;
+  const frame = t => {
+    const th = angleAt(t);
+    wheel.setAttribute('transform', `rotate(${(th % 360).toFixed(3)})`);
+    // 바늘 — 못이 지나가는 동안 밀려 젖혀지고, 빠져나가면 튕겨 돌아온다
+    const s1 = ((th % a) + a) % a, s = s1 <= c ? s1 : s1 - a >= -c ? s1 - a : null;
+    const want = s == null ? 0 : 30 * (s + c) / (2 * c);
+    phi = want > phi ? phi + (want - phi) * 0.6 : phi + (want - phi) * 0.38;
+    if (pin) pin.setAttribute('transform', `rotate(${phi.toFixed(2)} 0 -124)`);
+    const peg = Math.floor((th - c) / a);   // 못 하나가 바늘을 빠져나갈 때마다 딸깍
+    if (peg !== lastPeg) { if (lastPeg >= 0 && peg > lastPeg && t - lastTick > 38) { sfx('tick'); lastTick = t; } lastPeg = peg; }
+  };
+  await new Promise(res => {
+    const t0 = performance.now();
+    let over = false;
+    const fin = () => { if (!over) { over = true; res(); } };
+    (function loop(now) {
+      if (over || token !== S.token) { fin(); return; }
+      const t = now - t0;
+      frame(Math.min(t, total));
+      if (t >= total) { fin(); return; }
+      WH.raf = requestAnimationFrame(loop);
+    })(t0);
+    setTimeout(fin, total + 600);   // 탭이 가려져 있으면 움직임이 멈춘다 — 걸릴 시간만큼만 기다리고 넘어간다
+  });
+  if (token !== S.token) return;
+  frame(total);
+  if (pin) pin.setAttribute('transform', 'rotate(0 0 -124)');
+  done(((end % 360) + 360) % 360);
   await sleep(450);
 }
 
@@ -1098,7 +1193,7 @@ function openForm(src, asCopy) {
     purpose: g ? g.purpose : 'gift',
     players: g ? g.players.map(p => ({ name: p.name, email: p.email || '' })) : [],
     prizes: g ? g.prizes.map(p => ({ label: p.label, amount: p.amount, qty: p.qty })) : [{ label: '', amount: 0, qty: 1 }],
-    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy', teams: 2, banner: '', robot: 0, robot_lv: 'normal', dist: 'mid', balloons: 0, darts: 5, time: 60 }, g && g.opts ? g.opts : {}),
+    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy', teams: 2, banner: '', robot: 0, robot_lv: 'normal', dist: 'mid', balloons: 0, darts: 5, time: 60, remove: 1 }, g && g.opts ? g.opts : {}),
   };
   $('formTitle').textContent = S.form.id ? '판 고치기' : '새 판 만들기';
   $('formKind').textContent = S.form.id ? '고치는 중' : (asCopy ? '복사' : '새 판');
@@ -1165,7 +1260,12 @@ function formCalc() {
   if (n > S.limits.max_players) errs.push(`참가자는 ${S.limits.max_players}명까지입니다`);
   if (!qty) errs.push('상품을 하나 이상 넣어 주세요');
   // 혼자 하는 판은 자리가 몇 개든 된다 — 그 가운데 하나를 받는다
-  if (dart) {
+  if (f.kind === 'wheel') {
+    const maxW = S.limits.max_wheel || 36;
+    if (qty + blank > maxW) errs.push(`돌림판의 칸(상품+꽝)은 ${maxW}개까지입니다`);
+    else if (f.opts.remove !== 0 && qty + blank < n) errs.push(`뽑힌 칸을 빼고 돌리는 판은 칸이 참가자 수만큼은 있어야 합니다 (칸 ${qty + blank}개 / 참가 ${n}명)`);
+  }
+  else if (dart) {
     if (target < n) errs.push(`풍선이 ${target}개라 참가자 ${n}명보다 적습니다. 풍선 갯수를 늘려 주세요`);
     else if (qty + blank !== target) errs.push(`풍선 ${target}개와 안 맞습니다 (상품 ${qty} + 꽝 ${blank} = ${qty + blank}개) — '남는 자리 꽝으로 채우기'를 누르거나 갯수를 고쳐 주세요`);
   }
@@ -1181,7 +1281,7 @@ function updateCheck() {
   const c = formCalc(), pay = S.form.purpose === 'pay';
   $('fPlayerCount').textContent = c.n + '명';
   $('fCheck').className = 'check ' + (c.errs.length ? 'bad' : 'ok');
-  $('fCheck').innerHTML = `<span>${c.dart ? `풍선 <b>${c.target}</b>개 <span class="hint">(참가 ${c.n}명)</span>` : c.n === 1 ? `혼자 하기 — 자리 <b>${c.qty + c.blank}</b>개 가운데 하나` : `참가 <b>${c.n}</b>명`} = ${pay ? '걸림' : '상품'} <b>${c.qty}</b> + ${pay ? '통과' : '꽝'} <b>${c.blank}</b></span>
+  $('fCheck').innerHTML = `<span>${S.form.kind === 'wheel' ? `돌림판 <b>${c.qty + c.blank}</b>칸 <span class="hint">(참가 ${c.n}명)</span>` : c.dart ? `풍선 <b>${c.target}</b>개 <span class="hint">(참가 ${c.n}명)</span>` : c.n === 1 ? `혼자 하기 — 자리 <b>${c.qty + c.blank}</b>개 가운데 하나` : `참가 <b>${c.n}</b>명`} = ${pay ? '걸림' : '상품'} <b>${c.qty}</b> + ${pay ? '통과' : '꽝'} <b>${c.blank}</b></span>
     <span>금액 합 <b class="num">${won(c.sum)}</b>${c.budget ? ' / 전체 ' + won(c.budget) + (c.sum < c.budget ? ' <span class="hint">(' + won(c.budget - c.sum) + ' 남음)</span>' : '') : ''}</span>
     <span class="msg">${c.errs.length ? '⚠ ' + esc(c.errs[0]) : c.n === 1 ? '✓ ' + soloNote(S.form.kind) : '✓ 맞습니다'}</span>`;
 }
@@ -1638,9 +1738,20 @@ function robotOpt(o, solo, note) {
 
 function renderLiveOpts() {
   const f = S.form, box = $('fLive'), o = f.opts;
-  const live = f.kind === 'rps' || f.kind === 'ox' || f.kind === 'dash' || f.kind === 'bak' || f.kind === 'balloon' || f.kind === 'dart';
+  const live = f.kind === 'rps' || f.kind === 'ox' || f.kind === 'dash' || f.kind === 'bak' || f.kind === 'balloon' || f.kind === 'dart' || f.kind === 'wheel';
   box.hidden = !live;
   if (!live) return;
+  if (f.kind === 'wheel') {
+    const rm = o.remove !== 0;
+    box.innerHTML = `<h4>돌리는 방식</h4>
+      <div class="modes">
+        <button type="button" data-opt="remove" data-v="1" class="${rm ? 'on' : ''}"><b>뽑힌 칸은 빼고 돌리기</b><i>누가 뽑은 칸은 다음 사람이 돌릴 때 판에서 빠집니다. 칸이 점점 줄어들고, 같은 것이 두 번 나오지 않습니다.</i></button>
+        <button type="button" data-opt="remove" data-v="0" class="${rm ? '' : 'on'}"><b>뽑힌 칸 그대로 두기</b><i>판이 줄지 않습니다. 돌릴 때마다 모든 칸 가운데 하나라, 같은 것이 여러 번 나올 수 있습니다.</i></button>
+      </div>
+      <p class="note">${rm ? '칸(상품+꽝)은 참가자 수만큼은 있어야 합니다. 더 많아도 됩니다 — 남는 칸은 끝까지 안 뽑힙니다.' : '칸 수는 참가자 수와 상관없습니다. 1등·2등·3등·꽝처럼 몇 칸만 두어도 모두가 돌릴 수 있습니다(같은 상품이 여러 명에게 갈 수 있으니 전체금액은 넘을 수 있습니다).'}</p>
+      <p class="muted">아래 <b>상품</b>에 등수(1등·2등·3등)나 상품 이름을 한 줄씩 적고, 꽝 갯수를 정하면 그것이 돌림판의 칸이 됩니다. 돌릴 때마다 세기(약하게~세게)를 골라 회전수를 바꿀 수 있고, 바늘이 칸 경계의 못에 걸려 넘어갈 듯 말 듯 멈춥니다.</p>`;
+    return;
+  }
   const solo = f.players.length === 1;
   const soloTip = solo ? `<p class="note">혼자 하는 판 — ${soloNote(f.kind)}.</p>` : '';
   if (f.kind === 'balloon' || f.kind === 'dart') {
@@ -2539,6 +2650,13 @@ function bind() {
     else step({ player: parseInt(el.dataset.player, 10) });
   });
   $('stageBar').addEventListener('change', e => { if (e.target.id === 'pickFor') S.pickFor = parseInt(e.target.value, 10); });
+  // 돌림판 — 돌리는 세기
+  $('stage').addEventListener('input', e => {
+    if (e.target.id !== 'wheelPower') return;
+    WH.power = Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 5));
+    const v = $('wheelPowerV');
+    if (v) v.textContent = wheelTurns(WH.power) + '바퀴쯤';
+  });
   $('resultBox').addEventListener('change', async e => {
     const cb = e.target.closest('[data-paid]');
     if (!cb) return;
@@ -2615,6 +2733,7 @@ function bind() {
     if (!b) return;
     S.form.opts[b.dataset.opt] = /^\d+$/.test(b.dataset.v) ? parseInt(b.dataset.v, 10) : b.dataset.v;
     renderLiveOpts();
+    updateCheck();   // 옵션에 따라 자리 수 규칙이 달라지는 놀이가 있다(돌림판)
   });
   $('fLive').addEventListener('change', e => { if (e.target.id === 'fGroup') S.form.opts.group_size = parseInt(e.target.value, 10); });
   $('fLive').addEventListener('input', e => {

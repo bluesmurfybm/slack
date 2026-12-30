@@ -39,6 +39,7 @@ const BV_MIN_PLAYERS = 1;
 const BV_MIN_PLAYERS_KIND = ['race' => 2];
 const BV_MAX_PLAYERS = 30;   // 사다리 한 화면에 그릴 수 있는 만큼
 const BV_BLANK_LABEL = '꽝';
+const BV_WHEEL_MAX   = 36;   // 돌림판의 칸(상품+꽝)은 많아야 이만큼 — 그보다 많으면 글자가 안 보인다
 
 /* ================= 검증 ================= */
 
@@ -118,6 +119,14 @@ function bv_clean_game(array $in, array $members) {
         if ($want < $n) throw new BvError("풍선이 {$want}개라 참가자 {$n}명보다 적습니다. 풍선 갯수를 늘려 주세요");
         if ($qtySum + $g['blank_count'] !== $want) {
             throw new BvError("풍선은 {$want}개인데 상품 {$qtySum}개 + 꽝 {$g['blank_count']}개 = " . ($qtySum + $g['blank_count']) . '개입니다. 갯수를 풍선 수에 맞춰 주세요');
+        }
+    } elseif ($g['kind'] === 'wheel') {
+        // 돌림판 — 칸(상품+꽝)을 참가자 수에 맞추지 않아도 된다. '1등·2등·3등·꽝' 처럼 몇 칸만 두고 모두가 돌릴 수 있다.
+        // 다만 뽑힌 칸을 빼고 돌리는 판은 사람마다 한 칸씩 없어지므로 칸이 참가자 수 이상이어야 한다
+        $sum = $qtySum + $g['blank_count'];
+        if ($sum > BV_WHEEL_MAX) throw new BvError('돌림판의 칸(상품+꽝)은 ' . BV_WHEEL_MAX . '개까지 넣을 수 있습니다');
+        if ($g['opts']['remove'] && $sum < $n) {
+            throw new BvError("뽑힌 칸을 빼고 돌리는 판은 칸이 참가자 수만큼은 있어야 합니다 (칸 {$sum}개 / 참가 {$n}명). 칸을 늘리거나 '뽑힌 칸 그대로 두기'로 바꿔 주세요");
         }
     } elseif ($n === 1) {
         if ($qtySum + $g['blank_count'] > BV_MAX_PLAYERS) throw new BvError('상품과 꽝은 합쳐서 ' . BV_MAX_PLAYERS . '개까지 넣을 수 있습니다');
@@ -203,7 +212,7 @@ function bv_ladder_trace(array $rungs, $rows, $start) {
  *   assign — assign[참가자 순번] = 그 사람이 뽑은 자리 번호
  *   rungs·rows — 사다리일 때만
  */
-function bv_build_result($kind, $playerCount, array $prizes, $blankCount, $cols = null) {
+function bv_build_result($kind, $playerCount, array $prizes, $blankCount, $cols = null, array $opts = []) {
     $slots = bv_shuffle(bv_slots($prizes, $blankCount));
     $n = count($slots);
     if ($playerCount === 1 && $n >= 1) {
@@ -213,6 +222,18 @@ function bv_build_result($kind, $playerCount, array $prizes, $blankCount, $cols 
         $rungs = bv_ladder_rungs($n, $rows);
         $col   = $cols === null ? random_int(0, $n - 1) : (int)$cols[0];
         return ['slots' => $slots, 'assign' => [bv_ladder_trace($rungs, $rows, $col)], 'rungs' => $rungs, 'rows' => $rows, 'cols' => [$col]];
+    }
+    if ($kind === 'wheel' && $n >= 1) {
+        // 돌림판 — 칸 수가 참가자 수와 달라도 된다.
+        //   뽑힌 칸을 빼고 돌리기: 사람마다 서로 다른 칸(남는 칸은 끝까지 안 뽑힌다)
+        //   그대로 두고 돌리기: 돌릴 때마다 모든 칸 가운데 하나 — 같은 칸이 여러 번 나올 수 있다
+        if (empty($opts) || !empty($opts['remove'])) {
+            if ($n < $playerCount) throw new BvError('칸이 참가자 수보다 적습니다');
+            return ['slots' => $slots, 'assign' => array_slice(bv_shuffle(range(0, $n - 1)), 0, $playerCount)];
+        }
+        $assign = [];
+        for ($i = 0; $i < $playerCount; $i++) $assign[] = random_int(0, $n - 1);
+        return ['slots' => $slots, 'assign' => $assign];
     }
     if ($n !== $playerCount) throw new BvError('상품·꽝 갯수가 참가자 수와 맞지 않습니다');
 
@@ -386,7 +407,7 @@ function bv_run_game(PDO $pdo, array $me, $id) {
             // 혼자 하기 — 고른 번호가 있으면 그 줄, 없으면 추첨이 아무 줄이나 준다
             $cols  = count($players) === 1 ? (isset($picks[0]) ? [$picks[0]] : null) : bv_fill_cols($picks, count($players));
         }
-        $result  = bv_build_result($row['kind'], count($players), $prizes, (int)$row['blank_count'], $cols);
+        $result  = bv_build_result($row['kind'], count($players), $prizes, (int)$row['blank_count'], $cols, bv_clean_opts($row['kind'], json_decode((string)$row['opts'], true)));
         bv_store_result($pdo, $row, $players, $result, $me['name'], 'ready');
         $pdo->commit();
     } catch (Throwable $e) {

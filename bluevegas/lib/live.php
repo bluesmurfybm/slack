@@ -83,6 +83,10 @@ function bv_clean_opts($kind, $in) {
             'pick_sec'   => $pick($in['pick_sec'] ?? 8, [5, 8, 12], 8),
         ];
     }
+    if ($kind === 'wheel') {
+        // 돌림판 — 뽑힌 칸을 다음부터 빼고 돌릴지(1, 칸이 점점 줄어든다) 그대로 둘지(0, 같은 것이 또 나올 수 있다)
+        return ['remove' => isset($in['remove']) && !(int)$in['remove'] ? 0 : 1];
+    }
     if ($kind === 'ox') {
         return ['pick_sec' => $pick($in['pick_sec'] ?? 12, [8, 12, 20], 12)] + $robot;
     }
