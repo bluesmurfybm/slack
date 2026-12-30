@@ -326,6 +326,11 @@ function colOf(m, p) { return m && m.cols ? m.cols[p] : p; }
 
 /** 다음에 공개할 사람 — 사다리는 왼쪽 세로줄부터 */
 function nextPlayer(g) {
+  // 이름 돌림판 — 상품마다 돌린다. 이번에 뽑힐 사람(화면에는 멈출 때까지 알리지 않는다)
+  if (g.result && g.result.spins) {
+    for (const sp of g.result.spins) if (!S.rev.has(sp[1])) return sp[1];
+    return -1;
+  }
   const cols = g.result && g.result.cols;
   const order = g.players.map((_, i) => i);
   if (cols) order.sort((a, b) => cols[a] - cols[b]);
@@ -411,6 +416,7 @@ function renderGame() {
     `<span class="tag">${blankText(g)} ${g.blank_count}개</span>`,
     g.hide_prize ? '<span class="tag">상품 가림</span>' : '',
     g.pick_number ? '<span class="tag">번호 고르기</span>' : '',
+    wheelByName(g) ? '<span class="tag">이름 돌림판</span>' : '',
     g.price_only ? '<span class="tag">가격만 표시</span>' : '',
     `<span class="who">${esc(g.creator)} 님이 ${esc(g.created_at)} 에 만듦${g.run_at ? ' · ' + esc(g.run_by) + ' 님이 ' + esc(g.run_at) + ' 에 추첨' : ''}</span>`,
     g.memo ? `<p class="memo">${esc(g.memo)}</p>` : '',
@@ -472,7 +478,11 @@ function stageBarInner(g) {
   const p = nextPlayer(g);
   const stepLabel = { ladder: '다음 사람 ▶', wheel: '돌리기 ▶', card: '아무 카드나 ▶', plinko: '구슬 떨어뜨리기 ▶', slot: '레버 당기기 ▶', balloon: '아무 풍선이나 ▶' }[g.kind];
   const tip = { ladder: '이름을 눌러도 됩니다', card: '카드를 직접 골라도 됩니다', balloon: '풍선을 직접 골라도 됩니다' }[g.kind] || '';
-  bar.innerHTML = `<span class="turn">차례 <b>${esc(g.players[p].name)}</b> <span class="hint">${S.rev.size}/${g.players.length} 공개${tip ? ' · ' + tip : ''}</span></span>
+  const sp = g.result && g.result.spins;
+  const turn = sp
+    ? `이번에 뽑을 것 <b>${esc(slotText(g, g.result.slots[g.result.assign[p]]))}</b> <span class="hint">${sp.filter(x => S.rev.has(x[1])).length + 1}/${sp.length}번째 · 판이 멈춘 곳의 사람이 받습니다</span>`
+    : `차례 <b>${esc(g.players[p].name)}</b> <span class="hint">${S.rev.size}/${g.players.length} 공개${tip ? ' · ' + tip : ''}</span>`;
+  bar.innerHTML = `<span class="turn">${turn}</span>
     <span class="hspace"></span>
     <button class="btn-new" data-act="step">${stepLabel}</button>
     <button class="btn-ghost" data-act="auto">${S.auto ? '■ 멈춤' : '끝까지 자동'}</button>
@@ -516,6 +526,8 @@ function renderResult(g) {
 
 function reveal(g, p) {
   S.rev.add(p);
+  // 이름 돌림판 — 마지막 것까지 뽑았으면 안 뽑힌 사람들도 함께 공개된 것으로 친다
+  if (g.result.spins && g.result.spins.every(sp => S.rev.has(sp[1]))) g.players.forEach((_, i) => S.rev.add(i));
   const slot = g.result.slots[g.result.assign[p]];
   const good = g.purpose === 'pay' ? !!slot.blank : !slot.blank;
   toast(`${g.players[p].name} → ${slotText(g, slot)}${extraAmount(g, slot) ? ' (' + extraAmount(g, slot) + ')' : ''} ${good ? '🎉' : (g.purpose === 'pay' ? '💸' : '😭')}`);
@@ -730,8 +742,18 @@ function wheelRemain(g, m) {
 const WH = { hold: null, power: 0, charging: 0, from: 0, launch: 0, raf: 0 };
 const WHEEL_CATCH = ['없음', '약하게', '보통', '세게'];
 
+/** 이름 돌림판인가 — 판에 사람 이름을 적고, 상품(등수)마다 돌려 받을 사람을 뽑는다 */
+function wheelByName(g) { return g.kind === 'wheel' && !!g.opts && g.opts.face === 'name'; }
+/** 이름 돌림판에서 돌리는 차례 — [자리 번호, 뽑힌 사람]. 추첨 전에는 적은 순서(옵션에 따라 거꾸로)로 자리만 */
+function wheelSpins(g, m) {
+  if (m.live && m.spins) return m.spins;
+  const q = m.slots.filter(s => !s.blank).map((_, i) => [i, -1]);
+  return g.opts.from_last ? q.reverse() : q;
+}
+
 /** 돌림판에 그릴 칸들 — 뽑힌 칸을 빼는 판이면 남은 것만, 아니면 늘 전부 */
 function wheelCells(g, m) {
+  if (wheelByName(g)) return g.players.map((_, i) => i).filter(i => !(m.live && S.rev.has(i)));   // 이름 판 — 아직 안 뽑힌 사람들
   return g.opts && g.opts.remove === 0 ? m.slots.map((_, i) => i) : wheelRemain(g, m);
 }
 /** 그 세기(0~100)로 도는 바퀴 수 — 3바퀴에서 25바퀴까지 */
@@ -782,12 +804,13 @@ function drawWheel(g, m) {
   const pt = (deg, r) => { const t = deg * Math.PI / 180; return [((r || R) * Math.sin(t)).toFixed(2), (-(r || R) * Math.cos(t)).toFixed(2)]; };
   const PAL = ['#ff6b6b', '#ffa94d', '#ffd43b', '#69db7c', '#38d9a9', '#4dabf7', '#748ffc', '#b197fc', '#f783ac'];
   let s = '', ring = '';   // ring — 뽑힌 칸의 금빛 테두리. 다른 칸에 가리지 않게 맨 위에 따로 그린다
+  const nm = wheelByName(g);
   rem.forEach((si, k) => {
-    const slot = m.slots[si], hit = hold && hold.hit === si;
-    const hidden = g.hide_prize && !hit;   // 가린 판 — 뽑힌 칸만 무엇인지 보인다
+    const slot = nm ? { label: g.players[si].name, blank: 0 } : m.slots[si], hit = hold && hold.hit === si;
+    const hidden = !nm && g.hide_prize && !hit;   // 가린 판 — 뽑힌 칸만 무엇인지 보인다
     // 색은 자리 번호에 묶는다 — 한 조각이 빠져도 남은 조각의 색이 바뀌지 않는다. 꽝은 옅은 두 가지 회색을 번갈아
     const fill = !hidden && slot.blank ? (k % 2 ? '#e4e9f4' : '#f1f4fa') : PAL[(hidden ? k : si) % PAL.length];
-    const txt = hidden ? '?' : slotText(g, slot);
+    const txt = hidden ? '?' : nm ? slot.label : slotText(g, slot);
     const fs = M > 20 ? 5.5 : M > 12 ? 7 : M > 6 ? 8.5 : 10;
     s += `<g class="wseg${hold ? (hit ? ' hit' : ' dim') : ''}">`;
     if (M === 1) s += `<circle r="${R}" fill="${fill}"/>`;
@@ -808,7 +831,13 @@ function drawWheel(g, m) {
 
   // 돌리는 사람 목록 — 차례, 그리고 뽑힌 것
   const next = m.live ? nextPlayer(g) : -1;
-  const side = g.players.map((pl, i) => {
+  const side = nm ? wheelSpins(g, m).map((sp, i) => {
+    // 이름 판 — 뽑을 것을 돌리는 차례대로, 그리고 뽑힌 사람
+    const done = m.live && sp[1] >= 0 && S.rev.has(sp[1]), cur = m.live && sp[1] === next;
+    const label = g.hide_prize && !done ? '?' : slotText(g, m.slots[sp[0]]);
+    return `<li class="${done ? 'done hit' : ''}${cur ? ' cur' : ''}${done && g.my_seq === sp[1] ? ' me' : ''}">
+      <i>${i + 1}</i><b title="${esc(label)}">${esc(label)}</b><span>${done ? esc(g.players[sp[1]].name) : cur ? '이번' : '…'}</span></li>`;
+  }).join('') : g.players.map((pl, i) => {
     const done = m.live && S.rev.has(i), slot = done ? m.slots[m.assign[i]] : null;
     return `<li class="${done ? (slot.blank ? 'done blank' : 'done hit') : ''}${i === next ? ' cur' : ''}${g.my_seq === i ? ' me' : ''}">
       <i>${i + 1}</i><b title="${esc(pl.name)}">${esc(pl.name)}</b><span>${done ? esc(slotText(g, slot)) : i === next ? '차례' : '…'}</span></li>`;
@@ -839,7 +868,7 @@ function drawWheel(g, m) {
         <p class="wheel-tip">여러 번 누르거나 꾹 누르고 있으면 세기가 차오릅니다. 손을 떼면 돕니다.</p>
       </div>` : ''}
     </div>
-    <ol class="wheel-side" aria-label="돌리는 사람과 결과">${side}</ol>
+    <ol class="wheel-side${nm ? ' byname' : ''}" aria-label="${nm ? '뽑을 것과 뽑힌 사람' : '돌리는 사람과 결과'}">${side}</ol>
   </div>`;
   wheelGaugeDraw();
 }
@@ -860,7 +889,7 @@ async function animWheel(g, p) {
   }
   const btn = $('stage').querySelector('.wheel-btn');
   if (btn) { btn.disabled = true; btn.textContent = `🎡 ${wheelTurns(power)}바퀴쯤 돕니다`; }
-  const rem = wheelCells(g, m), M = rem.length, k = rem.indexOf(m.assign[p]);
+  const rem = wheelCells(g, m), M = rem.length, k = rem.indexOf(wheelByName(g) ? p : m.assign[p]);
   const wheel = $('wheelG'), pin = $('wheelPin');
   if (!wheel || k < 0) { await sleep(400); return; }
   const done = theta => { WH.hold = { id: g.id, rem, theta, hit: rem[k] }; };
@@ -1266,7 +1295,7 @@ function openForm(src, asCopy) {
     purpose: g ? g.purpose : 'gift',
     players: g ? g.players.map(p => ({ name: p.name, email: p.email || '' })) : [],
     prizes: g ? g.prizes.map(p => ({ label: p.label, amount: p.amount, qty: p.qty })) : [{ label: '', amount: 0, qty: 1 }],
-    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy', teams: 2, banner: '', robot: 0, robot_lv: 'normal', dist: 'mid', balloons: 0, darts: 5, time: 60, remove: 1, catch: 2 }, g && g.opts ? g.opts : {}),
+    opts: Object.assign({ mode: 'all', best_of: 3, group_size: 4, pick_sec: 0, level: 'easy', teams: 2, banner: '', robot: 0, robot_lv: 'normal', dist: 'mid', balloons: 0, darts: 5, time: 60, remove: 1, catch: 2, face: 'prize', from_last: 0 }, g && g.opts ? g.opts : {}),
   };
   $('formTitle').textContent = S.form.id ? '판 고치기' : '새 판 만들기';
   $('formKind').textContent = S.form.id ? '고치는 중' : (asCopy ? '복사' : '새 판');
@@ -1326,14 +1355,19 @@ function formCalc() {
   const rows = f.prizes.filter(p => (p.label.trim() !== '' || p.amount > 0) && p.qty > 0);
   const qty = rows.reduce((a, p) => a + p.qty, 0);
   const sum = rows.reduce((a, p) => a + p.amount * p.qty, 0);
-  const blank = toNum($('fBlank').value), budget = toNum($('fBudget').value), cap = toNum($('fCap').value);
+  const byName = f.kind === 'wheel' && f.opts.face === 'name';   // 이름 돌림판 — 꽝은 '안 뽑힌 사람'이라 저절로 정해진다
+  const blank = byName ? Math.max(0, n - qty) : toNum($('fBlank').value), budget = toNum($('fBudget').value), cap = toNum($('fCap').value);
   const errs = [];
   const min = (S.limits.min_by_kind && S.limits.min_by_kind[f.kind]) || S.limits.min_players;
   if (n < min) errs.push(min > 1 ? `이 놀이는 참가자가 ${min}명 이상이어야 합니다` : '참가자를 한 명 이상 골라 주세요');
   if (n > S.limits.max_players) errs.push(`참가자는 ${S.limits.max_players}명까지입니다`);
   if (!qty) errs.push('상품을 하나 이상 넣어 주세요');
   // 혼자 하는 판은 자리가 몇 개든 된다 — 그 가운데 하나를 받는다
-  if (f.kind === 'wheel') {
+  if (byName) {
+    if (n < 2) errs.push('이름 돌림판은 참가자가 2명 이상이어야 합니다');
+    else if (qty > n) errs.push(`뽑을 것이 ${qty}개라 참가자 ${n}명보다 많습니다 — 한 사람은 한 번만 뽑힙니다`);
+  }
+  else if (f.kind === 'wheel') {
     const maxW = S.limits.max_wheel || 36;
     if (qty + blank > maxW) errs.push(`돌림판의 칸(상품+꽝)은 ${maxW}개까지입니다`);
     else if (f.opts.remove !== 0 && qty + blank < n) errs.push(`뽑힌 칸을 빼고 돌리는 판은 칸이 참가자 수만큼은 있어야 합니다 (칸 ${qty + blank}개 / 참가 ${n}명)`);
@@ -1347,16 +1381,19 @@ function formCalc() {
   if (budget && sum > budget) errs.push(`금액 합이 전체금액을 ${won(sum - budget)} 넘습니다`);
   if (cap && rows.some(p => p.amount > cap)) errs.push('1인 상한액을 넘는 상품이 있습니다');
   if ($('fPriceOnly').checked && rows.some(p => !p.amount)) errs.push('가격만 표시하려면 모든 상품에 금액을 적어 주세요');
-  return { n, qty, sum, blank, budget, cap, errs, dart, target };
+  return { n, qty, sum, blank, budget, cap, errs, dart, target, byName };
 }
 
 function updateCheck() {
   const c = formCalc(), pay = S.form.purpose === 'pay';
   $('fPlayerCount').textContent = c.n + '명';
   $('fCheck').className = 'check ' + (c.errs.length ? 'bad' : 'ok');
-  $('fCheck').innerHTML = `<span>${S.form.kind === 'wheel' ? `돌림판 <b>${c.qty + c.blank}</b>칸 <span class="hint">(참가 ${c.n}명)</span>` : c.dart ? `풍선 <b>${c.target}</b>개 <span class="hint">(참가 ${c.n}명)</span>` : c.n === 1 ? `혼자 하기 — 자리 <b>${c.qty + c.blank}</b>개 가운데 하나` : `참가 <b>${c.n}</b>명`} = ${pay ? '걸림' : '상품'} <b>${c.qty}</b> + ${pay ? '통과' : '꽝'} <b>${c.blank}</b></span>
+  // 이름 돌림판은 꽝 갯수를 적지 않는다 — 참가자에서 뽑을 것을 뺀 나머지
+  $('fBlank').disabled = c.byName; $('fFit').disabled = c.byName;
+  if (c.byName) $('fBlank').value = c.blank;
+  $('fCheck').innerHTML = `<span>${c.byName ? `이름 돌림판 <b>${c.n}</b>명 <span class="hint">(${c.qty}번 돌립니다)</span>` : S.form.kind === 'wheel' ? `돌림판 <b>${c.qty + c.blank}</b>칸 <span class="hint">(참가 ${c.n}명)</span>` : c.dart ? `풍선 <b>${c.target}</b>개 <span class="hint">(참가 ${c.n}명)</span>` : c.n === 1 ? `혼자 하기 — 자리 <b>${c.qty + c.blank}</b>개 가운데 하나` : `참가 <b>${c.n}</b>명`} = ${pay ? '걸림' : '상품'} <b>${c.qty}</b> + ${c.byName ? '안 뽑힘' : pay ? '통과' : '꽝'} <b>${c.blank}</b></span>
     <span>금액 합 <b class="num">${won(c.sum)}</b>${c.budget ? ' / 전체 ' + won(c.budget) + (c.sum < c.budget ? ' <span class="hint">(' + won(c.budget - c.sum) + ' 남음)</span>' : '') : ''}</span>
-    <span class="msg">${c.errs.length ? '⚠ ' + esc(c.errs[0]) : c.n === 1 ? '✓ ' + soloNote(S.form.kind) : '✓ 맞습니다'}</span>`;
+    <span class="msg">${c.errs.length ? '⚠ ' + esc(c.errs[0]) : c.byName ? '✓ 맞습니다' : c.n === 1 ? '✓ ' + soloNote(S.form.kind) : '✓ 맞습니다'}</span>`;
 }
 
 /** 혼자 하는 판에서 무엇을 받게 되는지 — 놀이마다 다르다 */
@@ -1815,15 +1852,33 @@ function renderLiveOpts() {
   box.hidden = !live;
   if (!live) return;
   if (f.kind === 'wheel') {
-    const rm = o.remove !== 0;
-    box.innerHTML = `<h4>돌리는 방식</h4>
+    const rm = o.remove !== 0, nm = o.face === 'name';
+    const catchOpt = `<div class="field"><label>바늘이 못에 걸리는 정도</label><div class="seg">${WHEEL_CATCH.map((t, v) => `<button type="button" data-opt="catch" data-v="${v}" class="${(o.catch == null ? 2 : o.catch) === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>
+      <p class="note">${['못에 걸리지 않고 스르르 멈춥니다.', '가끔 못에 한 번 걸렸다가 넘어가거나 물러납니다.', '느려질수록 못마다 멈칫하고, 자주 못에 걸려 한두 번 밀고 당기다 멈춥니다.', '거의 매번 못에 걸려 여러 번 밀고 당깁니다 — 넘어갈지 말지 끝까지 모릅니다.'][o.catch == null ? 2 : o.catch]} 연출일 뿐 결과는 달라지지 않습니다.</p>`;
+    const face = `<h4>돌림판에 적는 것</h4>
+      <div class="modes">
+        <button type="button" data-opt="face" data-v="prize" class="${nm ? '' : 'on'}"><b>상품·등수</b><i>판에 상품(등수)이 적혀 있고, 사람이 차례로 돌려 자기 것을 뽑습니다.</i></button>
+        <button type="button" data-opt="face" data-v="name" class="${nm ? 'on' : ''}"><b>사람 이름</b><i>판에 참가자 이름이 적혀 있고, 상품(등수)마다 한 번씩 돌려 받을 사람을 뽑습니다.</i></button>
+      </div>`;
+    if (nm) {
+      box.innerHTML = `${face}
+        <h4>뽑는 순서</h4>
+        <div class="modes">
+          <button type="button" data-opt="from_last" data-v="0" class="${o.from_last ? '' : 'on'}"><b>적은 순서대로</b><i>아래 상품의 첫 줄부터 뽑습니다 (1등 → 2등 → 3등).</i></button>
+          <button type="button" data-opt="from_last" data-v="1" class="${o.from_last ? 'on' : ''}"><b>마지막 것부터</b><i>맨 아래 줄부터 거꾸로 뽑습니다 (3등 → 2등 → 1등). 1등이 맨 나중이라 끝까지 긴장됩니다.</i></button>
+        </div>
+        <p class="note">뽑힌 사람은 다음에 돌릴 때 판에서 빠집니다 — 한 사람은 한 번만 뽑힙니다. 뽑을 것은 참가자 수보다 많을 수 없고, 끝까지 안 뽑힌 사람은 ${f.purpose === 'pay' ? '통과' : '꽝'}입니다(갯수는 저절로 정해집니다).</p>
+        ${catchOpt}
+        <p class="muted">아래 <b>상품</b>에 등수(1등·2등·3등)나 상품 이름을 한 줄씩 적으면 그 갯수만큼 돌립니다. 돌릴 때는 단추를 여러 번 누르거나 꾹 눌러 세기를 모읍니다.</p>`;
+      return;
+    }
+    box.innerHTML = `${face}<h4>돌리는 방식</h4>
       <div class="modes">
         <button type="button" data-opt="remove" data-v="1" class="${rm ? 'on' : ''}"><b>뽑힌 칸은 빼고 돌리기</b><i>누가 뽑은 칸은 다음 사람이 돌릴 때 판에서 빠집니다. 칸이 점점 줄어들고, 같은 것이 두 번 나오지 않습니다.</i></button>
         <button type="button" data-opt="remove" data-v="0" class="${rm ? '' : 'on'}"><b>뽑힌 칸 그대로 두기</b><i>판이 줄지 않습니다. 돌릴 때마다 모든 칸 가운데 하나라, 같은 것이 여러 번 나올 수 있습니다.</i></button>
       </div>
       <p class="note">${rm ? '칸(상품+꽝)은 참가자 수만큼은 있어야 합니다. 더 많아도 됩니다 — 남는 칸은 끝까지 안 뽑힙니다.' : '칸 수는 참가자 수와 상관없습니다. 1등·2등·3등·꽝처럼 몇 칸만 두어도 모두가 돌릴 수 있습니다(같은 상품이 여러 명에게 갈 수 있으니 전체금액은 넘을 수 있습니다).'}</p>
-      <div class="field"><label>바늘이 못에 걸리는 정도</label><div class="seg">${WHEEL_CATCH.map((t, v) => `<button type="button" data-opt="catch" data-v="${v}" class="${(o.catch == null ? 2 : o.catch) === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>
-      <p class="note">${['못에 걸리지 않고 스르르 멈춥니다.', '가끔 못에 한 번 걸렸다가 넘어가거나 물러납니다.', '느려질수록 못마다 멈칫하고, 자주 못에 걸려 한두 번 밀고 당기다 멈춥니다.', '거의 매번 못에 걸려 여러 번 밀고 당깁니다 — 넘어갈지 말지 끝까지 모릅니다.'][o.catch == null ? 2 : o.catch]} 연출일 뿐 결과는 달라지지 않습니다.</p>
+      ${catchOpt}
       <p class="muted">아래 <b>상품</b>에 등수(1등·2등·3등)나 상품 이름을 한 줄씩 적고, 꽝 갯수를 정하면 그것이 돌림판의 칸이 됩니다. 돌릴 때는 단추를 여러 번 누르거나 꾹 눌러 세기를 모읍니다(3바퀴쯤에서 25바퀴쯤까지).</p>`;
     return;
   }
