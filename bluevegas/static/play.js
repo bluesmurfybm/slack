@@ -813,20 +813,20 @@ function drawWheel(g, m) {
     const txt = hidden ? '?' : nm ? slot.label : slotText(g, slot);
     const fs = M > 20 ? 5.5 : M > 12 ? 7 : M > 6 ? 8.5 : 10;
     s += `<g class="wseg${hold ? (hit ? ' hit' : ' dim') : ''}">`;
-    if (M === 1) s += `<circle r="${R}" fill="${fill}"/>`;
+    if (M === 1) s += `<circle r="${R}" fill="${fill}"/>${hit ? '' : `<path class="wline" d="M0,0 L0,${-R}"/>`}`;   // 하나 남아도 못(경계)은 하나 있다 — 돌려서 멈춘다
     else {
       const p0 = pt(k * a), p1 = pt((k + 1) * a);
       const d = `M0,0 L${p0[0]},${p0[1]} A${R},${R} 0 ${a > 180 ? 1 : 0} 1 ${p1[0]},${p1[1]} Z`;
       s += `<path d="${d}" fill="${fill}"/>`;
       if (hit) ring = `<path class="whit" d="${d}"/>`;
     }
-    // 마지막 하나 — 판 가득 크게 적는다(가운데는 축에 가리므로 그 위에)
-    if (M === 1) { const t1 = cut(txt, 9), n1 = [...t1].length; s += `<text class="wlast${slot.blank && !hidden ? ' wblank' : ''}" font-size="${n1 <= 3 ? 40 : n1 <= 5 ? 28 : n1 <= 7 ? 21 : 16}" transform="translate(0,-50)">${esc(t1)}</text></g>`; return; }
-    s += `<text class="${slot.blank && !hidden ? 'wblank' : ''}" font-size="${fs}" transform="rotate(${(k + 0.5) * a - 90}) translate(${M === 1 ? 0 : 62},0)${M > 1 && (k + 0.5) * a > 180 ? ' rotate(180)' : ''}">${esc(cut(txt, M > 12 ? 7 : 9))}</text></g>`;
+    // 마지막 하나 — 돌려서 멈추면 판 가득 크게 적는다(가운데는 축에 가리므로 그 위에. 판이 어느 각도로 멈췄든 글자는 똑바로)
+    if (M === 1 && hit) { const t1 = cut(txt, 9), n1 = [...t1].length; s += `<text class="wlast${slot.blank && !hidden ? ' wblank' : ''}" font-size="${n1 <= 3 ? 40 : n1 <= 5 ? 28 : n1 <= 7 ? 21 : 16}" transform="rotate(${(-hold.theta).toFixed(2)})"><tspan class="wpop" x="0" y="-50">${esc(t1)}</tspan></text></g>`; return; }
+    s += `<text class="${slot.blank && !hidden ? 'wblank' : ''}" font-size="${fs}" transform="rotate(${(k + 0.5) * a - 90}) translate(62,0)${M > 1 && (k + 0.5) * a > 180 ? ' rotate(180)' : ''}">${esc(cut(txt, M > 12 ? 7 : 9))}</text></g>`;
   });
   // 칸 경계의 못 — 바늘이 여기에 걸린다
   let pegs = '';
-  if (M > 1) for (let k = 0; k < M; k++) { const q = pt(k * a, 95.5); pegs += `<circle class="wpeg" cx="${q[0]}" cy="${q[1]}" r="${M > 24 ? 1.6 : 2.3}"/>`; }
+  for (let k = 0; k < M; k++) { const q = pt(k * a, 95.5); pegs += `<circle class="wpeg" cx="${q[0]}" cy="${q[1]}" r="${M > 24 ? 1.6 : 2.3}"/>`; }
   // 테두리 전구 — 조각 수와 상관없이 24개
   let bulbs = '';
   for (let i = 0; i < 24; i++) { const q = pt(i * 15, 107); bulbs += `<circle class="wbulb${i % 2 ? ' alt' : ''}" cx="${q[0]}" cy="${q[1]}" r="2.6"/>`; }
@@ -897,7 +897,6 @@ async function animWheel(g, p) {
   const wheel = $('wheelG'), pin = $('wheelPin');
   if (!wheel || k < 0) { await sleep(400); return; }
   const done = theta => { WH.hold = { id: g.id, rem, theta, hit: rem[k] }; };
-  if (M <= 1) { done(0); await sleep(500); return; }   // 마지막 하나는 돌릴 것이 없다
 
   const a = 360 / M, turns = wheelTurns(power);
   const lv = g.opts && g.opts.catch != null ? g.opts.catch : 2;   // 못에 걸리는 정도 0~3

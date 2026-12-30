@@ -285,6 +285,9 @@ button.chip.on:hover{background:var(--cos45);border-color:var(--cos45)}
 .wheel #wheelG path,.wheel #wheelG>circle{stroke:#fff;stroke-width:1.4}
 .wheel .wline{stroke:#fff;stroke-width:2}
 .wheel text{text-anchor:middle;dominant-baseline:central;font-weight:800;fill:#16223b;font-family:var(--sans)}
+/* 마지막 하나 — 멈추면 이름이 커지며 나타난다 */
+.wheel text.wlast{animation:bv-wlast .7s cubic-bezier(.2,1.5,.4,1) both}
+@keyframes bv-wlast{from{opacity:0;font-size:6px}60%{opacity:1}}
 .wheel text.wblank{fill:#8792b0;font-weight:600}
 .wheel .whub{stroke:#fff;stroke-width:2.5}
 .wheel .wstar{fill:#fff}
