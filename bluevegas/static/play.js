@@ -879,7 +879,7 @@ async function animWheel(g, p) {
   const m = model(g), token = S.token;
   // 모은 세기로 돈다. 안 모으고 돌렸으면(위쪽 [돌리기]·끝까지 자동) 적당한 세기를 아무거나
   clearTimeout(WH.launch);
-  const power = WH.charging ? wheelPowerNow() : WH.power >= 1 ? WH.power : 30 + Math.random() * 40;
+  const power = WH.charging ? wheelPowerNow() : WH.power >= 1 ? WH.power : 8 + Math.random() * 12;   // 5~10바퀴쯤
   WH.charging = 0; WH.power = 0;
   // 앞사람이 뽑은 칸은 지금 뺀다(멈춘 뒤에는 그대로 두었다) — 칸이 빠진 판을 잠깐 보여 주고 돌린다
   if (WH.hold) {
