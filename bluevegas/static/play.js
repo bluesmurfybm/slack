@@ -479,7 +479,13 @@ function stageBarInner(g) {
   const stepLabel = { ladder: '다음 사람 ▶', wheel: '돌리기 ▶', card: '아무 카드나 ▶', plinko: '구슬 떨어뜨리기 ▶', slot: '레버 당기기 ▶', balloon: '아무 풍선이나 ▶' }[g.kind];
   const tip = { ladder: '이름을 눌러도 됩니다', card: '카드를 직접 골라도 됩니다', balloon: '풍선을 직접 골라도 됩니다' }[g.kind] || '';
   const sp = g.result && g.result.spins;
-  const turn = sp
+  const fin = g.kind === 'wheel' ? wheelFinale(g) : null;
+  const fslot = q => esc(slotText(g, g.result.slots[g.result.assign[q]]));
+  const turn = fin && sp
+    ? `🏆 마지막 승부 <b>${fslot(fin.top)}</b> <span class="hint">판이 멈춘 곳의 사람이 받습니다${fin.other >= 0 ? ' · 남은 사람은 ' + fslot(fin.other) : ''}</span>`
+    : fin && fin.other >= 0
+    ? `🏆 마지막 승부 <b>${esc(g.players[p].name)}</b> <span class="hint">멈춘 곳을 받고, 남은 칸은 ${esc(g.players[p === fin.top ? fin.other : fin.top].name)} 님에게 갑니다</span>`
+    : sp
     ? `이번에 뽑을 것 <b>${esc(slotText(g, g.result.slots[g.result.assign[p]]))}</b> <span class="hint">${sp.filter(x => S.rev.has(x[1])).length + 1}/${sp.length}번째 · 판이 멈춘 곳의 사람이 받습니다</span>`
     : `차례 <b>${esc(g.players[p].name)}</b> <span class="hint">${S.rev.size}/${g.players.length} 공개${tip ? ' · ' + tip : ''}</span>`;
   bar.innerHTML = `<span class="turn">${turn}</span>
@@ -537,6 +543,25 @@ function reveal(g, p) {
   renderGame();
 }
 
+/** 돌림판의 마지막 승부 — 남은 두 칸이 한 번에 정해진다. 가장 좋은 것을 받은 사람을 크게 축하한다 */
+function revealFinale(g, fin) {
+  S.rev.add(fin.top);
+  if (fin.other >= 0) S.rev.add(fin.other);
+  if (g.result.spins && g.result.spins.every(sp => S.rev.has(sp[1]))) g.players.forEach((_, i) => S.rev.add(i));
+  const slot = g.result.slots[g.result.assign[fin.top]];
+  const party = g.purpose !== 'pay' && !slot.blank;
+  toast(`${party ? '🏆 ' : ''}${g.players[fin.top].name} → ${slotText(g, slot)}${extraAmount(g, slot) ? ' (' + extraAmount(g, slot) + ')' : ''} ${party ? '🎉' : (g.purpose === 'pay' && !slot.blank ? '💸' : '')}`);
+  if (party) {
+    // 빵빠레에 폭죽을 여러 번 — 판을 닫거나 다른 판으로 가면 그만둔다
+    sfx('fanfare');
+    buzz([120, 60, 120, 60, 320]);
+    confetti(240);
+    const token = S.token, id = g.id;
+    [900, 1800, 2700, 3600].forEach((t, i) => setTimeout(() => { if (token === S.token && S.cur === id) confetti(i % 2 ? 220 : 150); }, t));
+  } else sfx(allRevealed(g) ? 'fanfare' : 'lose');
+  renderGame();
+}
+
 /** 한 사람 공개. opt.player(사다리에서 이름을 누름) · opt.card(카드를 직접 고름) */
 async function step(opt) {
   const g = game();
@@ -546,11 +571,13 @@ async function step(opt) {
   if (g.kind === 'ladder' && opt.player != null && !S.rev.has(opt.player)) p = opt.player;
   if (p < 0) return;
   const token = S.token;
+  const fin = g.kind === 'wheel' ? wheelFinale(g) : null;
   S.busy = true;
   try { await ANIM[g.kind](g, p, opt); } catch (e) { /* 연출이 실패해도 결과는 보여 준다 */ }
   if (token !== S.token) return;   // 그 사이 판을 닫았거나 건너뛰었다
   S.busy = false;
   if (g.kind === 'race') { revealRace(g); return; }
+  if (fin) { revealFinale(g, fin); return; }
   reveal(g, p);
 }
 
@@ -756,6 +783,24 @@ function wheelCells(g, m) {
   if (wheelByName(g)) return g.players.map((_, i) => i).filter(i => !(m.live && S.rev.has(i)));   // 이름 판 — 아직 안 뽑힌 사람들
   return g.opts && g.opts.remove === 0 ? m.slots.map((_, i) => i) : wheelRemain(g, m);
 }
+/**
+ * 마지막 승부 — 칸을 빼 가는 판에 두 칸이 남았으면 이번 한 번으로 끝낸다(한 칸 남은 판을 또 돌리지 않는다).
+ * top 은 남은 것 가운데 가장 좋은 것(적은 순서가 앞선 것)을 받는 사람, other 는 나머지를 받는 사람(없으면 -1).
+ * 이름 판은 판이 top 의 이름에 멈춘다 — 무엇을 먼저 뽑는 차례였든 마지막에는 가장 좋은 것의 주인을 뽑는다.
+ * 상품 판은 돌리는 사람이 받을 칸(land)에 멈추고, 남은 칸은 남은 사람에게 간다.
+ */
+function wheelFinale(g) {
+  if (g.kind !== 'wheel' || g.status !== 'done' || !g.result) return null;
+  const m = model(g), nm = wheelByName(g);
+  if (!nm && g.opts && g.opts.remove === 0) return null;
+  if (wheelCells(g, m).length !== 2) return null;
+  const pend = nm ? m.spins.filter(sp => !S.rev.has(sp[1])).map(sp => sp[1]) : g.players.map((_, i) => i).filter(i => !S.rev.has(i));
+  if (!pend.length || pend.length > 2) return null;
+  const rank = p => { const s = m.slots[m.assign[p]]; if (s.blank) return 1e6; const i = g.prizes.findIndex(x => x.label === s.label && x.amount === s.amount); return i < 0 ? 1e5 : i; };
+  let top = pend[0], other = pend.length > 1 ? pend[1] : -1;
+  if (other >= 0 && rank(other) < rank(top)) { const t = top; top = other; other = t; }
+  return { top, other, land: nm ? top : m.assign[nextPlayer(g)] };
+}
 /** 그 세기(0~100)로 도는 바퀴 수 — 3바퀴에서 100바퀴까지. 고르게 늘지 않고 셀수록 훨씬 많이 돈다(절반 세기에 35바퀴쯤) */
 function wheelTurns(power) { return Math.round(3 + 97 * Math.pow(Math.max(0, Math.min(100, power)) / 100, 1.6)); }
 
@@ -833,9 +878,21 @@ function drawWheel(g, m) {
 
   // 돌리는 사람 목록 — 차례, 그리고 뽑힌 것
   const next = m.live ? nextPlayer(g) : -1;
+  const fin0 = m.live && next >= 0 ? wheelFinale(g) : null;   // 다음에 돌리는 것이 마지막 승부인가
+  const finD = hold && hold.fin;                               // 방금 마지막 승부가 끝났다
+  let champ = '';
+  if (finD) {
+    const ts = m.slots[m.assign[finD.top]], party = g.purpose !== 'pay' && !ts.blank;
+    champ = `<div class="wheel-champ${party ? '' : ' plain'}">
+      <small>${party ? '👑 최종 선정 · 축하합니다!' : g.purpose === 'pay' && !ts.blank ? '💸 마지막 걸림' : '마지막 결과'}</small>
+      <b>${esc(g.players[finD.top].name)}</b>
+      <em>${esc(slotText(g, ts))}${extraAmount(g, ts) ? ' · ' + extraAmount(g, ts) : ''}</em>
+      ${finD.other >= 0 ? `<span>${esc(g.players[finD.other].name)} → ${esc(slotText(g, m.slots[m.assign[finD.other]]))}</span>` : ''}
+    </div>`;
+  }
   const side = nm ? wheelSpins(g, m).map((sp, i) => {
     // 이름 판 — 뽑을 것을 돌리는 차례대로, 그리고 뽑힌 사람
-    const done = m.live && sp[1] >= 0 && S.rev.has(sp[1]), cur = m.live && sp[1] === next;
+    const done = m.live && sp[1] >= 0 && S.rev.has(sp[1]), cur = m.live && sp[1] === (fin0 ? fin0.top : next);
     const label = g.hide_prize && !done ? '?' : slotText(g, m.slots[sp[0]]);
     return `<li class="${done ? 'done hit' : ''}${cur ? ' cur' : ''}${done && g.my_seq === sp[1] ? ' me' : ''}">
       <i>${i + 1}</i><b title="${esc(label)}">${esc(label)}</b><span>${done ? esc(g.players[sp[1]].name) : cur ? '이번' : '…'}</span></li>`;
@@ -846,7 +903,7 @@ function drawWheel(g, m) {
   }).join('');
   const canSpin = m.live && next >= 0;
 
-  $('stage').innerHTML = `<div class="wheelbox">
+  $('stage').innerHTML = `<div class="wheelbox${fin0 || finD ? ' finale' : ''}">
     <div class="wheelwrap">
       ${M ? `<svg class="wheel" viewBox="-122 -134 244 278" role="img" aria-label="돌림판">
         <defs>
@@ -863,13 +920,13 @@ function drawWheel(g, m) {
         <circle r="13" fill="url(#bvw-gold)" class="whub"/>
         <path class="wstar" d="M0,-7 L2.1,-2.3 L7,-1.9 L3.2,1.4 L4.4,6.3 L0,3.6 L-4.4,6.3 L-3.2,1.4 L-7,-1.9 L-2.1,-2.3 Z"/>
         <g id="wheelPin"><path class="wpin" d="M-8,-124 Q0,-133 8,-124 L1.2,-92.5 Q0,-90.5 -1.2,-92.5 Z"/><circle class="wpivot" cx="0" cy="-124" r="3.4"/></g>
-      </svg>` : '<div class="wheeldone">🎉 모두 뽑았습니다</div>'}
+      </svg>${champ}` : '<div class="wheeldone">🎉 모두 뽑았습니다</div>'}
     </div>
     <div class="wheel-col">
       ${canSpin ? `<div class="wheel-go">
         <div class="wheel-gauge" title="모은 세기 — 셀수록 여러 바퀴를 오래 돕니다"><i id="wheelGauge"></i><b id="wheelGaugeV"></b></div>
-        <button type="button" class="wheel-btn" data-wheel="go">🎡 판 돌리기 <small>(눌러서 세기 조정)</small></button>
-        <p class="wheel-tip">여러 번 누르거나 꾹 누르고 있으면 세기가 차오릅니다.</p>
+        <button type="button" class="wheel-btn" data-wheel="go">${fin0 ? '🏆 마지막 승부 돌리기' : '🎡 판 돌리기'} <small>(눌러서 세기 조정)</small></button>
+        <p class="wheel-tip">${fin0 ? '<b>두 칸 남았습니다.</b> 이번 한 번으로 끝납니다.<br>' : ''}여러 번 누르거나 꾹 누르고 있으면 세기가 차오릅니다.</p>
       </div>` : ''}
     <ol class="wheel-side${nm ? ' byname' : ''}" aria-label="${nm ? '뽑을 것과 뽑힌 사람' : '돌리는 사람과 결과'}">${side}</ol>
     </div>
@@ -883,6 +940,8 @@ async function animWheel(g, p) {
   clearTimeout(WH.launch);
   const power = WH.charging ? wheelPowerNow() : WH.power >= 1 ? WH.power : 8 + Math.random() * 12;   // 5~10바퀴쯤
   WH.charging = 0; WH.power = 0;
+  const fin = wheelFinale(g);   // 두 칸 남았다 — 마지막 승부
+  if (fin) sfx('drum');
   // 앞사람이 뽑은 칸은 지금 뺀다(멈춘 뒤에는 그대로 두었다) — 칸이 빠진 판을 잠깐 보여 주고 돌린다
   if (WH.hold) {
     WH.hold = null;
@@ -893,10 +952,10 @@ async function animWheel(g, p) {
   }
   const btn = $('stage').querySelector('.wheel-btn');
   if (btn) { btn.disabled = true; btn.textContent = `🎡 ${wheelTurns(power)}바퀴쯤 돕니다`; }
-  const rem = wheelCells(g, m), M = rem.length, k = rem.indexOf(wheelByName(g) ? p : m.assign[p]);
+  const rem = wheelCells(g, m), M = rem.length, k = rem.indexOf(fin ? fin.land : wheelByName(g) ? p : m.assign[p]);
   const wheel = $('wheelG'), pin = $('wheelPin');
   if (!wheel || k < 0) { await sleep(400); return; }
-  const done = theta => { WH.hold = { id: g.id, rem, theta, hit: rem[k] }; };
+  const done = theta => { WH.hold = { id: g.id, rem, theta, hit: rem[k], fin: fin ? { top: fin.top, other: fin.other } : null }; };
 
   const a = 360 / M, turns = wheelTurns(power);
   const lv = g.opts && g.opts.catch != null ? g.opts.catch : 2;   // 못에 걸리는 정도 0~3
@@ -906,7 +965,7 @@ async function animWheel(g, p) {
   const warp = (th, kk) => { const u = th / a, n = Math.floor(u), fr = u - n; return (n + fr - kk * Math.sin(2 * Math.PI * fr) / (2 * Math.PI)) * a; };
   const unwarp = y => { let lo = y - a, hi = y + a; for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (warp(mid, K) < y) lo = mid; else hi = mid; } return (lo + hi) / 2; };
   // 어떻게 멈출까 — 못을 끝내 넘기거나('pass'), 걸렸다가 못 넘고 물러나거나('back'), 칸 한가운데쯤에 순하게 서거나
-  const roll = Math.random(), chance = [0, 0.5, 0.74, 0.92][lv];
+  const roll = Math.random(), chance = fin && lv ? 1 : [0, 0.5, 0.74, 0.92][lv];   // 마지막 승부는 늘 못에 걸려 애를 태운다
   const tease = a < 12 || roll >= chance ? '' : roll < chance * 0.56 ? 'pass' : 'back';
   // f — 바늘이 뽑힌 칸의 어디쯤에 서는가(0 = 이제 막 들어온 쪽의 못, 1 = 다음에 넘어갈 못)
   let f, hold;
