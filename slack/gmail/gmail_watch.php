@@ -15,7 +15,7 @@ require __DIR__ . '/gmail_sync.php';                       // gmail_sync_pass() 
 
 function wlog($m) { echo '[' . date('m-d H:i:s') . "] $m\n"; }
 
-/** 한 번 동기화 — 첫 수집(백필) 중이면 끝날 때까지 이어서 */
+/** 한 번 동기화 — 첫 수집(백필) 중이면 끝날 때까지 이어서. 아직 본문을 안 받은 메일 수를 돌려준다 */
 function watch_sync($why) {
     // MySQL 은 오래(기본 8시간) 쓰지 않은 연결을 끊는다. 밤·주말에 메일이 없으면 다음 동기화가
     // 'server has gone away' 로 계속 실패하고, 데몬은 살아 있어 systemd 재시작도 안 걸린다 → 확인 후 다시 붙는다.
@@ -26,6 +26,15 @@ function watch_sync($why) {
             $r['added'] ?? 0, $r['flag_updated'] ?? 0, $r['deleted'] ?? 0, $r['backfill_remaining'] ?? 0,
             $r['took'] ?? 0, empty($r['ok']) ? ' 오류: ' . ($r['error'] ?? '?') : ''));
     } while (!empty($r['ok']) && ($r['backfill_remaining'] ?? 0) > 0);
+    return (int)($r['body_left'] ?? 0);
+}
+
+/** 본문 미리 받기 한 번(십여 초). 더 받을 것이 있으면 true */
+function watch_warm() {
+    $r = gmail_warm_pass();
+    wlog(sprintf('본문 미리 받기: %d통, 남은 %d통 (%.1fs)%s', $r['filled'], $r['left'], $r['took'] ?? 0,
+        !empty($r['error']) ? ' 오류: ' . $r['error'] : ''));
+    return $r['filled'] > 0 && $r['left'] > 0;
 }
 
 if (!gmail_imap_ready()) {
@@ -65,13 +74,15 @@ while (true) {                                             // 끊기면 자동 �
         if (strpos((string)$cmd('SELECT ' . $q($mb)), 'OK') === false) throw new RuntimeException('메일함 선택 실패');
         $fails = 0;
         // 끊겨 있던 동안(재접속 대기·데몬 정지) 바뀐 것은 푸시가 오지 않는다 — 붙자마자 한 번 맞춘다
-        watch_sync('접속');
+        $warm = watch_sync('접속') > 0;
         $lastSyncAt = time();
         wlog('연결됨 — IDLE 대기');
 
         while (true) {
             $t = 'A' . (++$n);
             fwrite($fp, "$t IDLE\r\n");
+            // 받을 본문이 남았으면 푸시를 2초만 기다려 보고 이어서 받는다 — 본문을 받는 사이사이에도 새 메일이 먼저다
+            stream_set_timeout($fp, $warm ? 2 : 240);
             $changed = false;
             while (true) {
                 $l = fgets($fp, 8192);
@@ -85,15 +96,19 @@ while (true) {                                             // 끊기면 자동 �
                 if (preg_match('/^\* \d+ (EXISTS|EXPUNGE|FETCH)/', $l)) { $changed = true; break; }
                 if (strpos($l, "$t ") === 0) break;        // 서버가 IDLE 종료
             }
+            stream_set_timeout($fp, 240);
             fwrite($fp, "DONE\r\n");
             while (($l = fgets($fp, 8192)) !== false) {    // IDLE 종료 응답 소진
                 if (strpos($l, "$t ") === 0) break;
+                if (preg_match('/^\* \d+ (EXISTS|EXPUNGE|FETCH)/', $l)) $changed = true;   // 끝내는 순간 도착한 푸시도 놓치지 않게
             }
             // 받은편지함 변화(푸시)가 없어도 5분마다 한 번은 맞춘다 — Gmail 웹에서 보낸 답장(보낸편지함)은
             // 받은편지함 푸시가 오지 않아, 이게 없으면 상대가 다시 메일을 보낼 때까지 대화 건수에 안 잡힌다
             if ($changed || time() - $lastSyncAt >= 300) {
-                watch_sync($changed ? '변경 푸시' : '주기');
+                $warm = watch_sync($changed ? '변경 푸시' : '주기') > 0;
                 $lastSyncAt = time();
+            } elseif ($warm) {
+                $warm = watch_warm();
             }
         }
     } catch (Throwable $e) {

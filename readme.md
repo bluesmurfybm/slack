@@ -1228,9 +1228,14 @@ MySQL 하나(`slackapi`)를 portal/slack/gmail이 공유한다. 전부 최초 �
 안전하게(이미 있으면 조용히 무시) 처리하도록 통일돼 있다. **새로 컬럼 추가 마이그레이션을 짤 때
 "확인 후 ALTER" 패턴을 직접 쓰지 말 것** — 페이지 로드 시 여러 AJAX가 동시에 뜨면서 레이스가 난다.
 
-`db()`(slack)·`portal_db()` 의 마이그레이션은 요청마다 돌지 않고 **스키마 파일 내용이 바뀐 뒤 첫 요청에서 한 번만** 돈다
+`db()`(slack)·`portal_db()`·`gmail_ensure_table()` 의 마이그레이션은 요청마다 돌지 않고 **스키마 파일 내용이 바뀐 뒤 한 번만** 돈다
 (`core/schema_once.php`, 표시는 `sync_meta` 의 `schema:*`). 버전 번호를 올릴 필요는 없지만, 스키마를 새 파일로 나누면
 `schema_sig([...])` 목록에 그 파일을 더해야 한다. 표를 손으로 지웠으면 `DELETE FROM sync_meta WHERE k LIKE 'schema:%'` 로 다시 돌린다.
+배포 직후 몇 초는 opcache 가 옛 코드를 돌리므로 그동안은 완료 표시를 남기지 않는다(옛 코드가 새 파일을 '완료' 로 남기면 새 컬럼이 안 생긴다).
+
+Gmail 대화를 열 때(`slack/gmail/index.php?thread=`)는 **DB 만 읽는다.** Gmail 로그인은 1~3초라 읽음 처리·빠진 본문·라벨 최신화는
+화면을 그린 뒤 따로 요청한다. 본문은 동기화 뒤 `gmail_warm_pass()`(감시 데몬, 데몬이 없으면 브라우저가 `gmail_sync.php?warm=1`)가
+미리 받아 둔다. `gmail_sync.php`·`gmail_lib.php` 를 고쳤으면 **감시 데몬(`gmail_watch.php`)을 다시 켜야** 데몬에도 반영된다.
 
 ---
 

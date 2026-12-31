@@ -1298,7 +1298,10 @@ async function pollGmailUnread(){
     if(ok && j.sync_age > GMAIL_STALE_SEC && !gmailSyncing){
       gmailSyncing = true;
       fetch("gmail/gmail_sync.php", {cache:"no-store"}).then(r => r.json()).catch(() => null)
-        .finally(() => { gmailSyncing = false; pollGmailUnread(); });   // 끝나면 바로 숫자 다시
+        .then(s => {
+          gmailSyncing = false; pollGmailUnread();                      // 끝나면 바로 숫자 다시
+          if(s && s.body_left > 0) fetch("gmail/gmail_sync.php?warm=1", {cache:"no-store"}).catch(() => null);   // 본문 미리 받기 1회(십여 초) — Gmail 화면에서 열 때 기다리지 않게
+        });
     }
   }catch(e){ /* 배지는 부가 정보 — 실패하면 다음 주기에 */ }
   gmailPollTimer = setTimeout(pollGmailUnread, GMAIL_POLL_MS);

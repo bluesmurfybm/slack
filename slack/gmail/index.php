@@ -3,8 +3,9 @@
  * Gmail 뷰어 (DB 캐시 방식).
  *  - 목록: gmail_mails 테이블에서 즉시 조회(빠름). IMAP 은 목록에 관여하지 않음.
  *  - 동기화: 페이지 로드 후 JS 가 gmail_sync.php 를 백그라운드 호출(초기 백필은 끝날 때까지 반복).
- *  - 본문: 첫 열람 때만 IMAP 에서 받아 DB 에 저장 → 이후 열람은 DB 에서 즉시.
- *  - 열람 시 Gmail 원본도 읽음(\Seen) 처리 + DB 반영.
+ *  - 대화 열기(?thread=): DB 에 있는 것만 바로 보낸다. Gmail 로그인(1~3초)이 필요한 일은 화면을 그린 뒤 따로 —
+ *    아직 안 받은 본문은 ?bodies=, 읽음(\Seen) 처리는 ?flag=seen, 라벨 최신화는 ?labels=.
+ *  - 본문: 동기화 뒤 미리 받아 둔다(gmail_sync.php?warm=1). 아직 못 받은 메일만 열 때 받아 DB 에 저장.
  */
 $__bwBase = '../';   // slack/ 하위 폴더 페이지 — require_login()/header.php 리다이렉트 경로 계산용
 $__bwCurrent = 'slack';
@@ -35,8 +36,8 @@ function expand_thread_uids($pdo, $acct, array $uids) {
 }
 
 /** 대화의 보낸편지함 사본 — 내가 보낸/전달한 메일. 동기화는 받은편지함만 읽으므로 여기서 합쳐야
- *  Gmail 대화 화면과 같아진다. 목록은 gmail_sent(동기화가 채우는 보낸편지함 캐시)에서 바로 읽고,
- *  본문이 아직 없는 것만 Gmail 에서 받아 캐시한다 — 열 때마다 받으면 한 통에 수 초라 대화 하나에 30초가 넘었다.
+ *  Gmail 대화 화면과 같아진다. gmail_sent(동기화가 채우는 보낸편지함 캐시)에서만 읽는다 — 본문이 아직 없으면
+ *  body_html 을 null 로 돌려주고, 화면이 ?bodies= 로 따로 받는다.
  *  받은편지함에도 있는 사본(나에게 보낸 메일·나를 참조한 메일)은 Gmail 에서 같은 메일이라 같은 대화에서 시각(초)까지 같다
  *  → 그걸로 거른다(목록 건수 쿼리와 같은 기준).
  *  uid=0 으로 돌려준다 → 화면은 받은편지함 uid 로 하는 동작(첨부 링크·읽음·답장 대상)을 건너뛴다. */
@@ -51,30 +52,14 @@ function gmail_sent_in_thread($thrid, array $inboxMails) {
     if (!$rows) return [];
     $inboxAt = [];
     foreach ($inboxMails as $m) $inboxAt[(int)$m['udate']] = 1;
-    $rows = array_values(array_filter($rows, fn($r) => !isset($inboxAt[(int)$r['udate']])));
-    $need = array_filter($rows, fn($r) => $r['body_html'] === null);
-    if ($need) {                                           // 아직 본문을 안 받은 것만 — 보낸편지함 1연결로
-        $g = gmail_cfg();
-        $mb = gmail_sent_folder();
-        $im = $mb !== '' ? @imap_open($g['host'] . $mb, $g['user'], str_replace(' ', '', (string)$g['pass']), OP_READONLY, 1) : false;
-        if ($im) {
-            try {
-                foreach ($rows as &$r) if ($r['body_html'] === null) $r = array_merge($r, gmail_sent_fill($im, $pdo, $acct, $r['uid']));
-                unset($r);
-            } finally {
-                imap_close($im);
-            }
-        }
-    }
-    $myName = gmail_display_name();
     $out = [];
     foreach ($rows as $r) {
-        if ($r['body_html'] === null) continue;            // 이번엔 못 받았다(접속 실패) — 다음에 다시
+        if (isset($inboxAt[(int)$r['udate']])) continue;
         $disp = (string)$r['sender'];
         // 이름 없이 주소만 찍힌 예전 발송분(이 화면에서 보낸 답장 등)은 내 이름을 붙여 Gmail 처럼 표시
-        if ($disp !== '' && strpos($disp, '<') === false && $myName !== '') $disp = $myName . ' <' . $disp . '>';
+        if ($disp !== '' && strpos($disp, '<') === false && ($myName = gmail_display_name()) !== '') $disp = $myName . ' <' . $disp . '>';
         $out[] = ['uid' => 0, 'suid' => (int)$r['uid'], 'subject' => $r['subject'], 'sender' => $disp, 'udate' => (int)$r['udate'], 'seen' => 1,
-                  'body' => (string)$r['body'], 'body_html' => (string)$r['body_html'], 'atts' => $r['atts']];
+                  'body' => (string)$r['body'], 'body_html' => $r['body_html'], 'atts' => $r['atts']];
     }
     return $out;
 }
@@ -141,24 +126,29 @@ function reply_recipients($h, $me, $mode) {
     return [$to, $cc];
 }
 
-/** 답장 대상 계산: 원본 헤더에서 to/cc/제목/스레드 연결 헤더 도출 */
+/** 답장 대상 계산: 원본 헤더에서 to/cc/제목/스레드 연결 헤더 도출.
+ *  헤더는 본문을 받을 때 함께 저장해 둔 것(gmail_mails.hdr)을 쓰고, 없으면 한 번만 받아 저장한다
+ *  — 답장을 누를 때와 보낼 때 각각 Gmail 에 로그인하던 것. */
 function reply_targets($uid, $mode) {
-    [$im, $err] = gmail_open();
-    if (!$im) throw new RuntimeException($err);
-    $msgno = imap_msgno($im, $uid);
-    if ($msgno < 1) { imap_close($im); throw new RuntimeException('원본 메일을 찾을 수 없습니다.'); }
-    $h = imap_headerinfo($im, $msgno);
-    $rawH = imap_fetchheader($im, $msgno);
-    imap_close($im);
+    $q = db()->prepare("SELECT hdr FROM gmail_mails WHERE account = ? AND uid = ?");
+    $q->execute([gmail_owner(), $uid]);
+    $h = json_decode((string)$q->fetchColumn());
+    if (!is_object($h)) {
+        [$im, $err] = gmail_open();
+        if (!$im) throw new RuntimeException($err);
+        $msgno = imap_msgno($im, $uid);
+        if ($msgno < 1) { imap_close($im); throw new RuntimeException('원본 메일을 찾을 수 없습니다.'); }
+        $hdr = gmail_reply_hdr($im, $msgno);
+        imap_close($im);
+        db()->prepare("UPDATE gmail_mails SET hdr = ? WHERE account = ? AND uid = ?")->execute([$hdr, gmail_owner(), $uid]);
+        $h = json_decode($hdr);
+    }
     [$to, $cc] = reply_recipients($h, gmail_owner(), $mode);
-    $subjO = gmail_dec_header($h->subject ?? '');
+    $subjO = (string)$h->subject;
     $subject = preg_match('/^\s*re\s*:/i', $subjO) ? $subjO : 'Re: ' . $subjO;
     // Gmail 스레드 연결 헤더 (In-Reply-To / References)
-    $mid = trim((string)($h->message_id ?? ''));
-    $refs = '';
-    if (preg_match('/^References:[ \t]*(.+(?:\r?\n[ \t].+)*)/mi', $rawH, $m)) {
-        $refs = trim(preg_replace('/\r?\n[ \t]+/', ' ', $m[1]));
-    }
+    $mid = (string)$h->message_id;
+    $refs = (string)$h->refs;
     $extra = [];
     if ($mid !== '') { $extra['In-Reply-To'] = $mid; $extra['References'] = trim($refs . ' ' . $mid); }
     return [$to, $cc, $subject, $extra];
@@ -324,12 +314,14 @@ if (isset($_GET['avatars']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 /* ---------- 읽음/안읽음/별표 일괄 처리: POST ?flag=seen|unseen|star|unstar {uids:[...]}
-     대표 uid 만 와도 대화 전체로 확장, Gmail 원본 플래그도 함께 변경 ---------- */
+     대표 uid 만 와도 대화 전체로 확장, Gmail 원본 플래그도 함께 변경.
+     exact=1 이면 넘어온 uid 만 — 대화를 연 뒤 '화면에 보여 준 메일' 만 읽음으로 할 때(그 사이 온 새 메일은 그대로) ---------- */
 if (isset($_GET['flag']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Content-Type: application/json; charset=utf-8');
     $act = (string)$_GET['flag'];
     $in = json_decode(file_get_contents('php://input'), true) ?: [];
-    $uids = expand_thread_uids($pdo, gmail_owner(), (array)($in['uids'] ?? []));
+    $uids = !empty($in['exact']) ? array_values(array_filter(array_map('intval', (array)($in['uids'] ?? []))))
+                                 : expand_thread_uids($pdo, gmail_owner(), (array)($in['uids'] ?? []));
     if (!$uids || !in_array($act, ['seen', 'unseen', 'star', 'unstar'], true)) {
         echo json_encode(['ok' => false, 'error' => '잘못된 요청']); exit;
     }
@@ -354,7 +346,7 @@ if (isset($_GET['flag']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-/* ---------- (호환) 안읽음 표시: POST ?unseen=1 {uids} — 대화 상세의 안읽음 버튼용 ---------- */
+/* ---------- (호환) 안읽음 표시: POST ?unseen=1 {uids} — 배포 전에 열어 둔 화면의 안읽음 버튼용. 지금 화면은 ?flag=unseen ---------- */
 if (isset($_GET['unseen']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Content-Type: application/json; charset=utf-8');
     $in = json_decode(file_get_contents('php://input'), true) ?: [];
@@ -382,6 +374,12 @@ if (isset($_GET['labels'])) {
         $raw = new GmailRaw();
         $out = ['ok' => true, 'labels' => $raw->labelsOf((int)$_GET['labels']), 'all' => $raw->allLabels()];
         $raw->close();
+        // 대화를 열면 DB 의 라벨을 먼저 보여 준다 — Gmail 에서 바뀐 라벨이 다음에도 옛것으로 뜨지 않게 맞춰 둔다
+        if ($out['labels']) {                              // 빈 값은 메일을 못 찾은 것일 수 있어 건드리지 않는다
+            $names = array_column(array_filter($out['labels'], fn($l) => !$l['system']), 'name');
+            $pdo->prepare("UPDATE gmail_mails SET labels = ? WHERE account = ? AND uid = ?")
+                ->execute([gmail_labels_pack($names), gmail_owner(), (int)$_GET['labels']]);
+        }
         echo json_encode($out, JSON_UNESCAPED_UNICODE);
     } catch (Throwable $e) {
         echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
@@ -417,29 +415,36 @@ if (isset($_GET['label_set']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-/* ---------- 대화(스레드) 조회: ?thread=<uid> — Gmail 처럼 같은 대화를 시간순으로 ---------- */
+/* ---------- 대화(스레드) 조회: ?thread=<uid> — Gmail 처럼 같은 대화를 시간순으로.
+     DB 만 읽는다. 예전에는 안 읽은 메일이면 본문이 이미 있어도 Gmail 에 로그인해 읽음 처리를 끝낸 뒤에야 보냈고,
+     본문이 없는 메일이 대화에 하나라도 있으면 전부 받을 때까지 기다렸다.
+     need: ''=본문 실림, 'load'=DB 에 있지만 커서 나중에(펼칠 때), 'fetch'=아직 Gmail 에서 안 받음 → 화면이 ?bodies= 로 받는다.
+     unseen: 읽음 처리할 uid → 화면이 그린 뒤 ?flag=seen 으로 보낸다 ---------- */
+const THREAD_HTML_BUDGET = 300 * 1024;                     // 접힌 메일의 본문을 함께 싣는 한도(합계) — 넘으면 펼칠 때 받는다
 if (isset($_GET['thread'])) {
     header('Content-Type: application/json; charset=utf-8');
     $uid = (int)$_GET['thread'];
     $acct = gmail_owner();
-    $st = $pdo->prepare("SELECT uid, thrid FROM gmail_mails WHERE account = ? AND uid = ?");
+    $st = $pdo->prepare("SELECT uid, thrid, labels FROM gmail_mails WHERE account = ? AND uid = ?");
     $st->execute([$acct, $uid]);
     $row = $st->fetch(PDO::FETCH_ASSOC);
     if (!$row) { echo json_encode(['ok' => false]); exit; }
     try {
         $thrid = $row['thrid'];
         if ($thrid === null) {                             // 예열 전 첫 열람: Gmail 대화 ID 조회 후 DB 에 캐시
-            $raw = new GmailRaw();
-            $thrid = $raw->thridOf($uid);
-            $uids = $thrid ? $raw->searchThread($thrid) : [];
-            $raw->close();
-            if ($thrid && $uids) {
-                $ph = implode(',', array_fill(0, count($uids), '?'));
-                $pdo->prepare("UPDATE gmail_mails SET thrid = ? WHERE account = ? AND uid IN ($ph)")
-                    ->execute(array_merge([$thrid, $acct], $uids));
-            } else {                                       // 조회 불가 → 0 마킹(매번 재조회 방지)
-                $pdo->prepare("UPDATE gmail_mails SET thrid = 0 WHERE account = ? AND uid = ?")->execute([$acct, $uid]);
-            }
+            try {
+                $raw = new GmailRaw();
+                $thrid = $raw->thridOf($uid);
+                $uids = $thrid ? $raw->searchThread($thrid) : [];
+                $raw->close();
+                if ($thrid && $uids) {
+                    $ph = implode(',', array_fill(0, count($uids), '?'));
+                    $pdo->prepare("UPDATE gmail_mails SET thrid = ? WHERE account = ? AND uid IN ($ph)")
+                        ->execute(array_merge([$thrid, $acct], $uids));
+                } else {                                   // 조회 불가 → 0 마킹(매번 재조회 방지)
+                    $pdo->prepare("UPDATE gmail_mails SET thrid = 0 WHERE account = ? AND uid = ?")->execute([$acct, $uid]);
+                }
+            } catch (Throwable $e) { $thrid = null; }      // Gmail 에 못 붙음 → 이 메일만이라도 보여 준다(다음에 다시 조회)
         }
         if ($thrid) {
             $q = $pdo->prepare("SELECT uid, subject, sender, udate, seen, body, body_html, atts
@@ -452,92 +457,68 @@ if (isset($_GET['thread'])) {
         }
         $mails = $q->fetchAll(PDO::FETCH_ASSOC);
 
-        // 본문 미수집분(+cid 이미지가 깨진 구버전 캐시) 채우기 + 안읽음 → 읽음 (IMAP 1연결로 일괄)
-        $stale = fn($m) => $m['body_html'] === null || strpos((string)$m['body_html'], 'cid:') !== false;
-        foreach ($mails as &$m) if ($stale($m)) $m['body_html'] = null;   // 재수집 대상 표시
-        unset($m);
-        $needB = array_filter($mails, fn($m) => $m['body_html'] === null);
-        $needS = array_filter($mails, fn($m) => !(int)$m['seen']);
-        if ($needB || $needS) {
-            [$im, $err] = gmail_open();
-            if ($im) {
-                foreach ($mails as &$m) {
-                    if ($m['body_html'] !== null) continue;
-                    $msgno = imap_msgno($im, (int)$m['uid']);
-                    if ($msgno >= 1) {
-                        [$plain, $html, $atts] = gmail_extract($im, $msgno);
-                        $m['body'] = gmail_body_text($plain, $html);
-                        $m['body_html'] = ($html !== '') ? gmail_sanitize_html($html) : '';
-                        $m['atts'] = json_encode($atts, JSON_UNESCAPED_UNICODE);
-                        $pdo->prepare("UPDATE gmail_mails SET body = ?, body_html = ?, atts = ? WHERE account = ? AND uid = ?")
-                            ->execute([$m['body'], $m['body_html'], $m['atts'], $acct, $m['uid']]);
-                    } else { $m['body'] = '(메일함에서 찾을 수 없습니다 — 삭제/이동됨)'; $m['body_html'] = ''; }
-                }
-                unset($m);
-                if ($needS) {                              // 대화 열람 = 대화 전체 읽음 (Gmail 과 동일)
-                    $set = implode(',', array_map(fn($m) => (int)$m['uid'], $needS));
-                    imap_setflag_full($im, $set, '\\Seen', ST_UID);
-                    $pdo->exec("UPDATE gmail_mails SET seen = 1 WHERE account = " . $pdo->quote($acct) . " AND uid IN ($set)");
-                }
-                imap_close($im);
-            } elseif ($needB) { echo json_encode(['ok' => false, 'error' => $err]); exit; }
-        }
+        // 대화 열람 = 대화 전체 읽음 (Gmail 과 동일)
+        $unseen = array_values(array_map(fn($m) => (int)$m['uid'], array_filter($mails, fn($m) => !(int)$m['seen'])));
         // 내가 보낸/전달한 메일(보낸편지함 사본)도 대화에 넣어 시간순으로 — Gmail 대화 화면과 같게
         if ($thrid) {
             try { $mails = array_merge($mails, gmail_sent_in_thread($thrid, $mails)); }
             catch (Throwable $e) { /* 실패해도 받은 메일은 그대로 보여 준다 */ }
             usort($mails, fn($a, $b) => (int)$a['udate'] <=> (int)$b['udate']);
         }
-        $out = ['ok' => true, 'subject' => $mails ? $mails[0]['subject'] : '', 'mails' => []];
-        foreach ($mails as $m) {
-            $out['mails'][] = ['uid' => (int)$m['uid'], 'suid' => (int)($m['suid'] ?? 0), 'sender' => $m['sender'],
-                'datef' => $m['udate'] ? date('Y-m-d H:i', $m['udate']) : '',
-                'body' => (string)$m['body'], 'html' => (string)$m['body_html'],
+        $list = [];
+        $left = THREAD_HTML_BUDGET;
+        for ($i = count($mails) - 1; $i >= 0; $i--) {      // 최신부터 — 펼쳐 보이는 마지막 메일은 크기와 상관없이 싣는다
+            $m = $mails[$i];
+            $isLast = ($i === count($mails) - 1);
+            $len = strlen((string)$m['body_html']);
+            $need = gmail_html_missing($m['body_html']) ? 'fetch' : (!$isLast && $len > $left ? 'load' : '');
+            if ($need === '' && !$isLast) $left -= $len;
+            $list[] = ['uid' => (int)$m['uid'], 'suid' => (int)($m['suid'] ?? 0), 'sender' => $m['sender'],
+                'datef' => $m['udate'] ? date('Y-m-d H:i', $m['udate']) : '', 'need' => $need,
+                // HTML 메일의 텍스트 본문은 접힌 줄의 미리보기에만 쓴다 → 앞부분만
+                'body' => $len > 0 ? mb_substr((string)$m['body'], 0, 2000) : (string)$m['body'],
+                'html' => $need === '' ? (string)$m['body_html'] : '',
                 'atts' => $m['atts'] ? (json_decode($m['atts'], true) ?: []) : []];
         }
-        echo json_encode($out, JSON_UNESCAPED_UNICODE);
+        gmail_json_out(['ok' => true, 'subject' => $mails ? $mails[0]['subject'] : '', 'mails' => array_reverse($list), 'unseen' => $unseen,
+            'labels' => $row['labels'] === null ? null : array_values(array_filter(explode('|', $row['labels']), 'strlen'))]);
     } catch (Throwable $e) {
         echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
     }
     exit;
 }
 
-/* ---------- 본문 lazy 로드: ?body=<uid> ---------- */
-if (isset($_GET['body'])) {
-    header('Content-Type: application/json; charset=utf-8');
-    $uid = (int)$_GET['body'];
-    $st = $pdo->prepare("SELECT body, body_html, atts, seen FROM gmail_mails WHERE account = ? AND uid = ?");
-    $st->execute([gmail_owner(), $uid]);
-    $row = $st->fetch(PDO::FETCH_ASSOC);
-    if (!$row) { echo json_encode(['ok' => false]); exit; }
-
-    if (strpos((string)$row['body_html'], 'cid:') !== false) $row['body_html'] = null;   // cid 이미지 깨진 구캐시 재수집
-    $needBody = ($row['body_html'] === null);              // html 미수집(=구버전 캐시 포함)이면 다시 수집
-    $needSeen = ((int)$row['seen'] === 0);
-    if ($needBody || $needSeen) {                          // 필요할 때만 IMAP 접속
-        [$im, $err] = gmail_open();
-        if (!$im && $needBody) { echo json_encode(['ok' => false, 'error' => $err]); exit; }
-        if ($im) {
-            if ($needBody) {
-                $msgno = imap_msgno($im, $uid);
-                if ($msgno >= 1) {
-                    [$plain, $html, $atts] = gmail_extract($im, $msgno);
-                    $row['body'] = gmail_body_text($plain, $html);
-                    $row['body_html'] = ($html !== '') ? gmail_sanitize_html($html) : '';   // ''=plain 전용 표시
-                    $row['atts'] = json_encode($atts, JSON_UNESCAPED_UNICODE);
-                    $pdo->prepare("UPDATE gmail_mails SET body = ?, body_html = ?, atts = ? WHERE account = ? AND uid = ?")
-                        ->execute([$row['body'], $row['body_html'], $row['atts'], gmail_owner(), $uid]);
-                } else { $row['body'] = '(메일함에서 찾을 수 없습니다 — 삭제/이동됨)'; }
+/* ---------- 본문 받기: ?bodies=<받은편지함 uid,…>&sent=<보낸편지함 uid,…>
+     DB 에 있으면 그대로, 없으면 Gmail 에서 받아 저장(폴더마다 1연결). 못 받은 메일은 결과에서 빠지고 error 에 이유 ---------- */
+if (isset($_GET['bodies'])) {
+    $acct = gmail_owner();
+    $ids = fn($s) => array_slice(array_values(array_unique(array_filter(array_map('intval', explode(',', (string)$s))))), 0, 50);
+    $out = []; $error = '';
+    foreach (['gmail_mails' => $ids($_GET['bodies']), 'gmail_sent' => $ids($_GET['sent'] ?? '')] as $table => $uids) {
+        if (!$uids) continue;
+        $isSent = ($table === 'gmail_sent');
+        $q = $pdo->prepare("SELECT uid, body, body_html, atts FROM $table WHERE account = ? AND uid IN (" . implode(',', $uids) . ")");
+        $q->execute([$acct]);
+        $im = null;                                        // null=아직 안 붙음, false=접속 실패
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if (gmail_html_missing($r['body_html'])) {
+                if ($im === null) {
+                    $mb = $isSent ? gmail_sent_folder() : null;
+                    [$im, $err] = $mb === '' ? [null, '보낸편지함을 찾을 수 없습니다.'] : gmail_open($mb);
+                    if (!$im) { $im = false; $error = (string)$err; }
+                }
+                if (!$im) continue;
+                try {
+                    $new = $isSent ? gmail_sent_fill($im, $pdo, $acct, $r['uid']) : gmail_fill_body($im, $pdo, $acct, $r['uid']);
+                } catch (Throwable $e) { $error = $e->getMessage(); continue; }   // 한 통이 잘못돼도 나머지는 보여 준다
+                $r = ($new ?? ['body' => '(메일함에서 찾을 수 없습니다 — 삭제/이동됨)', 'body_html' => '', 'atts' => '[]']) + $r;
             }
-            if ($needSeen) {                               // Gmail 원본도 읽음 처리
-                imap_setflag_full($im, (string)$uid, '\\Seen', ST_UID);
-                $pdo->prepare("UPDATE gmail_mails SET seen = 1 WHERE account = ? AND uid = ?")->execute([gmail_owner(), $uid]);
-            }
-            imap_close($im);
+            $out[] = [$isSent ? 'suid' : 'uid' => (int)$r['uid'], 'body' => (string)$r['body'], 'html' => (string)$r['body_html'],
+                      'atts' => $r['atts'] ? (json_decode($r['atts'], true) ?: []) : []];
         }
+        if ($im) imap_close($im);
     }
-    echo json_encode(['ok' => true, 'body' => (string)$row['body'], 'html' => (string)$row['body_html'],
-                      'atts' => $row['atts'] ? (json_decode($row['atts'], true) ?: []) : []], JSON_UNESCAPED_UNICODE);
+    gmail_json_out(['ok' => true, 'mails' => $out, 'error' => $error]);
     exit;
 }
 
@@ -672,15 +653,14 @@ $to   = min($count, $from + count($rows) - 1);
 
 /* ---------- 부분 갱신: ?partial=1 — 실시간 푸시 시 목록 영역만 교체(전체 새로고침 없음) ---------- */
 if (isset($_GET['partial'])) {
-    header('Content-Type: application/json; charset=utf-8');
-    echo json_encode([
+    gmail_json_out([
         'ok'    => true,
         'empty' => !$rows,
         'list'  => rows_html($rows, $unreadFirst, $unreadCnt),
         'pager' => pager_html($pg),
         'meta'  => number_format($count) . '개 중 ' . number_format($from) . '–' . number_format($to)
                  . ' · 동기화 ' . (substr((string)$lastSync, 11, 5) ?: $lastSync),
-    ], JSON_UNESCAPED_UNICODE);
+    ]);
     exit;
 }
 
@@ -786,7 +766,7 @@ function rows_html($rows, $unreadFirst, $unreadCnt) {
 <?php require_once __DIR__ . '/../../core/pwa.php'; echo pwa_head_tags('../../'); ?>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">   <!-- 제목 글꼴뿐 — 늦어도 화면을 막지 않게 -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
 <?php /* 업무 현황판(lists.php)과 같은 CSS — 머리말(제목·업무 탭·Gmail 탭)이 똑같이 보이게. 수정 시각으로 캐시 무효화.
          이 페이지는 다크 모드를 아직 지원하지 않아 html.light 로 밝은 색에 고정한다. */
@@ -1248,14 +1228,24 @@ function msgContent(m){
     f.className = "mail-frame";
     f.setAttribute("sandbox", "allow-same-origin allow-popups");   // 스크립트 차단, 링크 새 탭 허용
     box.appendChild(f);
-    f.addEventListener("load", () => {
-      const resize = () => {
-        try {
-          f.style.height = "0px";              // 먼저 0 으로 줄여야 축소 시에도 실제 내용 높이가 측정됨
-          const h = f.contentDocument.documentElement.scrollHeight;
-          f.style.height = Math.min(h + 20, window.innerHeight * 0.75) + "px";
-        } catch (e) { f.style.height = "60vh"; }
-      };
+    const resize = () => {
+      try {
+        f.style.height = "0px";                // 먼저 0 으로 줄여야 축소 시에도 실제 내용 높이가 측정됨
+        const h = f.contentDocument.documentElement.scrollHeight;
+        f.style.height = Math.min(h + 20, window.innerHeight * 0.75) + "px";
+      } catch (e) { f.style.height = "60vh"; }
+    };
+    // 이미지가 하나씩 도착할 때: 늘리기만 한다(0 으로 줄였다 재면 읽던 위치가 튄다)
+    const grow = () => {
+      try {
+        const r = f.contentDocument.documentElement;
+        if (r.scrollHeight > r.clientHeight) f.style.height = Math.min(r.scrollHeight + 20, window.innerHeight * 0.75) + "px";
+      } catch (e) { /* 닫힌 뒤 도착한 이미지 */ }
+    };
+    let ready = false;
+    const setup = () => {
+      if (ready) return;
+      ready = true;
       // Gmail 식 인용 접기: 답장에 딸려온 이전 대화(gmail_quote/blockquote)를 ⋯ 뒤로 숨김.
       // iframe 내부는 스크립트 차단이라 부모(같은 출처)에서 DOM 을 조작한다.
       try {
@@ -1274,10 +1264,20 @@ function msgContent(m){
         d.querySelectorAll("img").forEach(im => {
           im.style.cursor = "zoom-in";
           im.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); glbOpen(im.src, im.alt || "image"); });
+          if (!im.complete) im.addEventListener("load", grow);
         });
       } catch (e) { /* 접기 실패해도 본문 표시는 유지 */ }
       resize();
-    });
+    };
+    // iframe 의 load 는 메일 속 외부 이미지까지 다 받아야 온다 — 느린 이미지 하나 때문에 그동안 본문이 짧게 잘려 보였다.
+    // 글이 다 읽힌 순간(readyState)에 먼저 높이를 맞추고, 이미지는 도착하는 대로 늘린다.
+    const t0 = Date.now();
+    const timer = setInterval(() => {
+      const d = f.contentDocument;
+      if (d && d.URL === "about:srcdoc" && d.readyState !== "loading") { clearInterval(timer); setup(); }
+      else if (Date.now() - t0 > 30000) clearInterval(timer);
+    }, 25);
+    f.addEventListener("load", () => { clearInterval(timer); if (ready) grow(); else setup(); });
     f.srcdoc = `<style>
       body{margin:0;padding:8px 24px 14px;font:13px/1.55 -apple-system,'Malgun Gothic',sans-serif;color:#202124;word-break:break-word}
       img{max-width:100%;height:auto} table{max-width:100%}
@@ -1331,6 +1331,28 @@ function msgContent(m){
   }
   return box;
 }
+/* 아직 안 실린 본문(m.need) 받기 — 다 받았으면 true. 같은 메일을 두 번 묻지 않게 진행 중인 요청을 메일에 달아 둔다 */
+function loadBodies(ms){
+  const all = ms.filter(m => m.need && !m._req);
+  for (let i = 0; i < all.length; i += 40) {               // 서버가 한 번에 받는 수(50)를 넘지 않게
+    const todo = all.slice(i, i + 40);
+    const req = (async () => {
+      const q = (list, k) => list.map(m => m[k]).join(",");
+      try {
+        const j = await (await fetch("?bodies=" + q(todo.filter(m => m.uid), "uid") + "&sent=" + q(todo.filter(m => !m.uid), "suid"))).json();
+        (j.mails || []).forEach(r => {
+          const m = todo.find(x => r.uid ? x.uid === r.uid : !x.uid && x.suid === r.suid);
+          if (!m) return;
+          m.body = r.body; m.html = r.html; m.atts = r.atts; m.need = "";
+          if (m._snip) m._snip();
+        });
+      } catch (e) { /* 못 받은 메일은 need 가 남아 아래에서 false */ }
+      todo.forEach(m => { m._req = null; });
+    })();
+    todo.forEach(m => { m._req = req; });
+  }
+  return Promise.all(ms.map(m => m._req)).then(() => ms.every(m => !m.need));
+}
 /* 메일 1건 블록 — expanded=false 면 한 줄(이름+미리보기+날짜)로 접힘, 클릭 시 펼침 (Gmail 동일) */
 function buildMsg(m, expanded){
   const box = document.createElement("div"); box.className = "msg" + (expanded ? "" : " collapsed");
@@ -1344,7 +1366,8 @@ function buildMsg(m, expanded){
   who.appendChild(nm);
   if (sp.email) { const em = document.createElement("span"); em.className = "em"; em.textContent = "<" + sp.email + ">"; who.appendChild(em); }
   const sn = document.createElement("span"); sn.className = "snippet";
-  sn.textContent = splitQuotedText(m.body || "")[0].replace(/\s+/g, " ").slice(0, 140);
+  m._snip = () => { sn.textContent = splitQuotedText(m.body || "")[0].replace(/\s+/g, " ").slice(0, 140); };
+  m._snip();
   who.appendChild(sn);
   const dt = document.createElement("span"); dt.className = "det-date"; dt.textContent = m.datef || "";
   meta.appendChild(av); meta.appendChild(who); meta.appendChild(dt);
@@ -1352,7 +1375,21 @@ function buildMsg(m, expanded){
   const cont = document.createElement("div"); cont.className = "msg-body";
   box.appendChild(cont);
   let built = false;
-  const render = () => { if (!built) { cont.appendChild(msgContent(m)); built = true; } };
+  const render = async () => {
+    if (built) return;
+    built = true;
+    if (m.need) {
+      cont.innerHTML = '<div class="mail-load">본문을 불러오는 중…</div>';
+      if (!(await loadBodies([m]))) {
+        built = false;
+        cont.innerHTML = '<div class="mail-load">(본문을 가져오지 못했습니다) <a href="#">다시 시도</a></div>';
+        cont.querySelector("a").addEventListener("click", e => { e.preventDefault(); render(); });
+        return;
+      }
+      cont.innerHTML = "";
+    }
+    cont.appendChild(msgContent(m));
+  };
   box._setCollapsed = c => { if (!c) render(); box.classList.toggle("collapsed", c); };   // 일괄 펼치기/접기용
   if (expanded) render();
   meta.addEventListener("click", e => {                    // 헤더 클릭으로 접기/펼치기 토글
@@ -1446,17 +1483,16 @@ function buildThread(mail, body, j){
   unBtn.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/></svg>안읽음';
   unBtn.addEventListener("click", async e => {
     e.stopPropagation();
-    unBtn.disabled = true; unBtn.textContent = "처리 중…";
-    try {
-      const r = await (await fetch("?unseen=1", {method: "POST", headers: {"Content-Type": "application/json"},
-                        body: JSON.stringify({uids: j.mails.map(m => m.uid).filter(Boolean)})})).json();
-      if (!r.ok) { unBtn.textContent = "실패"; unBtn.disabled = false; return; }
-      // 목록 행 안읽음 표시 + 대화 닫기 (다시 열면 Gmail 처럼 읽음 처리됨)
-      j.mails.forEach(m => { const row = document.querySelector(`.mail[data-uid="${m.uid}"]`); if (row) row.classList.add("unread"); });
-      mail.classList.add("unread");
-      mail.classList.remove("open");
-      delete body.dataset.loaded;                          // 다음 열람 때 새로 로드(재읽음 처리 포함)
-    } catch (err) { unBtn.textContent = "실패"; unBtn.disabled = false; }
+    // 목록 행 안읽음 표시 + 대화 닫기 (다시 열면 Gmail 처럼 읽음 처리됨) — Gmail 반영(1~3초)은 기다리지 않고, 실패하면 되돌린다
+    const rows = [mail, ...j.mails.map(m => document.querySelector(`.mail[data-uid="${m.uid}"]`)).filter(Boolean)];
+    rows.forEach(r => r.classList.add("unread"));
+    mail.classList.remove("open");
+    delete body.dataset.loaded;                            // 다음 열람 때 새로 로드(재읽음 처리 포함)
+    // 열 때 보낸 읽음 처리가 뒤늦게 끝나 안읽음을 덮지 않게 순서를 지킨다
+    const req = mail._unseenReq = Promise.resolve(mail._seenReq).then(() => flagOp("unseen", j.mails.map(m => m.uid).filter(Boolean)));
+    const ok = await req;
+    if (mail._unseenReq === req) mail._unseenReq = null;
+    if (!ok) { rows.forEach(r => r.classList.remove("unread")); flagFailed(); }
   });
   h.appendChild(unBtn);
   if (boxes.length > 1) {                                  // 대화 전체 한 번에 펼치기/접기
@@ -1468,6 +1504,7 @@ function buildThread(mail, body, j){
     btn.addEventListener("click", e => {
       e.stopPropagation();
       allOpen = !allOpen;
+      if (allOpen) loadBodies(j.mails);                    // 빠진 본문은 한 번에 — 아래에서 하나씩 묻지 않게
       boxes.forEach(b => b._setCollapsed(!allOpen));
       setLabel(allOpen);
     });
@@ -1494,6 +1531,16 @@ function buildThread(mail, body, j){
   body.appendChild(foot);
   // 대화에 포함된 다른 목록 행들도 읽음 표시로
   j.mails.forEach(m => { const r = document.querySelector(`.mail[data-uid="${m.uid}"]`); if (r) r.classList.remove("unread"); });
+  // 여기부터는 Gmail 로그인이 필요한 일(1~3초) — 화면을 그린 뒤 따로 한다
+  const undo = mail._unseenReq;                            // '안읽음' 이 아직 가는 중에 다시 열었다 → 그게 끝난 뒤 전부 읽음으로
+  const unseen = undo ? j.mails.map(m => m.uid).filter(Boolean) : (j.unseen || []);
+  if (unseen.length) mail._seenReq = Promise.resolve(undo).then(() => flagOp("seen", unseen, true));
+  const shown = j.mails[j.mails.length - 1];               // 펼친 메일의 본문이 먼저, 접힌 메일들은 그 뒤에 묶어서
+  const rest = j.mails.filter(m => m.need === "fetch" && m !== shown).reverse();
+  if (rest.length) (async () => {
+    if (shown.need && !(await loadBodies([shown]))) return;
+    for (let i = 0; i < rest.length; i += 20) if (!(await loadBodies(rest.slice(i, i + 20)))) return;
+  })();
 }
 /* 행 이벤트 바인딩 — 초기 렌더와 부분 갱신(refreshList) 후 공용 */
 function bindRows(scope){
@@ -1508,7 +1555,7 @@ function bindRows(scope){
     const j = await (await fetch("?thread=" + mail.dataset.uid)).json();
     if (!j.ok || !j.mails.length) { body.innerHTML = '<div class="mail-load">(본문을 가져오지 못했습니다)</div>'; delete body.dataset.loaded; return; }
     buildThread(mail, body, j);               // 열람 = 대화 전체 읽음 처리(Gmail 동일)
-    loadLabels(mail, body);                    // 라벨은 본문 뒤에 비동기로
+    loadLabels(mail, body, j.labels);          // 라벨은 본문 뒤에 비동기로
   } catch (e) { body.innerHTML = '<div class="mail-load">(본문을 가져오지 못했습니다)</div>'; delete body.dataset.loaded; }
 }));
 // 별표 클릭 (즉시 화면 + Gmail 반영)
@@ -1542,15 +1589,19 @@ function labelColor(name){
   let h = 0; for (let i = 0; i < name.length; i++) h = (h*31 + name.charCodeAt(i)) >>> 0;
   return [`hsl(${h%360} 60% 92%)`, `hsl(${h%360} 45% 32%)`];
 }
-async function loadLabels(mail, body){
+const ALL_LABELS = <?= json_encode($allLabels, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>;
+/* saved = DB 에 저장된 사용자 라벨(null=아직 없음) — 바로 보여 주고, Gmail 에서 받은 최신 라벨로 바꾼다 */
+async function loadLabels(mail, body, saved){
   let box = body.querySelector(".labels");
   if (!box) { box = document.createElement("div"); box.className = "labels"; body.appendChild(box); }
-  box.innerHTML = '<span class="lb-t">🏷️ 라벨:</span><span class="lb-busy">불러오는 중…</span>';
+  if (saved) renderLabels(mail, box, saved.map(n => ({name: n, system: false})), ALL_LABELS);
+  else box.innerHTML = '<span class="lb-t">🏷️ 라벨:</span><span class="lb-busy">불러오는 중…</span>';
+  const fail = () => { const b = box.querySelector(".lb-busy"); if (!saved && b) b.textContent = "(라벨 조회 실패)"; };
   try {
     const j = await (await fetch("?labels=" + mail.dataset.uid)).json();
-    if (!j.ok) { box.querySelector(".lb-busy").textContent = "(라벨 조회 실패)"; return; }
-    renderLabels(mail, box, j.labels, j.all);
-  } catch (e) { box.querySelector(".lb-busy").textContent = "(라벨 조회 실패)"; }
+    if (!j.ok) { fail(); return; }
+    if (!box._edited) renderLabels(mail, box, j.labels, j.all);   // 그 사이 라벨을 바꿨으면 그쪽 결과가 맞다
+  } catch (e) { fail(); }
 }
 function renderLabels(mail, box, labels, all){
   box.innerHTML = '<span class="lb-t">🏷️ 라벨:</span>';
@@ -1578,6 +1629,7 @@ function renderLabels(mail, box, labels, all){
   }
 }
 async function setLabel(mail, box, label, add, all){
+  box._edited = true;
   const busy = document.createElement("span"); busy.className = "lb-busy"; busy.textContent = "적용 중…";
   box.appendChild(busy);
   try {
@@ -1590,14 +1642,16 @@ async function setLabel(mail, box, label, add, all){
 
 /* ---- 별표 토글: 클릭 즉시 화면+Gmail 반영 (새로고침 없음) ---- */
 const STAR_FILTER = <?= $starF ? 'true' : 'false' ?>;
-async function flagOp(act, uids){
+/* exact = 넘긴 uid 만(대화 전체로 넓히지 않음). keepalive: 바로 다른 화면으로 가도 요청은 끝까지 간다 */
+async function flagOp(act, uids, exact){
   try {
-    const j = await (await fetch("?flag=" + act, {method: "POST", headers: {"Content-Type": "application/json"},
-                      body: JSON.stringify({uids})})).json();
+    const j = await (await fetch("?flag=" + act, {method: "POST", keepalive: true, headers: {"Content-Type": "application/json"},
+                      body: JSON.stringify({uids, exact: exact ? 1 : 0})})).json();
     return !!j.ok;
   } catch (e) { return false; }
 }
-/* 행 하나에 플래그 결과를 DOM 에 바로 반영. 별표만 필터에서 해제되면 행 제거 */
+function flagFailed(){ bar.textContent = "Gmail 에 반영하지 못해 되돌렸습니다 — 잠시 뒤 다시 해 보세요."; bar.classList.add("show"); }
+/* 행 하나에 플래그 결과를 DOM 에 바로 반영 */
 function applyFlag(row, act){
   const st = row.querySelector(".star");
   if (act === "seen")   row.classList.remove("unread");
@@ -1606,7 +1660,6 @@ function applyFlag(row, act){
   if (act === "unstar") {
     row.classList.remove("starred");
     if (st) st.textContent = "☆";
-    if (STAR_FILTER) row.remove();                         // ★ 필터 중 해제 → 목록에서 즉시 제거
   }
 }
 /* (별표 클릭 바인딩은 bindRows() 안으로 이동 — 부분 갱신 후 재바인딩되도록) */
@@ -1634,19 +1687,30 @@ document.getElementById("bulk-x").addEventListener("click", () => {
   bulkRefresh();
 });
 bulkbar.querySelectorAll("button[data-act]").forEach(b => b.addEventListener("click", async () => {
-  const uids = selUids();
+  const uids = selUids(), act = b.dataset.act;
   if (!uids.length) return;
-  b.disabled = true;
-  const ok = await flagOp(b.dataset.act, uids);
-  b.disabled = false;
-  if (!ok) { const t = b.textContent; b.textContent = "실패"; setTimeout(() => b.textContent = t, 1500); return; }
-  // 새로고침 없이 선택된 행들에 바로 반영
-  document.querySelectorAll(".rchk:checked").forEach(c => {
-    const row = c.closest(".mail");
+  // 선택된 행들에 바로 반영하고 Gmail 반영(1~3초)은 뒤에서 — 실패하면 원래 상태로 되돌린다
+  const rows = [...document.querySelectorAll(".rchk:checked")].map(c => {
+    const row = c.closest(".mail"), was = {unread: row.classList.contains("unread"), starred: row.classList.contains("starred")};
     c.checked = false;
-    applyFlag(row, b.dataset.act);
+    applyFlag(row, act);
+    return {row, was};
   });
   bulkRefresh();
+  if (await flagOp(act, uids)) {
+    uids.forEach(u => {                                    // 기다리는 사이 목록이 새로 그려졌을 수 있어 지금 있는 행에 한 번 더
+      const row = document.querySelector(`.mail[data-uid="${u}"]`);
+      if (!row) return;
+      if (act === "unstar" && STAR_FILTER) row.remove();   // ★ 필터 중 해제 → 목록에서 제거
+      else applyFlag(row, act);
+    });
+    return;
+  }
+  rows.forEach(({row, was}) => {
+    applyFlag(row, was.unread ? "unseen" : "seen");
+    applyFlag(row, was.starred ? "star" : "unstar");
+  });
+  flagFailed();
 }));
 
 /* ---- 이미지 라이트박스 모달: 본문 이미지·이미지 첨부 확대 (휠 줌/드래그 팬/더블클릭) ---- */
@@ -1749,6 +1813,19 @@ async function refreshList(){
     return true;
   } catch (e) { return false; }
 }
+/* ---- 본문 미리 받기: 동기화 뒤 아직 본문이 없는 메일을 조금씩 받아 둔다 — 열 때 Gmail 을 기다리지 않게.
+   서버가 한 번에 십여 초씩만 하고 남은 수를 알려 준다. 감시 데몬이 받고 있으면 서버가 건너뛴다. ---- */
+let warming = false;
+async function warm(){
+  if (warming) return;
+  warming = true;
+  try {
+    let j;
+    do { j = await (await fetch("gmail_sync.php?warm=1", {cache: "no-store"})).json(); }
+    while (j.ok && j.filled > 0 && j.left > 0 && !document.hidden);
+  } catch (e) { /* 다음 동기화 때 이어서 */ }
+  warming = false;
+}
 const syncBtn = document.getElementById("syncbtn");
 let syncing = false;
 async function sync(manual){
@@ -1769,6 +1846,7 @@ async function sync(manual){
       sync(manual);                            // 다음 청크
       return;
     }
+    if (j.body_left > 0) warm();
     if (j.added > 0 || j.flag_updated > 0 || (j.deleted || 0) > 0) {
       if (manual) { if (!(await refreshList())) location.reload(); return; }   // 수동: 목록만 즉시 교체
       const busy = document.querySelector(".mail.open") || document.querySelector(".compose");
