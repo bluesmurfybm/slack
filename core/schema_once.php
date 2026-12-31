@@ -12,7 +12,26 @@
 
 /** 스키마 파일들의 내용 표시 */
 function schema_sig(array $files) {
-    return md5(implode('', array_map('md5_file', $files)));
+    $sig = md5(implode('', array_map('md5_file', $files)));
+    $GLOBALS['schema_sig_files'][$sig] = $files;           // schema_mark_ready() 가 이 파일들의 수정 시각을 본다
+    return $sig;
+}
+
+/**
+ * 지금 돌고 있는 코드가 디스크의 이 파일들과 같은가.
+ *  배포 직후 몇 초 동안은 opcache 가 옛 코드를 그대로 돌리고(revalidate_freq, 기본 2초), 상시 도는 감시 데몬은
+ *  다시 켤 때까지 옛 코드다. 이때 디스크 내용으로 '준비 끝' 을 남기면 새 컬럼이 안 생긴 채 완료로 남는다.
+ *  → 이 요청(데몬은 프로세스)이 시작하기 전에 이미 바뀌어 있던 파일일 때만 같다고 본다.
+ */
+function schema_code_is_current(array $files) {
+    $margin = 1;
+    if (ini_get('opcache.enable') && PHP_SAPI !== 'cli') {
+        if (!ini_get('opcache.validate_timestamps')) return false;   // 언제 읽은 코드인지 알 수 없다 → 매번 준비를 돌린다(느리지만 안전)
+        $margin += (int)ini_get('opcache.revalidate_freq');
+    }
+    clearstatcache();
+    foreach ($files as $f) if ((int)filemtime($f) >= (int)$_SERVER['REQUEST_TIME'] - $margin) return false;
+    return true;
 }
 
 /** 이 표시로 이미 준비를 마쳤는가. sync_meta 가 아직 없는 새 DB 면 false */
@@ -26,8 +45,10 @@ function schema_is_ready($pdo, $name, $sig) {
     }
 }
 
-/** 준비를 끝까지 마친 뒤에 부른다 — 중간에 실패하면 표시가 남지 않아 다음 요청이 다시 돈다 */
+/** 준비를 끝까지 마친 뒤에 부른다 — 중간에 실패하면 표시가 남지 않아 다음 요청이 다시 돈다.
+ *  옛 코드로 돌았을 수 있으면 남기지 않는다(배포 뒤 몇 초간의 요청) — 다음 요청이 다시 돌고 그때 남긴다. */
 function schema_mark_ready($pdo, $name, $sig) {
+    if (!schema_code_is_current($GLOBALS['schema_sig_files'][$sig] ?? [])) return;
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `sync_meta` (
             `k` VARCHAR(64)  NOT NULL,
