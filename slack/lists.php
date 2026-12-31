@@ -26,7 +26,7 @@ header('Pragma: no-cache');
 <?php require_once __DIR__ . '/../core/pwa.php'; echo pwa_head_tags('../'); ?>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">   <!-- 제목 글꼴뿐 — 늦어도 화면을 막지 않게 -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
 <link rel="stylesheet" href="styles/header.css?v=<?= filemtime(__DIR__ . '/styles/header.css') ?>">
 <link rel="stylesheet" href="styles/common.css?v=<?= filemtime(__DIR__ . '/styles/common.css') ?>">
@@ -1228,6 +1228,19 @@ function bindLightbox(scope){
   });
 }
 
+/* 화면 밖 행은 CSS(content-visibility)가 계산을 건너뛰고 --rowh 높이로 자리만 잡는다.
+   글자 크기·컴팩트 설정과 글꼴에 따라 달라지므로 앞쪽 몇 행을 실제로 재서 정한다.
+   all: 이미 그려진 행의 모양이 바뀔 때(설정 변경) — 건너뛴 행은 옛 높이를 물고 있어 한 번 전부 다시 잰다 */
+function fitRowH(all){
+  const rows = [...document.querySelectorAll(all ? ".cols .listbox > .row" : "#list > .row")].slice(0, all ? undefined : 30);
+  if(!rows.length) return;
+  rows.forEach(r=>{ r.style.contentVisibility = "visible"; r.style.minHeight = "0"; });
+  const h = Math.max(...rows.map(r=>r.getBoundingClientRect().height));
+  rows.forEach(r=>{ r.style.contentVisibility = r.style.minHeight = ""; });
+  if(h > 0) document.querySelector(".cols").style.setProperty("--rowh", h + "px");
+}
+if(document.fonts) document.fonts.addEventListener("loadingdone", ()=>fitRowH());   // 웹폰트가 늦게 적용되면 다시 잰다
+
 function paint(box, items, detailId){
   if(items.length === 0){ box.innerHTML = '<div class="err">표시할 항목이 없습니다.</div>'; return; }
   box.innerHTML = items.map(r => rowHtml(r, detailId)).join("");
@@ -1285,7 +1298,10 @@ async function pollGmailUnread(){
     if(ok && j.sync_age > GMAIL_STALE_SEC && !gmailSyncing){
       gmailSyncing = true;
       fetch("gmail/gmail_sync.php", {cache:"no-store"}).then(r => r.json()).catch(() => null)
-        .finally(() => { gmailSyncing = false; pollGmailUnread(); });   // 끝나면 바로 숫자 다시
+        .then(s => {
+          gmailSyncing = false; pollGmailUnread();                      // 끝나면 바로 숫자 다시
+          if(s && s.body_left > 0) fetch("gmail/gmail_sync.php?warm=1", {cache:"no-store"}).catch(() => null);   // 본문 미리 받기 1회(십여 초) — Gmail 화면에서 열 때 기다리지 않게
+        });
     }
   }catch(e){ /* 배지는 부가 정보 — 실패하면 다음 주기에 */ }
   gmailPollTimer = setTimeout(pollGmailUnread, GMAIL_POLL_MS);
@@ -1348,6 +1364,7 @@ function render(){
     document.getElementById("uncount").textContent = un.length + "건";
     paint(document.getElementById("unlist"), un, detailIn==="unlist" ? openId : null);
   }
+  fitRowH();        // 행 높이 통일(화면 밖 행 건너뛰기용)
   applyCmtSize();   // 댓글 영역 사용자 지정 크기 복원
   placeDetail();    // 상세 보기: 모달 모드면 상세를 팝업으로 이동
 }
@@ -1606,6 +1623,7 @@ async function bulkRead(read){
 function markRead(id, read, doRender){
   const r = DATA.find(x=>x.id===id);
   if(r) r.is_read = read ? 1 : 0;
+  dataTag = "";   // 저장이 실패했을 수도 있으니 다음 갱신은 서버 값으로 다시 그린다
   fetch("read.php", {
     method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify({request_id:id, read})
@@ -1630,6 +1648,7 @@ function sortData(){
 function markPin(id, pin){
   const r = DATA.find(x=>x.id===id);
   if(r) r.is_pinned = pin ? 1 : 0;
+  dataTag = "";
   fetch("pin.php", {
     method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify({request_id:id, pin})
@@ -1641,6 +1660,7 @@ function markPin(id, pin){
 function markHide(id, hide){
   const r = DATA.find(x=>x.id===id);
   if(r) r.is_hidden = hide ? 1 : 0;
+  dataTag = "";
   fetch("hide.php", {
     method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify({request_id:id, hide})
@@ -1946,7 +1966,7 @@ function refreshTick(){
   bgSync();                                // 데몬 정체 시 폴백 서버 동기화
   if(openId || archivedMode) return;       // 상세 열림/보관 모드에선 목록 갱신 보류
   const y = window.scrollY;                // 스크롤 위치 보존
-  Promise.resolve(load()).then(()=>window.scrollTo(0, y)).catch(()=>{});
+  load().then(drawn=>{ if(drawn) window.scrollTo(0, y); }).catch(()=>{});
 }
 function setRefreshInterval(ms){
   if(_refreshTimer){ clearInterval(_refreshTimer); _refreshTimer=null; }
@@ -1960,6 +1980,7 @@ function applyUi(){
   wrap.classList.remove("fs-sm","fs-lg");
   if(u.font==="sm") wrap.classList.add("fs-sm"); else if(u.font==="lg") wrap.classList.add("fs-lg");
   LIST_COLS.forEach(c=> wrap.classList.toggle("hide-"+c.id, u.cols && u.cols[c.id]===false));
+  fitRowH(true);           // 글자 크기·컴팩트에 따라 행 높이가 달라진다
   asgLink = !!u.asgLink;   // 담당자 양쪽 보드 동일 적용
   setRefreshInterval(u.refresh);
 }
@@ -2008,7 +2029,9 @@ async function syncUiFromServer(){
     const j = await (await fetch("prefs.php?key=uiprefs", {cache:"no-store"})).json();
     if(!j || !j.ok) return;
     if(j.value && typeof j.value==="object" && Object.keys(j.value).length){
-      localStorage.setItem(UIPREF_KEY, JSON.stringify({...UI_DEFAULT, ...j.value}));   // 서버값 채택
+      const next = JSON.stringify({...UI_DEFAULT, ...j.value});
+      if(next === localStorage.getItem(UIPREF_KEY)) return;   // 이미 적용된 값 → 목록을 다시 그리지 않는다
+      localStorage.setItem(UIPREF_KEY, next);   // 서버값 채택
       applyUi(); buildUiControls(); sortData(); render();
     } else {
       const raw=(()=>{try{return JSON.parse(localStorage.getItem(UIPREF_KEY)||"{}");}catch(e){return {};}})();
@@ -2104,10 +2127,11 @@ document.addEventListener("click", ()=>{ if("Notification" in window && Notifica
 /* ---------- 첨부 썸네일 프리페치 (백그라운드·저동시성) ----------
    목록 로드 후 유휴 시간에 이미지 썸네일을 미리 받아 file.php 디스크 캐시 +
    브라우저 캐시를 워밍한다. 상세를 열 때 이미 캐시돼 즉시 표시됨. */
+const PREFETCH_ROWS = 150;   // 목록 위쪽(고정·안읽음·최신)만. 전부 받으면 첫 방문에 천 장이 넘어 상세·댓글 요청이 밀린다
 const _prefetched = new Set();
 function prefetchThumbs(){
   const urls = [];
-  DATA.forEach(r=>{
+  DATA.slice(0, PREFETCH_ROWS).forEach(r=>{
     (r.attachments||[]).forEach(f=>{
       if(f.is_image && f.thumb && !_prefetched.has(f.thumb)){
         _prefetched.add(f.thumb);
@@ -2129,16 +2153,25 @@ function prefetchThumbs(){
 const _idle = window.requestIdleCallback || (cb=>setTimeout(cb, 300));
 
 /* ---------- 데이터 로드 / 동기화 ---------- */
+let dataTag = "";   // 지금 그려진 목록의 서버 표시(ETag). 날짜를 붙여 자정이 지나면 지연(D+n) 표시를 다시 그린다
+/* 돌려주는 값: 목록을 새로 그렸으면 true. 서버 데이터가 그대로면(304) 그리지 않고 false */
 async function load(){
   const ab=document.getElementById("archBar"); if(ab) ab.remove();   // 활성 모드: 보관 바 제거
   try {
-    const res = await fetch("data.php", { cache:"no-store" });
+    const today = new Date().toDateString(), [tag, day] = dataTag.split("|");
+    const res = await fetch("data.php", { cache:"no-store", headers: tag && day===today ? {"If-None-Match":tag} : {} });
+    if(res.status === 304){
+      document.getElementById("updated").textContent = "마지막 갱신: " + new Date().toLocaleTimeString("ko-KR");
+      return false;
+    }
     const json = await res.json();
     if(json.error){
+      dataTag = "";
       document.getElementById("list").innerHTML = '<div class="err">에러: ' + esc(json.error) + '</div>';
       return;
     }
     DATA = json.rows || [];
+    dataTag = res.headers.get("ETag") ? res.headers.get("ETag") + "|" + today : "";
     _mUsers = null;   // 멘션 후보 캐시 무효화(데이터 갱신)
     sortData();     // 고정 우선 정렬(서버 정렬과 동일하게 보정)
     detectAndNotify();   // 새 요청/새 댓글 브라우저 알림
@@ -2146,7 +2179,9 @@ async function load(){
     render();
     _idle(prefetchThumbs);   // 유휴 시간에 첨부 썸네일 미리 로드(캐시 워밍)
     document.getElementById("updated").textContent = "마지막 갱신: " + new Date().toLocaleTimeString("ko-KR");
+    return true;
   } catch(e){
+    dataTag = "";
     document.getElementById("list").innerHTML = '<div class="err">불러오기 실패</div>';
   }
 }
@@ -2284,7 +2319,7 @@ async function loadArchived(page){
     const offset = all ? 0 : archPage*archPageSize;
     const url = "data.php?archived=1&limit="+limit+"&offset="+offset;   // 보관은 전부 유비온 → 보드 구분 없음
     const j = await (await fetch(url,{cache:"no-store"})).json();
-    DATA = j.rows||[];
+    DATA = j.rows||[]; dataTag = "";   // 활성 목록으로 돌아가면 다시 받아 그린다
     archTotal = (typeof j.total==='number') ? j.total : DATA.length;
     buildAllMS();   // 로드된 보관 데이터 기준으로 필터(담당팀 등) 재구성
     render();
@@ -2350,8 +2385,7 @@ async function pollStatus(){
       if(openId || archivedMode){ return; }                           // 상세 펼침/보관 모드에선 보류
       lastChanged = s.changed_at;
       const y = window.scrollY;                                       // 자동 갱신 시 스크롤 위치 보존(화면 안 튐)
-      await load();                                                   // DOM만 조용히 갱신(페이지 리로드 X)
-      window.scrollTo(0, y);                                          // 원래 위치로 복원
+      if(await load()) window.scrollTo(0, y);                         // DOM만 조용히 갱신(페이지 리로드 X) 후 원래 위치로 복원
     }
   }catch(e){ /* 무시하고 다음 폴링 */ }
 }
@@ -2600,8 +2634,7 @@ if(GMAIL_READY) pollGmailUnread();   // 미등록이면 안 읽은 수를 묻지
 initPresets();     // 필터 세트(프리셋) 드롭다운 초기화
 syncFiltersFromServer();   // DB(사용자별) 필터 선택 반영 → 브라우저 바뀌어도 유지
 if(archivedMode) loadArchived(0); else load();   // 보관 보기 상태면 보관 목록으로 시작
-pollStatus();          // 기준값 즉시 설정
-bgSync().then(()=>{ if(!archivedMode) load(); });   // 진입 즉시 동기화 → 활성 모드에서만 재로드
+pollStatus().then(bgSync);   // 기준값 설정 → 서버 동기화가 멈춰 있을 때만 브라우저가 대신(상태를 먼저 알아야 판단할 수 있다). 바뀐 것은 pollStatus 가 감지해 반영
 
 /* ---- @멘션 프로필 팝업 (Slack users.info) ---- */
 const PROFILE_CACHE = {};

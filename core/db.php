@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/sqlite_compat.php';   // 로컬 시험(SQLite)일 때만 끼어든다. 운영은 new PDO 그대로
+require_once __DIR__ . '/schema_once.php';
 require_once __DIR__ . '/api_token.php';
 require_once __DIR__ . '/bot.php';
 /**
@@ -28,6 +29,10 @@ function portal_db() {
     // NOW()/CURDATE() 가 PHP 의 오늘과 어긋난다. bluecart 도 같은 DB 에
     // 이렇게 붙는다.
     $pdo->exec("SET time_zone = '+09:00'");
+
+    // 아래 준비 작업(표·컬럼·시드)은 이 파일이나 api_token.php·bot.php 가 바뀐 뒤 첫 요청에서만 돈다
+    $sig = schema_sig([__FILE__, __DIR__ . '/api_token.php', __DIR__ . '/bot.php']);
+    if (schema_is_ready($pdo, 'portal', $sig)) return $pdo;
 
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `portal_users` (
@@ -376,6 +381,7 @@ function portal_db() {
         }
     }
 
+    schema_mark_ready($pdo, 'portal', $sig);
     return $pdo;
 }
 

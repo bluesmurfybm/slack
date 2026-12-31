@@ -76,7 +76,23 @@ try {
     }
     unset($r);
 
-    echo json_encode(['rows' => $rows, 'total' => $total], JSON_UNESCAPED_UNICODE);
+    $json = json_encode(['rows' => $rows, 'total' => $total], JSON_UNESCAPED_UNICODE);
+
+    // 화면이 들고 있는 것과 같으면 본문 없이 304 (자동 새로고침 때 3MB 를 다시 받지 않게).
+    // nginx 가 압축하면 표시가 W/"…" 로 바뀌어 돌아오므로 따옴표 안만 비교한다.
+    $tag = md5($json);
+    header('ETag: "' . $tag . '"');
+    if (strpos($_SERVER['HTTP_IF_NONE_MATCH'] ?? '', '"' . $tag . '"') !== false) {
+        http_response_code(304);
+        exit;
+    }
+    // nginx 기본 설정은 JSON 을 압축하지 않는다 → 여기서 압축(3MB → 0.6MB)
+    if (!ini_get('zlib.output_compression') && strpos($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip') !== false) {
+        header('Content-Encoding: gzip');
+        header('Vary: Accept-Encoding');
+        $json = gzencode($json, 4);
+    }
+    echo $json;
 } catch (Throwable $e) {
     echo json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
 }

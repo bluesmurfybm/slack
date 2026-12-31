@@ -1,10 +1,11 @@
 <?php
 /**
- * Gmail → gmail_mails 테이블 동기화 (헤더만; 본문은 뷰어가 첫 열람 때 채움).
+ * Gmail → gmail_mails 테이블 동기화. 동기화는 헤더만 빠르게 맞추고, 본문은 그 뒤에 따로 미리 받는다(gmail_warm_pass).
  *  - 초기: 최신부터 CHUNK 건씩 백필(뷰어 JS 가 끝날 때까지 자동 반복 호출).
  *  - 이후: 증분(새 UID 만) + 읽음(\Seen) 플래그 갱신.
  *  - UIDVALIDITY 가 바뀌면 UID 가 무효 → 테이블 리셋 후 재수집.
- *  웹: gmail_sync.php (로그인 필요, JSON) / CLI: php gmail_sync.php (백필 끝까지 반복)
+ *  - 본문 미리 받기: 열 때 Gmail 을 기다리지 않게. 메일 한 통에 0.3초~수 초라 시간을 정해 두고 나눠 받는다.
+ *  웹: gmail_sync.php (로그인 필요, JSON), gmail_sync.php?warm=1 (본문 미리 받기) / CLI: php gmail_sync.php (끝까지 반복)
  */
 $isCli = (php_sapi_name() === 'cli');
 if (!$isCli && !defined('GMAIL_SYNC_LIB_ONLY')) {
@@ -18,6 +19,10 @@ require_once __DIR__ . '/gmail_lib.php';
 // 백필 1회 처리량. overview 는 건당 ~27ms(Gmail) → 1000건 ≈ 30초.
 // 웹 PHP 실행시간 제한(120s) 안에서 안전하게. CLI 는 어차피 끝까지 반복.
 const GMAIL_CHUNK = 1000;
+// 본문 미리 받기 1회 시간(초). nginx 기본 응답 제한 60초·PHP 120초보다 넉넉히 짧게
+const GMAIL_WARM_SEC = 15;
+// 웹에서 동시에 도는 본문 미리 받기 수(서버 전체). php-fpm 작업자를 오래 쓰는 일이라, 여러 사람이 함께 열어도 다른 화면이 밀리지 않게
+const GMAIL_WARM_WEB_MAX = 2;
 
 /** 백필 하한(msgno, 1기준): 이 번호 이상만 수집한다. 첫 백필 때 한 번만 계산해 저장.
  *  기준일(gmail_cfg since) 이후 메일 중 가장 오래된 메일의 번호 — 없으면 total+1(모을 게 없음).
@@ -106,23 +111,63 @@ function gmail_sync_sent($pdo, $acct) {
         $pdo->commit();
     }
     gmeta_set('gmail_sent_last_uid', (string)$max);
+    return count($ovs);
+}
 
-    // 최근 보낸 메일 본문 미리 받기 — 대화를 처음 열 때 기다리지 않게. 한 통에 수 초(인용·이미지)라 한 번에 최대 8초만 쓴다
-    $q = $pdo->prepare("SELECT uid FROM gmail_sent WHERE account = ? AND body_html IS NULL ORDER BY udate DESC LIMIT 20");
-    $q->execute([$acct]);
-    $todo = $q->fetchAll(PDO::FETCH_COLUMN);
-    if ($todo && ($im = @imap_open($g['host'] . $mb, $g['user'], str_replace(' ', '', (string)$g['pass']), OP_READONLY, 1))) {
-        try {
-            $t0 = microtime(true);
+/** 아직 본문을 안 받은 메일 수(받은편지함 + 보낸편지함) */
+function gmail_body_left($pdo, $acct) {
+    $q = $pdo->prepare("SELECT (SELECT COUNT(*) FROM gmail_mails WHERE account = ? AND body_html IS NULL)
+                             + (SELECT COUNT(*) FROM gmail_sent  WHERE account = ? AND body_html IS NULL)");
+    $q->execute([$acct, $acct]);
+    return (int)$q->fetchColumn();
+}
+
+/** 본문 미리 받기 1회 — $sec 초까지만. 열어 볼 가능성이 큰 순서(안 읽은 메일 → 최신)로 받는다.
+ *  동기화와 잠금을 따로 쓴다: 본문을 받는 동안에도 새 메일·읽음 동기화는 바로 돌 수 있게.
+ *  반환: filled=이번에 받은 수, left=남은 수. filled 가 0 이면 더 불러도 소용없다(접속 실패·남이 받는 중). */
+function gmail_warm_pass($sec = GMAIL_WARM_SEC) {
+    $out = ['ok' => true, 'filled' => 0, 'left' => 0];
+    $lock = @fopen(slack_runtime_dir() . '/gmail_warm_' . md5(gmail_owner()) . '.lock', 'c');
+    if ($lock && !flock($lock, LOCK_EX | LOCK_NB)) { fclose($lock); return ['skipped' => 'locked'] + $out; }
+    if (PHP_SAPI !== 'cli') {
+        $slot = null;                                      // 빈 자리 하나 잡기 — 요청이 끝나면 파일이 닫히며 저절로 풀린다
+        for ($i = 0; $i < GMAIL_WARM_WEB_MAX && !$slot; $i++) {
+            $slot = @fopen(slack_runtime_dir() . "/gmail_warm_slot$i.lock", 'c');
+            if ($slot && !flock($slot, LOCK_EX | LOCK_NB)) { fclose($slot); $slot = null; }
+        }
+        if (!$slot) { if ($lock) fclose($lock); return ['skipped' => 'busy'] + $out; }   // 다음 동기화 때 다시
+    }
+    $t0 = microtime(true);
+    try {
+        gmail_ensure_table();
+        $pdo = db();
+        $acct = gmail_owner();
+        // 보낸 메일도 매번 조금씩 — 받은 메일이 수백 통 밀려 있어도 뒤로만 밀리지 않게 시간을 나눈다
+        foreach ([['gmail_mails', 'seen ASC, udate DESC', $sec * 0.7, null], ['gmail_sent', 'udate DESC', $sec, 'sent']] as [$table, $order, $until, $box]) {
+            $q = $pdo->prepare("SELECT uid FROM $table WHERE account = ? AND body_html IS NULL ORDER BY $order LIMIT 200");
+            $q->execute([$acct]);
+            $todo = $q->fetchAll(PDO::FETCH_COLUMN);
+            if (!$todo) continue;
+            $mb = $box ? gmail_sent_folder() : null;
+            if ($mb === '') continue;
+            [$im, $err] = gmail_open($mb);
+            if (!$im) { $out['error'] = $err; continue; }
             foreach ($todo as $u) {
-                gmail_sent_fill($im, $pdo, $acct, $u);
-                if (microtime(true) - $t0 > 8) break;
+                if (microtime(true) - $t0 > $until) break;
+                try {
+                    if ($box ? gmail_sent_fill($im, $pdo, $acct, $u) : gmail_fill_body($im, $pdo, $acct, $u, true)) $out['filled']++;
+                } catch (Throwable $e) { $out['error'] = $e->getMessage(); }   // 한 통이 잘못돼도 나머지는 계속
             }
-        } finally {
             imap_close($im);
         }
+        $out['left'] = gmail_body_left($pdo, $acct);
+    } catch (Throwable $e) {
+        $out['ok'] = false;
+        $out['error'] = $e->getMessage();
     }
-    return count($ovs);
+    if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
+    $out['took'] = round(microtime(true) - $t0, 1);
+    return $out;
 }
 
 /** 동기화 1회 수행 */
@@ -285,19 +330,11 @@ function gmail_sync_pass() {
                     }
                 }
             }
-            // ---- 예열 1: 최근 메일 본문 미리 수집 → 열람 시 IMAP 없이 즉시 표시 ----
-            $q = $pdo->prepare("SELECT uid FROM gmail_mails WHERE account = ? AND body_html IS NULL ORDER BY udate DESC LIMIT 15");
-            $q->execute([$acct]);
-            $pre = 0;
-            foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $u) {
-                if (gmail_fill_body($im, $pdo, $acct, $u)) $pre++;
-            }
-            $out['prefetched'] = $pre;
         }
 
         imap_close($im);
 
-        // ---- 예열 2: 대화 ID(thrid)·라벨 채우기 + 라벨 목록 갱신 (raw IMAP 1연결) ----
+        // ---- 대화 ID(thrid)·라벨 채우기 + 라벨 목록 갱신 (raw IMAP 1연결) ----
         if (($out['backfill_remaining'] ?? 0) === 0) {
             $q = $pdo->prepare("SELECT uid FROM gmail_mails WHERE account = ? AND thrid IS NULL ORDER BY udate DESC LIMIT 500");
             $q->execute([$acct]);
@@ -348,6 +385,7 @@ function gmail_sync_pass() {
         $q = $pdo->prepare("SELECT COUNT(*) FROM gmail_mails WHERE account = ?");
         $q->execute([$acct]);
         $out['db_total'] = (int)$q->fetchColumn();
+        $out['body_left'] = gmail_body_left($pdo, $acct);  // 부르는 쪽이 이어서 gmail_warm_pass() 를 돌린다
     } catch (Throwable $e) {
         $out['error'] = $e->getMessage();
         // 저장 도중 실패하면 트랜잭션이 열린 채 남는다. 웹 요청은 끝나면 정리되지만 감시 데몬은 같은 DB 연결을
@@ -366,6 +404,10 @@ if ($isCli) {
         $out = gmail_sync_pass();
         echo json_encode($out, JSON_UNESCAPED_UNICODE) . "\n";
     } while (!empty($out['ok']) && ($out['backfill_remaining'] ?? 0) > 0);
+    do {
+        $out = gmail_warm_pass();
+        echo json_encode($out, JSON_UNESCAPED_UNICODE) . "\n";
+    } while ($out['ok'] && $out['filled'] > 0 && $out['left'] > 0);
 } else {
-    echo json_encode(gmail_sync_pass(), JSON_UNESCAPED_UNICODE);
+    echo json_encode(isset($_GET['warm']) ? gmail_warm_pass() : gmail_sync_pass(), JSON_UNESCAPED_UNICODE);
 }

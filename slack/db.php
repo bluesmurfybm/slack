@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../core/sqlite_compat.php';   // db_connect() — 로컬 시험(SQLite)용
+require_once __DIR__ . '/../core/schema_once.php';     // schema_is_ready() — 마이그레이션은 이 파일이 바뀐 뒤 한 번만
 /**
  * DB 연결.
  *  - config.php 의 db 설정 사용
@@ -43,6 +44,10 @@ function db($reconnect = false) {
     $pdo->exec("CREATE DATABASE IF NOT EXISTS `{$d['name']}`
                 CHARACTER SET {$d['charset']} COLLATE {$d['charset']}_unicode_ci");
     $pdo->exec("USE `{$d['name']}`");
+
+    // 아래 준비 작업은 이 파일이 바뀐 뒤 첫 요청에서만 돈다
+    $sig = schema_sig([__FILE__]);
+    if (schema_is_ready($pdo, 'slack', $sig)) return $pdo;
 
     // 2) 테이블 생성 (API 모든 컬럼 + 로컬 관리 컬럼)
     $pdo->exec("
@@ -234,6 +239,7 @@ function db($reconnect = false) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     ");
 
+    schema_mark_ready($pdo, 'slack', $sig);
     return $pdo;
 }
 

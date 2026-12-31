@@ -130,6 +130,9 @@ function gmail_open($mailbox = null) {
  *  account = 소유 Gmail 계정(사용자별 데이터 구분). IMAP UID 는 계정(메일함) 안에서만 유일하므로 PK(account,uid). */
 function gmail_ensure_table() {
     $pdo = db();
+    // 이 파일이 바뀐 뒤 한 번만 — 화면이 5초마다 묻는 ping 까지 요청마다 돌던 것
+    $sig = schema_sig([__FILE__]);
+    if (schema_is_ready($pdo, 'gmail', $sig)) return;
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS `gmail_mails` (
             `account`   VARCHAR(190)  NOT NULL DEFAULT '' COMMENT '소유 Gmail 계정(사용자 구분)',
@@ -144,6 +147,7 @@ function gmail_ensure_table() {
             `atts`      TEXT          NULL COMMENT '첨부 파일명 JSON 배열',
             `thrid`     BIGINT UNSIGNED NULL COMMENT 'Gmail 대화 ID(X-GM-THRID, 첫 열람 때 채움)',
             `labels`    TEXT          NULL COMMENT '사용자 라벨 |a|b| 형식(NULL=미수집, |=라벨 없음)',
+            `hdr`       MEDIUMTEXT    NULL COMMENT '답장용 머리글 JSON(NULL=미수집, gmail_reply_hdr)',
             `synced_at` DATETIME      NULL,
             PRIMARY KEY (`account`, `uid`),
             KEY `idx_acct_thrid` (`account`, `thrid`),
@@ -192,6 +196,7 @@ function gmail_ensure_table() {
     add_column_if_missing($pdo, "ALTER TABLE `gmail_mails` ADD COLUMN `body_html` MEDIUMTEXT NULL COMMENT '정제된 HTML 본문(빈문자열=plain 전용 메일)' AFTER `body`");
     add_column_if_missing($pdo, "ALTER TABLE `gmail_mails` ADD COLUMN `flagged` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1=별표(\\\\Flagged)' AFTER `seen`");
     add_column_if_missing($pdo, "ALTER TABLE `gmail_mails` ADD COLUMN `labels` TEXT NULL COMMENT '사용자 라벨 |a|b| 형식(NULL=미수집, |=라벨 없음)' AFTER `thrid`");
+    add_column_if_missing($pdo, "ALTER TABLE `gmail_mails` ADD COLUMN `hdr` MEDIUMTEXT NULL COMMENT '답장용 머리글 JSON(NULL=미수집, gmail_reply_hdr)' AFTER `labels`");
     $hasThrid = $pdo->prepare("SELECT 1 FROM information_schema.COLUMNS
                           WHERE TABLE_SCHEMA=? AND TABLE_NAME='gmail_mails' AND COLUMN_NAME='thrid'");
     $hasThrid->execute([$cfg['db']['name']]);
@@ -224,6 +229,20 @@ function gmail_ensure_table() {
     if (!$has->fetchColumn()) {
         $pdo->exec("ALTER TABLE `users` ADD COLUMN `label_colors` TEXT NULL COMMENT '라벨 색 매핑 JSON' AFTER `gmail_pass`");
     }
+    schema_mark_ready($pdo, 'gmail', $sig);
+}
+
+/** JSON 응답. nginx 기본 설정은 JSON 을 압축하지 않으므로 여기서 압축한다(메일 본문 HTML 은 1/5 쯤으로 준다) */
+function gmail_json_out(array $data) {
+    header('Content-Type: application/json; charset=utf-8');
+    $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    if (strlen($json) > 2048 && !ini_get('zlib.output_compression')
+        && strpos($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip') !== false) {
+        header('Content-Encoding: gzip');
+        header('Vary: Accept-Encoding');
+        $json = gzencode($json, 4);
+    }
+    echo $json;
 }
 
 /** 라벨 색 매핑: 로그인 사용자의 설정($_SESSION['gmail_label_colors'] — users.label_colors 를
@@ -288,18 +307,29 @@ function gmail_dec_body($raw, $enc) {
 }
 
 /** 본문(plain/html)과 첨부 파일명 수집. FT_PEEK — 읽음 상태는 호출측이 의도적으로만 변경.
- *  inline 이미지(cid: 참조 — 서명 로고, 붙여넣은 캡처 등)는 data URI 로 본문에 직접 심는다. */
+ *  inline 이미지(cid: 참조 — 서명 로고, 붙여넣은 캡처 등)는 data URI 로 본문에 직접 심는다.
+ *  받는 도중 연결이 끊기면 예외 — 빈 본문이 '본문 없는 메일' 로 저장돼 굳지 않게. */
 function gmail_extract($imap, $msgno) {
     $struct = imap_fetchstructure($imap, $msgno);
+    $lost = !$struct;                                      // 못 받은 조각이 있는가(원래 비어 있는 조각은 '' 로 온다)
+    $fetch = function ($no) use ($imap, $msgno, &$lost) {
+        $raw = $no === null ? imap_body($imap, $msgno, FT_PEEK) : imap_fetchbody($imap, $msgno, $no, FT_PEEK);
+        if ($raw === false) $lost = true;
+        return (string)$raw;
+    };
+    $done = function ($plain, $html, $atts) use ($imap, &$lost) {
+        if ($lost && !imap_ping($imap)) throw new RuntimeException('Gmail 연결이 끊겨 본문을 받지 못했습니다.');
+        return [$plain, $html, $atts];
+    };
     $plain = ''; $html = ''; $atts = []; $inline = [];
     $budget = 8 * 1024 * 1024;                             // inline 이미지 총량 제한(DB MEDIUMTEXT 보호)
     $toUtf8 = fn($raw, $struct) => gmail_to_utf8($raw, gmail_part_charset($struct));
     if (empty($struct->parts)) {
-        $raw = $toUtf8(gmail_dec_body(imap_body($imap, $msgno, FT_PEEK), $struct->encoding ?? 0), $struct);
+        $raw = $toUtf8(gmail_dec_body($fetch(null), $struct->encoding ?? 0), $struct ?: null);
         if (strtolower($struct->subtype ?? '') === 'html') $html = $raw; else $plain = $raw;
-        return [$plain, $html, $atts];
+        return $done($plain, $html, $atts);
     }
-    $walk = function ($parts, $prefix) use (&$walk, &$plain, &$html, &$atts, &$inline, &$budget, $imap, $msgno, $toUtf8) {
+    $walk = function ($parts, $prefix) use (&$walk, &$plain, &$html, &$atts, &$inline, &$budget, $fetch, $toUtf8) {
         foreach ($parts as $i => $p) {
             $no = ($prefix === '') ? (string)($i + 1) : $prefix . '.' . ($i + 1);
             if (!empty($p->parts)) { $walk($p->parts, $no); continue; }
@@ -310,7 +340,7 @@ function gmail_extract($imap, $msgno) {
             // inline 이미지(Content-ID 보유): 바이트를 받아 cid → data URI 매핑
             $cid = (!empty($p->ifid) && !empty($p->id)) ? trim($p->id, '<> ') : '';
             if (($p->type ?? -1) == 5 && $cid !== '') {
-                $raw = gmail_dec_body(imap_fetchbody($imap, $msgno, $no, FT_PEEK), $p->encoding ?? 0);
+                $raw = gmail_dec_body($fetch($no), $p->encoding ?? 0);
                 $len = strlen($raw);
                 if ($len > 0 && $len <= 2 * 1024 * 1024 && $budget - $len > 0) {   // 개당 2MB 제한
                     $inline[$cid] = 'data:image/' . strtolower($p->subtype ?: 'png') . ';base64,' . base64_encode($raw);
@@ -323,7 +353,7 @@ function gmail_extract($imap, $msgno) {
             $isAtt = ($fname !== '') || (isset($p->disposition) && strtolower($p->disposition) === 'attachment');
             if ($isAtt) { if ($fname !== '') $atts[] = $fname; continue; }
             if (($p->type ?? -1) == 0) {
-                $raw = $toUtf8(gmail_dec_body(imap_fetchbody($imap, $msgno, $no, FT_PEEK), $p->encoding ?? 0), $p);
+                $raw = $toUtf8(gmail_dec_body($fetch($no), $p->encoding ?? 0), $p);
                 $sub = strtolower($p->subtype ?? '');
                 if ($sub === 'plain' && $plain === '') $plain = $raw;
                 elseif ($sub === 'html' && $html === '') $html = $raw;
@@ -331,14 +361,23 @@ function gmail_extract($imap, $msgno) {
         }
     };
     $walk($struct->parts, '');
-    // cid: 참조를 data URI 로 치환 → 브라우저에서 inline 이미지 표시
-    if ($html !== '' && $inline) {
-        $html = preg_replace_callback('/src\s*=\s*(["\']?)cid:([^"\'\s>]+)\1/i', function ($m) use ($inline) {
-            $cid = urldecode($m[2]);
-            return isset($inline[$cid]) ? 'src="' . $inline[$cid] . '"' : $m[0];
-        }, $html);
+    // cid: 참조를 data URI 로 치환 → 브라우저에서 inline 이미지 표시.
+    // 메일에 없거나 너무 커서 못 심은 것은 참조를 지운다 — cid: 가 남아 있으면 '아직 안 받은 본문'(gmail_html_missing)으로
+    // 보여 그 대화를 열 때마다 Gmail 에서 다시 받았다.
+    if ($html !== '' && stripos($html, 'cid:') !== false) {
+        $html = preg_replace_callback('/\bsrc\s*=\s*(?:"\s*cid:([^"]*)"|\'\s*cid:([^\']*)\'|cid:([^\s>]+))/i', function ($m) use ($inline) {
+            $cid = trim(end($m));
+            $img = $inline[urldecode($cid)] ?? $inline[$cid] ?? null;
+            return $img !== null ? 'src="' . $img . '"' : 'data-noimg="1"';
+        }, $html) ?? $html;
     }
-    return [$plain, $html, $atts];
+    return $done($plain, $html, $atts);
+}
+
+/** 본문을 (다시) 받아야 하는가 — 아직 안 받았거나, cid 이미지를 심지 않던 옛 버전이 남긴 본문 */
+function gmail_html_missing($html) {
+    if ($html === null) return true;
+    return stripos($html, 'cid:') !== false && preg_match('/\bsrc\s*=\s*["\']?\s*cid:/i', $html) === 1;
 }
 
 /** 첨부 파트 목록 — gmail_extract 의 첨부 판정과 동일 규칙·순서. [['no','name','mime','enc'],...]
@@ -388,15 +427,43 @@ function gmail_body_text($plain, $html) {
     return preg_replace("/\n{3,}/", "\n\n", trim($t));
 }
 
-/** 본문/inline 이미지를 수집해 DB에 채움 (예열·열람 공용). 성공 시 true */
-function gmail_fill_body($im, $pdo, $acct, $uid) {
+/** 본문/inline 이미지를 수집해 DB에 채움 (예열·열람 공용). 채운 행(body/body_html/atts), 메일함에 없으면 null
+ *  @param bool $withHdr 답장용 머리글도 함께. Gmail 에 한두 번 더 물어야 해서, 화면이 본문을 기다릴 때(열람)는 뺀다 */
+function gmail_fill_body($im, $pdo, $acct, $uid, $withHdr = false) {
     $msgno = imap_msgno($im, (int)$uid);
-    if ($msgno < 1) return false;
+    if ($msgno < 1) return null;
     [$plain, $html, $atts] = gmail_extract($im, $msgno);
-    $pdo->prepare("UPDATE gmail_mails SET body = ?, body_html = ?, atts = ? WHERE account = ? AND uid = ?")
-        ->execute([gmail_body_text($plain, $html), ($html !== '') ? gmail_sanitize_html($html) : '',
-                   json_encode($atts, JSON_UNESCAPED_UNICODE), $acct, (int)$uid]);
-    return true;
+    $row = ['body'      => gmail_body_text($plain, $html),
+            'body_html' => ($html !== '') ? gmail_sanitize_html($html) : '',
+            'atts'      => json_encode($atts, JSON_UNESCAPED_UNICODE)];
+    $pdo->prepare("UPDATE gmail_mails SET body = ?, body_html = ?, atts = ?, hdr = COALESCE(?, hdr) WHERE account = ? AND uid = ?")
+        ->execute([$row['body'], $row['body_html'], $row['atts'], $withHdr ? gmail_reply_hdr($im, $msgno) : null, $acct, (int)$uid]);
+    return $row;
+}
+
+/** 답장에 필요한 머리글(주소·제목·대화 연결)만 JSON 으로. 메일 머리글은 바뀌지 않으므로 한 번 받아 두면
+ *  답장을 누를 때와 보낼 때 Gmail 에 다시 로그인하지 않아도 된다. 읽는 쪽은 json_decode() 한 객체를
+ *  imap_headerinfo() 결과처럼 쓴다(from/to/cc/reply_to 는 {mailbox, host} 목록). */
+function gmail_reply_hdr($im, $msgno) {
+    $h = imap_headerinfo($im, $msgno);
+    $raw = (string)imap_fetchheader($im, $msgno);
+    $addrs = function ($list) {
+        $out = [];
+        foreach ((array)$list as $a) {
+            if (!empty($a->mailbox) && !empty($a->host)) $out[] = ['mailbox' => $a->mailbox, 'host' => $a->host];
+        }
+        return $out;
+    };
+    $refs = '';
+    if (preg_match('/^References:[ \t]*(.+(?:\r?\n[ \t].+)*)/mi', $raw, $m)) {
+        $refs = trim(preg_replace('/\r?\n[ \t]+/', ' ', $m[1]));
+    }
+    return json_encode([
+        'from' => $addrs($h->from ?? []), 'to' => $addrs($h->to ?? []), 'cc' => $addrs($h->cc ?? []),
+        'reply_to' => $addrs($h->reply_to ?? []),
+        'subject' => gmail_dec_header($h->subject ?? ''),
+        'message_id' => trim((string)($h->message_id ?? '')), 'refs' => $refs,
+    ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
 }
 
 /** HTML 본문 정제: script/iframe/폼/이벤트핸들러/javascript: 제거.
@@ -454,6 +521,7 @@ function gmail_sent_folder() {
 function gmail_sent_fill($im, $pdo, $acct, $uid) {
     $msgno = imap_msgno($im, (int)$uid);
     if ($msgno < 1) {
+        if (!imap_ping($im)) throw new RuntimeException('Gmail 연결이 끊겼습니다.');   // 연결이 끊겨도 0 이 온다 — '삭제됨' 으로 저장하면 안 된다
         $row = ['body' => '(보낸편지함에서 찾을 수 없습니다 — 삭제/이동됨)', 'body_html' => '', 'atts' => '[]'];
         $pdo->prepare("UPDATE gmail_sent SET body = ?, body_html = ?, atts = ? WHERE account = ? AND uid = ?")
             ->execute([$row['body'], $row['body_html'], $row['atts'], $acct, (int)$uid]);
