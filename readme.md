@@ -1228,6 +1228,10 @@ MySQL 하나(`slackapi`)를 portal/slack/gmail이 공유한다. 전부 최초 �
 안전하게(이미 있으면 조용히 무시) 처리하도록 통일돼 있다. **새로 컬럼 추가 마이그레이션을 짤 때
 "확인 후 ALTER" 패턴을 직접 쓰지 말 것** — 페이지 로드 시 여러 AJAX가 동시에 뜨면서 레이스가 난다.
 
+`db()`(slack)·`portal_db()` 의 마이그레이션은 요청마다 돌지 않고 **스키마 파일 내용이 바뀐 뒤 첫 요청에서 한 번만** 돈다
+(`core/schema_once.php`, 표시는 `sync_meta` 의 `schema:*`). 버전 번호를 올릴 필요는 없지만, 스키마를 새 파일로 나누면
+`schema_sig([...])` 목록에 그 파일을 더해야 한다. 표를 손으로 지웠으면 `DELETE FROM sync_meta WHERE k LIKE 'schema:%'` 로 다시 돌린다.
+
 ---
 
 ## 배포 (systemd)
